@@ -1,3 +1,4 @@
+import { legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
@@ -41,7 +42,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
   renamed: (from: string, to: string, folder: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
-  const brought = (path: string) => { if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6)); else arrived(path); };
+  const brought = (path: string) => { if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length)); else arrived(path); };
   const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
@@ -106,7 +107,7 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
 }
 
 async function location(app: App, tell: Tell, signal: AbortSignal, desktop: boolean) {
-  const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
+  const skip = (path: string) => tell({ en: `Orbit skipped an unreadable entry: ${orbitFolder}` + path, zh: `Orbit 已跳过无法读取的条目：${orbitFolder}` + path });
   const { adapter } = app.vault;
   const info = app as App & { appId?: string };
   if (!desktop) {
@@ -295,8 +296,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
       options.restart();
-      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 Orbit/private/ 及其历史。" });
+      tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder}, ${legacyPrivateFolder} and the vault history before sharing.`,
+        zh: `检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 ${privateFolder}、${legacyPrivateFolder} 和仓库历史。` });
     });
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
     const gitHost = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
@@ -305,6 +306,29 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       (from, to, folder) => git?.renamed(from, to, folder));
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
+    const method = options.carrier ?? setup.environment?.carrier;
+    if (!provisional && memory.writable()) {
+      let proof: Promise<boolean> | undefined;
+      const excluded = async () => {
+        try {
+          if (space.kind === "solo" && method !== "git" && !await app.vault.adapter.stat(".git")) return true;
+          return await git?.privateFolderProof(signal) === "excluded";
+        } catch {
+          signal.throwIfAborted();
+          return false;
+        }
+      };
+      await place.files.migrateRoot(memory.local, tell, () => {
+        signal.throwIfAborted();
+        if (!memory.writable() || status.paused()) throw new Refusal("read-only", lost);
+      }, async path => {
+        proof ??= excluded();
+        if (!await proof) return false;
+        if (space.kind === "solo" || !sync?.active) return true;
+        const sharing = sync.carries(path, 1);
+        return !sharing.yes && sharing.why === "excluded";
+      });
+    }
 
     const finishChange = async (work: () => Promise<void>) => {
       if (transitioning) return transitioning;
@@ -368,7 +392,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         get keeps() { return storage.keeps; },
         list: (folder, _, also) => storage.list(folder, undefined, also),
       };
-      const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
+      const { carrier } = offline(disk, () => method === "git" ? "git" : "folder");
       const unclaimedProfile = {
         prefix: "",
         other: true as const,
@@ -476,12 +500,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       get keeps() { return files.keeps; },
       async write(path, text) {
         await files.write(path, text);
-        git?.touched("Orbit/" + path);
+        git?.touched(orbitFolder + path);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
       async remove(path) {
         await files.remove(path);
-        git?.touched("Orbit/" + path, { byOrbit: true, deleted: true });
+        git?.touched(orbitFolder + path, { byOrbit: true, deleted: true });
       },
       async list(folder, _, also, scan) {
         const before = cleanBefore;
@@ -489,7 +513,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         return files.list(folder, before, also, scan);
       },
     }, time, observe);
-    const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
+    const { carrier } = offline(disk, () => method === "git" ? "git" : "folder");
     const who = { id: current.id, name: current.name ?? (options.language() === "zh" ? "我" : "Me") };
     const host: Running["host"] = {
       person: who, profile: account,
@@ -503,7 +527,6 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const called = current.name ?? "";
     const services = memory.writable() ? deviceServices(guardedDevice, { name: deviceName(options.device), form: options.device.form, called }) : [];
     const proof = backupProof(() => syncVault(app), guardedDevice);
-    const method = options.carrier ?? setup.environment?.carrier;
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
     if (git) configured.push(offerService(transport, git));
     if (desktop && gitHost) {

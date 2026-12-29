@@ -1,0 +1,63 @@
+@layer orbit.parts {
+  .orbit-search .orbit-page-title {
+    flex: 1;
+    font-size: var(--orbit-text);
+    font-weight: 400;
+    overflow: visible;
+  }
+
+  .orbit-search .orbit-page-head {
+    align-items: center;
+  }
+
+  .orbit-search .orbit-page-top {
+    padding-block: 8px;
+  }
+
+  .orbit-search .orbit-page-tools {
+    margin-inline-start: 4px;
+  }
+
+  .orbit-search .orbit-list-line {
+    min-block-size: 44px;
+  }
+
+  .orbit-search .orbit-list-line:not(:hover, :focus-within) .orbit-list-under {
+    display: none;
+  }
+
+  .orbit-search-excerpt {
+    display: inline;
+    color: var(--orbit-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-search-excerpt mark {
+    background: color-mix(in srgb, var(--orbit-here) 22%, transparent);
+    color: inherit;
+    font-weight: 600;
+  }
+
+  .orbit-search .orbit-foot-line {
+    border: none;
+    padding-block: 4px;
+    gap: 2px;
+    flex-wrap: nowrap;
+  }
+
+  .orbit-search .orbit-foot-line > .orbit-button {
+    color: var(--orbit-soft);
+    margin-inline-end: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-inline-size: 0;
+    flex: 0 1 auto;
+  }
+
+  .orbit-search .orbit-page-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+  }
+}

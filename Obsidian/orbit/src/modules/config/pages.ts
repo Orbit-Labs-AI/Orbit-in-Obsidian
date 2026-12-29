@@ -213,6 +213,13 @@ export const PAGES: readonly Page[] = [
         "zh": "文件怎样列出",
         "en": "how files are listed"
       },
+      {
+        "of": [
+          "search."
+        ],
+        "zh": "怎样搜索",
+        "en": "how to search"
+      },
       archiveList,
       {
         "of": [
@@ -238,6 +245,30 @@ export const PAGES: readonly Page[] = [
           "zh": "文件列表",
           "en": "File list"
         }
+      },
+      {
+        "id": "search",
+        "module": "search",
+        "level": "main",
+        "name": {
+          "zh": "搜索",
+          "en": "Search"
+        }
+      },
+      {
+        "id": "search-more",
+        "level": "advanced",
+        "module": "search",
+        "name": {
+          "zh": "搜索记录和索引",
+          "en": "Search history and index"
+        },
+        "parts": [
+          {
+            "part": "search.index",
+            "after": "search.keep-recent"
+          }
+        ]
       },
       {
         "id": "folders",
@@ -291,6 +322,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "写进笔记的内容",
         "en": "what is written into notes"
+      },
+      {
+        "of": [
+          "search."
+        ],
+        "zh": "最近的搜索和索引",
+        "en": "recent searches and the index"
       }
     ]
   },
@@ -527,7 +565,8 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "agent."
+          "agent.",
+          "tool.approvals"
         ],
         "zh": "Agent 什么时候可以自己动手",
         "en": "what agents may do alone"
@@ -556,6 +595,10 @@ export const PAGES: readonly Page[] = [
         },
         "parts": [
           {
+            "part": "tool.approvals",
+            "after": "agent.full-access"
+          },
+          {
             "part": "agent.rules",
             "after": "agent.full-access"
           }
@@ -571,6 +614,10 @@ export const PAGES: readonly Page[] = [
           "en": "Runs"
         },
         "parts": [
+          {
+            "part": "tool.programs",
+            "after": "agent.program-paths"
+          },
           {
             "part": "agent.programs",
             "after": "agent.program-paths"
@@ -603,6 +650,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "agent.daily-remote"
+        ],
+        "zh": "每天接收多少同事请求",
+        "en": "daily requests from teammates"
+      },
+      {
+        "of": [
           "agent.minutes"
         ],
         "zh": "最长多久",
@@ -622,6 +676,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "程序在哪里",
         "en": "where programs are"
+      },
+      {
+        "of": [
+          "tool.programs"
+        ],
+        "zh": "其他程序",
+        "en": "other programs"
       }
     ]
   },

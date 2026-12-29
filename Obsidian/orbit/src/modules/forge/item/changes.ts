@@ -26,7 +26,7 @@ const words = {
   copyLink: ["复制链接", "Copy link"],
   copied: ["已复制链接", "Link copied"],
   noChecks: ["暂无检查记录。", "No checks recorded."],
-  noFiles: ["没有文件更改。", "No file changes."],
+  noFiles: ["没有文件修改。", "No file changes."],
   noCommits: ["没有提交记录。", "No commits found."],
   partial: ["结果未全部加载。", "Only part of the result is shown."],
   largeFile: ["差异过大，请到 GitHub 查看。", "Too large to display here — view on GitHub."],
