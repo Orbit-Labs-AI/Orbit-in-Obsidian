@@ -6,6 +6,14 @@ Guides for maintainers who set up, protect and look after a team vault. What Orb
 
 <!-- guide:start -->
 Guide pages for maintainers of the unified plugin will appear here as their modules land.
+
+## Team guide pages
+
+### In a team space
+
+| Page | Question |
+| --- | --- |
+| [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 <!-- guide:end -->
 
 ## For maintainers of a team's vault
