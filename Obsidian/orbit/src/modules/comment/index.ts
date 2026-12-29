@@ -7,6 +7,7 @@ import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import { implement, Refusal, type Act, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
+import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { isDurableKey, sameSending, unsettled } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
@@ -28,6 +29,7 @@ export interface CommentOptions {
   readonly same?: (a: Key, b: Key) => boolean;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
+  readonly nameOf?: NameOfTarget;
 }
 
 interface About { readonly on: Key; readonly reads: readonly Evidence[] }
@@ -113,7 +115,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
   });
 
-  return implement(commentModule, () => ({
+  return implement(commentModule, context => ({
     operations: {
       createComment: {
         checkUndo,
@@ -265,6 +267,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
+      "comment.waiting": waitingThreads(context, options.nameOf),
       "comment.window": (screen, stay) => {
         if (!options.draw) throw new Refusal("off", windowUnavailable);
         return options.draw(screen, stay);
