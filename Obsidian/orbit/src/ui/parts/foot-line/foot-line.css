@@ -8,21 +8,21 @@
     gap: 4px 12px;
     box-sizing: content-box;
     min-block-size: var(--orbit-target);
-    padding-block: 6px 32px;
+    padding-block: 4px;
     border-block-start: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
   }
 
+  .orbit-foot-line:empty {
+    min-block-size: 0;
+    padding-block: 0;
+    border: none;
+  }
+
   .orbit-foot-line > .orbit-button {
     flex: none;
     white-space: nowrap;
-  }
-
-  @media (hover: none) {
-    .orbit-foot-line {
-      padding-block-end: 8px;
-    }
   }
 }

@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import type { Child, Ground, Live } from "./component.ts";
 import type { Host } from "./host.ts";
+import type { Line } from "./parts/menu/lines.ts";
 import type { Life } from "./life.ts";
 import { assertWords, inLanguage, type Words } from "./words.ts";
 
@@ -20,6 +21,7 @@ export interface KernelScreen {
   close(): void;
   pressed(event: unknown): unknown;
   readonly host?: Host;
+  readonly places?: Live<readonly Line[]>;
 }
 
 export interface KernelStay {

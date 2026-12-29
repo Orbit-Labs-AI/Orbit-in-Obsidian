@@ -6,6 +6,8 @@ import { h, state, type Child, type Live } from "../component.ts";
 import type { Host } from "../host.ts";
 import type { Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
+import { Page } from "../parts/page/page.ts";
+import type { Line } from "../parts/menu/lines.ts";
 import { EmptyState } from "../parts/empty-state/empty-state.ts";
 import { FailedState } from "../parts/failed-state/failed-state.ts";
 import { LoadingState } from "../parts/loading-state/loading-state.ts";
@@ -35,6 +37,8 @@ export interface SeatPicture {
   readonly onLookChange?: (listen: () => void) => () => void;
 }
 export interface Seat {
+  readonly places?: Live<readonly Line[]>;
+  readonly inView?: boolean;
   readonly signal: AbortSignal;
   readonly input: unknown;
   readonly lost?: boolean;
@@ -202,7 +206,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     pictureCover = { host: overlay, mounted };
   };
 
-  const say = (draw: () => Child) => { clear(); cover = mount(host, place, draw); };
+  const say = (draw: () => Child) => { clear(); cover = mount(host, place, seat.inView ? () => h(Page, { title: ours.value ? name : [NEUTRAL.title, NEUTRAL.title] }, draw()) : draw, seat.places); };
   const loading = () => {
     if (pictureCover) return;
     say(() => h(LoadingState, {
@@ -269,7 +273,11 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       if (hadPicture) dropPictureCover();
       scheduleCapture();
     };
-    await seat.draw(code as (...all: any[]) => unknown, { el: target, signal, input: seat.input, host, pressed, title: seat.title, ...seat.heading && { heading: seat.heading }, close: seat.close }, stay);
+    await seat.draw(code as (...all: any[]) => unknown, {
+      el: target, signal, input: seat.input, host, pressed, title: seat.title, close: seat.close,
+      ...seat.places && { places: seat.places },
+      ...seat.heading && { heading: seat.heading },
+    }, stay);
     if (turn.ended) return;
     if (hadPicture) turn.frame(finishReveal);
     else finishReveal();

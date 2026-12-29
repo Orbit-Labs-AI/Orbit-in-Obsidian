@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
@@ -349,7 +350,7 @@ class HeadlessField extends Component {
 
 class HeadlessComposer extends OrbitComposer {
   override open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
+
     const field = new HeadlessField(
       parent as unknown as FakeDomElement,
       options,
@@ -423,7 +424,7 @@ function makeHost() {
   const owner = new Component();
   owner.load();
   const app = { vault: { getFileByPath: () => null } } as unknown as App;
-  return { app, owner };
+  return { app, owner, language: signal<"zh" | "en">("en") };
 }
 
 function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
@@ -1137,8 +1138,10 @@ test("BannerHost, ButtonHost, RenderPreview, bilingual zh/en copy, IME-deferred 
     clock,
   };
 
+  const host = makeHost();
+  host.language.value = "zh";
   const composer = new HeadlessComposer(
-    makeHost(),
+    host,
     new FakeDomElement("div", "zh") as unknown as HTMLElement,
     {
       label: "说明",
@@ -1160,6 +1163,11 @@ test("BannerHost, ButtonHost, RenderPreview, bilingual zh/en copy, IME-deferred 
 
   composer.headlessField.composing = true;
   composer.headlessField.typeAt(0, 5, "我的第一段");
+  const draft = composer.field.text;
+  host.language.value = "en";
+  assert.equal(composer.sendButton.textContent, say(FIELD_WORDS.send, "en"));
+  assert.equal(composer.field.text, draft);
+  host.language.value = "zh";
   composer.changed({ text: "冲突第一段\n\nThird", revision: "99" });
   assert.equal(composer.state, "draft");
   composer.headlessField.endComposition();

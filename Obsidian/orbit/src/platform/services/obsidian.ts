@@ -1,7 +1,7 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import * as obsidian from "obsidian";
-import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
@@ -39,7 +39,9 @@ import {
   type Workers,
 } from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
-import { installLinkGuard, type LinkGuardHost } from "./link-guard.ts";
+import { installLinkGuard, rememberLinks, updateLinks, type LinkGuardHost, type RememberedNote } from "./link-guard.ts";
+import { createObsidianCopies } from "./copies.ts";
+import { createObsidianOwnWays } from "./own-ways.ts";
 import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
@@ -52,7 +54,7 @@ import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
-import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
+import { copies, noteLinks, ownWays, type Copies, type NoteLinks, type OwnWays } from "../../contracts/lifecycle.ts";
 import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
@@ -157,6 +159,7 @@ interface HostServicesOptions {
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
+  readonly language: () => "zh" | "en";
   readonly person?: string;
 }
 
@@ -221,7 +224,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     device,
     clock: time,
     borrowed,
-    getLanguage,
+    language: options.language,
     emit: (sig, snap) => {
       bridge.emit(sig, snap);
       refreshSyncOnline?.();
@@ -277,7 +280,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     parseYaml: typeof obsApi.parseYaml === "function" ? obsApi.parseYaml : undefined,
     getFrontMatterInfo: typeof obsApi.getFrontMatterInfo === "function" ? obsApi.getFrontMatterInfo : undefined,
     notice: (message, timeoutMs) => { new Notice(message, timeoutMs); },
-    language: () => getLanguage(),
+    language: options.language,
   };
   const uninstallLinkGuard = installLinkGuard(app, {
     host: linkGuardHost,
@@ -301,9 +304,34 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
 
   const ignoresSvc = createObsidianIgnores(app, signal);
+  const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
+  const ownWaysCtrl = createObsidianOwnWays(app, signal);
+  const linksWithRepair: NoteLinks = {
+    get complete() { return linksCtrl.service.complete; },
+    usedBy: path => linksCtrl.service.usedBy(path),
+    uses: path => linksCtrl.service.uses(path),
+    leads: (link, from) => linksCtrl.service.leads(link, from),
+    follow: (link, from, mayRead) => linksCtrl.service.follow(link, from, mayRead),
+    write: (path, from) => linksCtrl.service.write(path, from),
+    watch: changed => linksCtrl.service.watch(changed),
+    remember: paths => rememberLinks(app, paths),
+    async repair(moved, remembered, notes, moveSignal) {
+      const res = await updateLinks(app, moved, {
+        remembered: remembered as readonly RememberedNote[],
+        notes,
+        pages: options.pages,
+        host: linkGuardHost,
+        excluded: protectedFiles.excluded,
+        signal: moveSignal ?? signal,
+      });
+      return { unrepaired: res.unrepaired.map(item => ({ path: item.path, original: item.original })) };
+    },
+  };
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
-    offer<NoteLinks>(noteLinks, linksCtrl.service),
+    offer<NoteLinks>(noteLinks, linksWithRepair),
+    offer<Copies>(copies, copiesSvc),
+    offer<OwnWays>(ownWays, ownWaysCtrl.service),
     offer(keptVersions, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
@@ -330,6 +358,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     if (disposed) return;
     disposed = true;
     attachedOrbit = undefined;
+    ownWaysCtrl.dispose();
     uninstallLinkGuard();
     app.workspace.offref(fileMenuRef);
     unbindLeaving();

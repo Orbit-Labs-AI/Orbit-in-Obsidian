@@ -222,7 +222,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, white 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "anuppuccin-light": {
   "--anim-duration-fast": ".14s",
@@ -447,7 +451,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, black 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "blue-topaz-dark": {
   "--anim-duration-fast": ".14s",
@@ -679,7 +687,11 @@
   "--h5-color": "hsl(258, 79%, 77%)",
   "--h6-color": "hsl(290, 85%, 81%)",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, white 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "blue-topaz-light": {
   "--anim-duration-fast": ".14s",
@@ -911,7 +923,11 @@
   "--h5-color": "hsl(209, 70%, 62%)",
   "--h6-color": "hsl(209, 65%, 72%)",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, black 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "border-dark": {
   "--anim-duration-fast": "calc(150ms / 1)",
@@ -1136,7 +1152,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "2em"
+  "--list-indent": "2em",
+  "--indentation-guide-color": "color-mix(in oklch, white 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "border-light": {
   "--anim-duration-fast": "calc(150ms / 1)",
@@ -1361,7 +1381,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "2em"
+  "--list-indent": "2em",
+  "--indentation-guide-color": "color-mix(in oklch, black 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "default-dark": {
   "--anim-duration-fast": ".14s",
@@ -1586,7 +1610,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, white 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "default-light": {
   "--anim-duration-fast": ".14s",
@@ -1811,7 +1839,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, black 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "minimal-dark": {
   "--anim-duration-fast": ".14s",
@@ -2036,7 +2068,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "2em"
+  "--list-indent": "2em",
+  "--indentation-guide-color": "color-mix(in oklch, white 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "minimal-light": {
   "--anim-duration-fast": ".14s",
@@ -2261,7 +2297,11 @@
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
   "--view-bottom-spacing": "0",
-  "--list-indent": "2em"
+  "--list-indent": "2em",
+  "--indentation-guide-color": "color-mix(in oklch, black 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "orbit-dark": {
   "--anim-duration-fast": ".14s",
@@ -2496,7 +2536,11 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--indentation-guide-color": "color-mix(in oklch, #ffffff 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "orbit-light": {
   "--anim-duration-fast": ".14s",
@@ -2731,7 +2775,11 @@
   "--toggle-thumb-shadow": "0 0 4px hsla(0, 0%, 0%, .1)",
   "--toggle-thumb-width": "26px",
   "--toggle-width": "44px",
-  "--view-bottom-spacing": "0"
+  "--view-bottom-spacing": "0",
+  "--indentation-guide-color": "color-mix(in oklch, #17181b 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "things-dark": {
   "--anim-duration-fast": ".14s",
@@ -2963,7 +3011,11 @@
   "--h5-color": "#e83e3e",
   "--h6-color": "hsl(212, 15%, calc(13% + 65%))",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, white 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  },
  "things-light": {
   "--anim-duration-fast": ".14s",
@@ -3195,6 +3247,10 @@
   "--h5-color": "#e83e3e",
   "--h6-color": "hsl( 212, calc(15% - 5%), calc(97% - 60%) )",
   "--view-bottom-spacing": "0",
-  "--list-indent": "calc(.5625em * 4)"
+  "--list-indent": "calc(.5625em * 4)",
+  "--indentation-guide-color": "color-mix(in oklch, black 12%, transparent)",
+  "--indentation-guide-width": "1px",
+  "--navbar-height": "80px",
+  "--navbar-bottom-offset": "max(0px, 12px)"
  }
 }
