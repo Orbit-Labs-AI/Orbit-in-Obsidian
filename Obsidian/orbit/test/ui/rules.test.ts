@@ -167,7 +167,7 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
   const used = new Set([...styles().matchAll(/var\((--(?!orbit-)[a-z0-9-]+)/g)].map(match => match[1]!));
   for (const [theme, values] of Object.entries(themes)) assert.deepEqual([...used].filter(name => !(name in values)), [], theme);
   assert.ok(Object.keys(themes).length >= 12 && used.size > 10);
-  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-acts", "--orbit-columns", "--orbit-digits", "--orbit-gutter", "--orbit-level", "--orbit-port", "--orbit-share"]);
+  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-acts", "--orbit-columns", "--orbit-digits", "--orbit-export-ratio", "--orbit-export-wide", "--orbit-gutter", "--orbit-level", "--orbit-port", "--orbit-share"]);
   assert.deepEqual([...styles().matchAll(/var\((--orbit-[a-z-]+)/g)].map(match => match[1]!).filter(name => !own.has(name) && !inline.has(name)), []);
 });
 
