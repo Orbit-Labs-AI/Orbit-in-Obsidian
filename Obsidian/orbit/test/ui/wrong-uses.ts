@@ -1,4 +1,4 @@
-import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, LoadingState, TextField, Thread, Toolbar, UnfoldingAction, component, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, LoadingState, TextField, Thread, Toolbar, UnfoldingAction, component, confirm, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life, host: Host, place: Element) {
@@ -93,6 +93,16 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   h(InteractiveBlock, { kind: "approval", title: label });
   // @ts-expect-error interactive block with an unknown kind
   h(InteractiveBlock, { kind: "iframe", title: label });
+
+  confirm({ title: label, says: label, act: { label, onPress } });
+  // @ts-expect-error a question that names nothing
+  confirm({ title: ["", ""], says: label, act: { label, onPress } });
+  // @ts-expect-error consequences that are blank in one language
+  confirm({ title: label, says: ["删除后无法找回。", " "], act: { label, onPress } });
+  // @ts-expect-error an act without a verb
+  confirm(() => ({ title: label, says: label, act: { label: ["", ""] as const, onPress } }));
+  // @ts-expect-error a property that the question does not know
+  confirm({ title: label, says: label, act: { label, onPress }, extra: 1 });
 
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());
