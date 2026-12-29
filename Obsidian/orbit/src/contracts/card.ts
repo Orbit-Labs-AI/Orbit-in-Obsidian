@@ -60,26 +60,6 @@ const cacheFields = { refId: text(300), url: text(4_000), kind: one(["x", "githu
 const failureFields = { refId: text(300), state: one(["error", "gone", "connect", "refused", "clear"]), at: whole(0, MAX_TIME), count: whole(1, 10_000), reason: maybe(one(refusalReasons)) };
 const clampOld = (min: number, max: number) => (old: Json) => typeof old === "number" && Number.isFinite(old) ? Math.round(Math.min(max, Math.max(min, old))) : undefined;
 const asFlag = (old: Json) => typeof old === "boolean" ? old : undefined;
-type CardOption<T> = Pick<Setting<T>, "id" | "feature" | "order" | "name" | "short" | "what" | "words" | "says">;
-
-function rangeOption<const S extends CardOption<number> & Pick<Setting<number>, "at" | "normal">>(
-  legacy: string, min: number, max: number, step: number, unit: Words, spec: S,
-) {
-  return setting({
-    ...spec, agent: "may", for: "device", level: "advanced", type: { ...whole(min, max), step, unit },
-    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: clampOld(min, max) }],
-  });
-}
-
-function lookOption<const Key extends string, const S extends Omit<CardOption<Key>, "feature"> & Pick<Setting<Key>, "for" | "normal">>(
-  legacy: string, options: Readonly<Record<Key, Words>>, spec: S,
-) {
-  const known = (value: Json): value is Key => typeof value === "string" && Object.hasOwn(options, value);
-  return setting({
-    ...spec, feature: "card.look", agent: "may", level: "advanced", at: "writing/card-look", type: one(options),
-    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: (old: Json) => known(old) ? old : undefined }],
-  });
-}
 export const invertOffline = (old: Json): boolean | undefined => old === null || old === false || old === "false" ? true : old === true || old === "true" || old === "1" ? false : undefined;
 export const readShowIn = (livePreview?: Json, readingView?: Json): "both" | "reading" | "preview" | "off" | undefined => {
   const hasLive = typeof livePreview === "boolean", hasRead = typeof readingView === "boolean";
@@ -97,6 +77,18 @@ export const cardFailures = collection({
   id: "card.failures", feature: "card.load-policy", name: { zh: "链接卡片重试记录", en: "Link card retry state" },
   place: "device", most: 500, key: { card: key("card") }, fields: failureFields,
 });
+
+type CardOption<T> = Pick<Setting<T>, "id" | "feature" | "order" | "name" | "short" | "what" | "words" | "says">;
+
+function rangeOption<const S extends CardOption<number> & Pick<Setting<number>, "at" | "normal">>(
+  legacy: string, min: number, max: number, step: number, unit: Words, spec: S,
+) {
+  return setting({
+    ...spec, agent: "may", for: "device", level: "advanced", type: { ...whole(min, max), step, unit },
+    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: clampOld(min, max) }],
+  });
+}
+
 export const cacheLimit = rangeOption("cacheSize", 0, 1_000, 50, { zh: "张", en: "cards" }, {
   id: "card.cache-limit", feature: "card.cache", normal: 300, at: "writing/card-load", order: 40,
   name: { zh: "本地缓存链接卡片限额", en: "Offline link card cache limit" }, what: { zh: "设为 0 就不保存。", en: "With 0 nothing is kept." },
@@ -171,6 +163,16 @@ export const showIn = setting({
     off: { zh: "链接{不显示为卡片}。", en: "Links {don't appear as cards}." },
   },
 });
+
+function lookOption<const Key extends string, const S extends Omit<CardOption<Key>, "feature"> & Pick<Setting<Key>, "for" | "normal">>(
+  legacy: string, options: Readonly<Record<Key, Words>>, spec: S,
+) {
+  const known = (value: Json): value is Key => typeof value === "string" && Object.hasOwn(options, value);
+  return setting({
+    ...spec, feature: "card.look", agent: "may", level: "advanced", at: "writing/card-look", type: one(options),
+    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: (old: Json) => known(old) ? old : undefined }],
+  });
+
 export const density = lookOption("density", { comfortable: { zh: "宽松", en: "Comfortable" }, compact: { zh: "紧凑", en: "Compact" } }, {
   id: "card.density", for: "person", order: 20, normal: "comfortable",
   name: { zh: "链接卡片的疏密", en: "Link card density" }, short: { zh: "疏密", en: "Spacing" }, what: { zh: "紧凑时一屏能看到更多卡片。", en: "Compact shows more cards at once." },

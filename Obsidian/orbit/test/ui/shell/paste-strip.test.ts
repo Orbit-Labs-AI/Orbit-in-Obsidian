@@ -142,6 +142,7 @@ test("Alt+ArrowDown opens the current offer for keyboard selection, undo and Esc
       const enter = () => runScopeHandlers(ed.view as unknown as EditorView, { key: "ArrowDown", altKey: true } as KeyboardEvent, "editor");
       const key = (key: string) => doc.activeElement!.dispatchEvent(new env.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
       const active = () => doc.activeElement?.getAttribute("data-offer");
+      const clear = () => ed.view.dispatch({ changes: { from: 0, to: ed.view.state.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
       try {
         assert.equal(enter(), false);
         ed.paste("https://arxiv.org/abs/2401.00001");
@@ -165,19 +166,19 @@ test("Alt+ArrowDown opens the current offer for keyboard selection, undo and Esc
         assert.equal(enter(), false);
         assert.equal(undo(ed.view as unknown as EditorView), true);
         assert.equal(ed.doc, card);
-        ed.view.dispatch({ changes: { from: 0, to: ed.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
+        clear();
         ed.paste("https://example.org/");
         enter();
         key("End");
         key(" ");
         assert.equal(ed.doc, "https://example.org/");
-        ed.view.dispatch({ changes: { from: 0, to: ed.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
+        clear();
         ed.paste("https://example.org/again");
         enter();
         key("Escape");
         assert.equal(enter(), false);
         assert.ok(doc.activeElement === ed.editorEl);
-        assert.equal(ed.view.state.selection.main.head, ed.doc.length);
+        assert.equal(ed.view.state.selection.main.head, ed.view.state.doc.length);
       } finally {
         ed.destroy();
       }
