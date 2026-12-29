@@ -7,7 +7,6 @@ import { applyMarkUpdates, type MarkChange } from "./marks.ts";
 
 const ACCEPTANCE = "Waiting for your acceptance", DAY = 86_400_000, HASH = /^[a-f0-9]{64}$/;
 const unreadable: Words = { zh: "这个旧文件读不出来，原样留着。", en: "This old file could not be read and stays as it is." };
-const another: Words = { zh: "旧版的这个账号属于别人，没有读。", en: "This old account belongs to somebody else and was not read." };
 
 /** One row of a dev.23 to-do list, as the delivery file and the archived snapshots keep it. */
 export interface OldRow { readonly id: string; readonly kind?: string; readonly category?: string; readonly reason?: string; readonly targetId?: string; readonly commentId?: string }
@@ -24,7 +23,7 @@ interface Seen extends Old {
   readonly list: readonly Listed[];
 }
 
-const isInt = Number.isSafeInteger;
+const isInt = (value: unknown): value is number => Number.isSafeInteger(value);
 const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const json = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
 const acceptance = (row: OldRow) => row.kind === "task" && row.category === "assignment" && row.reason === ACCEPTANCE;
@@ -42,20 +41,20 @@ export function oldSetFor(one: Listed, rows: readonly OldRow[], kept: ReadonlyMa
   let best: { readonly set: MarkChange; readonly at: number } | null = null;
   for (const row of rows) {
     const until = value(`z:${row.id}`), shared = `as:${subjectKey(row)}`, away = `a:${row.id}`, snap = `s:${row.id}`, read = `t:${row.id}`;
+    const awayAt = value(away), snapAt = value(snap), sharedAt = value(shared), readAt = value(read);
     const mark = isInt(until) && until > now && until - now <= limits.laterDays * DAY ? { set: { until: new Date(until).toISOString() }, at: at(`z:${row.id}`) }
-      : isInt(value(away)) && value(away)! >= since || plain(value(snap)) || isInt(value(shared)) && value(shared)! >= since
+      : isInt(awayAt) && awayAt >= since || plain(snapAt) || isInt(sharedAt) && sharedAt >= since
         ? { set: { away: true }, at: Math.max(at(away), at(snap), at(shared)) }
-      : value(read) === 1 && at(read) >= since ? { set: { read: true }, at: at(read) }
+      : readAt === 1 && at(read) >= since ? { set: { read: true }, at: at(read) }
       : null;
     if (mark && (!best || mark.at > best.at)) best = mark;
   }
   return best?.set ?? null;
 }
 
-async function readOld(context: Context, me: string): Promise<Old> {
+async function readOld(context: Context): Promise<Old> {
   const device = context.use(oldDevice), version = context.use(oldVersion), login = device.login;
   const rows = new Map<string, OldRow>(), kept = new Map<string, readonly [unknown, number]>(), left: { what: string; why: Words }[] = [];
-  if (login && version.person(login) && version.person(login) !== me) return { rows: [], kept, left: [{ what: `accounts/${login}`, why: another }] };
   const attempt = async (what: string, read: () => Promise<string | null>) => {
     try { return await read(); } catch { left.push({ what, why: unreadable }); return null; }
   };
@@ -76,7 +75,7 @@ async function readOld(context: Context, me: string): Promise<Old> {
     const what = `orbit-notify/delivery/${id}/state.json`;
     const text = await attempt(what, async () => await device.file("orbit-notify", `delivery/${id}/state.json`) ?? await device.file("orbit-notify", `delivery/${id}.json`));
     const file = text === null ? null : json(text);
-    if (text !== null && !plain(file?.actors)) { left.push({ what, why: unreadable }); continue; }
+    if (text !== null && !(plain(file) && plain(file.actors))) { left.push({ what, why: unreadable }); continue; }
     if (!plain(file) || !plain(file.actors)) continue;
     for (const [actor, body] of Object.entries(file.actors)) {
       if (login && actor !== login) continue;
@@ -92,7 +91,7 @@ async function readOld(context: Context, me: string): Promise<Old> {
 export function takeOverMarks(context: Context, entries: Entries) {
   return {
     async look(_: unknown, eye: Eye): Promise<Seen> {
-      const { here, away } = await entries.read(eye), old = await readOld(context, eye.by.person);
+      const { here, away } = await entries.read(eye), old = await readOld(context);
       const target = new Map<string, OldRow[]>(), comment = new Map<string, OldRow[]>();
       for (const row of old.rows) {
         const index = row.commentId ? comment : target, key = row.commentId ? `comment:${digest(row.commentId)}` : row.targetId;

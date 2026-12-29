@@ -39,16 +39,18 @@ function old(files: Record<string, string>, ids: readonly string[]) {
 
 async function alone(files: Record<string, string>, ids: readonly string[] = [DEVICE]) {
   const world = new World(5), device = new Alone(world, [...taskModules, inbox]), base = device.setup();
-  device.setup = (): Setup => ({ ...base, services: [...base.services, ...old(files, ids)] });
+  device.setup = (): Setup => ({ ...base, services: [...(base.services ?? []), ...old(files, ids)] });
   await device.open();
   const { orbit } = device, agent = orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
-  const call = (who: typeof orbit.me, run: (work: PromiseLike<unknown>) => Promise<unknown>) => async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
-    ((await run(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))) as { out: O }).out;
+  const run = (who: typeof orbit.me | typeof agent) => async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
+    (await world.finish(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))).out;
   /** Only up to a second: the hour of a put off entry must not arrive while it is looked at. */
   const during = async <T>(work: PromiseLike<T>) => { let out: T | undefined; work.then(value => { out = value; }); await world.run(world.now + 1000); return out!; };
-  const me = call(orbit.me, work => world.finish(work)), still = call(orbit.me, during);
+  const still = async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
+    (await during(orbit.me.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))).out;
+  const me = run(orbit.me);
   return {
-    orbit, world, me, agent: call(agent, work => world.finish(work)),
+    orbit, world, me, agent: run(agent),
     list: async (of: "waiting" | "away" = "waiting") => (await still(listWaiting, { of })).entries,
     set: (one: Listed, set: { read: boolean } | { away: boolean }) => still(updateEntries, { entries: [{ entry: one.entry, round: one.round }], set }),
     take: () => still(takeOver, {}),
