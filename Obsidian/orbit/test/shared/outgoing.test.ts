@@ -511,6 +511,19 @@ test("private canary words planted in every note construct never appear in outgo
   ok(res.text.includes("Safe embedded"));
 });
 
+test("slash-separated and adjacent HTML attributes are parsed and their entity-encoded URLs are cleaned", { tags: ["export.redact"] }, () => {
+  const res = assertIdempotent([
+    '<img/src="Port/Guide.md">',
+    '<a id="1"href="Port/Guide.md">x</a>',
+    '<img/src="file&#58;///Users/me/Work">',
+    '<img/src="file&#x3a;///Users/me/Work">',
+    '<div data="Private/a.png" href="Private/b.md">keep</div>',
+  ].join("\n"), undefined, "compact html attributes");
+  ok(!/Port|Guide|Users|file:|Private|a\.png|b\.md/.test(res.text), res.text);
+  ok(res.text.includes("x"));
+  ok(res.text.includes("<div>keep</div>"));
+});
+
 test("adversarial HTML attributes, script/style bodies, link titles, UNC paths, quoted comments, and embed splices never leak", { tags: ["export.redact"] }, () => {
   const htmlAttrs = assertIdempotent([
     '<input type="image" src="Private/secret.png">',

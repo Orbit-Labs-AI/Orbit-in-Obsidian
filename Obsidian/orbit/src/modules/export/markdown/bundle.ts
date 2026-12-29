@@ -4,10 +4,10 @@ import { folderKey } from "../../../shared/home.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { apply, areSafeChanges, FileText } from "../../../shared/markdown/text.ts";
 import type { Span } from "../../../shared/markdown/tree.ts";
-import { findCloseTag, htmlTagAt, URL_ATTRS, type HtmlLimits } from "../../../shared/outgoing/helpers.ts";
+import { decodeEntities, findCloseTag, htmlTagAt, URL_ATTRS, type HtmlLimits } from "../../../shared/outgoing/helpers.ts";
 import { isWhole, listTaken, type Cut, type FileRef, type NoteRef, type Outgo, type Outgoing, type Ways } from "../../../shared/outgoing.ts";
 import type { Diagram, Join, Slugs, Travel } from "../../../shared/travel.ts";
-import { planNames, relativeLink } from "./names.ts";
+import { planNames, relativeLink, safeName } from "./names.ts";
 import type { BundleFile, MakeBundle } from "./parts.ts";
 
 export interface MarkdownTools {
@@ -73,68 +73,111 @@ function excerpt(text: string, ref: NoteRef): string | null {
 
 interface CheckContext {
   readonly vaultKey: string;
-  readonly vaultFolder: boolean;
   readonly localKeys: readonly string[];
+  readonly planned: ReadonlySet<string>;
 }
 
 const URL_ATTRS_WITH_SET = new Set<string>([...URL_ATTRS, "srcset"]);
-const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode):\//;
+const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode):/;
 const BARE_LOCAL_PATH = /(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//m;
+const UNC_PATH = /(?:^|[\s("'=])(?:\\{2,}|\/{2,})[^/\\\s]/;
+const MD_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_\x60{|}~])/g;
+const TEXT_CONTROL = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]+/g;
+const URL_CONTROL = /[\u0000-\u001f\u007f]+/g;
+const WEB_URL = /\b(?:https?|ftps?):\/\/[^\s"'<>)\]}]+/g;
 
-function unfold(raw: string): string {
+function decodeValue(raw: string, markdown: boolean, control: RegExp): string {
   let current = raw;
-  for (let round = 0; round < 4; round++) {
-    const next = current.replace(/(?:%[\da-f]{2})+/gi, word => {
+  for (let round = 0; round < 5; round++) {
+    let next = decodeEntities(current);
+    next = next.replace(/(?:%[\da-f]{2})+/gi, word => {
       try { return decodeURIComponent(word); } catch { return word; }
     });
+    if (markdown) next = next.replace(MD_ESCAPE, "$1");
+    next = next.replace(control, "");
     if (next === current) break;
     current = next;
   }
-  return current.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+  return current;
+}
+
+function unfold(raw: string, control: RegExp = TEXT_CONTROL): string {
+  return decodeValue(raw, true, control).replaceAll("\\", "/").normalize("NFC").toLowerCase();
+}
+
+function uncUnsafe(raw: string): boolean {
+  const clean = decodeValue(raw, false, TEXT_CONTROL).normalize("NFC").toLowerCase().replace(WEB_URL, " ");
+  return UNC_PATH.test(clean);
 }
 
 function bareUnsafe(text: string): boolean {
-  const unfolded = unfold(text);
-  return BARE_LOCAL_SCHEME.test(unfolded) || BARE_LOCAL_PATH.test(unfolded);
+  if (uncUnsafe(text)) return true;
+  const withoutWeb = unfold(text).replace(WEB_URL, " ");
+  return BARE_LOCAL_SCHEME.test(withoutWeb) || BARE_LOCAL_PATH.test(withoutWeb);
 }
 
-function destinationUnsafe(raw: string, context: CheckContext): boolean {
-  const dest = unfold(raw);
+function resolveEmitted(from: string, path: string): string | null {
+  if (!path || path.startsWith("/")) return null;
+  const base = from.split("/").slice(0, -1);
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!base.length) return null;
+      base.pop();
+      continue;
+    }
+    base.push(part);
+  }
+  return base.join("/");
+}
+
+function destinationUnsafe(raw: string, context: CheckContext, from: string): boolean {
+  if (uncUnsafe(raw)) return true;
+  const dest = unfold(raw, URL_CONTROL).trim();
   if (!dest) return false;
   if (/^(?:https?|ftps?):\/\//.test(dest) || /^(?:mailto|tel|doi):/.test(dest)) return false;
   if (/(?:^|[^a-z0-9+.-])(?:file|obsidian|app|vscode):/.test(dest)) return true;
   if (/^(?:[a-z]:\/|\/users\/|\/home\/)/.test(dest) || /(?:^|\/)[a-z]:\//.test(dest)) return true;
   const param = /[?&]vault=([^&#]*)/.exec(dest);
   if (param && context.vaultKey && folderKey(param[1]!) === context.vaultKey) return true;
+  if (dest.startsWith("#")) return false;
+  const path = dest.split(/[?#]/, 1)[0]!;
+  const resolved = resolveEmitted(from, path);
+  if (resolved && context.planned.has(folderKey(resolved))) return false;
   const folded = folderKey(dest);
-  if (context.vaultKey && !context.vaultFolder && folded.split("/").includes(context.vaultKey)) return true;
   for (const key of context.localKeys) if (folded.includes(key)) return true;
+  if (context.vaultKey && folderKey(path).split("/").includes(context.vaultKey)) return true;
   return false;
 }
 
 function contentUnsafe(raw: string, context: CheckContext): boolean {
   if (bareUnsafe(raw)) return true;
-  const folded = folderKey(unfold(raw));
+  const folded = folderKey(unfold(raw).replace(WEB_URL, " "));
   for (const key of context.localKeys) if (folded.includes(key)) return true;
   return false;
 }
 
-function htmlUnsafe(text: string, from: number, to: number, skip: readonly Span[], context: CheckContext): boolean {
+function htmlUnsafe(text: string, from: number, to: number, skip: readonly Span[], context: CheckContext, output: string): boolean {
   const limits: HtmlLimits = { noDoubleQuote: Infinity, noSingleQuote: Infinity, noCloseTag: new Map() };
   let pos = from;
   while (pos < to) {
     const at = text.indexOf("<", pos);
     if (at < 0 || at >= to) break;
     if (skip.some(span => at >= span.from && at < span.to)) { pos = at + 1; continue; }
+    if (text.startsWith("<!--", at)) {
+      const close = text.indexOf("-->", at + 4);
+      pos = close < 0 || close + 3 > to ? to : close + 3;
+      continue;
+    }
     const tag = htmlTagAt(text, at, to, limits);
     if (!tag) { pos = at + 1; continue; }
     for (const attr of tag.attrs) {
       if (attr.name === "srcset") {
         for (const part of attr.value.split(",")) {
           const url = part.trim().split(/\s+/)[0];
-          if (url && destinationUnsafe(url, context)) return true;
+          if (url && destinationUnsafe(url, context, output)) return true;
         }
-      } else if (URL_ATTRS_WITH_SET.has(attr.name) && destinationUnsafe(attr.value, context)) return true;
+      } else if (URL_ATTRS_WITH_SET.has(attr.name) && destinationUnsafe(attr.value, context, output)) return true;
     }
     pos = tag.end;
   }
@@ -149,14 +192,20 @@ function htmlCodeSpans(text: string, from: number, to: number, skip: readonly Sp
     const at = text.indexOf("<", pos);
     if (at < 0 || at >= to) break;
     if (skip.some(span => at >= span.from && at < span.to)) { pos = at + 1; continue; }
+    if (text.startsWith("<!--", at)) {
+      const close = text.indexOf("-->", at + 4);
+      pos = close < 0 || close + 3 > to ? to : close + 3;
+      continue;
+    }
     const tag = htmlTagAt(text, at, to, limits);
     if (!tag) { pos = at + 1; continue; }
-    if (!tag.close && (tag.name === "code" || tag.name === "pre")) {
+    if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre")) {
       const closer = findCloseTag(text, tag.name, tag.end, to, limits);
-      const end = closer ? closer.start : to;
-      if (tag.end < end) spans.push({ from: tag.end, to: end });
-      pos = closer ? closer.end : to;
-      continue;
+      if (closer) {
+        if (tag.end < closer.start) spans.push({ from: tag.end, to: closer.start });
+        pos = closer.end;
+        continue;
+      }
     }
     pos = tag.end;
   }
@@ -174,7 +223,7 @@ function mergedSpans(spans: readonly Span[]): Span[] {
   return merged;
 }
 
-function checkText(text: string, context: CheckContext) {
+function checkText(text: string, context: CheckContext, to: string) {
   const tree = parse(text);
   if (tree.properties && contentUnsafe(text.slice(tree.properties.from, tree.properties.to), context)) unsafe();
   const skip: Span[] = [];
@@ -185,12 +234,13 @@ function checkText(text: string, context: CheckContext) {
       continue;
     }
     if (block.kind === "linkDefinition") {
-      if (destinationUnsafe(block.address, context)) unsafe();
+      if (destinationUnsafe(block.address, context, to)) unsafe();
       continue;
     }
     if (block.kind === "html") {
-      if (htmlUnsafe(text, loc.from, loc.to, [], context)) unsafe();
-      skip.push(...htmlCodeSpans(text, loc.from, loc.to, []));
+      const codeSpans = htmlCodeSpans(text, loc.from, loc.to, []);
+      if (htmlUnsafe(text, loc.from, loc.to, codeSpans, context, to)) unsafe();
+      skip.push(...codeSpans);
       continue;
     }
     if (block.kind === "paragraph" || block.kind === "cell" || block.kind === "heading" || block.kind === "callout") {
@@ -200,13 +250,14 @@ function checkText(text: string, context: CheckContext) {
           codeSpans.push(token);
           skip.push(token);
         } else if (token.kind === "link" || token.kind === "address") {
-          if (destinationUnsafe(token.address, context)) unsafe();
+          if (destinationUnsafe(token.address, context, to)) unsafe();
         } else if (token.kind === "wikilink") {
-          if (destinationUnsafe(token.target, context)) unsafe();
+          if (destinationUnsafe(token.target, context, to)) unsafe();
         }
       }
-      if (htmlUnsafe(text, loc.own.from, loc.own.to, codeSpans, context)) unsafe();
-      skip.push(...htmlCodeSpans(text, loc.own.from, loc.own.to, codeSpans));
+      const htmlSpans = htmlCodeSpans(text, loc.own.from, loc.own.to, codeSpans);
+      if (htmlUnsafe(text, loc.own.from, loc.own.to, [...codeSpans, ...htmlSpans], context, to)) unsafe();
+      skip.push(...htmlSpans);
     }
   }
   let masked = "", at = 0;
@@ -225,10 +276,7 @@ function checkPaths(name: string, tos: readonly string[], context: CheckContext)
     if (value.split("/").some(part => part === ".." || part === ".")) unsafe();
     if (/(?:^|[^a-z0-9+.-])(?:file|obsidian|app|vscode):/.test(unfold(value))) unsafe();
   }
-  if (!context.vaultKey) return;
-  if (folderKey(name) === context.vaultKey) unsafe();
-  if (context.vaultFolder) return;
-  for (const to of tos) if (folderKey(to).split("/")[0] === context.vaultKey) unsafe();
+  if (context.vaultKey && folderKey(name) === context.vaultKey) unsafe();
 }
 
 function filterPrivate(out: Outgoing, from: string, resolved: ReadonlyMap<string, string | null>): Outgoing {
@@ -254,8 +302,12 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     if (!notes.length) throw new Refusal("no-notes", noNotes);
     const roots = [...new Set(notes.map(note => note.path))];
     const many = choices.several === "separate" && roots.length > 1;
+    const vaultKey = folderKey(source.vault);
     const fallback = source.language === "zh" ? "笔记" : "Notes";
-    const names = planNames(roots, folderKey(title) === folderKey(source.vault) ? fallback : title, many);
+    const alternative = source.language === "zh" ? "导出" : "Export";
+    const leaf = safeName(title.split(/[\\/]/).at(-1) || "export");
+    const chosen = folderKey(leaf) === vaultKey ? (folderKey(fallback) === vaultKey ? alternative : fallback) : title;
+    const names = planNames(roots, chosen, many);
     const { signal } = watch;
     const touched = new Set<string>(), missing = new Set<string>(), included = new Set<string>();
     const addresses = new Set<string>(), files = new Map<string, BundleFile>(), cuts: Cut[] = [];
@@ -420,13 +472,12 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     check();
     const destinations = new Set([...texts, ...files.values()].map(entry => folderKey(entry.to)));
     const local = [...touched].filter(source => !destinations.has(folderKey(source)));
-    const vaultKey = folderKey(source.vault);
     const context: CheckContext = {
       vaultKey,
-      vaultFolder: vaultKey !== "" && roots.some(path => folderKey(path).startsWith(vaultKey + "/")),
       localKeys: local.filter(path => path.includes("/")).map(folderKey),
+      planned: destinations,
     };
-    for (const output of texts) checkText(output.text, context);
+    for (const output of texts) checkText(output.text, context, output.to);
     checkPaths(names.name, [...texts.map(t => t.to), ...[...files.values()].map(f => f.to)], context);
     return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), check };
   };
