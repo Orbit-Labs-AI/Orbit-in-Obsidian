@@ -1012,26 +1012,25 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
       { name: "desktop-dark-en", width: 1100, height: 800, theme: "dark", lang: "en" },
     ];
     const results: Record<string, { overflow: boolean; desc: string | null; lineH: number; shortH: number }> = {};
-    const origLang = await lab.eval(() => window.localStorage.getItem("language"));
     for (const c of cases) {
       await lab.size(c.width, c.height);
       await lab.eval(
-        (theme: string, lang: string) => {
+        (theme: string) => {
           document.body.classList.toggle("theme-dark", theme === "dark");
           document.body.classList.toggle("theme-light", theme === "light");
-          window.localStorage.setItem("language", lang);
           return true;
         },
         c.theme,
-        c.lang,
       );
-      const id = await lab.eval(() =>
+      const id = await lab.eval((language: string) =>
         (globalThis as any).__lab.open({
+          language,
           shape: "short",
           title: "Rich field look",
           width: "min(92vw, 560px)",
           text: "**加粗** 与 $e^x$ 和 [[图片]]\n\n- [ ] 第一项\n- [x] 第二项",
         }),
+        c.lang,
       );
       await lab.eval((i: number) => {
         (globalThis as any).__lab.held[i].field.focus();
@@ -1057,13 +1056,11 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
         return true;
       }, id);
     }
-    await lab.eval((lang: string | null) => {
+    await lab.eval(() => {
       document.body.classList.remove("theme-dark");
       document.body.classList.add("theme-light");
-      if (lang === null) window.localStorage.removeItem("language");
-      else window.localStorage.setItem("language", lang);
       return true;
-    }, origLang);
+    });
     await lab.size(1280, 860);
 
     const noOverflow = Object.values(results).every(r => !r.overflow && r.shortH > 40);
