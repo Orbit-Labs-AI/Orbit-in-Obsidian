@@ -327,7 +327,9 @@ Starting an import or recovering drafts is person-only; an agent may read progre
 
 ## Usage data (`telemetry`)
 
-Usage data counts on this device how often each operation runs, how long it takes and which errors occur, then sends a summary of each finished day. It never sends note text, titles, file paths, names, prompts or comments. The community build contains no sender, no setting and no address for usage data. A build check refuses a community package that carries the sender. The sender reads the vault size class from the index the host already keeps, so it never walks the files to count notes. In a build that includes the sender, the switch is **Send usage data** under Maintenance; it is off by default, and Orbit counts and sends nothing until the first page has shown the switch and a person turns it on.
+Usage data counts on this device how often each operation runs, how long it takes and which errors occur, then sends a summary of each finished day. It never sends note text, titles, file paths, names, prompts or comments. The community build contains no sender, no setting and no address for usage data. A build check refuses a community package that carries the sender. The sender reads the vault size class from the index the host already keeps, so it never walks the files to count notes.
+
+In a build that includes the sender, the switch is **Send usage data** under Maintenance. It is off by default, and Orbit counts and sends nothing until the first page has shown the switch and a person turns it on. In the current source, the receiver address is loopback (`http://127.0.0.1:8411`), so it can only reach a listener on this same computer and sends nothing to a remote server.
 
 ### What is counted
 
