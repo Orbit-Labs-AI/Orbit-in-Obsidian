@@ -36,10 +36,17 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
     async *run(input, turn) {
       yield "checking";
       const line = await session.lineOf(input.account);
-      const built = await makePlan(ctx, session, {
-        path: input.path, as: input.as, repository: input.repository, ticked: input.ticked,
-        to: input.to, into: input.into, title: input.title, message: input.message,
-      }, turn, { confirmedAccount: input.account });
+      const checkInput = {
+        path: input.path,
+        ...(input.as !== undefined && { as: input.as }),
+        ...(input.repository !== undefined && { repository: input.repository }),
+        ...(input.ticked !== undefined && { ticked: input.ticked }),
+        ...(input.to !== undefined && { to: input.to }),
+        ...(input.into !== undefined && { into: input.into }),
+        ...(input.title !== undefined && { title: input.title }),
+        ...(input.message !== undefined && { message: input.message }),
+      };
+      const built = await makePlan(ctx, session, checkInput, turn, { confirmedAccount: input.account });
 
       if (built.plan.stops.length > 0) {
         const first = built.plan.stops[0]!;
@@ -132,10 +139,7 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
 
         if (saved.step === "commit" || !saved.branch) {
           yield "branch";
-          const guardCheck = await makePlan(ctx, session, {
-            path: input.path, as: input.as, repository: input.repository, ticked: input.ticked,
-            to: input.to, into: input.into, title: input.title, message: input.message,
-          }, turn, { confirmedAccount: input.account });
+          const guardCheck = await makePlan(ctx, session, checkInput, turn, { confirmedAccount: input.account });
           if (guardCheck.plan.stops.length > 0) {
             const first = guardCheck.plan.stops[0]!;
             await settle();

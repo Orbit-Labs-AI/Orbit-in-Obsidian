@@ -132,8 +132,8 @@ export const forgeModule = contract({
     way("link", openGitHub, { id: "forge.link" }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
-    command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
+    command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
   ],
 });

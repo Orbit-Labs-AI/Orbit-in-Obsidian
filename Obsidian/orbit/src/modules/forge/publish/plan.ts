@@ -71,9 +71,18 @@ function isStaysHere(path: string, ctx: Context, eye: Eye, fileReg: FileRegister
   if (!clean || !canRegisterPath(clean)) return true;
   if (/^(?:Archive|Private)\//i.test(clean)) return true;
   const priv = fileReg ? fileReg.privacy(clean, eye) : pagePrivacy(ctx.workspace, clean);
-  if (priv === "private" || priv === "ignored") return true;
+  if (priv === "private") return true;
   if (priv === "unknown" && !ctx.has(files)) return true;
   return priv === "unknown" && ctx.workspace.kind === "team" && /^\./.test(clean);
+}
+
+async function readCheckedText(store: Files, path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined): Promise<string | null> {
+  if (isStaysHere(path, ctx, eye, fileReg)) return null;
+  const info = store.get(path);
+  if (!info || info.folder) return null;
+  const text = await store.read(info.path);
+  if (isStaysHere(info.path, ctx, eye, fileReg)) return null;
+  return text;
 }
 
 function resolveVaultNote(vault: Files, fromPath: string, note: string): string | null {
@@ -169,14 +178,14 @@ export async function makePlan(
 ): Promise<BuiltPlan> {
   const fileReg = getFileRegister(ctx);
   const path = cleanPath(input.path);
-  const vault = ctx.has(files) ? ctx.use(files) : undefined;
+  const store = ctx.has(files) ? ctx.use(files) : undefined;
   const stops: Stop[] = [];
   const pushStop = (s: Stop) => { if (!stops.includes(s)) stops.push(s); };
 
   const account = options.confirmedAccount ?? session.account ?? null;
   if (!account) pushStop("signed-out");
 
-  const info = vault?.get(path);
+  const info = store?.get(path);
   const validNote = !!info && !info.folder && /\.md$/i.test(path);
   if (!validNote) pushStop("no-note");
   if (validNote && isStaysHere(path, ctx, eye, fileReg)) pushStop("stays-here");
@@ -195,8 +204,11 @@ export async function makePlan(
 
   const as = input.as ?? prior?.as ?? "pull";
   let raw = "";
-  if (validNote && vault) {
-    try { raw = await vault.read(path); } catch { pushStop("no-note"); }
+  if (validNote && store) {
+    try {
+      const checked = await readCheckedText(store, path, ctx, eye, fileReg);
+      raw = checked ?? "";
+    } catch { pushStop("no-note"); }
   }
   const legacyProperty = hasLegacyPublished(raw);
   if (validNote && ctx.workspace.kind === "team" && inReviewByFrontmatter(raw)) pushStop("in-review");
@@ -213,10 +225,10 @@ export async function makePlan(
 
   const embedTexts = new Map<string, string>();
   const includedNotes: string[] = [];
-  if (validNote && vault) {
+  if (validNote && store) {
     const seenEmbeds = new Set<string>();
     for (const wanted of embedSet) {
-      const resolved = resolveVaultNote(vault, path, wanted);
+      const resolved = resolveVaultNote(store, path, wanted);
       if (!resolved || seenEmbeds.has(resolved)) continue;
       seenEmbeds.add(resolved);
       if (isStaysHere(resolved, ctx, eye, fileReg)) {
@@ -224,7 +236,8 @@ export async function makePlan(
         continue;
       }
       try {
-        const text = await vault.read(resolved);
+        const text = await readCheckedText(store, resolved, ctx, eye, fileReg);
+        if (text === null) { pushStop("stays-here"); continue; }
         if (ctx.workspace.kind === "team" && inReviewByFrontmatter(text)) {
           pushStop("in-review");
           continue;
@@ -244,16 +257,16 @@ export async function makePlan(
   const defaultTo = (input.to ? cleanPath(input.to) : prior?.to ? cleanPath(prior.to) : dirPrefix + safeSegment(path.split("/").pop() ?? "note.md")).slice(0, 1_000);
   const destDir = defaultTo.includes("/") ? defaultTo.slice(0, defaultTo.lastIndexOf("/") + 1) : "";
 
-  if (validNote && vault && as === "pull") {
+  if (validNote && store && as === "pull") {
     for (const wanted of alongSet) {
-      const resolved = resolveVaultAsset(vault, path, wanted);
+      const resolved = resolveVaultAsset(store, path, wanted);
       if (!resolved) continue;
       if (isStaysHere(resolved, ctx, eye, fileReg)) {
         pushStop("stays-here");
         continue;
       }
       try {
-        const bytes = await vault.bytes(resolved);
+        const bytes = await store.bytes(resolved);
         totalAssetBytes += bytes.byteLength;
         if (totalAssetBytes > MAX_MEDIA_BYTES) continue;
         const assetDest = destDir + "assets/" + safeSegment(resolved.split("/").pop() ?? "file");
@@ -265,14 +278,14 @@ export async function makePlan(
   const ways: Ways = {
     ...(keepSet.size ? { keep: keepSet } : {}),
     along: (ref: FileRef) => {
-      if (!vault || as === "issue") return null;
-      const resolved = resolveVaultAsset(vault, path, ref.target);
+      if (!store || as === "issue") return null;
+      const resolved = resolveVaultAsset(store, path, ref.target);
       const entry = resolved ? assetBuffers.get(resolved) : undefined;
       return entry ? "assets/" + safeSegment(resolved!.split("/").pop() ?? "file") : null;
     },
     embed: (ref: NoteRef) => {
-      if (!vault) return null;
-      const resolved = resolveVaultNote(vault, path, ref.note);
+      if (!store) return null;
+      const resolved = resolveVaultNote(store, path, ref.note);
       return resolved ? embedTexts.get(resolved) ?? null : null;
     },
   };
@@ -301,7 +314,7 @@ export async function makePlan(
     });
     if (as === "pull") {
       for (const f of outgoing.files) {
-        const resolved = vault ? resolveVaultAsset(vault, path, f.ref.target) : null;
+        const resolved = store ? resolveVaultAsset(store, path, f.ref.target) : null;
         const buf = resolved ? assetBuffers.get(resolved) : undefined;
         if (!buf || plannedFiles.some(p => p.to === buf.dest)) continue;
         plannedFiles.push({

@@ -143,14 +143,15 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         sum: plan.sum,
       };
       const seed = useResume.peek() && plan.left?.sameWords ? plan.left.attempt : String(ctx.now());
-      const res = await stay.call(publishNote, req, {
+      const call = stay.call(publishNote, req, {
         key: keyOf(publishNote, req, seed),
         press: ui.pressed(from.event),
-        progress: step => {
-          const entry = publishSteps[step as keyof typeof publishSteps];
-          if (entry) stepText.value = pairOf(entry);
-        },
       });
+      for await (const step of call) {
+        const entry = publishSteps[step as keyof typeof publishSteps];
+        if (entry) stepText.value = pairOf(entry);
+      }
+      const res = await call;
       stepText.value = null;
       toast(ui.here, { key: "forge.publish.done", text: fill(words.published, { repo: plan.repository, n: res.out.number }) });
       void refreshPlan();
