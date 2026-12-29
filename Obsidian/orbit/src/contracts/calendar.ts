@@ -3,6 +3,7 @@ import {
 } from "../kernel/index.ts";
 import type { Day, Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Mark } from "./detail.ts";
+import { projects } from "./project.ts";
 import { storedRepeat } from "./repeat.ts";
 import { saveAs, surroundings } from "./services.ts";
 
@@ -245,7 +246,7 @@ const exportCommand = command(exportCalendar, { icon: "download" });
 
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
-  uses: [files, saveAs, surroundings],
+  uses: [files, saveAs, surroundings], reads: [projects],
   operations: { announce, exportCalendar, listDated, listReminders, markRead, openReminders }, collections: [announced, readReminders], points: [dated],
   alarms: true, signals: [reminded], settings: [reminderCount, remind], gives: [exportCommand, exportDialog, myReminders, reminderStatus],
   skill: {

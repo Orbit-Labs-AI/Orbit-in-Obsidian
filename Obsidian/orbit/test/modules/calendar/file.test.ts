@@ -101,6 +101,7 @@ function parseICalendar(raw: string | Uint8Array): { readonly calendarName?: str
 
 interface HarnessOptions {
   readonly seed?: number;
+  readonly calendarOnly?: boolean;
   readonly workspace?: "solo" | "team";
   readonly form?: "computer" | "phone" | "tablet";
   readonly omit?: readonly ServiceKey[];
@@ -134,7 +135,8 @@ async function openDesk(options: HarnessOptions = {}) {
     host: fakeHost,
     open: async (what: { id: string }, input?: unknown) => { opened.push([what.id, input]); },
   };
-  const modules = [...taskModules, decision, calendar, ...kit.modules, ...(options.extraModules ?? [])];
+  const sources = options.calendarOnly ? [] : [...taskModules, decision];
+  const modules = [...sources, calendar, ...kit.modules, ...(options.extraModules ?? [])];
   class TestDevice extends Device {
     override setup() {
       const base = super.setup();
@@ -333,6 +335,14 @@ async function agentDesk(form: "phone" | "computer" = "computer") {
   });
   return { ...desk, open, entry };
 }
+
+test("calendar.export uses a generic file name without a project module or dated sources", { tags: ["calendar.file"] }, async t => {
+  const desk = await openDesk({ form: "phone", calendarOnly: true });
+  t.after(desk.close);
+  const out = await desk.call(exportCalendar, { scope: "project", project: "project:missing" });
+  assert.equal(out.path, "orbit-calendar-project.ics");
+  assert.deepEqual(parseICalendar(await desk.kit.files.service.read(out.path)).events, []);
+});
 
 for (const caller of ["a person", "an own-chat agent"]) {
   test(`calendar.export by ${caller} leaves private parents and projects out of public tasks, calendar names and paths`, { tags: ["calendar.file"] }, async t => {
