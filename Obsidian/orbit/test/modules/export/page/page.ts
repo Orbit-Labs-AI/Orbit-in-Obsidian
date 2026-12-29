@@ -5,7 +5,6 @@ import { DEFAULT_SETTINGS } from "../../../../src/modules/export/pdf/settings.ts
 import type { Format } from "../../../../src/modules/export/session.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfPrintOptions } from "../../../../src/platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../../../src/platform/word-adapter.ts";
-import { renderStillToWordBytes } from "../../../../src/workers/word/render.ts";
 import type { Screens } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
@@ -85,7 +84,8 @@ export function start() {
       }) }) };
     } }),
   } as unknown as ExportHostAdapter;
-  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, renderWord: renderStillToWordBytes, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
+  const renderWord: NonNullable<WordHostAdapter["renderWord"]> = async () => ({ bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]), warnings: [], stats: { blocks: 0, headings: 0, tables: 0, formulas: 0, formulaFallbacks: 0, pictures: 0, footnotes: 0, durationMs: 0 } });
+  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, renderWord, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
   const say = module.say.bind(module);
   module.say = (text, tone) => { said.push(module.inLanguage(text)); say(text, tone); };
   module.pdf.settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries([...asked].filter(([key]) => key in DEFAULT_SETTINGS)) };

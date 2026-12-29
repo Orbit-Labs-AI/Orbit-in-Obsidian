@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signal as preactSignal } from "@preact/signals";
 import { createDom } from "../../../../orbit-testkit/dom.mjs";
-import { checkBlocks, getBlock, orbitFence, type NotePlace } from "../../../src/contracts/component.ts";
+import { checkBlocks, getBlock, orbitFence, toText, type NotePlace } from "../../../src/contracts/component.ts";
 import { archivedPath } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { createTask, finishTask, getTask } from "../../../src/contracts/task.ts";
+import { createTask, finishTask, getTask, oldTaskWriter } from "../../../src/contracts/task.ts";
 import { offer, type Module, type Operation, type Options, type Screen } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { screens, type Host, type Screens } from "../../../src/ui/host.ts";
@@ -93,6 +93,7 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en") {
   ];
   class BenchDevice extends Desk {
     constructor() { super(world, pages, true, extraModules); }
+    override host() { return { ...super.host(), privacy: { tell() {} } }; }
     override setup() {
       const base = super.setup();
       return {
@@ -213,5 +214,51 @@ test("tasks block in solo workspace omits colleagues and uses Agent wording", { 
   } finally {
     solo.ui.dispose();
     await solo.world.finish(solo.orbit.close());
+  }
+});
+
+test("tasks block excludes owner-private tasks from shared notes and to-text while showing them in private notes", { tags: ["component.kinds"] }, async () => {
+  const bench = await openBench("team", "en");
+  try {
+    bench.orbit.setRole("maintainer");
+    await bench.call(createTask, { title: "Shared milestone" });
+    await bench.call(oldTaskWriter.team, {
+      key: "task:secret-board-1",
+      private: true,
+      record: {
+        from: "old-team",
+        place: "Private/Mine.md",
+        at: "2026-12-20T00:00:00Z",
+        by: { person: "ada" },
+        values: {
+          title: "Hidden private task", status: "todo", priority: "none", tags: [],
+          description: "", assignees: [], names: {}, files: [], related: [], prerequisites: [],
+          editors: [], archived: false, accepted: false, parent: null, project: null, due: null,
+          start: null, estimate: null, rank: "m", askedBy: null, acceptor: null, editing: null,
+          repeat: null, repeatedFrom: null,
+        },
+      },
+    }, { press: bench.orbit.press() });
+    await settle(bench.world, bench.ui.flushFrames);
+
+    const sharedNote = "Notes/TeamPlan.md";
+    bench.pages.files.set(sharedNote, "```orbit\ntasks: Open\n```\n");
+    const checked = (await bench.call(checkBlocks, { file: sharedNote })).out;
+    const frozen = (await bench.call(getBlock, { file: sharedNote, at: checked.blocks[0]!.at! })).out;
+    assert.match(frozen.markdown, /Shared milestone/);
+    assert.doesNotMatch(frozen.markdown, /Hidden private task/);
+
+    const converted = (await bench.call(toText, { file: sharedNote, at: checked.blocks[0]!.at! })).out;
+    assert.match(converted.markdown, /Shared milestone/);
+    assert.doesNotMatch(converted.markdown, /Hidden private task/);
+
+    const privateNote = "Private/Mine.md";
+    bench.pages.files.set(privateNote, "```orbit\ntasks: Open\n```\n");
+    const privChecked = (await bench.call(checkBlocks, { file: privateNote })).out;
+    const privFrozen = (await bench.call(getBlock, { file: privateNote, at: privChecked.blocks[0]!.at! })).out;
+    assert.match(privFrozen.markdown, /Hidden private task/);
+  } finally {
+    bench.ui.dispose();
+    await bench.world.finish(bench.orbit.close());
   }
 });

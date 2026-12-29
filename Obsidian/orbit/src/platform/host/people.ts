@@ -1,12 +1,14 @@
 import type { FormerDevice, KnownPerson } from "../../contracts/identity.ts";
-import { anonymous, profilePrefix, type Profile } from "../../kernel/index.ts";
+import { anonymous, profilePrefix, Refusal, type Profile } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
+import { readLine } from "../../kernel/store/act.ts";
 import type { Storage } from "./disk.ts";
 import type { Local } from "./local.ts";
 
 export interface StoredPerson {
   readonly id: string;
   readonly prefix: string;
+  readonly quarantined?: true;
   readonly name?: string;
   readonly lastDay: string;
   readonly device?: FormerDevice;
@@ -42,7 +44,7 @@ export type PersonChange =
   | { readonly kind: "existing"; readonly id: string }
   | { readonly kind: "signIn"; readonly name: string; readonly called?: string }
   | { readonly kind: "adopt"; readonly person: VaultPerson; readonly peers: readonly VaultPerson[]; readonly mode: "solo" | "team" }
-  | { readonly kind: "fresh"; readonly peers?: readonly VaultPerson[] };
+  | { readonly kind: "fresh"; readonly mode?: "solo" | "team"; readonly peers?: readonly VaultPerson[] };
 
 const utf8 = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -185,7 +187,7 @@ export function currentOf(roster: Roster): StoredPerson {
 
 export function othersOf(roster: Roster): KnownPerson[] {
   return roster.list
-    .filter(p => p.id !== roster.present)
+    .filter(p => p.id !== roster.present && !p.quarantined)
     .sort((a, b) => (b.lastDay > a.lastDay ? 1 : b.lastDay < a.lastDay ? -1 : a.id < b.id ? -1 : 1))
     .map(p => ({ id: p.id, name: p.name ?? null, lastDay: p.lastDay }));
 }
@@ -226,7 +228,13 @@ async function verifyCardSignature(key: string, line: string, signature: string)
 }
 
 export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">, includePrivate: boolean): Promise<VaultPerson[]> {
-  const entries = await files.list("log", undefined, includePrivate ? "private/log" : undefined).catch(() => []);
+  const incomplete = () => new Refusal("incomplete", {
+    en: "Orbit could not read the author history. Make the vault available on this device and reopen it.",
+    zh: "Orbit 无法读取作者记录。请确保仓库文件已下载到这台设备，然后重新打开仓库。",
+  });
+  let skipped = false;
+  const entries = await files.list("log", undefined, includePrivate ? "private/log" : undefined, { retry: () => { skipped = true; } });
+  if (skipped) throw incomplete();
   const logFiles = entries.map(e => e.path).filter(p => p.endsWith(".jsonl") && !p.includes("/."));
   if (!logFiles.length) return [];
 
@@ -251,17 +259,18 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
 
   for (let i = 0; i < logFiles.length; i += 16) {
     const batch = logFiles.slice(i, i + 16);
-    const texts = await Promise.all(batch.map(path => files.read(path).catch(() => undefined)));
+    const texts = await Promise.all(batch.map(path => files.read(path)));
     for (let k = 0; k < batch.length; k++) {
       const text = texts[k];
-      if (!text) continue;
+      if (!text) throw incomplete();
+      let found = false;
       const isPrivate = batch[k]!.startsWith("private/");
       const pending: { person: string; device: string }[] = [];
       for (const rawLine of text.split("\n")) {
         if (!rawLine) continue;
-        let parsed: Record<string, unknown>;
-        try { parsed = JSON.parse(rawLine) as Record<string, unknown>; } catch { continue; }
-        if ("seal" in parsed && typeof parsed.seal === "string" && typeof parsed.of === "number") {
+        const parsed = readLine(rawLine);
+        if (typeof parsed === "string") continue;
+        if ("seal" in parsed) {
           const key = parsed.seal;
           if (/^[\w-]{43}$/.test(key)) {
             for (const act of pending.slice(-parsed.of)) {
@@ -271,40 +280,34 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
           pending.length = 0;
           continue;
         }
-        const by = parsed.by as { person?: unknown } | undefined;
-        if (!("act" in parsed) || !by || typeof by.person !== "string" || !by.person) continue;
-        const personId = by.person;
-        const devId = typeof parsed.device === "string" ? parsed.device : "";
-        pending.push({ person: personId, device: devId });
+        const personId = parsed.by.person;
+        if (!personId.trim()) continue;
+        found = true;
+        pending.push({ person: personId, device: parsed.device });
         const acc = ensure(personId);
-        if (typeof parsed.at === "string" && parsed.at.length >= 10) {
-          const day = parsed.at.slice(0, 10);
-          if (day > acc.lastDay) acc.lastDay = day;
-          if (parsed.at > acc.lastAt) acc.lastAt = parsed.at;
+        if (parsed.at > acc.lastAt) {
+          acc.lastAt = parsed.at;
+          acc.lastDay = parsed.at.slice(0, 10);
         }
-        if (isPrivate && typeof parsed.solo === "string" && parsed.solo) acc.groups.add(parsed.solo);
-        const link = parsed.link as { groups?: unknown } | undefined;
-        if (isPrivate && Array.isArray(link?.groups)) {
-          for (const g of link.groups) if (typeof g === "string" && g) acc.groups.add(g);
+        if (isPrivate) {
+          if (parsed.solo) acc.groups.add(parsed.solo);
+          for (const group of parsed.link?.groups ?? []) acc.groups.add(group);
         }
-        if (Array.isArray(parsed.do)) {
-          for (const change of parsed.do) {
-            if (!change || typeof change !== "object") continue;
-            const c = change as { in?: unknown; id?: unknown; set?: Record<string, unknown> };
-            if (c.in !== "identity.devices" || typeof c.id !== "string" || typeof c.set?.line !== "string" || typeof c.set?.signature !== "string") continue;
-            const cardKey = c.id, line = c.set.line, sig = c.set.signature;
-            cardChecks.push((async () => {
-              if (!await verifyCardSignature(cardKey, line, sig)) return;
-              const card = parseJson(line);
-              if (!card || card.key !== cardKey || card.person !== personId) return;
-              if (typeof card.device === "string" && card.device) acc.devices.set(cardKey, { id: card.device, key: cardKey, person: personId });
-              const called = typeof card.called === "string" ? card.called.trim() : "";
-              const n = typeof card.n === "number" ? card.n : 0;
-              if (called && (!acc.called || n >= acc.called.n)) acc.called = { n, value: called };
-            })());
-          }
+        for (const { in: table, id: cardKey, set } of parsed.do) {
+          if (table !== "identity.devices" || typeof set.line !== "string" || typeof set.signature !== "string") continue;
+          const { line, signature } = set;
+          cardChecks.push((async () => {
+            if (!await verifyCardSignature(cardKey, line, signature)) return;
+            const card = parseJson(line);
+            if (!card || card.key !== cardKey || card.person !== personId) return;
+            if (typeof card.device === "string" && card.device) acc.devices.set(cardKey, { id: card.device, key: cardKey, person: personId });
+            const called = typeof card.called === "string" ? card.called.trim() : "";
+            const n = typeof card.n === "number" ? card.n : 0;
+            if (called && (!acc.called || n >= acc.called.n)) acc.called = { n, value: called };
+          })());
         }
       }
+      if (!found) throw incomplete();
     }
   }
   await Promise.all(cardChecks);
@@ -329,6 +332,28 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
     .map(entry => entry.person);
 }
 
+export async function recoveryCandidates(root: Local, roster: Roster, discovered: readonly VaultPerson[]): Promise<VaultPerson[]> {
+  const heads = await root.read(roster.list.map(p => p.prefix + "kernel/head.json"));
+  const remaining = new Map(discovered.map(p => [p.id, p]));
+  const candidates: VaultPerson[] = [];
+  for (const person of roster.list) {
+    const current = remaining.get(person.id);
+    const prior = person.author ? remaining.get(person.author) : undefined;
+    remaining.delete(person.id);
+    if (person.author) remaining.delete(person.author);
+    if (person.quarantined) continue;
+    candidates.push({
+      id: person.id,
+      name: person.name ?? current?.name ?? null,
+      lastDay: person.lastDay,
+      devices: mergeFormer(person.device ? [person.device] : [], person.former, current?.devices, prior?.devices),
+      groups: uniqueStrings([...person.groups, ...headGroups(heads.get(person.prefix + "kernel/head.json")),
+        ...(current?.groups ?? []), ...(prior?.groups ?? [])]),
+    });
+  }
+  return [...candidates, ...remaining.values()];
+}
+
 function uniquePrefix(id: string, used: ReadonlySet<string>): string {
   const base = profilePrefix(id);
   if (!used.has(base)) return base;
@@ -336,6 +361,25 @@ function uniquePrefix(id: string, used: ReadonlySet<string>): string {
     const candidate = profilePrefix(`${id}-${i}`);
     if (!used.has(candidate)) return candidate;
   }
+}
+
+function withPeers(list: StoredPerson[], peers?: readonly VaultPerson[]): StoredPerson[] {
+  if (!peers?.length) return list;
+  const used = new Set(list.map(person => person.prefix));
+  const entries = new Map(list.map(person => [person.id, person]));
+  for (const peer of peers) {
+    const saved = entries.get(peer.id);
+    const prefix = saved?.prefix ?? uniquePrefix(peer.id, used);
+    used.add(prefix);
+    const former = mergeFormer(saved?.former, peer.devices);
+    entries.set(peer.id, {
+      id: peer.id, prefix, lastDay: peer.lastDay, ...(peer.name && { name: peer.name }),
+      ...(peer.devices[0] && { device: peer.devices[0] }), ...saved,
+      groups: uniqueStrings([...(saved?.groups ?? []), ...peer.groups]),
+      ...(former.length && { former }),
+    });
+  }
+  return [...entries.values()];
 }
 
 function ownerJson(entry: StoredPerson): string {
@@ -382,123 +426,42 @@ export async function changePerson(
   const loaded = await loadRoster(root, now);
   const put = new Map<string, unknown>();
 
-  if (target.kind === "fresh") {
-    const id = randomHex(32);
-    const dev = await generateDevice({ allowUnsigned: true });
-    const devRef = deviceRefOf(dev, id);
-    const used = new Set<string>([""]);
-    const peers: StoredPerson[] = (target.peers ?? []).map(peer => {
-      const prefix = uniquePrefix(peer.id, used);
-      used.add(prefix);
-      return {
-        id: peer.id,
-        prefix,
-        ...(peer.name && { name: peer.name }),
-        lastDay: peer.lastDay || day,
-        ...(peer.devices.length > 0 && { former: peer.devices, device: peer.devices[0] }),
-        groups: [...peer.groups],
-      };
-    });
-    const own: StoredPerson = { id, prefix: "", lastDay: day, ...(devRef && { device: devRef }), groups: [] };
-    const roster: Roster = { present: id, list: [own, ...peers] };
-    put.set("persons", roster);
-    put.set("person", id);
-    put.set("device", dev);
-    put.set("owner.json", ownerJson(own));
-    await root.write(put);
-    return { roster, device: dev };
-  }
-
-  if (target.kind === "adopt") {
-    const chosen = target.person;
-    if (target.mode === "solo") {
-      const former = chosen.devices.map(d => ({ ...d, person: d.person ?? chosen.id }));
-      const dev = await generateDevice({ former, allowUnsigned: true });
-      const devRef = deviceRefOf(dev, chosen.id);
-      const used = new Set<string>([""]);
-      const peers: StoredPerson[] = target.peers
-        .filter(peer => peer.id !== chosen.id)
-        .map(peer => {
-          const prefix = uniquePrefix(peer.id, used);
-          used.add(prefix);
-          return {
-            id: peer.id,
-            prefix,
-            ...(peer.name && { name: peer.name }),
-            lastDay: peer.lastDay || day,
-            ...(peer.devices.length > 0 && { former: peer.devices, device: peer.devices[0] }),
-            groups: [...peer.groups],
-          };
-        });
-      const own: StoredPerson = {
-        id: chosen.id,
-        prefix: "",
-        ...(chosen.name && { name: chosen.name }),
-        lastDay: day,
-        ...(devRef && { device: devRef }),
-        ...(former.length > 0 && { former }),
-        groups: [...chosen.groups],
-      };
-      const roster: Roster = { present: chosen.id, list: [own, ...peers] };
-      put.set("persons", roster);
-      put.set("person", chosen.id);
-      put.set("device", dev);
-      put.set("owner.json", ownerJson(own));
-      await root.write(put);
-      return { roster, device: dev };
-    }
-    const id = randomHex(32);
-    const former = chosen.devices.map(d => ({ ...d, person: d.person ?? chosen.id }));
-    const dev = await generateDevice({ former, allowUnsigned: true });
-    const devRef = deviceRefOf(dev, id);
-    const own: StoredPerson = {
-      id,
-      prefix: "",
-      ...(chosen.name && { name: chosen.name }),
-      lastDay: day,
-      ...(devRef && { device: devRef }),
-      ...(former.length > 0 && { former }),
-      groups: [],
-    };
-    const roster: Roster = { present: id, list: [own] };
-    put.set("persons", roster);
-    put.set("person", id);
-    put.set("device", dev);
-    put.set("owner.json", ownerJson(own));
-    await root.write(put);
-    return { roster, device: dev };
-  }
-
+  const peers = (target.kind === "adopt" || target.kind === "fresh") && target.mode !== "team" ? target.peers : undefined;
   if (!loaded) {
-    if (target.kind === "signIn") {
-      const id = target.name.trim();
-      if (!id) throw new Error("Empty person name");
-      const dev = await generateDevice({ allowUnsigned: true });
-      const devRef = deviceRefOf(dev, id);
-      const display = target.called?.trim() || (!anonymous(id) && !isOpaqueId(id) ? id : undefined);
-      const own: StoredPerson = { id, prefix: "", ...(display && { name: display }), lastDay: day, ...(devRef && { device: devRef }), groups: [] };
-      const roster: Roster = { present: id, list: [own] };
-      put.set("persons", roster);
-      put.set("person", id);
-      put.set("device", dev);
-      put.set("owner.json", ownerJson(own));
-      await root.write(put);
-      return { roster, device: dev };
-    }
-    if (target.kind === "new") return changePerson(root, { kind: "fresh" }, options);
-    throw new Error("Unknown person on this device");
+    if (target.kind === "existing") throw new Error("Unknown person on this device");
+    const chosen = target.kind === "adopt" ? target.person : undefined;
+    const solo = target.kind === "adopt" && target.mode === "solo" ? chosen : undefined;
+    const id = target.kind === "signIn" ? target.name.trim() : solo?.id ?? randomHex(32);
+    if (!id) throw new Error("Empty person name");
+    const name = target.kind === "signIn"
+      ? target.called?.trim() || (!anonymous(id) && !isOpaqueId(id) ? id : undefined)
+      : chosen?.name;
+    const former = chosen?.devices.map(d => ({ ...d, person: d.person ?? chosen!.id }));
+    const dev = await generateDevice({ former, allowUnsigned: true });
+    const device = deviceRefOf(dev, id);
+    const own: StoredPerson = {
+      id, prefix: "", lastDay: day, groups: solo?.groups ?? [],
+      ...(name && { name }), ...(device && { device }), ...(dev.former && { former: dev.former }),
+    };
+    const roster: Roster = { present: id, list: withPeers([own], peers) };
+    put.set("persons", roster);
+    put.set("person", id);
+    put.set("device", dev);
+    put.set("owner.json", ownerJson(own));
+    await root.write(put);
+    return { roster, device: dev };
   }
 
   const { roster } = loaded;
   const readKeys = roster.list.flatMap(p => [p.prefix + "device", p.prefix + "kernel/head.json"]);
   const areaData = await root.read(readKeys);
 
-  const list = roster.list.map((entry): StoredPerson => {
+  const list = withPeers(roster.list.map((entry): StoredPerson => {
     const groups = uniqueStrings([...entry.groups, ...headGroups(areaData.get(entry.prefix + "kernel/head.json"))]);
     const rec = asDeviceRecord(areaData.get(entry.prefix + "device"));
     const devRef = deviceRefOf(rec, entry.id) ?? entry.device;
     return { ...entry, groups, ...(devRef && { device: devRef }) };
-  });
+  }), peers);
 
   const currentIdx = list.findIndex(p => p.id === roster.present);
   const current = list[currentIdx]!;
@@ -518,16 +481,21 @@ export async function changePerson(
     };
   };
 
-  if (target.kind === "new") {
-    const retired = retireCurrent();
+  if (target.kind === "new" || target.kind === "fresh" || (target.kind === "adopt" && target.mode === "team")) {
+    const words = target.kind === "adopt" ? target.person : undefined;
+    const damagedTeam = target.kind !== "new" && target.mode === "team";
+    const retired = { ...retireCurrent(), ...(damagedTeam && { quarantined: true as const }) };
     const existingIds = new Set(list.map(p => p.id));
     let id = randomHex(32);
     while (existingIds.has(id)) id = randomHex(32);
     const usedPrefixes = new Set(list.map(p => p.prefix));
     const prefix = uniquePrefix(id, usedPrefixes);
-    const dev = await generateDevice({ allowUnsigned: !oldRec?.key });
+    const dev = await generateDevice({ allowUnsigned: !oldRec?.key, former: words?.devices });
     const devRef = deviceRefOf(dev, id);
-    const added: StoredPerson = { id, prefix, lastDay: day, ...(devRef && { device: devRef }), groups: [] };
+    const added: StoredPerson = {
+      id, prefix, lastDay: day, groups: [], ...(words?.name && { name: words.name }),
+      ...(devRef && { device: devRef }), ...(dev.former && { former: dev.former }),
+    };
     const nextList = list.map((p, i) => (i === currentIdx ? retired : p));
     nextList.push(added);
     const nextRoster: Roster = { present: id, list: nextList };
@@ -540,6 +508,7 @@ export async function changePerson(
 
   const switchToExisting = async (destIdx: number, called?: string) => {
     const dest = list[destIdx]!;
+    if (dest.quarantined) throw new Error("Unknown person on this device");
     const destRec = asDeviceRecord(areaData.get(dest.prefix + "device"));
     const destOldRef = deviceRefOf(destRec, dest.id, true);
     const destSavedRef = dest.device ? { ...dest.device, retired: true as const } : undefined;
@@ -584,8 +553,9 @@ export async function changePerson(
     return { roster: nextRoster, device: dev };
   };
 
-  if (target.kind === "existing") {
-    const destIdx = list.findIndex(p => p.id === target.id);
+  if (target.kind === "existing" || target.kind === "adopt") {
+    const id = target.kind === "existing" ? target.id : target.person.id;
+    const destIdx = list.findIndex(p => p.id === id);
     if (destIdx < 0) throw new Error("Unknown person on this device");
     return switchToExisting(destIdx);
   }
