@@ -33,8 +33,9 @@ export const exchanges = collection({
   fields: {
     request: maybe(key("request")), account: maybe(account), day: text(10), model: modelName,
     read: whole(0, most), reread: whole(0, most), cacheWrite: whole(0, most), written: whole(0, most), cost: whole(0, most), counted: flag(),
+    pending: maybe(text(80)),
   },
-  quiet: ["read", "reread", "cacheWrite", "written", "cost", "counted"],
+  quiet: ["read", "reread", "cacheWrite", "written", "cost", "counted", "pending"],
 });
 
 export const longestAnswer = setting({
@@ -193,10 +194,11 @@ export const settleRequest = operation({
   name: { zh: "记下一次请求的实际用量", en: "Record what a request really used" },
   what: { zh: "把预留的最高用量换成服务商报告的用量；没有发出的请求记为零。", en: "Replaces the most that was reserved by what the provider counted, or by nothing if the request never left." },
   input: shape({
-    request: key("request"), exchange,
+    request: maybe(key("request")), exchange: maybe(exchange), row: maybe(key("exchange")),
+    sending: maybe(flag()),
     used: orNull(shape({ read: whole(0, most), reread: whole(0, most), cacheWrite: whole(0, most), written: whole(0, most), cost: orNull(whole(0, most)) })),
   }),
-  writes: [writes(exchanges, { fields: ["read", "reread", "cacheWrite", "written", "cost", "counted"] })],
+  writes: [writes(exchanges, { fields: ["read", "reread", "cacheWrite", "written", "cost", "counted", "pending"] })],
   refuses: { "not-allowed": onlyOrbit },
 });
 
