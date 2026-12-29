@@ -28,7 +28,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
 /** Readers that are still to be built, each in its piece of library/core/design/transfer.md. Whoever declares one takes it off this list. */
 const toBuild = new Set([
   "identity.old", "access.old", "message.old",
-  "activity.old", "activity.take-over", "metrics.old", "document.old", "lifecycle.old", "split.take-over", "card.take-over", "split",
+  "activity.old", "activity.take-over", "document.old", "lifecycle.old", "split.take-over", "card.take-over", "split",
   "transfer.retry",
 ]);
 

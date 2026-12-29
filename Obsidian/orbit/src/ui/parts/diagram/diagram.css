@@ -6,9 +6,6 @@
   .orbit-diagram-tools {
     position: relative;
     flex: 0 1 260px;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
     min-inline-size: 0;
   }
 
@@ -48,8 +45,6 @@
   }
 
   .orbit-diagram-viewport {
-    display: block;
-    inline-size: 100%;
     max-inline-size: 100%;
     overflow: auto;
   }
@@ -75,48 +70,27 @@
     }
   }
 
-  .orbit-diagram-svg foreignObject p {
-    margin: 0;
-  }
-
-  .orbit-diagram-loading,
-  .orbit-diagram-empty {
-    display: flex;
-    align-items: center;
-    padding-block: 16px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
   .orbit-diagram-empty-btn {
-    min-block-size: var(--orbit-target);
     color: var(--orbit-here);
-    cursor: pointer;
     text-decoration: underline;
   }
 
   .orbit-diagram-source {
-    margin-block-start: 8px;
     padding: 8px 10px;
     border-radius: var(--radius-s);
     background: var(--code-background);
     font-size: var(--orbit-small);
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .orbit-diagram-full-bar {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     justify-content: space-between;
     gap: 8px;
     margin-block-end: 8px;
   }
 
   .orbit-diagram-full-stage {
-    display: flex;
-    align-items: center;
     justify-content: center;
     min-block-size: 300px;
     max-block-size: 65vh;
@@ -129,9 +103,5 @@
   .orbit-diagram-full-canvas {
     inline-size: 100%;
     padding: 12px;
-  }
-
-  .orbit-diagram-full-canvas .orbit-diagram-svg {
-    margin-inline: auto;
   }
 }

@@ -1,4 +1,4 @@
-import { cleanHeaders, parseJsonSafe, ProviderHttpError, requireFetch, type HeaderSource } from "./http.ts";
+import { cleanHeaders, jsonPost, ProviderHttpError, type HeaderSource } from "./http.ts";
 
 class APIError extends ProviderHttpError {
   readonly type: string | undefined;
@@ -38,7 +38,7 @@ export default class Anthropic {
   constructor(options: AnthropicOptions = {}) {
     this.opts = options;
     const baseURL = (options.baseURL ?? "https://api.anthropic.com").replace(/\/+$/, "");
-    const fetchFn = requireFetch(options.fetch);
+    const post = jsonPost(options.fetch, APIError);
 
     this.beta = {
       messages: {
@@ -62,19 +62,7 @@ export default class Anthropic {
             requestOptions?.headers,
           );
           return {
-            async asResponse(): Promise<Response> {
-              const response = await fetchFn(baseURL + "/v1/messages?beta=true", {
-                method: "POST",
-                headers,
-                body: JSON.stringify(body),
-                ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
-              });
-              if (!response.ok) {
-                const text = await response.text().catch(() => "");
-                throw new APIError(response.status, response.headers, text, parseJsonSafe(text));
-              }
-              return response;
-            },
+            asResponse: () => post(baseURL + "/v1/messages?beta=true", headers, body, requestOptions?.signal),
           };
         },
       },

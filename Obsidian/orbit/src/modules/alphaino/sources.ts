@@ -32,10 +32,9 @@ export function sourceHandlers(context: Context): { readonly getSources: Handler
       const checked: readonly SourceStanding[] = code?.check
         ? await code.check(eye, row.sources.map(({ address, revision }) => ({ address, revision })))
         : row.sources.map(() => ({ title: null, state: "not-allowed" as const }));
-      const own = eye.by.person === context.me;
       const sources = row.sources.map((source, index) => {
         const standing = checked[index] ?? { title: null, state: "not-allowed" as const };
-        if (standing.state === "not-allowed" || (source.private && !own)) {
+        if (standing.state === "not-allowed" || (source.private && !eye.readPrivate())) {
           return { n: source.n, cited: source.cited, title: null, address: null, state: "not-allowed" as const };
         }
         return {

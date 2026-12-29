@@ -28,6 +28,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
 - Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
+- Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
 - On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
 
 ### Fixed
