@@ -12,7 +12,7 @@ const { obsidianHost } = await import("../../src/ui/obsidian.ts");
 const layersMod = await import("../../src/ui/layers.ts");
 const { openLayer } = layersMod;
 const { Life } = await import("../../src/ui/life.ts");
-const { fakeClock, fakeKeep } = await import("./fakes.ts");
+const { fakeClock, fakeKeep, fakeFrame } = await import("./fakes.ts");
 import type { Ground } from "../../src/ui/component.ts";
 import type { Host } from "../../src/ui/host.ts";
 import type { Win } from "../../src/ui/life.ts";
@@ -33,6 +33,7 @@ function setupDom() {
   const around = { win: signal(win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(around);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,
