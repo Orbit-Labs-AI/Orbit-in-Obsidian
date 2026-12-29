@@ -152,7 +152,7 @@ export const Dialog = component({
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
     if (page.peek()) {
-      grown.value = Math.max(grown.peek(), ownHeight.peek());
+      grown.value = Math.max(grown.peek(), Math.ceil(frame.current.getBoundingClientRect().height));
       if (ui.props.peek().pages.length > 1 || frame.current.querySelector(FIELD)) whole.value = true;
     }
     rise();

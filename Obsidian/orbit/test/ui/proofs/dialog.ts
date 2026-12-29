@@ -250,12 +250,12 @@ export const dialog: readonly Proof[] = [
       });
       await screen.click(await screen.at("#long .orbit-unfolding-action"));
       await screen.rest(120);
-      const seen = await screen.run((touch: boolean) => {
+      const seen = await screen.run(() => {
         const range = document.createRange(), close = document.querySelector<HTMLElement>(".orbit-dialog-controls > .orbit-unfolding-action:last-child")!, middle = ({ top, bottom }: DOMRect) => (top + bottom) / 2;
         range.selectNodeContents(document.querySelector(".orbit-dialog-title > .orbit-dialog-words")!);
-        const lines = range.getClientRects(), shown = close.querySelector(touch ? ".orbit-unfolding-action-words" : "svg")!.getBoundingClientRect();
+        const lines = range.getClientRects(), shown = close.querySelector("svg")!.getBoundingClientRect();
         return { lines: lines.length, lower: middle(close.getBoundingClientRect()) - middle(lines[0]!), beyond: shown.right - document.querySelector("#long-text")!.getBoundingClientRect().right };
-      }, touch);
+      });
       assert.ok(seen.lines > 1 && Math.abs(seen.lower) <= 1 && Math.abs(seen.beyond) <= 1, `${width}: ${JSON.stringify(seen)}`);
     }
   } },

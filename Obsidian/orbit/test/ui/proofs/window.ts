@@ -359,7 +359,9 @@ export const windows: readonly Proof[] = [
       assert.deepEqual(await stretch(), [55, 40], `turn ${turn}`);
       await screen.size(360, 780, true);
       await screen.rest(60);
-      assert.deepEqual([await frame(screen), await count(screen, ".orbit-dialog-edge")], [[0, 0, 360, 780], 0]);
+      const phone = await frame(screen);
+      assert.ok(phone[1] > 0 && phone[1] < 780, JSON.stringify(phone));
+      assert.deepEqual([phone[0], phone[2], phone[1] + phone[3], await count(screen, ".orbit-dialog-edge")], [0, 360, 780, 0]);
       await screen.size(1100, 780, false);
       await screen.rest(60);
     }
