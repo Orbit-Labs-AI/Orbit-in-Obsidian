@@ -79,4 +79,4 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`template`](template.md) | Templates | Makes notes or parts of notes from templates, asks for the blanks first, makes the tasks along with them, and takes everything back in one step. | [`docmodel`](docmodel.md) | Optional | 13 all |
 | [`tool`](tool.md) | Tools | Agents make reversible changes straight away and ask once only when a decision is yours. | [`agent`](agent.md) | Optional | 5 all, 1 different |
 | [`transfer`](transfer.md) | Migration | Check legacy plugins and switch to the new Orbit on reload. | [`config`](config.md), `host`, [`store`](store.md) | Always on | 4 all, 9 different |
-| [`ui`](ui.md) | UI kit | Orbit's interface and the look of the window. | [`runtime`](runtime.md) | Always on | 16 all, 1 different |
+| [`ui`](ui.md) | UI kit | Orbit's interface and the look of the window. | [`runtime`](runtime.md) | Always on | 17 all, 1 different |

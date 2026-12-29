@@ -70,8 +70,8 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`template`](template.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1064 | 879 | 185 | 0 |
+| [`ui`](ui.md) | 18 | 17 | 1 | 0 |
+| Total | 1065 | 880 | 185 | 0 |
 
 ## Differences by module
 

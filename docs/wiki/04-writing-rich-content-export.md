@@ -272,7 +272,7 @@ Pasting a web address on an empty line formats it as a link card without making 
 
 ### Network safety and offline caching
 
-Suppose a shared note includes a link pointing to a local router address or a public page that redirects into a private network. Orbit fetches only public HTTPS addresses, rechecks every redirect and binds each connection to the verified address, refusing private or proxy-rewritten targets with an explanation and **Retry**. Behind a proxy, Orbit resolves hostnames through Cloudflare (falling back to AliDNS) so DNS sees only the domain name and never the page or note.
+Suppose a shared note includes a link pointing to a local router address or a public page that redirects into a private network. Orbit fetches only public HTTPS addresses, checks every redirect and the site's certificate again, and refuses private or reserved addresses with an explanation and **Retry**. Before it connects, it asks Cloudflare, or AliDNS if that fails, whether the site has a public address; the resolver sees only the domain name, never the page or the note. Proxies and TUN networks work as well.
 
 Fresh vaults start with **Fetch link cards online** switched off: opening a note reads only the device cache (up to 300 cards) and waits for your press before contacting a site. When online fetching is on (on desktop), uncached cards within 600 px of the view load after 300 ms at rest, up to 4 at once with a 20-second timeout. Archived, private and excluded notes never trigger network requests. Private GitHub repositories load on desktop through the workspace's GitHub connection (see [Chapter 3](03-tasks-board-workflow.md#github-forge)) without entering the local cache.
 

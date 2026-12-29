@@ -70,8 +70,8 @@
 | [`template`](template.zh-CN.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 1064 | 879 | 185 | 0 |
+| [`ui`](ui.zh-CN.md) | 18 | 17 | 1 | 0 |
+| 合计 | 1065 | 880 | 185 | 0 |
 
 ## 各模块平台差异
 

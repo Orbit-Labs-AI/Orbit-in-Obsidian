@@ -79,4 +79,4 @@
 | [`template`](template.zh-CN.md) | 模板 | 用模板新建笔记或插入内容，要填的先问你，任务一起创建，一步就能撤回。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 13 全平台 |
 | [`tool`](tool.zh-CN.md) | 工具 | Agent 直接执行可撤销的修改，只在需要你决定时才问一次。 | [`agent`](agent.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
 | [`transfer`](transfer.zh-CN.md) | 迁移 | 检查旧版插件并在重新加载后切换到新版。 | [`config`](config.zh-CN.md)、`host`、[`store`](store.zh-CN.md) | 始终启用 | 4 全平台，9 有差异 |
-| [`ui`](ui.zh-CN.md) | 界面基础 | Orbit 的界面和窗口的外观。 | [`runtime`](runtime.zh-CN.md) | 始终启用 | 16 全平台，1 有差异 |
+| [`ui`](ui.zh-CN.md) | 界面基础 | Orbit 的界面和窗口的外观。 | [`runtime`](runtime.zh-CN.md) | 始终启用 | 17 全平台，1 有差异 |

@@ -154,7 +154,7 @@ In a personal workspace the board shows your own work and your agents' work, wit
 | Read a view as a person sees it, list the views | `board.list`, `board.list-views` |
 | Save, change or delete a view | `board.create-view`, `board.update-view`, `board.delete-view` |
 | Move a card into another column or place | `board.move-card` |
-| Copy a link to a view, reread the records | `board.copy-link`, `board.refresh` |
+| Copy a link to a view, sync now and read the records again | `board.copy-link`, `board.refresh` |
 
 Input, results and refusals are in the [board reference](../reference/board.md). For the steps, see [Arrange the board](../guide/board.md).
 

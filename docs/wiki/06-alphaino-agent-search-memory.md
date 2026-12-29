@@ -65,7 +65,7 @@ AlphainO is Orbit's built-in agent, running inside Orbit on its own worker throu
 
 Select a passage, start **New chat**, **New private chat** or **New team chat** (or mention notes with `@`), and add files with **Attach**, drag or paste. The passage stays underlined across open panes without changing the note. The preview keeps out and lists unreadable pictures, oversized, locked or damaged files, image-only scans, unsupported types, excluded folders and files not yet here.
 
-AlphainO offers no tools and packs marked passages plus the newest complete exchanges into 60,000 characters, noting how many earlier entries were dropped. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context).
+AlphainO packs the marked passages and the newest complete exchanges into 60,000 characters and says how many earlier entries were left out. While the [Tools](#tools-tool) module is on, it can also look up how Orbit works, read more, make changes under your rules and ask you back; with the module off, it answers only from what was read. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context).
 
 Reuse an answer once with **Put into the note**, **As a comment**, **New note** or **Copy**, without calling the model again. New questions wait while busy (press **Stop** first to redirect). Stopped or interrupted runs keep partial words with **Go on** (same question only) and **Undo** unless place or sharing needs review. Undo reverts only unchanged edits, names what stayed and why, and can redo once more.
 
@@ -195,7 +195,7 @@ Search finds notes, headings, paragraphs, table rows, attachments, tasks, commen
 
 ### Index and meaning search
 
-Two internal engines—the local index (`index`) and meaning search (`semantic`)—have no page of their own and keep caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
+Two parts work behind it: the local index and meaning search. Neither has a page of its own, and both keep their caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
 
 On supported computers after your approval, meaning search defaults to local EmbeddingGemma 2. For example, asking how salty the water is finds a log recording salinity. An allowed reranking model reorders the top 20 results from titles and excerpts alone; word, name and pinyin search work with no model.
 

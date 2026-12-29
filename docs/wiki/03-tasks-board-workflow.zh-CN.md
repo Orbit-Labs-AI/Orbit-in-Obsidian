@@ -154,7 +154,7 @@ sequenceDiagram
 | 按人看到的样子读取视图，列出视图 | `board.list`、`board.list-views` |
 | 保存、修改或删除视图 | `board.create-view`、`board.update-view`、`board.delete-view` |
 | 把卡片移到另一列或另一个位置 | `board.move-card` |
-| 复制视图链接，重新读取记录 | `board.copy-link`、`board.refresh` |
+| 复制视图链接，立即同步并重新读取记录 | `board.copy-link`、`board.refresh` |
 
 输入、返回和拒绝情况见[看板参考](../reference/board.zh-CN.md)；逐步操作见[安排看板的显示方式](../guide/board.zh-CN.md)。
 
