@@ -139,6 +139,7 @@ export class Gate {
   #sightDepth = 0;
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
+  readonly #creations = new Map<string, number>();
   readonly #asking = new Set<string>();
   #waits(seal: string): boolean {
     const [at, , owner] = seal.split(".");
@@ -429,10 +430,8 @@ export class Gate {
 
   async openForSight(of: AnyCollection) {
     await this.#store.load(of);
-    if (this.#store.table(of).rows.size) {
-      const opened = this.#openRules([{ in: of.id }], true);
-      if (opened) { await opened; this.#store.refresh(); }
-    }
+    const opened = this.#store.table(of).rows.size && this.#openRules([{ in: of.id }], true);
+    if (opened) { await opened; this.#store.refresh(); }
   }
 
   #openRules(changes: readonly Pick<Change, "in">[], warming = false) {
@@ -581,8 +580,7 @@ export class Gate {
       const other = this.#homes.get(used.id)?.home;
       if (other?.on && !other.living) await other.start();
     }
-    if (!home.living) await home.start();
-    const living = home.living!, doing = living.doing.get(operation.id)!;
+    const living = home.living ?? await home.start(), doing = living.doing.get(operation.id)!;
     stopped();
     if (caller.run && !doing.look) allow(this.may(caller, operation, input));
     const step = <T>(work: () => T): T => {
@@ -765,6 +763,11 @@ export class Gate {
       const owner = caller.run?.id ?? this.#session;
       const seal = [now, salt, owner, await this.#store.hash([this.#store.device, owner, now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null, ...shown.map(([op, value]) => [op.id, value])])].join(".");
       if (options.plan !== undefined && (options.plan !== seal || expired(now, this.#host.clock.now()))) throw changedPlan();
+      const creates = changes.some(c => c.made);
+      if (creates && !options.plan) {
+        for (const [old, at] of this.#creations) { if (!expired(at, now)) break; this.#creations.delete(old); }
+        this.#creations.set(seal, now);
+      }
       const plan = freeze({ ...(tx.private && { private: true as const }), says, changes: list, records: structuredClone(changes), seal, destroys: changes.some(c => c.set[GONE] === true), reaches: reaching, exact: !reaching });
       if (options.dry) {
         if (via === "note" && options.press) this.#presses.set(options.press, { note: seal });
@@ -781,6 +784,7 @@ export class Gate {
       }
       if (!changes.length && undoing && tx.words) return { out, plan };
       this.#effects(caller, invoked, changes, undoing, pressed, hasSeen);
+      if (creates && !this.#creations.delete(seal)) throw changedPlan();
     }
     if (reaching) {
       const record = async (answer: string) => {
