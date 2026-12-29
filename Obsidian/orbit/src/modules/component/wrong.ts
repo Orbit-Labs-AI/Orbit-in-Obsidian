@@ -124,11 +124,7 @@ export function drawSkipped(
   const title: Words = skipped.length === 1
     ? pair(`已忽略第 ${skipped[0]!.line} 行`, `Line ${skipped[0]!.line} skipped`)
     : pair(`已忽略 ${skipped.length} 行`, `${skipped.length} lines skipped`);
-  return h(Disclosure, {
-    key: `skipped:${placeKey}:${skipped.map(s => `${s.line}:${s.code}`).join(",")}`,
-    title,
-    place: `component:skipped:${placeKey}`,
-  }, h(Native, {
+  const draw = () => h(Native, {
     key: `skipped-body:${skipped.map(s => `${s.line}:${s.code}`).join(",")}:${here.language}`,
     mount(root: HTMLElement, life: Life) {
       const doc = root.ownerDocument;
@@ -157,7 +153,11 @@ export function drawSkipped(
       }
       root.replaceChildren(box);
     },
-  }));
+  });
+  return h(Disclosure, {
+    key: `skipped:${placeKey}`, label: title, place: `component:skipped:${placeKey}`,
+    folds: [{ id: "skipped", says: title, draw }],
+  });
 }
 
 export function drawOffModule(off: OffKind, stay: Stay, screen: Screen): Child {

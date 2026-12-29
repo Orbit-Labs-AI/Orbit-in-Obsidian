@@ -288,20 +288,19 @@ describe("component frame drawing in Chrome", () => {
     const skippedBefore = await screen.run(() => {
       const disc = document.querySelector("#skipped-demo .orbit-disclosure")!;
       const toggle = disc.querySelector("button")!;
-      const body = disc.querySelector<HTMLElement>(".orbit-disclosure-body")!;
-      return { title: toggle.textContent ?? "", hidden: body.hidden };
+      return { title: toggle.textContent ?? "", expanded: toggle.getAttribute("aria-expanded"), body: !!disc.querySelector(".orbit-disclosure-body") };
     });
     assert.match(skippedBefore.title, /已忽略第 3 行/);
-    assert.equal(skippedBefore.hidden, true, "skipped disclosure is folded at rest");
+    assert.deepEqual([skippedBefore.expanded, skippedBefore.body], ["false", false], "the folded body is not mounted");
 
     await screen.click(await screen.at("#skipped-demo .orbit-disclosure button"));
     await screen.rest(60);
     const skippedAfter = await screen.run(() => ({
-      hidden: document.querySelector<HTMLElement>("#skipped-demo .orbit-disclosure-body")!.hidden,
+      expanded: document.querySelector("#skipped-demo .orbit-disclosure button")!.getAttribute("aria-expanded"),
       text: document.querySelector("#skipped-demo .orbit-block-skipped")?.textContent ?? "",
       fixBtn: document.querySelector("#skipped-demo .orbit-block-fix")?.textContent ?? "",
     }));
-    assert.equal(skippedAfter.hidden, false);
+    assert.equal(skippedAfter.expanded, "true");
     assert.match(skippedAfter.text, /第 3 行：不认识排序方式“bogus”/);
     assert.equal(skippedAfter.fixBtn, "删掉这一行");
 
