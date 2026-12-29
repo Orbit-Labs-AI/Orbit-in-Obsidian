@@ -1,9 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { privacy } from "../../../src/contracts/context.ts";
+import { privacy, type ContextPacket } from "../../../src/contracts/context.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { contract, give, implement } from "../../../src/kernel/index.ts";
 import { aboutLine, harbour, NOTE } from "../alphaino/harbour.ts";
+import { Desk, SECRET } from "./desk.ts";
+
+for (const marker of ["packet", "source"]) test(`a later private ${marker} counts even if a further packet is public`, { tags: ["agent.answer-in-note", "context.privacy"] }, async () => {
+  const desk = await new Desk().open();
+  desk.program.work = async handoff => {
+    const draft = desk.begin(handoff);
+    const packet: ContextPacket = { request: handoff.request, words: "", limit: 60_000, used: 0, hasPrivate: false, sources: [], omitted: [] };
+    draft.read({ ...packet, hasPrivate: marker === "packet", sources: marker === "packet" ? [] : [{
+      id: "S1", address: "file:offers", kind: "note", revision: "1", seen: null, changed: false, private: true, why: "chosen", title: "Offer", text: SECRET, chars: SECRET.length,
+    }] });
+    draft.read(packet);
+    draft.say(SECRET);
+    return desk.end(draft);
+  };
+  const sent = await desk.ask(await desk.question());
+  assert.deepEqual([desk.by(SECRET).length, desk.became(sent)?.why, desk.became(sent)?.drew], [0, "private", true]);
+});
 
 for (const kind of ["private", "shared", "share while waiting"]) test(`the classifier sees the destination at the write: ${kind}`, { tags: ["agent.answer-in-note", "context.privacy"] }, async () => {
   const hidden = "Private/Offers.md", secret = "Offer: 41 boats.";

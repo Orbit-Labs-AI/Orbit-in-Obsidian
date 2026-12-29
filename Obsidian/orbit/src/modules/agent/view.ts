@@ -17,6 +17,8 @@ const words = {
   about: ["AlphainO 的请求", "Request to AlphainO"],
   stop: ["停止", "Stop"],
   undo: ["撤销回答", "Undo the answer"],
+  writing: ["正在核对回答是否已写入", "Checking whether the answer was saved"],
+  undoing: ["正在核对回答是否已撤销", "Checking whether the answer was taken back"],
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
@@ -47,7 +49,8 @@ export function pressOf({ how, whole, was, now, seen }: Pick<Looked, "how" | "wh
 }
 /** What the line at a request says: what became of the answer, and only without that how the run ended. */
 export const lineOf = (is: RequestSeen["state"], answer: { readonly state: KeptAnswer["state"]; readonly why?: KeptAnswer["why"] } | undefined): { readonly mark: "waiting" | typeof MARKS[keyof typeof MARKS]; readonly says: Words } =>
-  answer?.state === "kept" && answer.why === "asks" ? { mark: "waiting", says: words.asks }
+  answer?.state === "writing" || answer?.state === "undoing" ? { mark: "waiting", says: words[answer.state] }
+  : answer?.state === "kept" && answer.why === "asks" ? { mark: "waiting", says: words.asks }
   : answer?.state === "dropped" || answer?.state === "undone" ? { mark: "canceled", says: words[answer.state] }
   : { mark: MARKS[is], says: answer?.state === "placed" && is === "stopped" ? words.partial : both(states[is]) };
 
@@ -128,7 +131,8 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     const { request, state: is, why } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.get(request), said = trouble.value?.request === request && trouble.value.says;
     if (!done && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
-    const reason = said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why]));
+    const pending = answer?.state === "writing" || answer?.state === "undoing";
+    const reason = !pending && (said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     return [
       h(ActionRow, { key: request, label: words.about },
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),

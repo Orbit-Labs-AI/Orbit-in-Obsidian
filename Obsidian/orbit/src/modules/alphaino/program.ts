@@ -69,7 +69,7 @@ export class Program implements Driver {
     signal.throwIfAborted();
     const packet = await this.#read(as, ask), parts = partsOf(ask, packet);
     if (versionOf(parts) !== terms.source) return "changed";
-    const draft = (await this.#answers()).begin(handoff);
+    const draft = (await this.#answers()).begin(handoff, packet);
     const mayGo = async (me: Speaker): Promise<Why | null> => {
       if (!stillStands(parts, partsOf(ask, await this.#read(as, ask)))) return "changed";
       return mayBoth(me, handoff) ? null : "rule";

@@ -204,6 +204,7 @@ export class Runs {
       live.why = error instanceof Refusal && !DOUBTFUL.has(error.code) ? "not-placed" : "unclear";
       throw error;
     }
+    if (this.#context.get(requests, live.request)?.state === "answered") return;
     try { await this.#move(live, "answered", null, answer); } catch (error) { live.why = "unclear"; throw error; }
   }
 }

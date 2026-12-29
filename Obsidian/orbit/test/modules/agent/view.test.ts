@@ -28,6 +28,11 @@ test("the button names what will happen, also for an answer that is not finished
 });
 
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {
+  for (const state of ["writing", "undoing"] as const) {
+    const pending = lineOf("answered", { state });
+    assert.equal(pending.mark, "waiting");
+    assert.match(pending.says[1], state === "writing" ? /saved/ : /taken back/);
+  }
   const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
   assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);

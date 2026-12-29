@@ -94,6 +94,27 @@ for (const record of ["requests", "answers"]) test(`a failed ${record} receipt c
   assert.equal(count(), 1);
 });
 
+for (const place of ["below", "instead"] as const) for (const undo of [false, true]) {
+  for (const moment of ["decided", "replaced"] as const) for (const power of [false, true]) {
+    test(`${undo ? "Undo" : "place"} ${place}: ${power ? "power cut" : "write failed"} at the page's ${moment} step`, { tags }, async () => {
+      const { desk, act, check } = await ready(place, undo);
+      let hit = false;
+      desk.notes.meanwhile = step => {
+        if (step !== moment || hit) return;
+        hit = true;
+        if (power) desk.device.cut("power");
+        throw new Error("the file was interrupted");
+      };
+      await act().catch(error => assert.ok(hit, String(error)));
+      assert.ok(hit);
+      if (!power) { await desk.pass(); check("live"); desk.device.cut("power"); }
+      await desk.open();
+      await desk.pass();
+      check("reopened");
+    });
+  }
+}
+
 test("Undo cannot claim a removal that only the editor accepted", { tags }, async () => {
   const desk = await new NoteDesk().open();
   desk.notes.open(NOTE);

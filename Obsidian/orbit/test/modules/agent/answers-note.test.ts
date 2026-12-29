@@ -188,9 +188,9 @@ test("an answer counts as written when the file has it: one that only the open n
     await never.go();
     await never.pass(wait);
     assert.ok(never.state(asked)[0] !== "answered" && never.kept(asked)?.text === TEXT, String(wait));
-    if (wait > 10_000) assert.deepEqual([never.state(asked), never.kept(asked)?.state, never.kept(asked)?.why], [["failed", "unclear"], "kept", "unclear"]);
+    if (wait > 10_000) assert.deepEqual([never.state(asked), never.kept(asked)?.state, never.kept(asked)?.why], [["failed", "unclear"], "writing", "unclear"]);
     await restart(never);
-    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "kept", "unclear", TEXT]);
+    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "kept", "interrupted", TEXT]);
     await never.place(asked, (await never.look(asked)).seen!);
     assert.deepEqual([never.count(), never.kept(asked)], [1, undefined]);
   }
@@ -202,7 +202,9 @@ test("a file that takes nothing leaves the request unclear and the answer kept, 
   await desk.go();
   await desk.pass(40_000);
   assert.deepEqual([pane.text, desk.notes.files.get(NOTE), desk.state(sent)], [DONE, NOW, ["failed", "unclear"]]);
-  assert.deepEqual([desk.kept(sent)?.why, desk.kept(sent)?.text, (await desk.look(sent)).seen], ["unclear", TEXT, null]);
+  assert.deepEqual([desk.kept(sent)?.state, desk.kept(sent)?.why, desk.kept(sent)?.text], ["writing", "unclear", TEXT]);
+  await assert.rejects(desk.look(sent), refused("being-written"));
+  await assert.rejects(desk.place(sent, "another"), refused("being-written"));
 });
 
 test("instead of the passage waits for the person, and replaces it only as it was seen", { tags: ["agent.answer-in-note"] }, async () => {
@@ -241,10 +243,11 @@ test("after a crash in the write and an edit since, nobody claims to know: nothi
     desk.notes.outside(NOTE, desk.text.replace("Nobody", "Somebody"));
     await desk.open();
     await desk.pass();
-    const { seen, why } = await desk.look(sent);
-    if (seen) await desk.place(sent, seen).catch(error => assert.ok(refused("uncertain")(error), String(error)));
-    assert.ok(desk.count() <= 1, moment);
-    if (written) assert.equal(why, "unclear");
+    if (written) {
+      assert.equal(desk.became(sent)?.why, "unclear");
+      await assert.rejects(desk.look(sent), refused("being-written"));
+    } else await desk.place(sent, (await desk.look(sent)).seen!);
+    assert.equal(desk.count(), 1, moment);
   }
 });
 
