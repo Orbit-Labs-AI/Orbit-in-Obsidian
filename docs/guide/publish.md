@@ -11,6 +11,8 @@ A pull request puts a file in a branch of a GitHub repository. An issue puts the
 
 [Connect your account](github.md#connect-your-account) and open a note that belongs to a [project](projects.md) with a GitHub repository you can write to. Run **Publish this note to GitHub** from the command palette. Check the repository, especially if the project has several.
 
+Orbit checks the note, embedded notes, attachments and linked files before sending. A private, missing or unclassified file stops publication, even if you press Publish. If a file changes, check the new preview first.
+
 Read the **Preview**. Links to other notes become plain words, and mentions lose their `@`. Comments, review lines, hidden Orbit marks, block IDs, queries and local addresses stay out. Look under **Stays here** for what was left out. Tick only the properties and embedded notes you want to include, then read the preview again.
 
 ## Publish as a pull request

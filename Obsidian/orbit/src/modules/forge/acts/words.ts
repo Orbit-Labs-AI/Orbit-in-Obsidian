@@ -1,11 +1,13 @@
 import { attempts, createComment, createIssue, refusals, reviewPull, settleAttempt, type Account, type AttemptKey } from "../../../contracts/forge-act.ts";
 import { repository } from "../../../contracts/project.ts";
-import { Refusal, type Gesture, type Json, type Name, type Of, type Reach, type Speaker } from "../../../kernel/index.ts";
+import { Refusal, type Context, type Eye, type Gesture, type Json, type Name, type Of, type Reach, type Speaker } from "../../../kernel/index.ts";
+import { outgo } from "../../../shared/outgoing.ts";
+import { sharedSources } from "../sharing.ts";
 import { fields, isObj, object, positiveInt, sameLogin, textOf } from "../facts.ts";
 import { Failure, nextPath } from "../line.ts";
 import { answered, keyOf, once, refuse, type Act, type Line, type Reply } from "../once.ts";
 
-export type LineOf = (account: Account) => Promise<Line>;
+export type LineOf = (account: Account, verify?: () => void) => Promise<Line>;
 export type AfterAct = (repo: string, number?: number) => Promise<void>;
 type RecordOf = Record<string, unknown>;
 type Mark = { readonly after: number };
@@ -155,9 +157,9 @@ export const issueAct: Act<Of<typeof createIssue.input>, Of<typeof createIssue.o
 };
 
 export function withRefresh<I extends { readonly account: Account; readonly repository: string; readonly number?: number }, O, M extends Json>(
-  lineOf: LineOf, act: Act<I, O, M>, afterAct?: AfterAct,
+  lineOf: LineOf, act: Act<I, O, M>, afterAct?: AfterAct, check?: (input: I, eye: Eye) => () => void,
 ): Reach<I, O, never> {
-  const runner = once(lineOf, act);
+  const runner = once(lineOf, act, check);
   return {
     async run(input, turn) {
       const out = await (runner.run(input, turn) as Promise<O>);
@@ -167,11 +169,18 @@ export function withRefresh<I extends { readonly account: Account; readonly repo
   };
 }
 
-export function wordsActs(lineOf: LineOf, afterAct?: AfterAct) {
+export function wordsActs(ctx: Context, lineOf: LineOf, afterAct?: AfterAct) {
+  const check = (input: { text: string; title?: string }, eye: Eye) => {
+    const sources = sharedSources(ctx, eye);
+    sources.links(outgo(input.text), "");
+    if (input.title) sources.links(outgo(input.title), "");
+    sources.verify();
+    return sources.verify;
+  };
   return {
-    createComment: withRefresh(lineOf, commentAct, afterAct),
-    reviewPull: withRefresh(lineOf, reviewAct, afterAct),
-    createIssue: withRefresh(lineOf, issueAct, afterAct),
+    createComment: withRefresh(lineOf, commentAct, afterAct, check),
+    reviewPull: withRefresh(lineOf, reviewAct, afterAct, check),
+    createIssue: withRefresh(lineOf, issueAct, afterAct, check),
   };
 }
 

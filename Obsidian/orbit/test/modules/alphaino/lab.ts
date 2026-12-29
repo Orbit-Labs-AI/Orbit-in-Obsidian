@@ -18,7 +18,7 @@ import { Bench, instruction } from "../agent/bench.ts";
 import type { MemoryPages } from "../docmodel/pages.ts";
 import { doorPart, StandInDoor } from "./door.ts";
 
-function vaultOf(notes: MemoryPages): Files {
+export function vaultOf(notes: MemoryPages): Files {
   const info = (path: string): FileInfo => ({ path, bytes: notes.files.get(path)!.length, changed: 1, folder: false });
   return {
     all: () => [...notes.files.keys()].map(info), get: path => notes.files.has(path) ? info(path) : undefined,
