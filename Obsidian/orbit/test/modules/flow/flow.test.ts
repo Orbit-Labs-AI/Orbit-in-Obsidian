@@ -174,6 +174,6 @@ test("what waited when the automation was turned off or changed doesn't start wh
     await bench.soon(me.call(turnOn, { automation, when: "task.created", ask: again === "off and on" ? words : "Other words", agreed }, { press: bench.orbit.press(), expect: me.get(automations, automation)!.$.revision }));
     await bench.soon(me.call(stopRequest, { request: bench.program.runs[0]!.request }));
     await bench.pass(5_000);
-    deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state, why }) => why ?? state).toSorted()], [1, ["asked", "off"]]);
+    deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state, why }) => why ?? state).toSorted()], [1, ["asked", "revoked"]]);
   }
 });

@@ -25,7 +25,7 @@ function isBroughtIn({ do: changes }: Act): boolean {
 }
 
 function revoke(tx: Tx, automation: Run["automation"]): void {
-  for (const run of tx.all(runs)) if (run.automation === automation && run.state === "due") tx.change(runs, run.run, { state: "skipped", why: "off" });
+  for (const run of tx.all(runs)) if (run.automation === automation && run.state === "due") tx.change(runs, run.run, { state: "revoked" });
 }
 
 function proper(when: string, ask: string): void {

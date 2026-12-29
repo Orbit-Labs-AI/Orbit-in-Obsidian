@@ -38,6 +38,7 @@ export const runStates = {
   due: { zh: "等待开始", en: "Waiting to start" },
   asked: { zh: "已交给 Agent", en: "Handed to the agent" },
   skipped: { zh: "没有执行", en: "Didn’t run" },
+  revoked: { zh: "已随同意一起取消", en: "Called off with the agreement" },
 } as const satisfies Record<string, Words>;
 export const skips = {
   off: { zh: "自动化已关闭或已修改", en: "The automation was turned off or changed" },
@@ -57,7 +58,7 @@ export const runs = collection({
 });
 export type Run = Rec<typeof runs>;
 /** What was waiting under an agreement ends with it, so that a later one can't bring it back. */
-const revoked = writes(runs, { fields: ["state", "why"] });
+const revoked = writes(runs, { only: { state: ["revoked"] } });
 export const untilOf = ({ at }: Pick<Run, "at">): string => new Date(Date.parse(at) + DAY).toISOString();
 
 /** The only question that an automation may ask for a run. The agreement is checked against this very text. */
