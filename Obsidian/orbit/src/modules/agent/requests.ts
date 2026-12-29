@@ -102,7 +102,7 @@ export class Runs {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
+      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
       catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
     } finally { this.#moving.delete(mark); }
   }

@@ -66,7 +66,10 @@ export const stays = [
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
   { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
+  { kind: "operation", id: "agent.keep-answer", gate: "never", zone: "agent", rule: "internal", why: "Only the answer writer may save the text it is currently recording on this device." },
+  { kind: "operation", id: "agent.move-request", gate: "never", zone: "agent", rule: "internal", why: "Only the running request may record its own progress on this device." },
   { kind: "operation", id: "agent.place-answer", gate: "never", zone: "agent", rule: "private-to-shared", why: "Places a kept answer that drew on private records or targets a changed passage only after the person decides." },
+  { kind: "operation", id: "agent.settle-request", gate: "never", zone: "agent", rule: "internal", why: "Only the answer writer may mark a request answered after it verifies the write." },
   { kind: "operation", id: "anchor.import-passages", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "anchor.import-passages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "auth.create-account", gate: "never", zone: "talk", rule: "only-person-knows", why: "Connects a billing account with an API key entered by the person in the window." },
@@ -179,11 +182,6 @@ export const goes = [
   { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
   { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
-  { kind: "operation", id: "agent.keep-answer", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit bookkeeping." },
-  { kind: "operation", id: "agent.move-request", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; run progress bookkeeping." },
-  { kind: "operation", id: "agent.settle-request", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit bookkeeping." },
-  { kind: "operation", id: "agent.stop-request", gate: "asks", zone: "agent", instead: "Change to agent may; stops an in-flight request without losing work." },
-  { kind: "operation", id: "agent.view-answer", gate: "asks", zone: "agent", instead: "Change to agent may; read operation." },
   { kind: "operation", id: "model.choose", gate: "never", zone: "agent", instead: "Change to agent may with Undo; model.create-consent gates outbound text." },
   { kind: "operation", id: "model.delete-consent", gate: "never", zone: "agent", instead: "Change to agent may with Undo; revoking consent is reversible." },
 

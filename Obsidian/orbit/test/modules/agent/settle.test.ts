@@ -45,7 +45,9 @@ test("nobody else can mark a request as answered", { tags: ["agent.progress"] },
   desk.gate.may = no;
   const sent = await desk.ask(question), { request } = sent.ask;
   desk.gate.may = () => ({ yes: true });
-  for (const caller of [desk.orbit.me, desk.orbit.as({ person: "ada" }, "automatic")])
-    await assert.rejects(desk.soon(caller.call(settleRequest, { request, answer: commentOf(`${request}/reply`) })), refused("over"));
+  const input = { request, answer: commentOf(`${request}/reply`) };
+  await assert.rejects(desk.soon(desk.orbit.me.call(settleRequest, input, { press: desk.orbit.press() })), refused("over"));
+  for (const caller of [desk.orbit.as({ person: "ada" }, "automatic"), desk.orbit.as({ person: "ada", agent: { id: "other" } }, "tool")])
+    await assert.rejects(desk.soon(caller.call(settleRequest, input)), refused("person-only"));
   assert.equal(desk.state(sent)[0], "failed");
 });
