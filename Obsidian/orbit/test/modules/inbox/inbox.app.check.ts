@@ -16,7 +16,7 @@ const hand = new Hand(send, shots && join(shots, language + "-"));
 const ready = () => hand.until("kernel and commands", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && !!(window as any).app.commands.commands["orbit:inbox.open"]);
 const call = (who: "me" | "agent", id: string, input: object, expect?: string) => hand.run(async (who, id, input, expect) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  const speaker = who === "me" ? orbit.me : orbit.as({ person: orbit.me.me, agent: { id: "AlphainO" } }, "agent");
+  const speaker = who === "me" ? orbit.me : orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent");
   return (await speaker.call(orbit.named(id), input, expect ? { expect } : {})).out;
 }, who, id, input, expect ?? "");
 const view = ".workspace-leaf-content[data-type='orbit-inbox.main']", row = view + " [role=row][data-id*='/']";
