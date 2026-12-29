@@ -88,3 +88,22 @@ test("the threads of a deleted note are found everywhere and say so", { tags: ["
   assert.equal(view.entries().length, 1);
   assert.equal(h.write.here.length, 0, "nobody answers there any more");
 });
+
+test("a press while the search is open reaches what it was meant for: the page moves only after it", { tags: ["comment.find"] }, async t => {
+  const h = await side(t), a = await h.keyOf(A);
+  await h.say(a, "Is 40 right?");
+  await h.go(A);
+  const view = await h.open(), { win } = h.dom, top = view.el.querySelector<HTMLElement>(".orbit-page-top")!, input = view.el.querySelector<HTMLInputElement>(SEARCH)!;
+  const leave = (to: HTMLElement) => { to.focus(); input.dispatchEvent(new win.FocusEvent("focusout", { bubbles: true, relatedTarget: to })); };
+  await view.key(view.row(view.rows()[0]!), "/");
+  assert.equal(top.hasAttribute("data-finding"), true);
+  win.dispatchEvent(new win.Event("pointerdown"));
+  leave(view.row(view.rows()[0]!));
+  assert.equal(top.hasAttribute("data-finding"), true, "nothing moves under the pointer");
+  win.dispatchEvent(new win.Event("pointerup"));
+  await h.settle();
+  assert.equal(top.hasAttribute("data-finding"), false);
+  await view.key(view.row(view.rows()[0]!), "/");
+  leave(view.row(view.rows()[0]!));
+  assert.equal(top.hasAttribute("data-finding"), false, "by keyboard it closes at once");
+});
