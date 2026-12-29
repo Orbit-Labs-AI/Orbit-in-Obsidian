@@ -6,13 +6,14 @@ import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { fill } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
+import type { Names } from "./names.ts";
 import { partsOf } from "./parts.ts";
 import type { Reviews } from "./read.ts";
 import { noteTitle, reviewsOf } from "./state.ts";
 import { offeredOf } from "./steps.ts";
 import { peopleOf, toldOf, type Looker } from "./told.ts";
 
-export const lookerOf = (context: Context, stay: Stay): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: key => stay.nameOf(key) });
+export const lookerOf = (context: Context, stay: Stay, names: Names): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: person => names.of(person), agentOf: (person, agent) => names.of(person, agent) });
 
 export const stateMarkOf = (state: keyof typeof reviewStates): Mark =>
   state === "approved" ? "done" : state === "withdrawn" ? "canceled" : state === "sent-back" ? "waiting" : "in-review";
@@ -35,7 +36,7 @@ const kinds = {
   approve: { zh: "通过", en: "Approved" }, "send-back": { zh: "要求修改", en: "Changes requested" },
 } as const satisfies Record<ReviewRequest["kind"] | "approve" | "send-back", Name>;
 
-export function page(context: Context, reads: Reviews): ItemCode {
+export function page(context: Context, reads: Reviews, names: Names): ItemCode {
   return {
     watch(item, stay, show) {
       const key = item as ReviewKey;
@@ -44,7 +45,7 @@ export function page(context: Context, reads: Reviews): ItemCode {
         const at = ++turn, { out } = await stay.call(checkReview, { review: key });
         if (at !== turn || stay.signal.aborted) return;
         if (!out.exists || !out.review || !out.state || !out.revision) { show({ fate: stay.fate(reviews, key) === "on-its-way" ? "on-its-way" : "unknown" }); return; }
-        const title = noteTitle(out.path, out.review), seen: Seen = { key, title, revision: out.revision }, looker = lookerOf(context, stay), fate = fates[out.fileState], told = toldOf(out, looker, { reason: false }), [zh, en] = told ? fill([told.words.zh, told.words.en], told.with) : [reviewStates[out.state].zh, reviewStates[out.state].en];
+        const title = noteTitle(out.path, out.review), seen: Seen = { key, title, revision: out.revision }, looker = lookerOf(context, stay, names), fate = fates[out.fileState], told = toldOf(out, looker, { reason: false }), [zh, en] = told ? fill([told.words.zh, told.words.en], told.with) : [reviewStates[out.state].zh, reviewStates[out.state].en];
         const { steps, next } = offeredOf({ ...out, review: out.review }, seen, looker, by => stay.may(by).yes);
         show({
           fate: "here", item: seen, state: { words: { zh: zh.trim(), en }, mark: stateMarkOf(out.state), whole: true }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
@@ -59,16 +60,16 @@ export function page(context: Context, reads: Reviews): ItemCode {
       return () => { turn++; stop(); };
     },
     parts: {
-      ...partsOf(context, reads),
+      ...partsOf(context, reads, names),
       history: {
         rows: (item, stay, show) => follow(stay, async () => {
           const register = await reads.register(), file = stay.get(reviews, item as ReviewKey)?.file, records = file ? reviewsOf(stay, register, file) : [];
           if (stay.signal.aborted) return;
           if (!records.length) { show([]); return; }
-          const { held } = reads.standing(stay, records, null), looker = lookerOf(context, stay);
+          const { held } = reads.standing(stay, records, null), looker = lookerOf(context, stay, names);
           const row = (id: string, { kind, round, at, by }: { readonly kind: keyof typeof kinds; readonly round: number; readonly at: string; readonly by: string }, said: string, agent: string | null, mark: Mark): { readonly at: string; readonly row: Row } => {
             const label = stay.say({ zh: `第 ${round} 轮 · ${kinds[kind].zh}`, en: `Round ${round} · ${kinds[kind].en}` }), day = localDay(Date.parse(at)) as Day;
-            const who: Name | null = agent ? { zh: "Agent", en: "Agent" } : looker.solo ? null : peopleOf([by], looker);
+            const who: Name | null = agent ? names.of(by, agent) : looker.solo ? null : peopleOf([by], looker);
             return { at, row: { key: id, title: said ? `${label} — ${said}` : label, mark, under: who ? { words: { zh: "{who}，{day}", en: "{who}, {day}" }, with: { who, day: { day } } } : { words: { zh: "{day}", en: "{day}" }, with: { day: { day } } } } };
           };
           show([
@@ -79,6 +80,6 @@ export function page(context: Context, reads: Reviews): ItemCode {
       },
     },
     choices: () => [],
-    nameOf: (_, value, stay) => stay.nameOf(String(value)),
+    nameOf: (_, value, stay) => stay.say(names.of(String(value))),
   };
 }

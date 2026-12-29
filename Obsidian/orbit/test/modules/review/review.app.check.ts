@@ -33,7 +33,10 @@ const open = (path: string, reading = false, beside = false) => hand.run(async (
   if (!reading) leaf.view.editor.setCursor(leaf.view.editor.lastLine(), 0);
 }, path, reading, beside);
 const says = (words: string) => hand.until("the line says: " + words, (at, words) => document.querySelector<HTMLElement>(at)?.innerText.replace(/\s+/g, "").includes(words) ?? false, LINE, words.replace(/\s+/g, ""));
-const acts = () => hand.run(at => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].map(one => one.innerText.trim()), LINE);
+const acts = () => hand.run(async at => {
+  for (const end = Date.now() + 3000; !document.querySelector(at + " button") && Date.now() < end;) await new Promise(done => setTimeout(done, 20));
+  return [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].map(one => one.innerText.trim());
+}, LINE);
 const stands = (path: string, state: string) => hand.until(`${path} is ${state}`, async (path, state) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("review.check"), { path })).out.state === state; }, path, state);
 const more = async (words: string) => { await hand.press("the rest of the acts", say("更多", "More")); await hand.press(words, words); };
 const closed = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog")); };
@@ -70,7 +73,7 @@ const alone: [string, () => Promise<void>][] = [
     assert.equal(await hand.run(at => !!document.querySelector(at), LINE), false);
     await call("review.submit", { path: "Notes/Plan.md", note: "The rollout is drafted." }, true);
     await open("Notes/Plan.md");
-    await says(say("你的 Agent 请你审阅。", "Your agent asks you to review this."));
+    await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
     assert.deepEqual(await acts(), [say("通过", "Approve")]);
     await everywhere(LINE, "line");
   }],
@@ -105,14 +108,14 @@ const alone: [string, () => Promise<void>][] = [
     await hand.until("the thread is named", words => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.includes(words)), say("1 段讨论", "1 thread"));
     await hand.key("Escape", "Escape", 27);
     await more(say("详情", "Details"));
-    await hand.until("one folded line says it", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, say("1 段未解决", "1 open"));
+    await hand.until("one folded line says it", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, say("1 段讨论未解决", "1 open thread"));
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.includes("Which tag exactly?")), false, "folded at first");
     await closed();
   }],
   ["after a revision the one act is what has changed, and approving stands beside the comparison", async () => {
     write("Notes/Plan.md", plan("First draft of the rollout.\n\n## Way back\nThe previous tag."));
     await call("review.revise", { path: "Notes/Plan.md", note: "The way back is in." }, true);
-    await says(say("你的 Agent 已修改，请你再看一次。", "Your agent has revised this and asks you to look again."));
+    await says(say("AlphainO 已修改，请你再看一次。", "AlphainO has revised this and asks you to look again."));
     assert.deepEqual(await acts(), [say("有什么变化", "What changed")]);
     await hand.press("what changed", say("有什么变化", "What changed"));
     await hand.until("the comparison stands", () => document.querySelector<HTMLElement>(".orbit-dialog .orbit-diff")?.innerText.includes("The previous tag.") ?? false);
@@ -182,7 +185,7 @@ const alone: [string, () => Promise<void>][] = [
         await hand.until("the old line stands before a review", callout);
         await call("review.submit", { path }, true);
       } else await open(path, true);
-      await says(say("你的 Agent 请你审阅。", "Your agent asks you to review this."));
+      await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
       if (reading) await hand.until("reading mode has drawn the note", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .markdown-reading-view")?.innerText.includes("Words of the note.") ?? false);
       for (const end = Date.now() + 3000; await hand.run(callout) === hidden && Date.now() < end;) await new Promise(done => setTimeout(done, 60));
       assert.equal(await hand.run(callout), !hidden, `${path}, ${reading ? "reading" : "live preview"}`);
@@ -193,7 +196,7 @@ const alone: [string, () => Promise<void>][] = [
     await open("Notes/Old.md");
     await hand.run(() => (window as any).app.workspace.requestSaveLayout.run());
     await session.relaunch();
-    await says(say("你的 Agent 请你审阅。", "Your agent asks you to review this."));
+    await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
   }],
 ];
 
@@ -211,7 +214,7 @@ const together: [string, () => Promise<void>][] = [
     await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
     const heights = new Set<string>();
     for (const [name, words] of [
-      ["asked by Alice", "Alice asks you to review this by"], ["asked by her agent", "Alice’s agent has revised this"], ["waits for others", "Waiting for Carol by"], ["one in a crowd", "and 8 others, approved by you and"],
+      ["asked by Alice", "Alice asks you to review this by"], ["asked by her agent", "Alice’s AlphainO has revised this"], ["waits for others", "Waiting for Carol by"], ["one in a crowd", "and 8 others, approved by you and"],
       ["changes requested of me", "Changes requested by Carol, waiting for you: The fees"], ["changes requested by Carol", "waiting for Alice: The fees"], ["approved by Bob", "Approved by Bob."], ["my approval lapsed", "Approved by you, changed since."],
       ["somebody else's page", "Approved by Bob, changed since."], ["nobody left", "Nobody is left to review this."],
     ] as const) {

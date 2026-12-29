@@ -28,7 +28,7 @@ export const cases: Readonly<Record<string, Case>> = {
 };
 
 function answer(name: string, me: string, now: Omit<ReviewCheckOutput, "exists" | "approved" | "review" | "state" | "round" | "askedBy" | "people" | "turn" | "enough" | "due" | "can">): ReviewCheckOutput {
-  const { asked, by = "me", requests = [asks(by)], decisions = [], enough = "one", due = null, maintains = false } = cases[name]!, who = (one: string) => one === "me" ? me : one;
+  const { asked, by = "me", requests = [asks(by)], decisions = [], enough = "one", due = null, maintains = false } = cases[name]!, who = (one: string) => one === "me" ? me : `id-${one}`;
   const mine = <S extends { readonly by: string }>(all: readonly S[]) => all.map(one => ({ ...one, by: who(one.by) }));
   const held = { requests: mine(requests), decisions: mine(decisions) }, asker = who(by), evaluation = evaluateReview(held, "now", { team: { asked: asked.map(who), enough, asker } });
   const request = evaluation.latestRequest, own = held.decisions.find(one => one.by === me);
@@ -50,7 +50,7 @@ export const modules: readonly Module[] = [{
   of: { ...rest, collections: [...rest.collections, reviewSeen], operations: { ...rest.operations, giveBackReview, updateReview, withdrawReview, keepSeen } },
   load: async () => ({
     default: async (context: Context, caller: Speaker): Promise<Handlers> => {
-      const real = await review(context, caller);
+      const real = await review(Object.create(context, { nameOf: { value: (id: string) => id.startsWith("id-") ? id.slice(3) : context.nameOf(id) } }) as Context, caller);
       return {
         ...real,
         operations: {

@@ -5,11 +5,13 @@ import type { Seen } from "../../../src/contracts/detail.ts";
 import type { AnyOperation } from "../../../src/kernel/index.ts";
 import { comparedWith, onlyProperties } from "../../../src/modules/review/diff.ts";
 import { offeredOf } from "../../../src/modules/review/steps.ts";
+import { answersOf, talkOf } from "../../../src/modules/review/parts.ts";
 import { peopleOf, toldOf, type Looker } from "../../../src/modules/review/told.ts";
 import { fill } from "../../../src/ui/words.ts";
 
 const names: Record<string, string> = { alice: "Alice", bob: "Bob", carol: "Carol", wang: "王小明" };
-const looker = (me: string, solo = false): Looker => ({ me, solo, today: "2026-12-29", nameOf: key => names[key] ?? key });
+const both = (name: string) => ({ zh: name, en: name });
+const looker = (me: string, solo = false): Looker => ({ me, solo, today: "2026-12-29", nameOf: person => both(names[person] ?? person), agentOf: (person, agent) => agent !== "alphaino" ? both("Agent") : person === me ? both("AlphainO") : { zh: `${names[person]}的 AlphainO`, en: `${names[person]}’s AlphainO` } });
 const people = (all: Record<string, PersonState>) => Object.entries(all).map(([person, is]) => ({ person, is, at: null, reason: "", version: null }));
 type Stands = Parameters<typeof toldOf>[0] & { readonly review: "review:x"; readonly can: ReviewCheckOutput["can"]; readonly enough: "one" | "every"; readonly currentVersion: string };
 const stands = (state: ReviewState, all: Record<string, PersonState>, turn: readonly string[], more: Partial<Stands> = {}): Stands => ({
@@ -36,7 +38,7 @@ test("a request for changes names who asked for it, whose turn it is and why, an
 });
 
 test("a revision, an approval that lapsed, one of an old Orbit and a review that nobody is left for each have their own words", { tags: ["review.line"] }, () => {
-  assert.deepEqual(says(stands("revised", { bob: "waiting" }, ["bob"], { askedBy: { person: "alice", agent: "alphaino" } }), looker("bob")), ["Alice 的 Agent 已修改，请你再看一次。", "Alice’s agent has revised this and asks you to look again."]);
+  assert.deepEqual(says(stands("revised", { bob: "waiting" }, ["bob"], { askedBy: { person: "alice", agent: "alphaino" } }), looker("bob")), ["Alice的 AlphainO 已修改，请你再看一次。", "Alice’s AlphainO has revised this and asks you to look again."]);
   assert.deepEqual(says(stands("changed", { bob: "changed" }, ["bob"]), looker("bob")), ["你通过之后，笔记有修改。", "Approved by you, changed since."]);
   assert.deepEqual(says(stands("changed", { wang: "changed" }, ["wang"]), looker("alice")), ["王小明通过之后，笔记有修改。", "Approved by 王小明, changed since."]);
   assert.deepEqual(says(stands("approved", { bob: "approved", carol: "waiting" }, []), looker("alice")), ["Bob 已通过。", "Approved by Bob."]);
@@ -49,8 +51,8 @@ test("a revision, an approval that lapsed, one of an old Orbit and a review that
 test("alone the sentence speaks of you and your agent, never of anybody else", { tags: ["review.line"] }, () => {
   const me = looker("wang", true), agent = { person: "wang", agent: "alphaino" };
   const all = [
-    [stands("waiting", {}, [], { askedBy: agent }), "你的 Agent 请你审阅。", "Your agent asks you to review this."], [stands("waiting", {}, [], { askedBy: null }), "等你审阅。", "Waiting for your review."],
-    [stands("revised", {}, [], { askedBy: agent }), "你的 Agent 已修改，请你再看一次。", "Your agent has revised this and asks you to look again."], [stands("revised", {}, [], { askedBy: null }), "已修改，等你再看一次。", "Revised, waiting for you to look again."],
+    [stands("waiting", {}, [], { askedBy: agent }), "AlphainO 请你审阅。", "AlphainO asks you to review this."], [stands("waiting", {}, [], { askedBy: { person: "wang", agent: "unknown" } }), "你的 Agent 请你审阅。", "Your agent asks you to review this."], [stands("waiting", {}, [], { askedBy: null }), "等你审阅。", "Waiting for your review."],
+    [stands("revised", {}, [], { askedBy: agent }), "AlphainO 已修改，请你再看一次。", "AlphainO has revised this and asks you to look again."], [stands("revised", {}, [], { askedBy: null }), "已修改，等你再看一次。", "Revised, waiting for you to look again."],
     [stands("sent-back", {}, [], { reason: "Too long" }), "你要求修改：Too long", "Changes requested by you: Too long"], [stands("approved", {}, []), "你已通过。", "Approved by you."], [stands("changed", {}, []), "你通过之后，笔记有修改。", "Approved by you, changed since."],
   ] as const;
   for (const [now, zh, en] of all) assert.deepEqual(says(now, me), [zh, en]);
@@ -68,7 +70,9 @@ test("a step stands there only when he may take it, the one that everybody waits
   assert.deepEqual(offered(asked, looker("bob")), [["approve", "send-back", "give-back"], "approve"]);
   assert.deepEqual(offered(asked, looker("bob"), by => by.id !== "review.give-back"), [["approve", "send-back"], "approve"], "no button for what this Orbit can't do or refuses");
   assert.deepEqual(offered(stands("waiting", { bob: "waiting" }, ["bob"], { can: ["submit", "update", "withdraw"] }), looker("alice")), [["withdraw"], undefined]);
-  assert.deepEqual(offered(stands("sent-back", { bob: "sent-back" }, ["alice"], { can: ["revise", "withdraw"] }), looker("alice")), [["revise", "withdraw"], "revise"]);
+  const mine = stands("sent-back", { bob: "sent-back" }, ["alice"], { can: ["revise", "withdraw"] });
+  assert.deepEqual(offered(mine, looker("alice")), [["revise", "withdraw"], "revise"]);
+  assert.deepEqual(offeredOf({ ...mine, can: ["revise", "approve", "send-back", "withdraw"] }, item, looker("alice"), () => true).steps.map(one => one.rare ?? false), [false, false, true, true], "two in the open at most, and taking the review back is never one of them");
   const block = stands("sent-back", { bob: "sent-back", carol: "waiting" }, ["alice"], { can: ["approve", "send-back"] }), settles = (by: string, now = block) => offeredOf(now, item, looker(by), () => true).steps.find(one => one.id === "approve")!.says;
   assert.match(JSON.stringify(settles("carol")), /settled.*Bob/);
   assert.equal(settles("bob"), undefined, "his own request falls with his approval, which needs no word");
@@ -85,5 +89,12 @@ test("he compares with the version he answered last, else with the approved one,
   assert.deepEqual(onlyProperties(note("Status: Draft\nTags: [a]\nOwner: x"), note("Status: Final\nTags: [a]\nDue: 2027-01-08")), ["Status", "Owner", "Due"]);
   assert.deepEqual(onlyProperties("Text\n", note("Status: Draft")), ["Status"]);
   assert.equal(onlyProperties(note("Status: Draft"), note("Status: Final", "Other\n")), null);
-  assert.equal(onlyProperties(note("Status: [Draft"), note("Status: Final")), null, "what can't be read is compared as text");
+  assert.deepEqual(onlyProperties(note("Tags:\n- a\n- b\nNote: |\n  one\n  two\n\"A: B\": 1"), note("Tags:\n- a\nNote: |\n  one\n  three\n\"A: B\": 1")), ["Tags", "Note"], "with all the lines that belong to them");
+  assert.equal(onlyProperties(note("Status: Draft\nno property at all"), note("Status: Final")), null, "what can't be read is compared as text");
+});
+
+test("a folded line says by itself what is in it", { tags: ["review.what-changed", "review.flow"] }, () => {
+  assert.deepEqual(answersOf({ people: people({ bob: "approved", carol: "waiting", wang: "waiting" }), enough: "every" }), { zh: "1 人已通过，2 人还没有答复，每个人都要通过", en: "1 approved, 2 still to answer, everybody has to approve" });
+  assert.equal(answersOf({ people: people({ bob: "sent-back" }), enough: "every" }).en, "1 requested changes", "one person alone needs no rule");
+  assert.deepEqual([talkOf([{ resolved: false }, { resolved: true }]), talkOf([{ resolved: true }, { resolved: true }])], [{ zh: "1 段讨论未解决，1 段已解决", en: "1 open thread, 1 resolved" }, { zh: "2 段讨论已解决", en: "2 resolved threads" }]);
 });

@@ -1,11 +1,22 @@
 import { countedText, type ReviewCheckOutput } from "../../contracts/review.ts";
-import { readYaml } from "../../shared/markdown/yaml.ts";
 import { Diff, h, sentence, type Child, type Words } from "../../ui/index.ts";
 
 const front = /^---[ \t]*\n((?:[^]*?\n)?)---[ \t]*(?:\n|$)/;
+/** Each property with its lines. Which of them differ is seen without knowing what they mean; null where a line belongs to none. */
+function linesOf(properties: string): ReadonlyMap<string, string> | null {
+  const all = new Map<string, string>();
+  let name: string | null = null;
+  for (const line of properties.split("\n")) {
+    const begins = /^(?![\s#-])(.+?):(?:\s|$)/.exec(line)?.[1];
+    if (begins !== undefined) all.set(name = begins, line);
+    else if (name !== null && /^(?:[\s#-]|$)/.test(line)) all.set(name, all.get(name)! + "\n" + line.trimEnd());
+    else if (line.trim() && !line.startsWith("#")) return null;
+  }
+  return all;
+}
 function halves(text: string): { readonly body: string; readonly properties: ReadonlyMap<string, string> | null } {
-  const found = front.exec(text), read = found ? readYaml(found[1]!) : null;
-  return { body: found ? text.slice(found[0].length) : text, properties: !read ? new Map() : read.ok ? new Map(read.entries.map(({ key, value }) => [key, JSON.stringify(value)])) : null };
+  const found = front.exec(text);
+  return { body: found ? text.slice(found[0].length) : text, properties: linesOf(found?.[1]?.trimEnd() ?? "") };
 }
 /** The names of the properties that differ when nothing else does, else null. */
 export function onlyProperties(before: string, after: string): readonly string[] | null {

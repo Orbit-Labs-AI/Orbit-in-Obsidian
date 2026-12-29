@@ -40,6 +40,10 @@
     margin: 0;
   }
 
+  .orbit-note-top-slot .orbit-action-row > .orbit-state-mark {
+    flex: none;
+  }
+
   .orbit-note-top-slot .orbit-action-row > .orbit-native {
     flex: none;
     inline-size: 0;

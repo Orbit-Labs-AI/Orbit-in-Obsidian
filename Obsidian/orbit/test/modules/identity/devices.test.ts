@@ -71,7 +71,7 @@ async function smuggle(at: Seat, key: string, set: { line: string; signature: st
   await at.rest();
 }
 
-test("enrolment takes a yes on each side, shows first-request order, and notifies an open status bar when a second device appears", { tags: ["identity.trust", "identity.agents", "identity.status", "identity.devices"] }, async t => {
+test("enrolment takes a yes on each side, shows first-request order, and notifies an open status bar when a second device appears", { tags: ["identity.trust", "identity.agents", "identity.devices"] }, async t => {
   const mac = await Seat.at("Mac");
   const pad = await Seat.at("iPad", "tablet");
   t.after(async () => {
@@ -172,7 +172,7 @@ test("verdict 1 #1: removing a device lists unpaired peers as unknown, allows re
   assert.equal(await fresh.is(phone), "gone");
 });
 
-test("removal across mutually paired devices: immediate here, synced elsewhere, survives restart and vault rollback", { tags: ["identity.remove-device", "identity.writer"] }, async t => {
+test("removal across mutually paired devices: immediate here, synced elsewhere, survives restart and vault rollback", { tags: ["identity.remove-device"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pad.press(updateAgent, agent);
@@ -374,7 +374,7 @@ test("a request has one address; switching off stops; nothing falls back", { tag
   assert.equal(await mayStart(mac, toMac), "off");
 });
 
-test("names, cards and claims are only words; taken also guards linkRecords; claims are keyed by card key", { tags: ["identity.writer", "identity.trust"] }, async t => {
+test("names, cards and claims are only words; taken also guards linkRecords; claims are keyed by card key", { tags: ["identity.trust"] }, async t => {
   const [mac, pad, thief] = (await seats(t, "Mac", "iPad", "iPad")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pair(mac, pad);
@@ -399,7 +399,7 @@ test("names, cards and claims are only words; taken also guards linkRecords; cla
   assert.equal(mac.identity.here().waiting, 1, "forged duplicate device ID stays tracked by card key");
 });
 
-test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash between local write and publish", { tags: ["identity.writer", "identity.devices", "identity.silent-devices"] }, async t => {
+test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash between local write and publish", { tags: ["identity.devices"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await mac.press(updateAgent, agent);
   const wrote = { by: { person: pad.person }, device: pad.host.id };
@@ -530,7 +530,7 @@ test("two people (ag-reach / team.md first part): each says yes once, owner's ru
   assert.equal(mac.identity.author({ by: { person: bob.person }, device: bob.host.id }), bob.person);
 });
 
-test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevices", { tags: ["identity.devices", "identity.overview"] }, async t => {
+test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevices", { tags: ["identity.devices"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await yes(mac, pad);
   await meet(mac, pad);

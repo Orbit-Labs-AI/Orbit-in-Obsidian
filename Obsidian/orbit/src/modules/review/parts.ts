@@ -6,6 +6,7 @@ import type { Context, Draw, Name, Stay, Stop } from "../../kernel/index.ts";
 import { asWritten, h, list, mount, Native, PersonMark, state, StateMark, Time, type Life, type Words } from "../../ui/index.ts";
 import { changesOf, comparedWith } from "./diff.ts";
 import { asked, checked, follow } from "./follow.ts";
+import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
 import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { remarksOn, type Remark } from "./threads.ts";
@@ -30,11 +31,12 @@ export function answersOf({ people, enough }: Pick<ReviewCheckOutput, "people" |
 }
 export function talkOf(all: readonly Pick<Remark, "resolved">[]): Name {
   const settled = all.filter(one => one.resolved).length, open = all.length - settled;
-  return { zh: [...open ? [`${open} 段未解决`] : [], ...settled ? [`${settled} 段已解决`] : []].join("，"), en: [...open ? [`${open} open`] : [], ...settled ? [`${settled} resolved`] : []].join(", ") };
+  const threads = (open || settled) === 1 ? "thread" : "threads";
+  return open ? { zh: `${open} 段讨论未解决${settled ? `，${settled} 段已解决` : ""}`, en: `${open} open ${threads}${settled ? `, ${settled} resolved` : ""}` } : { zh: `${settled} 段讨论已解决`, en: `${settled} resolved ${threads}` };
 }
 
 /** What the dialog of a review shows besides its sentence: what has changed, who has answered what, and the comments written meanwhile. */
-export function partsOf(context: Context, reads: Reviews): Readonly<Record<"changes" | "people" | "comments", PartCode>> {
+export function partsOf(context: Context, reads: Reviews, names: Names): Readonly<Record<"changes" | "people" | "comments", PartCode>> {
   const remarks = (item: ReviewKey, stay: Stay, show: (all: readonly Remark[]) => void): Stop => follow(stay, async () => {
     const register = await reads.register(), named = stay.get(reviews, item)?.file, file = named && canonicalFileKey(register, named);
     const began = file && reviewsOf(stay, register, file).flatMap(one => [...one.requests, ...one.decisions].map(step => step.at)).toSorted()[0];
@@ -54,8 +56,8 @@ export function partsOf(context: Context, reads: Reviews): Readonly<Record<"chan
     mount(screen, stay, ({ life }) => {
       const { item } = screen.input as { item: ReviewKey }, now = checked(stay, life, () => ({ review: item }));
       const props = {
-        label: words.people, place: "review.people", id: (one: Answer) => one.person, name: (one: Answer) => stay.nameOf(one.person), empty: words.nobody, facts: [when<Answer>()],
-        title: (one: Answer) => h(PersonMark, { name: stay.nameOf(one.person), kind: one.person === stay.me ? "me" : "person", seal: true, left: one.is === "left" }),
+        label: words.people, place: "review.people", id: (one: Answer) => one.person, name: (one: Answer) => stay.say(names.of(one.person)), empty: words.nobody, facts: [when<Answer>()],
+        title: (one: Answer) => h(PersonMark, { name: stay.say(names.of(one.person)), kind: one.person === stay.me ? "me" : "person", seal: true, left: one.is === "left" }),
         after: (one: Answer) => { const { zh, en } = personStates[one.is]; return h(StateMark, { state: marks[one.is], label: [zh, en] }); },
         more: (one: Answer) => one.reason && h(Native, { key: one.at ?? "", mount: (element: HTMLElement, own: Life) => { context.use(fields)(own).show(element, { text: one.reason, shape: "short" }); } }),
       };
@@ -69,7 +71,7 @@ export function partsOf(context: Context, reads: Reviews): Readonly<Record<"chan
       const props = {
         label: words.comments, place: "review.comments", id: (one: Remark) => one.thread, name: (one: Remark) => firstLine(one.text), empty: words.quiet, done: (one: Remark) => one.resolved,
         sign: (one: Remark) => h(StateMark, { state: one.resolved ? "done" : "todo", label: one.resolved ? words.settled : words.open, words: "hidden" }),
-        facts: [{ id: "who", name: words.who, width: 120, draw: (one: Remark) => asWritten(one.agent ? "Agent" : stay.nameOf(one.person)) }, when<Remark>()],
+        facts: [{ id: "who", name: words.who, width: 120, draw: (one: Remark) => asWritten(stay.say(names.of(one.person, one.agent))) }, when<Remark>()],
         onOpen: async (one: Remark) => { await send({ by: openThread, input: { thread: one.thread } }, null); screen.close(); },
       };
       return () => list({ ...props, rows: rows.value });

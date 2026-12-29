@@ -37,7 +37,7 @@ export function offeredOf(now: Offering, item: Seen, looker: Looker, may: (by: A
       words: { name: { zh: "为什么不再需要审阅", en: "Why it needs no review any more" } }, act: ({ words }) => act(withdrawReview, { review, ...words.trim() && { note: words.trim() } }, []),
     } },
   };
-  const steps = (Object.entries(all) as [ReviewAction, NonNullable<typeof all[ReviewAction]>][]).filter(([id, { by }]) => can.includes(id) && may(by)).map(([id, { step }], at): Step => ({ id, item, ...step, ...at >= IN_THE_OPEN && { rare: true } }));
+  const steps = (Object.entries(all) as [ReviewAction, NonNullable<typeof all[ReviewAction]>][]).filter(([id, { by }]) => can.includes(id) && may(by)).map(([id, { step }], at): Step => ({ id, item, ...step, ...(at >= IN_THE_OPEN || id === "withdraw") && { rare: true } }));
   const mine = solo || now.turn.includes(me), wanted = state === "sent-back" ? "revise" : state === "approved" ? "" : "approve";
   return { steps, next: mine && steps.some(step => step.id === wanted) ? wanted : undefined };
 }

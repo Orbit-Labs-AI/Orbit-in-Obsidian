@@ -1,4 +1,5 @@
 import { registerChanged, registeredFiles } from "../../contracts/document.ts";
+import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { checkReview, reviews, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { filesChanged, type AnyCollection, type Of, type Stay } from "../../kernel/index.ts";
 import { state, type Life, type Live } from "../../ui/index.ts";
@@ -22,9 +23,10 @@ export function follow(stay: Stay, tell: (news: News) => void, also: readonly An
       if (!ended && !stay.signal.aborted) tell(news);
     });
   };
-  const all = () => { hear(null); }, stops = [...[reviews, registeredFiles, ...also].map(of => stay.live(of, {}, all)), stay.rights(all)];
+  const all = () => { hear(null); }, stops = [...[reviews, registeredFiles, ...also].map(of => stay.live(of, {}, all)), stay.rights(all), stay.items(identityReads, all)];
   stay.on(filesChanged, ({ files, moved }) => { hear([...files.map(one => one.path), ...moved.flatMap(one => [one.from, one.to])]); });
   stay.on(registerChanged, all);
+  stay.on(identityChanged, all);
   return () => { ended = true; for (const stop of stops) stop(); };
 }
 

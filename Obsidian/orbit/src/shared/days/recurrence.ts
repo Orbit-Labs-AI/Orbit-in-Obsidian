@@ -53,6 +53,7 @@ export interface ExpandResult {
 export interface AdvanceOptions {
   readonly start: Day;
   readonly scheduled: Day;
+  readonly effective?: Day;
   readonly asOf: Day;
   readonly completedOn?: Day;
   readonly completedCount?: number;
@@ -104,7 +105,7 @@ function assertWeekday(wd: number): Weekday {
   return wd as Weekday;
 }
 
-function normalizeRule(rule: RecurrenceRule): NormalizedRule {
+export function normalizeRule(rule: RecurrenceRule): NormalizedRule {
   if (rule.frequency !== "daily" && rule.frequency !== "weekly" && rule.frequency !== "monthly" && rule.frequency !== "yearly") {
     throw new RangeError("Invalid frequency: " + String(rule.frequency));
   }
@@ -241,7 +242,7 @@ function orderedWeekdaysForWeek(weekdays: readonly Weekday[], weekStart: Weekday
   return weekdays.map((w) => (w - weekStart + 7) % 7).sort((a, b) => a - b);
 }
 
-function* nominalCandidates(start: Day, norm: NormalizedRule): Generator<Day, void, void> {
+function* nominalCandidates(start: Day, norm: NormalizedRule, afterCompletion = false): Generator<Day, void, void> {
   const startIdx = dayToIndex(start);
   const startParts = parseDayParts(start);
 
@@ -267,7 +268,7 @@ function* nominalCandidates(start: Day, norm: NormalizedRule): Generator<Day, vo
   if (norm.frequency === "monthly") {
     const startTotalMonths = (startParts.year - 1) * 12 + (startParts.month - 1);
     const targetDay = norm.monthDay ?? startParts.day;
-    for (let step = 0; ; step++) {
+    for (let step = afterCompletion ? 1 : 0; ; step++) {
       const totalMonths = startTotalMonths + step * norm.interval;
       const year = Math.floor(totalMonths / 12) + 1;
       if (year > 9999) return;
@@ -279,7 +280,7 @@ function* nominalCandidates(start: Day, norm: NormalizedRule): Generator<Day, vo
 
   const targetMonth = norm.month ?? startParts.month;
   const targetDay = norm.monthDay ?? startParts.day;
-  for (let year = startParts.year; year <= 9999; year += norm.interval) {
+  for (let year = startParts.year + (afterCompletion ? norm.interval : 0); year <= 9999; year += norm.interval) {
     const cand = norm.monthWeekday ? resolveMonthWeekday(year, targetMonth, norm.monthWeekday) : resolveMonthDay(year, targetMonth, targetDay);
     if (cand !== null && cand >= start) yield cand;
   }
@@ -332,56 +333,6 @@ export function expandRecurrence(start: Day, rule: RecurrenceRule, options: Expa
   return { occurrences: out, missingYears: [...missingSet].sort((a, b) => a - b) };
 }
 
-function nextAfterCompletion(anchor: Day, norm: NormalizedRule): Day | null {
-  const idx = dayToIndex(anchor);
-  const parts = parseDayParts(anchor);
-
-  if (norm.frequency === "daily") {
-    const next = idx + norm.interval;
-    return next <= MAX_DAY_INDEX ? indexToDay(next) : null;
-  }
-
-  if (norm.frequency === "weekly") {
-    if (!norm.weekdays) {
-      const next = idx + norm.interval * 7;
-      return next <= MAX_DAY_INDEX ? indexToDay(next) : null;
-    }
-    const offsets = orderedWeekdaysForWeek(norm.weekdays, norm.weekStart);
-    if (norm.interval === 1) {
-      const curWeekStart = weekStartIndex(idx, norm.weekStart);
-      for (let w = 0; w <= 1; w++) {
-        for (const off of offsets) {
-          const candIdx = curWeekStart + w * 7 + off;
-          if (candIdx > idx) return candIdx <= MAX_DAY_INDEX ? indexToDay(candIdx) : null;
-        }
-      }
-    }
-    const target = weekStartIndex(idx, norm.weekStart) + norm.interval * 7 + offsets[0]!;
-    return target <= MAX_DAY_INDEX ? indexToDay(target) : null;
-  }
-
-  if (norm.frequency === "monthly") {
-    const baseTotalMonths = (parts.year - 1) * 12 + (parts.month - 1);
-    const targetDay = norm.monthDay ?? parts.day;
-    for (let step = 1; ; step++) {
-      const totalMonths = baseTotalMonths + step * norm.interval;
-      const year = Math.floor(totalMonths / 12) + 1;
-      if (year > 9999) return null;
-      const month = (totalMonths % 12) + 1;
-      const cand = norm.monthWeekday ? resolveMonthWeekday(year, month, norm.monthWeekday) : resolveMonthDay(year, month, targetDay);
-      if (cand !== null) return cand;
-    }
-  }
-
-  const targetMonth = norm.month ?? parts.month;
-  const targetDay = norm.monthDay ?? parts.day;
-  for (let year = parts.year + norm.interval; year <= 9999; year += norm.interval) {
-    const cand = norm.monthWeekday ? resolveMonthWeekday(year, targetMonth, norm.monthWeekday) : resolveMonthDay(year, targetMonth, targetDay);
-    if (cand !== null) return cand;
-  }
-  return null;
-}
-
 const candidatesPerGregorianCycle: Record<Frequency, number> = {
   daily: 7, weekly: 7, monthly: 400 * 12, yearly: 400,
 };
@@ -389,6 +340,7 @@ const candidatesPerGregorianCycle: Record<Frequency, number> = {
 export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions): AdvanceResult {
   if (!isDay(options.start)) throw new RangeError("Invalid start day: " + String(options.start));
   if (!isDay(options.scheduled)) throw new RangeError("Invalid scheduled day: " + String(options.scheduled));
+  if (options.effective !== undefined && !isDay(options.effective)) throw new RangeError("Invalid effective day");
   if (!isDay(options.asOf)) throw new RangeError("Invalid asOf day: " + String(options.asOf));
   if (options.completedOn !== undefined && !isDay(options.completedOn)) {
     throw new RangeError("Invalid completedOn day: " + String(options.completedOn));
@@ -400,56 +352,25 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
   const exhausted = (day: Day) => parseDayParts(day).year > calendar.lastExceptionYear
     && ++rejected >= candidatesPerGregorianCycle[norm.frequency];
 
-  if (norm.from === "completion") {
-    const completedCount = options.completedCount ?? 1;
-    if (norm.count !== undefined && completedCount >= norm.count) {
-      return { next: null, missed: [], skippedCount: 0, ended: true, reason: "ended", missingYears: [] };
-    }
-    let anchor = options.completedOn ?? options.asOf;
-    let occ: Occurrence | null = null;
-    let endedByUntil = false;
-
-    for (;;) {
-      const scheduled = nextAfterCompletion(anchor, norm);
-      if (scheduled === null) break;
-      if (norm.until !== undefined && scheduled > norm.until && norm.onNonWorking !== "previous-working-day") {
-        endedByUntil = true;
-        break;
-      }
-      const adjusted = applyHolidayAdjust(scheduled, norm.onNonWorking, calendar);
-      addMissing(missingSet, adjusted.missing);
-      if (adjusted.occ !== null) {
-        occ = adjusted.occ;
-        break;
-      }
-      if (exhausted(scheduled)) break;
-      anchor = scheduled;
-    }
-
-    const missingYears = [...missingSet].sort((a, b) => a - b);
-    if (occ === null) {
-      return endedByUntil
-        ? { next: null, missed: [], skippedCount: 0, ended: true, reason: "ended", missingYears }
-        : { next: null, missed: [], skippedCount: 0, ended: false, reason: "no-day-found", missingYears };
-    }
-    if (norm.until !== undefined && occ.effective > norm.until) {
-      return { next: null, missed: [], skippedCount: 0, ended: true, reason: "ended", missingYears };
-    }
-    return { next: occ, missed: [], skippedCount: 0, ended: false, missingYears };
-  }
-
+  const completion = norm.from === "completion";
+  const anchor = completion ? options.completedOn ?? options.asOf : options.scheduled;
+  const effective = completion ? anchor : options.effective;
   const missed: Occurrence[] = [];
   let firstFuture: Occurrence | null = null;
-  let seriesCount = 0;
-  let lastEffective: Day | null = null;
+  let seriesCount = effective !== undefined ? options.completedCount ?? 1 : 0;
+  if (norm.count !== undefined && seriesCount >= norm.count) {
+    return { next: null, missed, skippedCount: 0, ended: true, reason: "ended", missingYears: [] };
+  }
+  let lastEffective: Day | null = effective ?? null;
   let endedByRule = false;
 
-  for (const scheduled of nominalCandidates(options.start, norm)) {
+  for (const scheduled of nominalCandidates(completion ? anchor : options.start, norm, completion)) {
+    const pastCurrent = scheduled > anchor;
+    if (!pastCurrent && effective !== undefined) continue;
     if (norm.until !== undefined && scheduled > norm.until && norm.onNonWorking !== "previous-working-day") {
       endedByRule = true;
       break;
     }
-    const pastCurrent = scheduled > options.scheduled;
     const { occ, missing } = applyHolidayAdjust(scheduled, norm.onNonWorking, calendar);
     if (occ === null) {
       if (norm.until !== undefined && scheduled > norm.until) {
@@ -463,7 +384,8 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
       continue;
     }
     rejected = 0;
-    if (norm.onNonWorking !== "none" && lastEffective !== null && occ.effective === lastEffective) continue;
+    if (pastCurrent) addMissing(missingSet, missing);
+    if (lastEffective !== null && occ.effective <= lastEffective) continue;
     if (norm.until !== undefined && occ.effective > norm.until) {
       endedByRule = true;
       break;
@@ -472,8 +394,7 @@ export function advanceRecurrence(rule: RecurrenceRule, options: AdvanceOptions)
     seriesCount++;
 
     if (pastCurrent) {
-      addMissing(missingSet, missing);
-      if (occ.effective < options.asOf) {
+      if (!completion && occ.effective < options.asOf) {
         missed.push(occ);
       } else {
         firstFuture = occ;
@@ -539,6 +460,7 @@ export function describeRecurrence(rule: RecurrenceRule, locale: "zh" | "en", op
   const startParts = options?.start ? parseDayParts(options.start) : undefined;
   const startWd = options?.start ? weekday(options.start) : undefined;
   const isEveryWorkingDay = norm.frequency === "daily" && norm.interval === 1 && norm.onNonWorking === "skip";
+  const isEveryWeekday = norm.frequency === "weekly" && norm.interval === 1 && norm.weekdays?.join() === "1,2,3,4,5";
 
   const effWeekdays = norm.weekdays ?? (norm.frequency === "weekly" && startWd !== undefined ? [startWd] : undefined);
   const effMonth = norm.month ?? (norm.frequency === "yearly" ? startParts?.month : undefined);
@@ -548,6 +470,8 @@ export function describeRecurrence(rule: RecurrenceRule, locale: "zh" | "en", op
   if (locale === "zh") {
     if (isEveryWorkingDay) {
       text = "每个工作日";
+    } else if (isEveryWeekday) {
+      text = "每周一至周五";
     } else if (norm.frequency === "daily") {
       text = norm.interval === 1 ? "每天" : "每 " + norm.interval + " 天";
     } else if (norm.frequency === "weekly") {
@@ -588,6 +512,8 @@ export function describeRecurrence(rule: RecurrenceRule, locale: "zh" | "en", op
 
   if (isEveryWorkingDay) {
     text = "Every working day";
+  } else if (isEveryWeekday) {
+    text = "Every weekday (Mon–Fri)";
   } else if (norm.frequency === "daily") {
     text = norm.interval === 1 ? "Every day" : "Every " + norm.interval + " days";
   } else if (norm.frequency === "weekly") {

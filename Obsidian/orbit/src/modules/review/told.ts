@@ -3,7 +3,7 @@ import type { Day, Name } from "../../kernel/index.ts";
 import { formatDay } from "../../ui/index.ts";
 
 /** Who looks: the same review says something else to whoever asked, to whoever is asked and to everybody else. */
-export interface Looker { readonly me: string; readonly solo: boolean; readonly today: Day; nameOf(key: string): string }
+export interface Looker { readonly me: string; readonly solo: boolean; readonly today: Day; nameOf(person: string): Name; agentOf(person: string, agent: string): Name }
 export type Standing = Pick<ReviewCheckOutput, "state" | "people" | "turn" | "askedBy" | "due" | "approvedVersion" | "reason">;
 export interface Told { readonly words: Name; readonly with: Readonly<Record<string, string | Name>> }
 
@@ -12,13 +12,16 @@ const SHOWN = 3;
 const apart = (name: string): string => name.replace(/^(?=[!-~])/, " ").replace(/(?<=[!-~])$/, " ");
 export function peopleOf(all: readonly string[], { me, nameOf }: Pick<Looker, "me" | "nameOf">): Name {
   const sorted = all.toSorted((a, b) => Number(b === me) - Number(a === me)), shown = sorted.length > SHOWN ? sorted.slice(0, SHOWN - 1) : sorted, more = sorted.length - shown.length;
-  const zh = shown.map(one => one === me ? "你" : nameOf(one)).join("、"), en = [...shown.map(one => one === me ? "you" : nameOf(one)), ...more ? [`${more} others`] : []];
+  const zh = shown.map(one => one === me ? "你" : nameOf(one).zh).join("、"), en = [...shown.map(one => one === me ? "you" : nameOf(one).en), ...more ? [`${more} others`] : []];
   return { zh: more ? `${apart(zh).trimEnd()} 等 ${all.length} 人` : apart(zh), en: en.length > 1 ? `${en.slice(0, -1).join(", ")} and ${en.at(-1)}` : en[0] ?? "" };
 }
 function askerOf({ askedBy }: Standing, looker: Looker): Name | null {
   if (!askedBy) return null;
   const { person, agent } = askedBy, his = looker.solo || person === looker.me;
-  if (agent) return his ? { zh: "你的 Agent ", en: "Your agent" } : { zh: `${apart(looker.nameOf(person))}的 Agent `, en: `${looker.nameOf(person)}’s agent` };
+  if (agent) {
+    const { zh, en } = looker.agentOf(person, agent);
+    return his && en === "Agent" ? { zh: "你的 Agent ", en: "Your agent" } : { zh: apart(zh), en };
+  }
   return his ? null : peopleOf([person], looker);
 }
 function dayOf(day: Day, today: Day): Name {
