@@ -14,6 +14,12 @@ Keeps the model accounts of this device. The [contract](../../contracts/auth.ts)
 - A removed account is out of use at once. Its row goes once the keychain has let go of the key. Until then the row says so, and the next press or start tries again.
 - Which account pays is `model.choose-account`. This module never chooses one.
 
+## Using a program’s own sign-in
+
+`auth.list-ways` shows API keys, your own servers, installed programs and blocked sign-ins separately. Only the [agent module](../agent/README.md) reports program status. Listing starts nothing. **Check** checks the installation on this computer, not whether you are signed in. **Choose** shows where your question will go and whose account pays. After you agree, name the program when asking. A phone or tablet does not run it.
+
+Orbit never imports the program’s sign-in or switches to a paid API key if the program fails. If the program reports that you are signed out, sign in there before asking again. A program without a supported way to answer has no action.
+
 ## Entering a key
 
 A key is never the input of an operation. The window hands it to the point `auth.key-entry`:
