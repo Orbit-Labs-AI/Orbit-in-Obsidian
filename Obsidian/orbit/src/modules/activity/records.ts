@@ -19,7 +19,7 @@ export const recordsSource = (context: Context, things: Things): HappenedSource 
   read(look, { before, until, record, most }): Found {
     const moved = context.isOn(transferModule) ? [...look.all(runs)].flatMap(one => one.began ?? []).sort().at(-1) : undefined;
     if (!moved) return { lines: [], end: true, since: null };
-    const seen = seeing(look), told: Told[] = [], events = Map.groupBy([...things.events.values()].filter(one => things.tells(one)), one => one.of as AnyCollection);
+    const seen = seeing(look), told: Told[] = [], events = Map.groupBy([...things.events.values()].filter(one => things.tells(one) && one.of.oldRights), one => one.of as AnyCollection);
     for (const [of, fits] of events) for (const one of look.all(of)) {
       const row = one as unknown as Row, { made, last } = row.$, key = String(Object.values(row)[0]);
       if (!made.old || record && key !== record && row["thread"] !== record) continue;

@@ -43,13 +43,15 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const kept = (screen.look ?? {}) as { readonly filters?: Filters; readonly group?: unknown }, given = (screen.input ?? {}) as Filters;
     const filters = state<Filters>(Object.keys(given).length ? given : kept.filters ?? {}), search = state(filters.peek().search ?? ""), group = state<Grouping>(isGrouping(kept.group) ? kept.group : "day");
     const problem = state<Words | null>(null), turn = state(0), tick = state(0), identity = state<IdentityReads | undefined>(undefined);
+    /** Without reading them, so that an effect which draws anew doesn't wait for itself. */
+    const redraw = () => { tick.value = tick.peek() + 1; }, askAgain = () => { turn.value = turn.peek() + 1; };
     const sources = surface.items<Item<{ readonly name: Name }, HappenedSource>>(happened);
     life.own(stay.items(identityReads, all => {
       const one = all[0];
       if (!one || one.code) identity.value = one?.code;
       else void one.load().then(code => { if (!life.ended) identity.value = code; }, error => { problem.value = why(words.undone, error); });
     }));
-    stay.on(identityChanged, () => { tick.value++; });
+    stay.on(identityChanged, () => { redraw(); });
 
     // What is asked, and what has been read of it
 
@@ -57,7 +59,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const question = () => ({ ...asked.peek(), each: true, limit: STEP });
     const ask = async (more: { readonly before?: string; readonly soon?: boolean }) => (await stay.call(listActivity, { ...question(), ...more })).out;
     const result = surface.answer<Answer>(listActivity, () => { turn.value; sources.value; return { ...asked.value, each: true, soon: true, limit: STEP }; });
-    const begin = () => new Reel(before => ask({ before, soon: true }), () => { tick.value++; }, () => new Promise<void>(done => { life.after(REST, done); }));
+    const begin = () => new Reel(before => ask({ before, soon: true }), () => { redraw(); }, () => new Promise<void>(done => { life.after(REST, done); }));
     let reel = begin(), waiting: Reel | null = null, fills = 0;
     life.effect(() => { asked.value; reel.end(); reel = begin(); fills = 0; });
     life.effect(() => () => { reel.end(); });
@@ -148,7 +150,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
         sub("where", words.where, words.anywhere, where ? [where] : [], places(), id => ({ where: id })),
         { id: "activity.concerns", label: words.concerns, checked: Boolean(concerns), section: "change", onPress: () => change({ concerns: !concerns }) },
         { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), icon: id === group.peek() ? "check" : undefined, onPress: () => { group.value = id; } }))) },
-        { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; turn.value++; } },
+        { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; askAgain(); } },
       ];
     };
     const narrowed = (): Words | null => {
@@ -187,7 +189,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       }
       if (reel.answer && reel.more && !reel.reading && rows.length < FULL && fills < FILLS) { fills++; life.frame(() => { reel.older(); }); }
     };
-    const again = { label: words.retry, onPress: () => { problem.value = null; turn.value++; } };
+    const again = { label: words.retry, onPress: () => { problem.value = null; askAgain(); } };
 
     return () => {
       tick.value;

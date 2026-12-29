@@ -2,7 +2,14 @@ import {
   collection, command, contract, day, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
+import { comments, threads } from "./comment.ts";
+import { decisions } from "./decision.ts";
 import type { Act as Press } from "./detail.ts";
+import { registeredFiles } from "./document.ts";
+import { projects } from "./project.ts";
+import { reviews } from "./review.ts";
+import { tasks } from "./task.ts";
+import { runs } from "./transfer.ts";
 
 export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, arrived: 1_000_000, sources: 50 } as const;
 
@@ -173,6 +180,8 @@ export const toBuild = {
 export const activityModule = contract({
   id: "activity", name: { zh: "动态", en: "Activity" }, what: { zh: "按时间列出仓库里发生过的事，标出你上次查看之后的新变化。", en: "Shows what has happened in the vault, one thing after the other, and marks what is new since your last visit." },
   collections: [here],
+  /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
+  reads: [comments, decisions, projects, registeredFiles, reviews, runs, tasks, threads],
   operations: { listActivity, markSeen, openActivity },
   points: [happened],
   gives: [
