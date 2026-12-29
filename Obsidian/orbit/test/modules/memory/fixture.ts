@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {
   checkForget, createEntry, entries, forgetEntries, forgotten, getEntry, listEntries, listSubjects, memoryModule, mergeEntries, renameSubject, replaceEntry, updateEntry, type MemoryKey,
 } from "../../../src/contracts/memory.ts";
-import { contract, implement, operation, Refusal, shape, undo, writes, type Caller, type Day, type Module, type Of, type Operation, type Options, type Values } from "../../../src/kernel/index.ts";
+import { contract, implement, operation, Refusal, shape, undo, writes, type Caller, type Day, type Language, type Module, type Of, type Operation, type Options, type Setup, type Values } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -27,7 +27,12 @@ export const filling = (rows: readonly Values<typeof entries>[]): Module => {
   return { of, load: async () => ({ default: implement(of, () => ({ operations: { fill(tx) { for (const row of rows) tx.create(entries, row, { private: true }); } } })) }) };
 };
 
-export async function desk({ world = new World(24), of = [memory], device = new Device(world, [...around, ...of], "ada") }: { readonly world?: World; readonly of?: readonly Module[]; readonly device?: Device } = {}) {
+/** The window of somebody who reads this language. */
+class Reader extends Device {
+  language: Language = "en";
+  override setup(): Setup { return { ...super.setup(), language: this.language }; }
+}
+export async function desk({ world = new World(24), of = [memory], language = "en", device = Object.assign(new Reader(world, [...around, ...of], "ada"), { language }) }: { readonly world?: World; readonly of?: readonly Module[]; readonly language?: Language; readonly device?: Device } = {}) {
   const orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("memory").start());
   const as = (who: Caller) => <I, O, P>(operation: Operation<I, O, P>, input: NoInfer<I>, options: Options = {}) => world.finish(who.call(operation, input, options));

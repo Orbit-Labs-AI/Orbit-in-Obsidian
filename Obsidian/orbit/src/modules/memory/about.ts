@@ -29,7 +29,7 @@ type Dated = Pick<Memory, "about" | "since" | "until" | "$">;
 export const begins = ({ since, $ }: Pick<Dated, "since" | "$">): Day | null => since ?? ($.made.at ? localDay($.made.at) as Day : null);
 
 /** Which entries a subject brings: its own, for a dimension those of every name in it, for a stretch of time also what began or ended then. */
-export function bringing(subject: string, parse: (about: string) => Subject): (row: Dated) => boolean {
+export function bringing<Row extends Dated>(subject: string, parse: (about: string) => Subject, beginsOn: (row: Row) => Day | null): (row: Row) => boolean {
   const { in: dimension, name, key } = parse(subject), isTime = dimension === "time" && !key, span = isTime && name ? spanOf(name) : null;
   const isOwn = (about: string): boolean => {
     if (about === subject) return true;
@@ -39,7 +39,7 @@ export function bringing(subject: string, parse: (about: string) => Subject): (r
     return !span || !!part && isPart(part, span);
   };
   const isThen = (day: string | null): boolean => span ? isIn(span, day) : name === null && day !== null;
-  return isTime ? row => row.about.some(isOwn) || isThen(begins(row)) || isThen(row.until) : row => row.about.some(isOwn);
+  return isTime ? row => row.about.some(isOwn) || isThen(beginsOn(row)) || isThen(row.until) : row => row.about.some(isOwn);
 }
 
 /** What entries are about, as one caller sees it. Every spelling leads to the subject that is there already. */

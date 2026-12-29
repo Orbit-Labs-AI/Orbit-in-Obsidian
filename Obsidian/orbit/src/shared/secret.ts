@@ -15,7 +15,7 @@ const forms: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
   /(\bhttps?:\/\/[^\s/:@]+:)[^\s/@]+@/gi,
   /([?&](?:api[_-]?key|token|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|password|auth)=)[^&#\s]+/gi,
-  /((?:\b(?:password|passwd|passphrase|passcode|pwd|api[ _-]?key|access[ _-]?token|client[ _-]?secret|secret[ _-]?key)\b|密码|口令|密钥|令牌)\s*(?:is\b|=|:|：|是|为)\s*["'“‘「]?)(?=[\x21-\x7e]*[A-Za-z])(?=[\x21-\x7e]*(?:\d|[!#$%^&*+@~][\x21-\x7e]))[\x21-\x7e]{6,}/gi,
+  /((?:\b(?:password|passwd|passphrase|passcode|pwd|api[ _-]?key|access[ _-]?token|client[ _-]?secret|secret[ _-]?key)\b|密码|口令|密钥|令牌)\s*(?:is\b|=|:|：|是|为)\s*["'“‘「]?)(?!\[redacted\])(?=[\x21-\x7e]*[A-Za-z])(?=[\x21-\x7e]*(?:\d|[!#$%^&*+@~][\x21-\x7e]))[\x21-\x7e]{6,}/gi,
 ];
 
 /** The usual forms of passwords, keys and tokens. What must never keep or show one asks here. */

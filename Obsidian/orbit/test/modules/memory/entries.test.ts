@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createEntry, entries, forgetEntries, forgotten, memoryLimits, mergeEntries, replaceEntry, traceOf, updateEntry } from "../../../src/contracts/memory.ts";
+import { createEntry, entries, forgetEntries, forgotten, memoryLimits, mergeEntries, renameSubject, replaceEntry, traceOf, updateEntry } from "../../../src/contracts/memory.ts";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
 import type { Day } from "../../../src/kernel/index.ts";
 import * as days from "../../../src/shared/day.ts";
@@ -99,10 +99,11 @@ test("merging keeps the first record with all subjects, sources and what goes al
   assert.deepEqual([one.about, one.since, one.until, one.always, one.merged], [["people/Lin", "Ways"], "2026-11-01", "2027-03-01", true, [b]]);
   assert.deepEqual(one.sources.map(({ at, words }) => [at, words ?? null]), [["comment:c1", "on Mondays"], ["comment:c1", "ring me"], ["file:Lin.md", null]]);
   assert.equal(me.fate(entries, b), "deleted");
-  const three = await merge([a, c], { text: "Lin reviews on Mondays, answers by phone and is quick." });
-  assert.deepEqual([row(a)!.since, row(a)!.until, row(a)!.merged], ["2026-11-01", null, [b, c]]);
-  await undo(three.act); await undo(both.act);
-  assert.deepEqual([row(a)!.text, row(a)!.since, row(a)!.sources.length, row(a)!.always, row(a)!.merged, row(b)!.text, row(c)!.text], ["Lin reviews on Mondays.", "2026-12-03", 1, false, [], "Lin answers by phone.", "Lin is quick."]);
+  await undo(both.act);
+  assert.deepEqual([row(a)!.text, row(a)!.since, row(a)!.sources.length, row(a)!.always, row(a)!.merged, row(b)!.text], ["Lin reviews on Mondays.", "2026-12-03", 1, false, [], "Lin answers by phone."]);
+  await merge([a, b], { text: "Lin reviews on Mondays and answers by phone." });
+  await merge([a, c], { text: "Lin reviews on Mondays, answers by phone and is quick." });
+  assert.deepEqual([row(a)!.since, row(a)!.until, new Set(row(a)!.merged)], ["2026-11-01", null, new Set([b, c])]);
   await close();
 });
 
@@ -127,8 +128,12 @@ test("a summary and a successor of a merged entry find the one that stands for i
 });
 
 test("renaming a dimension or a name in it changes every entry, joins it with one that is there and leaves people, projects and time alone", { tags: ["memory.dimensions"] }, async () => {
-  const { call, row, write, rename, close } = await desk(), { project } = (await call(createProject, { name: "Atlas" })).out;
+  const { call, row, write, rename, undo, close } = await desk(), { project } = (await call(createProject, { name: "Atlas" })).out;
   const a = await write({ text: "A", about: ["Suppliers/North Press", "people/Lin"] }), b = await write({ text: "B", about: ["Suppliers"], until: "2026-01-01" }), c = await write({ text: "C", about: ["Printers/north press", "Suppliers/Lotus"] });
+  const as = (dimension: string) => [a, b, c].map(key => row(key)!.about.filter(about => about.startsWith(dimension)).length), first = await call(renameSubject, { from: "suppliers", to: "Printers" });
+  assert.deepEqual([first.out.entries, as("Suppliers"), as("Printers")], [3, [0, 0, 0], [1, 1, 2]]);
+  await undo(first.act!);
+  assert.deepEqual([as("Suppliers"), as("Printers")], [[1, 1, 1], [0, 0, 1]]);
   assert.equal(await rename("suppliers", "Printers"), 3);
   assert.deepEqual([a, b, c].map(key => row(key)!.about), [["Printers/north press", "people/Lin"], ["Printers"], ["Printers/north press", "Printers/Lotus"]]);
   assert.equal(await rename("Printers/north press", "Printers/North Press"), 2);

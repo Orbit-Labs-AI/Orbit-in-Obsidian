@@ -51,6 +51,10 @@ export function entryReads(context: Context) {
   const parsed = new Map<string, Subject>();
   const parse = (about: string): Subject => { let one = parsed.get(about); if (!one) parsed.set(about, one = subjectOf(about)); return one; };
 
+  /** Kept with the row, which never changes: the calendar of a time zone is the dearest part of counting thousands. */
+  const beginnings = new WeakMap<Memory, { readonly day: Day | null }>();
+  const beginsOn = (row: Memory): Day | null => { let known = beginnings.get(row); if (!known) beginnings.set(row, known = { day: begins(row) }); return known.day; };
+
   const nameOf = (look: Look, { in: dimension, name, key }: Subject): string => {
     if (key === "person:me") return context.say({ zh: "我", en: "Me" });
     if (key) { const known = look.nameOf(key); return known === key ? context.say({ zh: "已经不在这里", en: "No longer here" }) : known; }
@@ -96,7 +100,7 @@ export function entryReads(context: Context) {
       let rows = [...eye.all(entries)].filter(row => only[which](row, on));
       if (about !== undefined) {
         const subject = new Subjects(eye, context.me).find(about);
-        rows = subject === null ? [] : rows.filter(bringing(subject, parse));
+        rows = subject === null ? [] : rows.filter(bringing(subject, parse, beginsOn));
       }
       const words = fold(search ?? "").split(" ").filter(Boolean);
       if (words.length) {
@@ -115,7 +119,7 @@ export function entryReads(context: Context) {
       for (const row of eye.all(entries)) {
         const is = only.ended(row, on) ? "ended" : only.coming(row, on) ? "coming" : "holds", subjects = new Set<string>();
         for (const about of row.about) { subjects.add(about); subjects.add(parse(about).in); }
-        for (const day of [begins(row), row.until]) if (day) subjects.add(monthOf(day)).add("time");
+        for (const day of [beginsOn(row), row.until]) if (day) subjects.add(monthOf(day)).add("time");
         total[is]++;
         if (needsLook(row)) total.look++;
         for (const about of subjects) {

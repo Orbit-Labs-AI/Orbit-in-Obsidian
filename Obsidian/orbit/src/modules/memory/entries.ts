@@ -1,7 +1,7 @@
 import {
   createEntry, dimensions, entries, forgotten, getEntry, holdsOn, memoryLimits as limits, keysOf, lookOf, mergeEntries, plainWords, renameSubject, replaceEntry, subjectOf, traceOf, updateEntry, type Memory, type MemoryKey, type Source,
 } from "../../contracts/memory.ts";
-import { digest, Refusal, type Context, type Day, type Eye, type Of, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type Act, type Context, type Day, type Eye, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { holdsSecret } from "../../shared/secret.ts";
 import { checkWholeRead } from "../../shared/whole-text.ts";
@@ -152,6 +152,10 @@ export function entryWrites(context: Context) {
     },
 
     mergeEntries: {
+      /** Undo takes back what it finds in the act itself, so only the right to see each entry is asked again. */
+      async checkUndo({ do: changes }: Act, eye: Eye) {
+        for (const { in: of, id } of changes) if (of === entries.id && eye.fate(entries, id as MemoryKey) === "unknown") throw missing();
+      },
       async look({ entries: which, details }: Of<typeof mergeEntries.input>, eye: Eye) {
         return details === undefined ? eye.texts(entries, which.filter(key => eye.get(entries, key)?.details.length), "details") : new Map<MemoryKey, string>();
       },
