@@ -259,10 +259,7 @@ export function plainCore(
     const list = ensureNoteIndex();
     const query = link.text.slice(2).toLowerCase();
     const currentNote = options.note();
-    const lastOpen =
-      typeof (app.workspace as unknown as { getLastOpenFiles?: () => readonly string[] }).getLastOpenFiles === "function"
-        ? (app.workspace as unknown as { getLastOpenFiles: () => readonly string[] }).getLastOpenFiles()
-        : [];
+    const lastOpen = typeof app.workspace.getLastOpenFiles === "function" ? app.workspace.getLastOpenFiles() : [];
     const recentRank = new Map<string, number>();
     for (let i = 0; i < lastOpen.length; i++) {
       const path = lastOpen[i]!;
