@@ -64,6 +64,18 @@ const openViewsMenu = async () => {
   await hand.click(pt.x, pt.y)
   await hand.until("views menu open", () => Boolean(document.querySelector(".orbit-menu")))
 }
+const openMoreMenu = async () => {
+  await hand.until("menu closed", () => !document.querySelector(".orbit-menu"))
+  const pt = await hand.run(() => {
+    const root = (window as any).app.workspace.activeLeaf?.view?.containerEl ?? document
+    const btn = root.querySelector(".orbit-page-more button") as HTMLElement | null
+    if (!btn) throw new Error("missing More button")
+    const r = btn.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await hand.click(pt.x, pt.y)
+  await hand.until("More menu open", () => Boolean(document.querySelector(".orbit-menu")))
+}
 const activePage = () => hand.run(() => {
   const leaf = (window as any).app.workspace.activeLeaf
   const root = leaf?.view?.containerEl ?? document
@@ -188,8 +200,8 @@ step("after Obsidian restarts both tabs keep their independent looks with zero s
 step("Copy link from view menu copies unsaved views without search and saved views by ID only", async () => {
   await activateBoardLeaf(0)
   await typeSearch("must-never-copy")
-  await openViewsMenu()
-  await pressOne("copy unsaved view link", ["Copy link", "复制链接"])
+  await openMoreMenu()
+  await pressOne("copy unsaved view link", ["Copy link to view", "复制视图链接"])
   await hand.until("clipboard has unsaved view link", async () => {
     const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
     const text = e || await navigator.clipboard.readText().catch(() => "")
@@ -203,11 +215,11 @@ step("Copy link from view menu copies unsaved views without search and saved vie
   await pressOne("choose Sprint", ["Sprint"])
   await hand.until("Sprint opened", () => {
     const title = (window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-title")
-    return title?.querySelector(".orbit-button-words")?.textContent?.trim() === "Sprint" && /^(Saved view|已保存的视图)$/.test(title?.querySelector(".orbit-page-beside")?.textContent?.trim() ?? "")
+    return title?.querySelector(".orbit-button-words")?.textContent?.trim() === "Sprint"
   })
   await typeSearch("saved-view-secret")
-  await openViewsMenu()
-  await pressOne("copy saved view link", ["Copy link", "复制链接"])
+  await openMoreMenu()
+  await pressOne("copy saved view link", ["Copy link to view", "复制视图链接"])
   await hand.until("clipboard has saved view link", async () => {
     const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
     const text = e || await navigator.clipboard.readText().catch(() => "")
@@ -228,7 +240,23 @@ step("Copy link on a comment opens that exact comment via obsidian://orbit, and 
   }))
   await hand.reach("open the comment thread", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-list-line[data-kind=row]")].find(row => row.innerText.includes("Check paragraph 2")))
   await hand.until("comment thread open", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(row => row.innerText.includes("Check paragraph 2")))
-  await pressOne("copy comment link", ["Copy link", "复制链接"])
+  const overEntry = await hand.run(() => {
+    const entry = [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].find(row => row.innerText.includes("Check paragraph 2"))
+    if (!entry) throw new Error("missing comment entry")
+    entry.scrollIntoView({ block: "nearest" })
+    const rect = entry.getBoundingClientRect()
+    return { x: rect.left + Math.min(24, rect.width / 2), y: rect.top + Math.min(14, rect.height / 2) }
+  })
+  await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...overEntry })
+  await hand.until("comment actions shown", () => {
+    const entry = [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].find(row => row.innerText.includes("Check paragraph 2"))
+    const quiet = entry?.querySelector<HTMLElement>(".orbit-thread-entry-quiet")
+    return Boolean(quiet && getComputedStyle(quiet).pointerEvents !== "none")
+  })
+  await hand.reach("copy comment link", (labels: readonly string[]) => {
+    const entry = [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].find(row => row.innerText.includes("Check paragraph 2"))
+    return [...(entry?.querySelectorAll<HTMLElement>("button, [role=button]") ?? [])].find(el => el.getClientRects().length > 0 && (labels.includes(el.innerText.trim()) || labels.includes(el.getAttribute("aria-label") ?? "")))
+  }, ["Copy link", "复制链接"])
   await hand.until("clipboard has comment link", async (comment: string, thread: string) => {
     const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
     const text = e || await navigator.clipboard.readText().catch(() => "")

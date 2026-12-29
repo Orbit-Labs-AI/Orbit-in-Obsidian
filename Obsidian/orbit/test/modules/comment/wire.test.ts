@@ -457,6 +457,8 @@ test("solo registered note supports rapid double-send, reply, resolve, reopen, r
     assert.deepEqual(h.openedDialogs.at(-1)?.input, { thread: threadId });
     await h.world.finish(h.device.orbit.me.call(openThread, { thread: threadId, comment: replied.out.comment }));
     assert.deepEqual(h.openedDialogs.at(-1)?.input, { thread: threadId, comment: replied.out.comment });
+    await h.world.finish(h.device.orbit.me.call(openThread, { thread: threadId, comment: replied.out.comment, fromLink: true }));
+    assert.deepEqual(h.openedDialogs.at(-1)?.input, { thread: threadId, comment: replied.out.comment });
 
     await h.device.close();
     await h.open();
