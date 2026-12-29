@@ -28,7 +28,7 @@ export class Hand {
   readonly #shots: string | undefined;
   readonly #patience: number;
   /** `shots`: the folder for pictures and how their names begin; without it none are taken. `patience`: how many ms to wait for what should come. */
-  constructor(send: Send, shots?: string, patience = 8000) { this.#send = send; this.#shots = shots; this.#patience = patience; }
+  constructor(send: Send, shots?: string, patience = 8000) { this.#send = send; this.#shots = shots ?? (process.env.ORBIT_APP_PICTURES && join(process.env.ORBIT_APP_PICTURES, "step-")); this.#patience = patience; }
   async #evaluate(expression: string) {
     const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);

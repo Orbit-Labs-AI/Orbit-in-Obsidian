@@ -11,6 +11,7 @@ function shelfFixture() {
       zh: "置顶书架上的笔记",
       en: "Pin a note on the shelf",
       what: "Keep a note at the top of the shelf until unpinned.",
+      platforms: "all",
     },
   ];
   const pin = {
@@ -108,7 +109,7 @@ function sample(): SampleContext {
     needs: [...m.needs],
     features: [
       ...structuredClone(m.features) as unknown as Record<string, unknown>[],
-      { id: "shelf.unpin", zh: "取消置顶书架上的笔记", en: "Unpin a shelf note", what: "Remove a note from the pinned list." },
+      { id: "shelf.unpin", zh: "取消置顶书架上的笔记", en: "Unpin a shelf note", what: "Remove a note from the pinned list.", platforms: "all" },
     ],
     things: [
       ...m.things.map(t => ({ ...t, ...(t.replaces ? { replaces: [...t.replaces] } : {}), ...(t.refs ? { refs: [...t.refs] } : {}) })) as Record<string, unknown>[],
@@ -259,7 +260,7 @@ test("projectContract reads core property() and fence() shapes cleanly through c
       { kind: "fence", id: "shelf.block", feature: "shelf.pin", name: { zh: "书架代码块", en: "Shelf fence" }, fence: "orbit-shelf", replaces: ["team/demo/fence/orbit-shelf"], data: {} },
     ],
   };
-  const { module, errors } = projectContract(contract, [{ id: "shelf.pin", zh: "置顶书架上的笔记", en: "Pin a note on the shelf", what: "Pin a note." }]);
+  const { module, errors } = projectContract(contract, [{ id: "shelf.pin", zh: "置顶书架上的笔记", en: "Pin a note on the shelf", what: "Pin a note.", platforms: "all" }]);
   assert.deepEqual(errors, []);
   const res = check({
     modules: [module],
@@ -392,7 +393,7 @@ test("properties, records and events may share names across modules; operations,
     zh: "书桌",
     en: "Desk",
     needs: [],
-    features: [{ id: "desk.sort", zh: "整理书桌", en: "Sort the desk", what: "Keep desk items sorted." }],
+    features: [{ id: "desk.sort", zh: "整理书桌", en: "Sort the desk", what: "Keep desk items sorted.", platforms: "all" }],
     things: [
       { kind: "property", id: "desk.archived", feature: "desk.sort", name: { zh: "已归档", en: "Archived" } },
       { kind: "event", id: "desk.pinned", feature: "desk.sort", name: { zh: "笔记已置顶", en: "Note pinned" } },
@@ -423,10 +424,10 @@ test("a command with a preset input keeps its own name and the function of its o
 test("plain-language 通过, English review and hidden solo rows (and their labels) pass teamOnly solo check", () => {
   const ctx = sample();
   ctx.shelf.features.push(
-    { id: "shelf.via-picker", zh: "通过选择器置顶笔记", en: "Pin a note via picker", what: "Open picker." },
-    { id: "shelf.via-op", zh: "通过操作查询书架", en: "Query shelf via operation", what: "Expose op." },
-    { id: "shelf.wait-check", zh: "拦截异常书架等待决定", en: "Hold broken shelf for review", what: "Hold for check." },
-    { id: "shelf.team-only-hidden", zh: "由维护者审阅书架", en: "Maintainer review of shelf", what: "Team only.", solo: "hidden" },
+    { id: "shelf.via-picker", zh: "通过选择器置顶笔记", en: "Pin a note via picker", what: "Open picker.", platforms: "all" },
+    { id: "shelf.via-op", zh: "通过操作查询书架", en: "Query shelf via operation", what: "Expose op.", platforms: "all" },
+    { id: "shelf.wait-check", zh: "拦截异常书架等待决定", en: "Hold broken shelf for review", what: "Hold for check.", platforms: "all" },
+    { id: "shelf.team-only-hidden", zh: "由维护者审阅书架", en: "Maintainer review of shelf", what: "Team only.", solo: "hidden", platforms: "all" },
   );
   ctx.shelf.labels = [
     { zh: "由成员管理", en: "Managed by member", at: "src/contracts/shelf.ts#labels.team", feature: "shelf.team-only-hidden" },
@@ -483,6 +484,18 @@ for (const [title, change, message, release = true] of [
   ["test names nonexistent feature", ({ input }: SampleContext) => { input.tests.set("shelf.ghost", "passed"); }, /tests: shelf\.ghost is not a feature/],
   ["unproven feature blocks release", ({ input }: SampleContext) => { input.tests.set("shelf.unpin", "named"); }, /shelf\.unpin: tested; no passing test proves it/],
   ["open feature blocks release", ({ input }: SampleContext) => { input.tests.delete("shelf.unpin"); }, /shelf\.unpin: open; no passing test proves it/],
+  ["platforms with wrong platform key", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { ipad: "no: no ipad" }; }, /unknown platform "ipad"/, false],
+  ["platforms with empty reason after no", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { phone: "no:   " }; }, /platforms\.phone must begin with "another way: " or "no: " followed by a reason/, false],
+  ["platforms with empty reason after another way", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { mobile: "another way: " }; }, /platforms\.mobile must begin with "another way: " or "no: " followed by a reason/, false],
+  ["platforms with wrong value prefix", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { phone: "desktop only" }; }, /platforms\.phone must begin with "another way: " or "no: " followed by a reason/, false],
+  ["platforms with string other than all", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = "desktop"; }, /platforms must be "all" or an object of platform exceptions/, false],
+  ["platforms with empty exceptions object", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = {}; }, /platforms cannot be empty; use "all"/, false],
+  ["platforms with mobile beside phone", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { mobile: "no: no shell", phone: "no: no shell" }; }, /platforms cannot name mobile beside tablet or phone/, false],
+  ["platforms with mobile beside tablet", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { mobile: "another way: opens in browser", tablet: "another way: sheet" }; }, /platforms cannot name mobile beside tablet or phone/, false],
+  ["platforms marking all five platforms as no", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { mac: "no: a", windows: "no: b", linux: "no: c", tablet: "no: d", phone: "no: e" }; }, /platforms cannot mark all five platforms as "no"/, false],
+  ["platforms marking all five platforms as no via mobile", ({ shelf }: SampleContext) => { shelf.features[0]!["platforms"] = { mac: "no: a", windows: "no: b", linux: "no: c", mobile: "no: d" }; }, /platforms cannot mark all five platforms as "no"/, false],
+  ["missing platforms when another row in the same module has it", ({ shelf }: SampleContext) => { delete shelf.features[1]!["platforms"]; }, /shelf\/features#shelf\.unpin: give platforms; shelf already names platforms/, false],
+  ["missing platforms across a whole module blocks release", ({ shelf }: SampleContext) => { for (const f of shelf.features) delete f["platforms"]; }, /shelf\/features#shelf\.pin: give platforms.*before release/, true],
 ] as const) {
   test(title, () => {
     const ctx = sample();
@@ -504,18 +517,18 @@ test("validateMergeRows catches every staging merge defect and splitMerge conver
     ...more,
   } as unknown as MergeRow);
   const ok = [
-    row("shelf.a", { solo: "same: detail" }),
-    row("shelf.b", { solo: "hidden: no team", level: "advanced", fate: "merge", why: "Combined." }),
-    row("shelf.c", { solo: "changed: local only", from: [], fate: "new" }),
+    row("shelf.a", { solo: "same: detail", platforms: "all" }),
+    row("shelf.b", { solo: "hidden: no team", level: "advanced", fate: "merge", why: "Combined.", platforms: { mobile: "another way: opens in the browser" } }),
+    row("shelf.c", { solo: "changed: local only", from: [], fate: "new", platforms: { mobile: "no: a phone starts no other programs; a computer of the same person does it", linux: "another way: uses xdg-open" } }),
     row("shelf.d", { fate: "drop", why: "Retired." }),
   ];
   const okErrs: string[] = [];
   const split = validateMergeRows("shelf", ok, okErrs);
   assert.deepEqual(okErrs, []);
-  assert.deepEqual(split.features.map(f => [f.id, f.solo, f.level]), [
-    ["shelf.a", undefined, undefined],
-    ["shelf.b", "hidden", "advanced"],
-    ["shelf.c", "changed: local only", undefined],
+  assert.deepEqual(split.features.map(f => [f.id, f.solo, f.level, f.platforms]), [
+    ["shelf.a", undefined, undefined, "all"],
+    ["shelf.b", "hidden", "advanced", { mobile: "another way: opens in the browser" }],
+    ["shelf.c", "changed: local only", undefined, { mobile: "no: a phone starts no other programs; a computer of the same person does it", linux: "another way: uses xdg-open" }],
   ]);
   assert.equal(split.old.length, 3);
   assert.deepEqual(split.old[2], { old: "work/shelf.d", why: "Retired." });
@@ -533,6 +546,25 @@ test("validateMergeRows catches every staging merge defect and splitMerge conver
   checkErr([row("shelf.a", { solo: "sometimes" })], /give what, solo/);
   checkErr([row("shelf.a", { fate: "drop" })], /set fate and give why/);
   checkErr([row("shelf.a", { fate: "new", from: ["work/shelf.a"] })], /list survey\/id keys in from; only new uses \[\]/);
+  checkErr([row("shelf.a", { platforms: { mobile: "no: desktop only", phone: "no: desktop only" } })], /cannot name mobile beside tablet or phone/);
+  checkErr([row("shelf.a", { platforms: "all" }), row("shelf.b")], /shelf\/features#shelf\.b: give platforms; shelf already names platforms/);
+});
+
+test("platforms accepts valid forms, formats them in show output, and allows whole unfilled modules before release", () => {
+  const ctx = sample();
+  ctx.shelf.features[0]!["platforms"] = { mobile: "another way: the page opens in the browser" };
+  ctx.shelf.features[1]!["platforms"] = {
+    mobile: "no: a phone starts no other programs; a computer of the same person does it",
+    linux: "another way: opens through xdg-open",
+  };
+  const ok = check(ctx.input as unknown as RegistryInput, true);
+  assert.deepEqual(ok.errors, []);
+  assert.match(formatFeature(ok.rows[0]!), /platforms: mobile: another way: the page opens in the browser/);
+
+  const unfilled = sample();
+  for (const f of unfilled.shelf.features) delete f["platforms"];
+  assert.deepEqual(check(unfilled.input as unknown as RegistryInput, false).errors, []);
+  assert.match(check(unfilled.input as unknown as RegistryInput, true).errors.join("\n"), /give platforms.*before release/);
 });
 
 test("operation.with allows an optional cross-module operation without needs, while still refusing undeclared targets", () => {

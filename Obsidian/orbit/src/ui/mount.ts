@@ -3,6 +3,7 @@ import { Component, createElement, render } from "preact";
 import { Standing, type Child, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
+import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
 import { bindSurface, createSurface, isKernelScreen, type KernelScreen, type KernelStay, type Surface } from "./surface.ts";
 
@@ -81,8 +82,9 @@ export function mount(...args: unknown[]): Mounted {
     return { element, life, end: () => life.end() };
   }
   place.append(element);
+  watchInput(host, win.peek());
   life.own(() => { render(null, element); element.remove(); });
-  life.on(element, MOVED as "change", () => { win.value = windowOf(element); });
+  life.on(element, MOVED as "change", () => { const next = windowOf(element); win.value = next; watchInput(host, next); });
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);

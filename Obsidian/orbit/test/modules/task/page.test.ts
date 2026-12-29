@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Page, type Note } from "../../../src/modules/detail/page.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
@@ -435,4 +435,23 @@ test("in the dialog, Restore brings back a grandchild below a live edited middle
   strictEqual(adaOrbit.me.get(tasks, middle)!.title, "Canceled part");
   await world.finish(page.leave());
   for (const device of devices) await device.close();
+});
+
+test("work-18: getTask output schema describes estimate as working days", () => {
+  const fields = (getTask.output.json["properties"] as Record<string, Record<string, unknown>>)["fields"]!;
+  const oneOf = fields["anyOf"] as Record<string, unknown>[];
+  const props = oneOf.find(one => "properties" in one)!["properties"] as Record<string, Record<string, unknown>>;
+  const estimateDesc = JSON.stringify(props["estimate"]);
+  ok(/working days/i.test(estimateDesc), estimateDesc);
+});
+
+test("work-15: choices on an unwatched Stay reflect tasks and tags created afterwards", async () => {
+  const { orbit, me, make, code } = await desk();
+  const ctrl = new AbortController(), stay = orbit.stay(me, ctrl.signal);
+  deepStrictEqual(code.choices("tags", null, stay), []);
+  deepStrictEqual(code.choices("parent", null, stay), []);
+  await make({ title: "Later task", tags: ["later-tag"] });
+  ok(code.choices("tags", null, stay).some(one => one.title === "later-tag"));
+  ok(code.choices("parent", null, stay).some(one => one.title === "Later task"));
+  ctrl.abort();
 });

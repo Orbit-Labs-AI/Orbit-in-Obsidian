@@ -114,7 +114,7 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
   assert.equal(created.out.thread, threadOf(created.out.comment));
   const initialThread = one.thread(created.out.thread)!;
   assert.equal(initialThread.on, NOTE_A);
-  assert.equal(initialThread.anchor, null);
+  assert.equal(initialThread.anchors.length, 0);
   assert.equal(initialThread.last, created.out.comment);
   assert.equal(initialThread.resolved, null);
   assert.equal(initialThread.$.made.by?.person, "me");
@@ -142,7 +142,7 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
 
   const reloadedThread = one.thread(created.out.thread)!;
   assert.equal(reloadedThread.on, NOTE_A);
-  assert.equal(reloadedThread.anchor, null);
+  assert.equal(reloadedThread.anchors.length, 0);
   assert.equal(reloadedThread.resolved, null);
   assert.equal(reloadedThread.last, secondReply.out.comment);
   assert.deepEqual(
@@ -218,11 +218,11 @@ test("selection and passage inputs refuse instead of widening to whole note, and
   const { one } = await start(["me"]);
   await assert.rejects(
     one.call(createComment, { on: { selection: "selection:a1" }, text: "Selected passage" }),
-    refused("no-passage"),
+    refused("off"),
   );
   await assert.rejects(
-    one.call(createComment, { on: { at: "p:0/0:5", since: "v1" }, text: "Anchored passage" }),
-    refused("no-passage"),
+    one.call(createComment, { on: { passages: [{ at: "p:0/0:5", since: "v1" }] }, text: "Anchored passage" }),
+    refused("off"),
   );
   await assert.rejects(
     one.call(createComment, { on: { item: "Notes/Harbour.md" as Key }, text: "Path key" }),
