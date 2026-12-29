@@ -127,7 +127,7 @@ test("what an agent has read is kept apart from what the person has read, and re
 
 const other = contract({ id: "other", name: { zh: "其他", en: "Other" }, gives: [give(waiting, { id: "other.waiting", feature: "inbox.open", data: {} })] });
 const giving = (read: () => readonly Found[]): Module => ({ of: other, load: async () => ({ default: implement(other, () => ({ gives: { "other.waiting": { read: () => ({ entries: read() }) } } })) }) });
-const found = (n: number): Found => ({ entry: "review/" + n, round: "1", kind: "review", item: ("file:n" + n) as Key, title: "Page " + n, line: null, where: null, since: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), due: null, from: null, revision: null });
+const found = (n: number): Found => ({ entry: "review/" + n, round: "1", kind: "review", item: ("file:n" + n) as Key, title: "Page " + n, line: null, where: null, since: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), due: null, from: null, revision: null, private: false });
 
 test("a source that fails is named and hides nothing of the others", async () => {
   const { agent, me } = await alone([giving(() => { throw new Refusal("off", { zh: "审阅读不到", en: "Reviews are away" }); })]);
@@ -147,15 +147,97 @@ test("ten thousand entries are listed, searched and counted well within a frame 
   assert.ok(took < 250, took + " ms");
 });
 
-test("marks follow a person to his other device", async () => {
-  const world = new World(9), hub = new Hub(world), devices = [new Alone(world, modules), new Alone(world, modules)];
+test("marks follow a person across two solo devices with different person IDs and name no person", { tags: ["inbox.account-marks"] }, async () => {
+  const world = new World(9), hub = new Hub(world), devices = [new Alone(world, modules, "person-mac"), new Alone(world, modules, "person-ipad")];
   for (const device of devices) await device.open();
-  const [a, b] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
-  await a!.agent(createComment, { on: { item: note }, text: "Seen on the phone" });
+  const [mac, ipad] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  await mac!.agent(createComment, { on: { item: note }, text: "Seen on the Mac" });
   await meet();
-  await a!.set((await a!.list())[0]!, { away: true });
+  const [shown] = await mac!.list();
+  await mac!.set(shown!, { read: true });
   await meet();
-  assert.deepEqual([titles(await b!.list()), titles(await b!.list("away"))], [[], ["answer Seen on the phone"]]);
+  assert.equal((await ipad!.list())[0]!.read, true);
+  await mac!.set(shown!, { away: true });
+  await meet();
+  assert.deepEqual([titles(await ipad!.list()), titles(await ipad!.list("away"))], [[], ["answer Seen on the Mac"]]);
+  for (const mark of mac!.orbit.me.all(marks)) assert.equal(mark.person, "");
+  await ipad!.set((await ipad!.list("away"))[0]!, { away: false });
+  await meet();
+  assert.deepEqual([titles(await mac!.list()), titles(await mac!.list("away"))], [["answer Seen on the Mac"], []]);
+  const [back] = await mac!.list();
+  await mac!.agent(updateEntries, { entries: [{ entry: back!.entry, round: back!.round }], set: { read: true } });
+  await meet();
+  assert.equal((await ipad!.agent(listWaiting, {})).entries[0]!.read, true);
+});
+
+test("reading and putting away on two solo devices at once ends the same on both", { tags: ["inbox.account-marks"] }, async () => {
+  const world = new World(21), hub = new Hub(world), devices = [new Alone(world, modules, "person-mac"), new Alone(world, modules, "person-ipad")];
+  for (const device of devices) await device.open();
+  const [mac, ipad] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  const { thread } = await mac!.agent(createComment, { on: { item: note }, text: "Round one" });
+  await meet();
+  const [a1] = await mac!.list(), [b1] = await ipad!.list();
+  await mac!.set(a1!, { read: true });
+  await ipad!.set(b1!, { away: true });
+  await meet();
+  assert.deepEqual([titles(await mac!.list()), titles(await ipad!.list())], [[], []]);
+  const [macAway1] = await mac!.list("away"), [ipadAway1] = await ipad!.list("away");
+  assert.deepEqual([macAway1!.read, ipadAway1!.read], [true, true]);
+
+  await mac!.agent(replyTo, { thread, text: "Round two" });
+  await meet();
+  const [a2] = await mac!.list(), [b2] = await ipad!.list();
+  await mac!.set(a2!, { read: true });
+  await ipad!.set(b2!, { away: true });
+  await meet();
+  assert.deepEqual([titles(await mac!.list()), titles(await ipad!.list())], [[], []]);
+  const [macAway2] = await mac!.list("away"), [ipadAway2] = await ipad!.list("away");
+  assert.deepEqual([macAway2!.read, ipadAway2!.read], [true, true]);
+});
+
+test("starting the inbox with a source leaves orbit.problems empty", { tags: ["inbox.open"] }, async () => {
+  const { orbit } = await alone([giving(() => [found(1)])]);
+  assert.deepEqual(orbit.problems, []);
+});
+
+test("solo marks written before with the device person ID still count and are carried forward", { tags: ["inbox.account-marks"] }, async () => {
+  const { world, device, agent, list, me, orbit } = await alone();
+  await agent(createComment, { on: { item: note }, text: "Legacy mark" });
+  const [one] = await list();
+  const legacyKey = `mark:${(await import("../../../src/kernel/index.ts")).digest(JSON.stringify([device.person, null, one!.entry]))}` as Key<"mark">;
+  await world.finish(orbit.store.commit({
+    by: { person: device.person }, via: "automatic", op: "inbox.update",
+    do: [{ in: marks.id, id: legacyKey, made: true, seen: [], set: { person: device.person, round: one!.round, read: true, away: false, until: null } }],
+  }));
+  assert.equal((await list())[0]!.read, true);
+  await me(updateEntries, { entries: [{ entry: one!.entry, round: one!.round }], set: { away: true } });
+  const [away] = await list("away");
+  assert.deepEqual([away!.title, away!.read], ["Legacy mark", true]);
+});
+
+test("every waiting entry says whether it is private, defaults to true when unknown, and private marks stay in the private log", { tags: ["inbox.open", "inbox.integration", "inbox.account-marks"] }, async () => {
+  const { waitingThreads } = await import("../../../src/modules/comment/waiting.ts");
+  const secretEntry = (): Found => ({ ...found(1), entry: "answer/thread:secret", round: "comment:secret-1", title: "Private reply", private: true });
+  const omitPrivate = () => [{ ...found(2), entry: "review/omit", title: "Unknown privacy", private: undefined as unknown as boolean }];
+  const { me, agent, list, orbit, device } = await alone([giving(() => [secretEntry(), ...omitPrivate()])]);
+  const { tasks: [sharedTask] } = await me(createTask, { title: "Public due", due: "2026-12-31" });
+  await agent(createComment, { on: { item: note }, text: "Shared note comment" });
+  const rows = await list();
+  const byEntry = new Map(rows.map(r => [r.entry, r]));
+  assert.equal(byEntry.get(`due/${sharedTask}`)?.private, false);
+  assert.equal(rows.find(r => r.title === "Shared note comment")?.private, false);
+  assert.equal(byEntry.get("answer/thread:secret")?.private, true);
+  assert.equal(byEntry.get("review/omit")?.private, true);
+  assert.equal((await waitingThreads(orbit.me).read(orbit.me)).entries[0]?.private, true, "without a privacy check, waitingThreads defaults to private");
+  assert.deepEqual(orbit.problems, []);
+
+  const sharedLogsBefore = device.disk.names("log/").map(p => device.disk.peek(p) ?? "").join("\n");
+  await me(updateEntries, { entries: [{ entry: "answer/thread:secret", round: "comment:secret-1" }], set: { read: true }, private: true });
+  const sharedLogsAfter = device.disk.names("log/").map(p => device.disk.peek(p) ?? "").join("\n");
+  const privateLogsAfter = device.disk.names("private/log/").map(p => device.disk.peek(p) ?? "").join("\n");
+  assert.equal(sharedLogsAfter, sharedLogsBefore, "a private mark never touches the shared log");
+  assert.ok(privateLogsAfter.includes("comment:secret-1"), "a private mark lives in the private log");
+  assert.equal((await list()).find(r => r.entry === "answer/thread:secret")?.read, true);
 });
 
 test("in a team each of two people sees only what waits for him", async () => {

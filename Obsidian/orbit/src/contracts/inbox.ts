@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
+import type { By, Eye, Key, Name, Of, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
 
@@ -33,6 +33,7 @@ const found = {
   since: orNull(moment({ zh: "从什么时候开始等", en: "Since when it has waited" })), due: orNull(text(10, { zh: "截止日期", en: "The due date" })),
   from: orNull(fromWhom, { zh: "谁在等；个人空间里只写 Agent", en: "Who waits; alone only an agent is named" }),
   revision: orNull(text<Revision>(1_600)),
+  private: flag({ zh: "只有本人能看到", en: "Only the person can see it" }),
 };
 const foundEntry = shape(found);
 export type Found = Of<typeof foundEntry>;
@@ -52,14 +53,51 @@ export interface WaitingSource {
 }
 export const waiting = point<Record<never, never>, WaitingSource>({ id: "inbox.waiting", feature: "inbox.open", name: { zh: "等人处理的事", en: "What waits for a person" } });
 
+const readMark = shape({ round: text(limits.round), on: flag() });
+const awayMark = shape({ round: text(limits.round), away: flag(), until: orNull(moment()) });
 export const marks = collection({
   id: "inbox.marks", feature: "inbox.account-marks", name: { zh: "收件箱的标记", en: "Marks of the inbox" },
   key: { mark: key("mark") },
-  fields: { person: text(80), round: text(limits.round), read: flag(), away: flag(), until: maybe(moment()) },
-  quiet: ["person", "round", "read", "away", "until"],
+  fields: {
+    person: text(80),
+    round: maybe(text(limits.round)), read: maybe(flag()), away: maybe(flag()), until: maybe(moment()),
+    readMark: maybe(readMark), awayMark: maybe(awayMark),
+  },
+  quiet: ["person", "round", "read", "away", "until", "readMark", "awayMark"],
   replaces: ["team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json", "personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json"],
 });
 export type MarkKey = Key<"mark">;
+export type MarkRecord = Rec<typeof marks>;
+export const markOf = (person: string, agent: string | null, entry: string, alone = false, personal = false): MarkKey =>
+  `mark:${digest(JSON.stringify(personal ? [alone ? "" : person, agent, entry, "private"] : [alone ? "" : person, agent, entry]))}`;
+
+const readValue = (record: MarkRecord | undefined, round: string): boolean | undefined =>
+  record?.readMark ? (record.readMark.round === round ? record.readMark.on : undefined)
+    : record && record.round === round && record.read !== null ? record.read : undefined;
+const awayValue = (record: MarkRecord | undefined, round: string): { readonly away: boolean; readonly until: string | null } | undefined =>
+  record?.awayMark ? (record.awayMark.round === round ? { away: record.awayMark.away, until: record.awayMark.until } : undefined)
+    : record && record.round === round && (record.away !== null || record.until !== null) ? { away: Boolean(record.away), until: record.until ?? null } : undefined;
+
+export function readMarkState(
+  look: Pick<Eye, "get">,
+  entry: string,
+  round: string,
+  by: By,
+  alone: boolean,
+  personal = false,
+): { readonly read: boolean; readonly away: boolean; readonly until: string | null } {
+  const get = (agent: string | null, asAlone: boolean) => {
+    const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
+    return found && (!personal || found.$.private) ? found : undefined;
+  };
+  const personNow = get(null, alone);
+  const personOld = alone && !personal && by.person ? get(null, false) : undefined;
+  const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
+  const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
+  const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
+  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
+  return { read, away: state.away, until: state.until };
+}
 
 export const clock = collection({
   id: "inbox.clock", feature: "inbox.snooze", name: { zh: "收件箱的时钟", en: "Clock of the inbox" }, place: "device",
@@ -113,8 +151,9 @@ export const updateEntries = operation({
       shape({ away: flag({ zh: "收起，或放回列表", en: "Put away, or back into the list" }) }),
       shape({ until: moment({ zh: "推迟到什么时候，最多 30 天", en: "Put off until then, 30 days at most" }) }),
     ),
+    private: maybe(flag({ zh: "条目的标记记入私密日志", en: "Keep marks for private entries in the private log" })),
   }),
-  writes: [writes(marks, { create: true, fields: ["round", "read", "away", "until"] })],
+  writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
   refuses: { "wrong-time": { zh: "只能推迟到之后 30 天以内的时间", en: "It can be put off for up to 30 days" } },
   says: ({ entries, set }, language) => {
     const [zh, en] = "read" in set ? set.read ? ["标为已读", "Mark as read"] : ["标为未读", "Mark as unread"] : "away" in set ? set.away ? ["收起", "Put away"] : ["放回收件箱", "Put back"] : ["推迟", "Put off"];
