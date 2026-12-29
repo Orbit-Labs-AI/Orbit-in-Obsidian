@@ -320,7 +320,7 @@ test("a device of before that an earlier build had let in can only be removed, a
   await mac.press(removeDevice, { key: former });
   now = await page(mac);
   assert.deepEqual(now.earlier, []);
-  assert.equal(mac.identity.owner(former).standing, "gone");
+  assert.equal(mac.identity.owner(former)?.standing, "gone");
 });
 
 test("started anew by hand, the device of before stands among my devices only while another device still accepts its code", { tags: ["identity.trust", "identity.remove-device"] }, async t => {
