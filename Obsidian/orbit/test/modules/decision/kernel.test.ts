@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { archiveDecision, conclude, createDecision, decisions, deleteDecision, getDecision, listDecisions, reopenDecision, restoreDecision, updateDecision, type DecisionKey } from "../../../src/contracts/decision.ts";
+import { archiveDecision, conclude, createDecision, decisions, deleteDecision, getDecision, listDecisions, propose, reopenDecision, restoreDecision, updateDecision, type DecisionKey } from "../../../src/contracts/decision.ts";
 import { cameOf, items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
@@ -77,6 +77,24 @@ test("a task and its board card wait, become ready, wait again and follow a repl
     await call(restoreDecision, { decisions: [key] }, { expect: listed[0]!.revision });
     await ready(false);
   }
+});
+
+test("alone, a draft survives a background edit but never follows a new question or a reopened decision", { tags: ["decision.outcome", "decision.edit"] }, async () => {
+  const { a, decision } = await desk();
+  const prepare = async () => {
+    const { wording, revision: review } = await a.get(decision);
+    await a.call(propose, { decision, wording, review, words: "Try another printer", reason: "Shorter delivery time" });
+  };
+  await prepare();
+  await a.call(updateDecision, { decision, set: { background: "One more quote" } });
+  assert.equal((await a.get(decision)).proposal?.words, "Try another printer");
+  await a.call(updateDecision, { decision, set: { question: "Which supplier?" } });
+  assert.equal((await a.get(decision)).proposal, undefined);
+  await prepare();
+  await a.decide(decision, 0, "North is quicker");
+  assert.equal((await a.get(decision)).proposal, undefined);
+  await a.call(reopenDecision, { decision });
+  assert.equal((await a.get(decision)).proposal, undefined);
 });
 
 test("a person answers only the wording shown; corrections keep the answer and the reason can be found after restart", { tags: ["decision.edit","decision.query","decision.outcome"] }, async () => {

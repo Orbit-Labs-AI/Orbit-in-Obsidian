@@ -4,7 +4,7 @@ import {
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
-import { countSeen, proposalKey } from "./proposal.ts";
+import { countSeen, isTied, proposalKey } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -308,14 +308,14 @@ export function writes(device: string, team: boolean): Writes {
       if (apply) checkSteps(tx, row, apply);
       const key = proposalKey(decision, tx.by.person), before = tx.visible.get(proposals, key);
       const answer = { ...outcome.length && { outcome }, ...words?.trim() && { words: words.trim() }, reason, ...apply && { apply } };
-      const values = { wording, count: countSeen(row, current), answer };
+      const values = { wording, count: countSeen(row, current, tx), answer };
       if (before) {
         if (!before.$.private || before.decision !== decision || before.$.open.length) refuse("competing");
         tx.change(proposals, key, values);
       } else tx.create(proposals, { decision, ...values }, { key, private: true });
       return said(decision);
     },
-    conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply }) {
+    conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply, preparedBy }) {
       const row = active(tx, decision, wording);
       let tie = false;
       if (team) {
@@ -324,8 +324,7 @@ export function writes(device: string, team: boolean): Writes {
         if (current.state === "tie") {
           if (current.tieBreaker !== tx.by.person) refuse("tied");
           tie = true;
-          const { tied, otherText } = current.count.result;
-          if (words?.trim() ? !tied?.includes("other") || words.trim() !== otherText : outcome.length !== 1 || !tied?.includes(outcome[0]!)) refuse("not-tied");
+          if (!isTied(current, outcome, words)) refuse("not-tied");
         } else {
           owned(tx, row);
           if (current.state === "open") {
@@ -350,7 +349,7 @@ export function writes(device: string, team: boolean): Writes {
         clean(tx, row);
       }
       const chosen = checkChoice(row, outcome, words);
-      const result: Outcome = { options: outcome, wording, chosen, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
+      const result: Outcome = { options: outcome, wording, chosen, ...preparedBy && { preparedBy }, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
       tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });
       if (apply) carryOut(tx, row, apply);
       return said(decision);

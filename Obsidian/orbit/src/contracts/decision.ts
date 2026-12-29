@@ -20,7 +20,8 @@ export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点"
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
 const correction = shape({ from: text(40), to: text(40) });
-const outcome = shape({ tie: maybe(flag()), options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
+const preparedBy = maybe(shape({ agent: orNull(text(80)) }, { zh: "由本人拟好时，agent 为空；由自己的 Agent 拟好时，写它的名称", en: "Names the decider’s agent when it prepared the answer, or null for the decider in person" }));
+const outcome = shape({ tie: maybe(flag()), preparedBy, options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
 export type Outcome = Of<typeof outcome>;
 
 const person = text<string>(80), review = text<Revision>(100_000, { zh: "确认时看到的决策版本", en: "The decision revision shown for confirmation" });
@@ -261,13 +262,13 @@ const proposal = shape({
 export const proposals = collection({
   id: "decision.proposals", feature: "decision.outcome", name: { zh: "拟好的决定", en: "Prepared decisions" },
   key: { key: key("proposal") },
-  fields: { decision, wording: seen, count: text(40), answer: proposal },
+  fields: { decision: maybe(decision), wording: seen, count: text(40), answer: proposal },
 });
 
 export const propose = operation({
   id: "decision.propose", feature: "decision.outcome", does: "write", agent: "may",
   name: { zh: "拟好决定", en: "Prepare a decision" },
-  what: { zh: "为作决定的人拟好答案、理由和随之落实的改动。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Prepares an answer, reason and task changes for the person deciding. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change." },
+  what: { zh: "为自己私下拟好答案、理由和随之落实的改动，轮到自己决定时才显示。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Privately prepares an answer, reason and task changes, shown only when it is your turn to decide. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change." },
   input: shape({ decision: it, wording: seen, review, ...proposal.fields }), output: written,
   writes: [writes(proposals, { create: true, fields: ["wording", "count", "answer"] })],
   refuses: refuses("reworded", "changed", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated"),
@@ -280,7 +281,7 @@ export const conclude = operation({
   what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的改动，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
   input: shape({
     decision: it, wording: seen, review: maybe(review),
-    ...choice, reason: why, again: maybe(orNull(day()), f.again.says),
+    ...choice, preparedBy, reason: why, again: maybe(orNull(day()), f.again.says),
   }),
   output: written,
   writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes", "applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
@@ -355,7 +356,7 @@ export const decisionShown = shape({
   proposal: maybe(shape({ ...proposal.fields, by: stamp })),
   poll: maybe(pollShown), decision, revision: review, wording: seen, question: text(limits.question), state: one(decisionStates), archived: flag(), options: list(optionShown, limits.options),
   background: text(limits.words), reason: text(limits.words), closes: orNull(moment()), again: orNull(day()), due: flag({ zh: "该再看一次了", en: "It is time to look again" }), priority: one(priorities),
-  outcome: orNull(shape({ options: list(optionId, limits.options), words: orNull(text(limits.option)), by: stamp })),
+  outcome: orNull(shape({ options: list(optionId, limits.options), words: orNull(text(limits.option)), by: stamp, preparedBy })),
   earlier: orNull(shape({ words: list(text(limits.option), limits.options), by: stamp }), { zh: "回答旧措辞的结果，已不算数", en: "An outcome that answered an older wording and no longer counts" }),
   waiting: list(named, limits.links), related: list(named, 2 * limits.links), follows: list(named, limits.links), replaces: list(named, limits.links), replacedBy: list(named, limits.links),
   step: orNull(text(80), { zh: "下一步可以调用的操作", en: "The operation that comes next" }),
@@ -409,6 +410,7 @@ export const decisionItem = on.item({
     closes: on.field(maybe(day()), { name: decisionFields.closes, in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),
     owner: on.field(maybe(person), { name: { zh: "发起人", en: "Owner" }, in: "sentence", for: "team" }),
     decider: on.field(maybe(person), { name: { zh: "作决定的人", en: "Who decides" }, in: "sentence", for: "team" }),
+    preparedBy: on.field(maybe(text(300)), { name: { zh: "拟定人", en: "Prepared by" }, in: "sentence" }),
     hour: on.field(maybe(text(5)), { name: { zh: "截止时刻", en: "Hour of the deadline" }, in: "sentence", for: "team" }),
     voted: on.field(maybe(whole(0, 1_000)), { name: { zh: "投票人数", en: "How many voted" }, in: "sentence", for: "team", unit: { one: { zh: "人", en: "person" }, many: { zh: "人", en: "people" } } }),
     closed: on.field(maybe(day()), { name: { zh: "哪天结束", en: "The day it ended" }, in: "sentence" }),
@@ -423,6 +425,7 @@ export const decisionItem = on.item({
     { for: "team", has: ["choosing", "tie"], words: { zh: "{state}，请你在票数相同的选项中选定一个。", en: "{state}: you choose among the answers that are tied." } },
     { for: "team", has: ["choosing"], words: { zh: "{state}，请你来决定。", en: "{state}: you decide." } },
     { for: "team", has: ["decider", "anyway"], words: { zh: "{state}，由{decider}决定，不必过半数。", en: "{state}: {decider} decides, also without more than half." } },
+    { for: "team", has: ["decider", "preparedBy", "closed"], words: { zh: "{state}，{preparedBy}拟好，{decider}在{closed}作出决定。", en: "{state} by {decider} on {closed}, prepared by {preparedBy}." } },
     { for: "team", has: ["decider", "closed"], words: { zh: "{state}，{decider}在{closed}作出决定。", en: "{state} by {decider} on {closed}." } },
     { for: "team", has: ["decider"], words: { zh: "{state}，由{decider}决定。", en: "{state}: {decider} decides." } },
     { for: "team", has: ["voted", "closed"], words: { zh: "{state}，{voted}投票，{closed}截止。", en: "{state}, {voted} voted until {closed}." } },
@@ -430,6 +433,7 @@ export const decisionItem = on.item({
     { for: "team", has: ["owner", "closes"], words: { zh: "{state}，{owner}发起，{closes}截止。", en: "{state}, asked by {owner}, open until {closes}." } },
     { for: "team", has: ["owner"], words: { zh: "{state}，{owner}发起，{closes}。", en: "{state}, asked by {owner}, {closes}." } },
     { for: "team", has: ["counting"], words: { zh: "{state}，约两分钟后有结果。", en: "{state}, with the result in about two minutes." } },
+    { has: ["preparedBy", "closed"], words: { zh: "{state}，{preparedBy}拟好，{closed}决定。", en: "{state} on {closed}, prepared by {preparedBy}." } },
     { has: ["closed"], words: { zh: "{state}，{closed}。", en: "{state} on {closed}." } },
     { has: ["over"], words: { zh: "{state}。", en: "{state}." } },
     { has: ["closes"], words: { zh: "{state}，{closes}截止。", en: "{state}, by {closes}." } },
@@ -442,7 +446,7 @@ export const decisionItem = on.item({
     votes: on.part({ name: { zh: "投票情况", en: "The vote" }, place: "folded", order: 50, as: "own", for: "team" }),
     objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 60, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
-      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "1 项任务在等它", en: "1 task waits for it" }, many: { zh: "{n} 项任务在等它", en: "{n} tasks wait for it" } },
+      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
         chosen: ({ key, revision }, all) => act(updateTask, { tasks: all.map(one => one.key), set: { prerequisites: { add: [key] } } }, [revision, ...all.map(one => one.revision)]),

@@ -1,4 +1,4 @@
-import { conclude, createDecision, decisionModule, decisions, getDecision, objectToDecision, reword, startVote, vote, type DecisionKey } from "../../../../src/contracts/decision.ts";
+import { conclude, createDecision, decisionModule, decisions, getDecision, objectToDecision, propose, reword, startVote, vote, type DecisionKey } from "../../../../src/contracts/decision.ts";
 import { openItem } from "../../../../src/contracts/detail.ts";
 import { fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
@@ -36,7 +36,7 @@ export async function start() {
     const byline: IdentityReads["byline"] = ({ by }) => ({ you: by?.person === person, name: NAMES[by?.person ?? ""] ?? "", person: (by?.person ?? null) as never, agent: null, sure: "known" });
     const names: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "names.reads": { byline, here: () => ({ device: null, called: "" }), mine: () => [person], places: () => [], localAgents: () => [] } as unknown as IdentityReads } })) }) };
     const base = kernel();
-    const orbit: Orbit = await Orbit.open({ ...base, disk, clock: { ...base.clock, now: () => Date.now() + ahead, woke: (run, signal) => { wakes.add(run); signal.addEventListener("abort", () => wakes.delete(run), { once: true }); } } },
+    const orbit: Orbit = await Orbit.open({ ...base, disk, privacy: { tell() {} }, clock: { ...base.clock, now: () => Date.now() + ahead, woke: (run, signal) => { wakes.add(run); signal.addEventListener("abort", () => wakes.delete(run), { once: true }); } } },
       [...modules, { of: decisionModule, load: () => import("../../../../src/modules/decision/index.ts") }, names], {
         person, language: host.language.value, workspace: { kind: team ? "team" : "solo", name: "Press" },
         services: [
@@ -58,6 +58,10 @@ export async function start() {
       const { decisions: [decision] } = (await me.call(createDecision, input as never)).out;
       if (begins) await me.call(startVote, { decision: decision!, ...typeof begins === "object" && begins } as never, { press: orbit.press(), expect: [row(decision!)!.$.revision] });
       return decision!;
+    },
+    async prepare(decision: DecisionKey, pick: number, reason: string, apply?: Of<typeof propose.input>["apply"]) {
+      const { wording, revision: review, options } = await get(decision);
+      await me.call(propose, { decision, wording, review, outcome: [options[pick]!.id], reason, ...apply && { apply } });
     },
     task: async (input: object): Promise<TaskKey> => (await me.call(createTask, input as never)).out.tasks[0]!,
     status: (key: TaskKey) => me.get(tasks, key)?.status,
