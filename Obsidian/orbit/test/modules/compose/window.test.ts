@@ -58,6 +58,7 @@ test("the join dialog keeps the chosen order above the picker, removes by its ve
     const buttons = [...el.querySelectorAll("button")].map(named);
     assert.equal(buttons.filter(text => text === remove).length, 5);
     assert.deepEqual(buttons.filter(text => text.endsWith(".md")), []);
+    assert.deepEqual([...el.querySelectorAll(".orbit-action-row > .orbit-sentence-pattern")].map(one => one.textContent), five);
     const inOrder = [...el.querySelectorAll(".orbit-setting-sheet button, .orbit-setting-sheet input")].map(one => one.tagName + ":" + named(one));
     assert.ok(inOrder.lastIndexOf("BUTTON:" + remove) < inOrder.findIndex(name => name.startsWith("INPUT")), "every chosen note stands above the search of the picker");
   }
