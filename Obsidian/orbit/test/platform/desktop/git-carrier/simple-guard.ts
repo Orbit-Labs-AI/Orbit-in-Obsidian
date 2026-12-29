@@ -1,6 +1,11 @@
 import { guardModule, type Guard, type GuardReason, type Moving } from "../../../../src/contracts/guard.ts";
+import { commentModule } from "../../../../src/contracts/comment.ts";
+import { config } from "../../../../src/contracts/config.ts";
+import { detailModule } from "../../../../src/contracts/detail.ts";
+import { documentModule } from "../../../../src/contracts/document.ts";
+import { editorModule } from "../../../../src/contracts/editor.ts";
+import { syncModule } from "../../../../src/contracts/sync.ts";
 import { implement, type Module } from "../../../../src/kernel/index.ts";
-import { modules as own } from "../../../../src/modules/index.ts";
 
 const many = 100;
 const simple = async (files: readonly Moving[]) => {
@@ -13,5 +18,12 @@ const simple = async (files: readonly Moving[]) => {
 };
 export const simpleGuard: Guard = { going: simple, coming: simple };
 
-const guard: Module = { of: guardModule, load: async () => ({ default: implement(guardModule, () => ({ gives: { "guard.transfer": simpleGuard } })) }) };
-export const modules: readonly Module[] = [...own.filter(({ of }) => of.id !== "guard"), guard];
+export const modules: readonly Module[] = [
+  { of: commentModule, load: () => import("../../../../src/modules/comment/wire.ts") },
+  { of: config, load: () => import("../../../../src/modules/config/main.ts") },
+  { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+  { of: documentModule, load: () => import("../../../../src/modules/document/index.ts") },
+  { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
+  { of: guardModule, load: async () => ({ default: implement(guardModule, () => ({ gives: { "guard.check": simpleGuard } })) }) },
+  { of: syncModule, load: () => import("../../../../src/modules/sync/index.ts") },
+];

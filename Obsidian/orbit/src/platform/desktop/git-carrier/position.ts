@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Trouble } from "./trouble.ts";
 
 export type Apart = Map<string, string | null>;
-export interface Position { readonly tip: string; readonly apart: Apart; readonly removed: ReadonlySet<string> }
+export interface Position { readonly tip: string; readonly apart: Apart; readonly removed: ReadonlyMap<string, string> }
 
 export class PositionFile {
   readonly #file: string;
@@ -30,7 +30,7 @@ export class PositionFile {
       if (this.#follow) return null;
       throw new Trouble("moved");
     }
-    return { tip, apart: new Map(apart as [string, string | null][]), removed: new Set(removed as string[]) };
+    return { tip, apart: new Map(apart as [string, string | null][]), removed: new Map(removed as [string, string][]) };
   }
 
   async save({ tip, apart, removed }: Position): Promise<void> {

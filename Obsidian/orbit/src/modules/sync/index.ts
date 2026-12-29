@@ -1,11 +1,11 @@
 import { deletionDecided, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { gitCarries, heldReasons, syncModule, syncStatus, transport, type Transport } from "../../contracts/sync.ts";
-import { implement, Refusal, type Moment, type Speaker } from "../../kernel/index.ts";
+import { implement, Refusal, type Moment } from "../../kernel/index.ts";
 
-export default implement(syncModule, (context, caller) => {
+export default implement(syncModule, context => {
   let guard: Guard | null = null;
-  const carrier = (from?: Speaker) => {
-    const found = context.use(transport, from);
+  const carrier = () => {
+    const found = context.use(transport);
     found.use(context.setting(gitCarries), guard);
     return found;
   };
@@ -14,15 +14,15 @@ export default implement(syncModule, (context, caller) => {
     return { phase, waiting, says, held: [...now.held()].length };
   };
   if (context.has(transport)) {
-    carrier(caller);
-    context.hear(deletionDecided, (_, caller) => carrier(caller).now(caller.signal));
-    context.settings([gitCarries], caller => { carrier(caller); });
-    context.items(transferGuard, (items, caller) => { guard = items.find(({ module }) => module === "guard")?.code ?? null; carrier(caller); });
+    carrier();
+    context.hear(deletionDecided, (_, caller) => carrier().now(caller.signal));
+    context.settings([gitCarries], () => { carrier(); });
+    context.items(transferGuard, items => { guard = items.find(({ module }) => module === "guard")?.code ?? null; carrier(); });
   }
   return {
     operations: {
       syncNow: { async run(_, turn) {
-        const now = carrier(turn);
+        const now = carrier();
         await now.now(turn.signal);
         return look(now);
       } },

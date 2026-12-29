@@ -39,9 +39,7 @@ export class Exchange {
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
   readonly #sending = new Set<string>();
-  readonly #removed = new Set<string>();
-  readonly #ignored = new Map<string, boolean>();
-  readonly #converted = new Map<string, boolean>();
+  readonly #removed = new Map<string, string>();
   #apart: Apart = new Map();
   #tip: string | null = null;
   #started = false;
@@ -60,7 +58,8 @@ export class Exchange {
   touch(path: string, byOrbit = false): void {
     if (neverMoves(path)) return;
     this.#touched.add(path);
-    if (byOrbit) this.#removed.add(path); else this.#removed.delete(path);
+    const was = this.#is.folder.files.get(path)?.oid ?? this.#there.get(path);
+    if (byOrbit && was) this.#removed.set(path, was);
   }
 
   async leave(): Promise<void> { if (this.#started && this.#removed.size) await this.#save(); }
@@ -101,14 +100,13 @@ export class Exchange {
   async #look(all: boolean, signal: AbortSignal): Promise<void> {
     const touched = [...this.#touched];
     this.#touched.clear();
-    if (all) { this.#ignored.clear(); this.#converted.clear(); }
     try { for (const path of await this.#is.folder.look(all ? "all" : touched, signal)) this.#open.add(path); }
     catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
   }
 
   async #begin(signal: AbortSignal): Promise<void> {
     const { repo, folder, position } = this.#is, kept = await position.load();
-    for (const path of kept?.removed ?? []) this.#removed.add(path);
+    for (const [path, version] of kept?.removed ?? []) this.#removed.set(path, version);
     const known = kept && await this.#from(kept.tip, kept.apart, signal).then(() => true, error => {
       if (error instanceof GitError && error.kind === "damaged") return false;
       throw error;
@@ -201,17 +199,16 @@ export class Exchange {
   }
 
   async #judge(way: "going" | "coming", list: readonly string[], signal: AbortSignal): Promise<boolean> {
-    const { repo, folder, guard } = this.#is, fresh = list.filter(path => !this.#ignored.has(path));
-    const ignored = await repo.ignored(fresh, { signal, noIndex: true }).then(paths => new Set(paths), error => {
+    const { repo, folder, guard } = this.#is;
+    const rules = await repo.ignored(list, { signal, noIndex: true }).then(paths => new Set(paths), error => {
       if (error instanceof GitError && ["failed", "submodule"].includes(error.kind)) return null;
       throw error;
     });
-    if (ignored) for (const path of fresh) this.#ignored.set(path, ignored.has(path));
     const files = list.map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path), gone = way === "going" ? !here : !there, version = way === "going" ? there : here;
       return {
-        path, gone, ignored: this.#ignored.get(path) ?? null, tracked: this.#there.has(path),
-        ...(gone && version && { version }), ...(this.#removed.has(path) && { byOrbit: true as const }),
+        path, gone, ignored: rules && rules.has(path), tracked: this.#there.has(path),
+        ...(gone && version && { version }), ...(gone && version && this.#removed.get(path) === version && { byOrbit: true as const }),
       };
     });
     let turned = false;
@@ -290,9 +287,7 @@ export class Exchange {
       else if ((folder.files.get(path)?.bytes ?? 0) > most) this.#hold(path, "too-large");
     }
     const turned = await this.#judge("going", this.#sort("out"), signal);
-    const fresh = this.#sort("out", true).filter(path => folder.files.has(path) && !this.#converted.has(path)), converted = await repo.converted(fresh, signal);
-    for (const path of fresh) this.#converted.set(path, converted.has(path));
-    for (const path of this.#sort("out", true)) if (this.#converted.get(path) && folder.files.has(path)) this.#hold(path, "type-off");
+    for (const path of await repo.converted(this.#sort("out", true).filter(path => folder.files.has(path)), signal)) this.#hold(path, "type-off");
     const going = this.#sort("out", true).map(path => ({ path, gone: !folder.files.has(path) }));
     while (going.length) {
       const pages: { path: string; bytes: Uint8Array | null }[] = [];

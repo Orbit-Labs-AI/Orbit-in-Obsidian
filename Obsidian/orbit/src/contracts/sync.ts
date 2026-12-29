@@ -79,7 +79,7 @@ export const gitCarries = setting({
 const says = orNull(shape({ zh: text(500), en: text(500) }));
 const path = text(4_000, { zh: "仓库内的文件路径", en: "Path of the file in the vault" });
 
-const nowName = { zh: "立即同步", en: "Sync now" } as const satisfies Name;
+const nowName = { zh: "立即收发修改", en: "Send and fetch changes now" } as const satisfies Name;
 export const syncNow = operation({
   id: "sync.now", feature: "sync.control-commands", does: "reach", agent: "may", uses: [transport], when: { device: "computer" },
   name: nowName,
@@ -110,5 +110,5 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   operations: { syncNow, syncStatus },
-  gives: [command(syncNow, { id: "sync.run", name: nowName, input: {}, replaces: ["team/orbit-sync/command/sync-now"] })],
+  gives: [command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] })],
 });

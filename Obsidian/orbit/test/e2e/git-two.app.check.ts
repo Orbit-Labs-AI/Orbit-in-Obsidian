@@ -54,7 +54,7 @@ try {
     await git(app.vault, "fetch", "-q", "origin");
     await git(app.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
     await app.launch({ enableOrbit: true });
-    await pastFirstPage(app);
+    await pastFirstPage(app).catch(error => { throw new Error(name + " doesn't stand: " + app.host.consoleErrors.join("\n").slice(0, 1_500), { cause: error }); });
     return app;
   })) as [OrbitAppSession, OrbitAppSession];
   said("two isolated Obsidians stand");
