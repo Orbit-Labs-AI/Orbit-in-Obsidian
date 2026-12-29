@@ -35,15 +35,19 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
   const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), role: "gridcell" }, ...kids as Child[]);
   const begin = stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign });
   if (kind === "group") return cell("name", begin, createElement("span", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done }))));
-  if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(WORDS.rest, { count: line.count }))));
+  if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
   const { facts, beside, slim } = how, below = facts.length - beside, drawn = facts.map(fact => fact.draw(row));
-  const belongs = line.apart ? how.belongs?.(row) : null, more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
+  const belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
   const act = (words: "unfold" | "shown") => single && createElement(UnfoldingAction, { icon: single.icon, label: single.label, onPress: single.onPress, tone: single.tone, pressed: single.pressed, blocked: single.blocked, words, toward: "start" });
+  const hasBeside = drawn.slice(below).some(value => !isNothing(value));
   const under = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [createElement("span", { ...at("fact"), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, drawn[place]))]);
   return [
-    cell("name", begin,
+    createElement("div", { ...at("name", { dots: hasBeside }), role: "gridcell" }, begin,
       createElement("span", at("words"), unread && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named(how, row, say, at("after")) as Child[])),
-    facts.slice(below).map((fact, place) => createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, drawCell(say, drawn[below + place]))),
+    facts.slice(below).map((fact, place) => {
+      const value = drawn[below + place];
+      return createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(value) ? null : drawCell(say, value));
+    }),
     how.actions && !(slim && actions.length < 2) && createElement("div", { ...at("actions"), role: "gridcell" }, actions.length > 1 ? createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }) : act("unfold")),
     (!isNothing(belongs) || under.length > 0 || slim && single) && cell("under", !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && act("shown")),
     !isNothing(more) && cell("more", drawCell(say, more)),
@@ -53,7 +57,7 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
 function LineView({ index, away, stop, ...inside }: Outside) {
   const { line, chosen, how, doing } = inside, unread = line.row !== null && how.unread?.(line.row) === true;
   return createElement("div", {
-    ...stemming(doing.at("line", { kind: line.kind, away: away !== null, unread, done: line.kind === "row" && line.done > 0, chosen: chosen === true }), "orbit-stem"), role: "row", tabIndex: stop ? 0 : -1, "data-id": line.id,
+    ...stemming(doing.at("line", { kind: line.kind, away: away !== null, unread, done: line.quiet, chosen: chosen === true }), "orbit-stem"), role: "row", tabIndex: stop ? 0 : -1, "data-id": line.id,
     "aria-level": line.level + 1, "aria-posinset": line.position, "aria-setsize": line.of, "aria-rowindex": index + 2, "aria-expanded": line.open ?? undefined, "aria-selected": chosen ?? undefined,
     style: { "--orbit-level": line.depth, insetBlockStart: away === null ? null : `${away}px` },
   }, createElement(Cells, inside));

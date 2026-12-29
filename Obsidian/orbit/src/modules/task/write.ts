@@ -181,6 +181,7 @@ export function writes(work: Work): Writes {
       return { tasks: keys };
     },
     splitTask: {
+      async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
       async look({ task, into }, eye) {
         if (into.every(part => part.step === undefined)) return null;
         need(eye, task);

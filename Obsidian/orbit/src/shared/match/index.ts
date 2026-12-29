@@ -1,16 +1,8 @@
 import { foldText, foldWithMap } from "./fold.ts";
 import { PINYIN_PROVENANCE } from "./pinyin-data.ts";
-import { readingsOf } from "./pinyin.ts";
-import {
-  buildQueryPlan,
-  buildRanges,
-  computeRecencyBonus,
-  computeTextMasks,
-  passesPrefilter,
-  scoreFieldFast,
-  scoreFieldText,
-  type QueryPlan,
-} from "./score.ts";
+import { buildQueryPlan, computeTextMasks, passesPrefilter, type QueryPlan } from "./query.ts";
+import { readingsOf } from "./readings.ts";
+import { buildRanges, computeRecencyBonus, scoreField } from "./score.ts";
 import { T2S_PROVENANCE } from "./t2s-data.ts";
 import type {
   MatchEntry,
@@ -75,7 +67,7 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
   buildSylScratch.fill(0);
   buildInitPairScratch.fill(0);
   const nameFold = foldText(entry.name);
-  const nameMasks = computeTextMasks(nameFold, entry.name, buildSylScratch, 0, buildInitPairScratch);
+  const nameMasks = computeTextMasks(nameFold, entry.name, buildSylScratch, buildInitPairScratch);
 
   let charMask = nameMasks.charMask;
   let directAsciiMask = nameMasks.directAsciiMask;
@@ -90,7 +82,7 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
   let altWordInitMask = 0;
   if (entry.altName) {
     altFold = foldText(entry.altName);
-    const m = computeTextMasks(altFold, entry.altName, buildSylScratch, 0, buildInitPairScratch);
+    const m = computeTextMasks(altFold, entry.altName, buildSylScratch, buildInitPairScratch);
     altWordInitMask = m.wordInitMask;
     if (m.hasHan) flags |= FLAG_HAS_HAN | FLAG_ALT_HAN;
     if (m.directAsciiMask !== 0) flags |= FLAG_ALT_ASCII;
@@ -101,13 +93,13 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
     hanMaskHi |= m.hanMaskHi;
   }
 
-  let oldFolds: string[] | null = null;
-  if (entry.oldNames !== undefined && entry.oldNames.length > 0) {
-    oldFolds = [];
-    for (let i = 0; i < entry.oldNames.length; i++) {
-      const f = foldText(entry.oldNames[i]!);
-      const m = computeTextMasks(f, entry.oldNames[i]!, buildSylScratch, 0, buildInitPairScratch);
-      oldFolds.push(f);
+  function foldAliases(names?: readonly string[]): string[] | null {
+    if (!names?.length) return null;
+    const folded: string[] = [];
+    for (const name of names) {
+      const text = foldText(name);
+      const m = computeTextMasks(text, name, buildSylScratch, buildInitPairScratch);
+      folded.push(text);
       charMask |= m.charMask;
       directAsciiMask |= m.directAsciiMask;
       hanMaskLo |= m.hanMaskLo;
@@ -115,25 +107,12 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
       if (m.hasHan) flags |= FLAG_HAS_HAN;
       flags |= m.isoIuvMask << FLAG_ISO_IUV_SHIFT;
     }
+    return folded;
   }
 
-  let sympFolds: string[] | null = null;
-  if (entry.symptoms !== undefined && entry.symptoms.length > 0) {
-    sympFolds = [];
-    flags |= FLAG_HAS_SYMPTOMS;
-    for (let i = 0; i < entry.symptoms.length; i++) {
-      const f = foldText(entry.symptoms[i]!);
-      const m = computeTextMasks(f, entry.symptoms[i]!, buildSylScratch, 0, buildInitPairScratch);
-      sympFolds.push(f);
-      charMask |= m.charMask;
-      directAsciiMask |= m.directAsciiMask;
-      hanMaskLo |= m.hanMaskLo;
-      hanMaskHi |= m.hanMaskHi;
-      if (m.hasHan) flags |= FLAG_HAS_HAN;
-      flags |= m.isoIuvMask << FLAG_ISO_IUV_SHIFT;
-    }
-  }
-
+  const oldFolds = foldAliases(entry.oldNames);
+  const sympFolds = foldAliases(entry.symptoms);
+  if (sympFolds) flags |= FLAG_HAS_SYMPTOMS;
   const hasHan = (flags & FLAG_HAS_HAN) !== 0;
   const sylBloom = hasHan ? buildSylScratch.slice() : null;
   const initPairBloom = hasHan ? buildInitPairScratch.slice() : null;
@@ -174,7 +153,7 @@ function evaluateRecordFast<T>(
   const hasHanAny = (rec.flags & FLAG_HAS_HAN) !== 0;
   const hasIsoIuv = (rec.flags >>> FLAG_ISO_IUV_SHIFT) & 7;
   checks++;
-  const nameScore = scoreFieldFast(
+  const nameScore = scoreField(
     rec.nameFold,
     rec.entry.name,
     "name",
@@ -185,14 +164,15 @@ function evaluateRecordFast<T>(
     rec.sylBloom,
     rec.initPairBloom,
     plan,
-  );
+    false,
+  )?.score ?? -1;
   if (nameScore >= 0) {
     bestScore = nameScore;
   }
 
   if (rec.altFold && bestScore < 980) {
     checks++;
-    const altScore = scoreFieldFast(
+    const altScore = scoreField(
       rec.altFold,
       rec.entry.altName!,
       "altName",
@@ -203,7 +183,8 @@ function evaluateRecordFast<T>(
       rec.sylBloom,
       rec.initPairBloom,
       plan,
-    );
+      false,
+    )?.score ?? -1;
     if (altScore > bestScore) {
       bestScore = altScore;
       bestField = "altName";
@@ -216,7 +197,7 @@ function evaluateRecordFast<T>(
       const oldFold = rec.oldFolds[i]!;
       if (nameScore >= 560 && oldFold !== plan.norm) continue;
       checks++;
-      const sc = scoreFieldFast(oldFold, rawOld[i]!, "oldName", hasHanAny, true, hasIsoIuv, 0, rec.sylBloom, rec.initPairBloom, plan);
+      const sc = scoreField(oldFold, rawOld[i]!, "oldName", hasHanAny, true, hasIsoIuv, 0, rec.sylBloom, rec.initPairBloom, plan, false)?.score ?? -1;
       if (sc > bestScore) {
         bestScore = sc;
         bestField = "oldName";
@@ -229,7 +210,7 @@ function evaluateRecordFast<T>(
     const rawSymp = rec.entry.symptoms!;
     for (let i = 0; i < rec.sympFolds.length; i++) {
       checks++;
-      const sc = scoreFieldFast(rec.sympFolds[i]!, rawSymp[i]!, "symptom", hasHanAny, true, hasIsoIuv, 0, rec.sylBloom, rec.initPairBloom, plan);
+      const sc = scoreField(rec.sympFolds[i]!, rawSymp[i]!, "symptom", hasHanAny, true, hasIsoIuv, 0, rec.sylBloom, rec.initPairBloom, plan, false)?.score ?? -1;
       if (sc > bestScore) {
         bestScore = sc;
         bestField = "symptom";
@@ -282,7 +263,7 @@ function materializeHit<T>(item: PendingHit<T>, plan: QueryPlan): MatchHit<T> {
     hasHan = (rec.flags & FLAG_HAS_HAN) !== 0;
     hasAscii = true;
   }
-  const detailed = scoreFieldText(folded, raw, item.field, hasHan, hasAscii, (rec.flags >>> FLAG_ISO_IUV_SHIFT) & 7, wordInitMask, rec.sylBloom, rec.initPairBloom, plan);
+  const detailed = scoreField(folded, raw, item.field, hasHan, hasAscii, (rec.flags >>> FLAG_ISO_IUV_SHIFT) & 7, wordInitMask, rec.sylBloom, rec.initPairBloom, plan, true);
   const reason: MatchReason =
     detailed !== null
       ? detailed.reason

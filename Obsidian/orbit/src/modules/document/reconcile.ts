@@ -7,6 +7,7 @@ export type SnapshotEntry = readonly [path: string, bytes: number, changed: numb
 
 export class SnapshotMap {
   readonly departures: Departures = new Map();
+  readonly pending = new Map<FileKey, string>();
   readonly #offsets = new Map<FileKey, number>();
   readonly #assumed = new Set<FileKey>();
   readonly #inTransit = new Map<string, FileKey>();
@@ -23,6 +24,11 @@ export class SnapshotMap {
           const [key, move] = entry;
           if (typeof key === "string" && key.startsWith("file:") && typeof move?.from === "string" &&
               (move.to === null || typeof move.to === "string")) out.departures.set(key as FileKey, move);
+        }
+        if ("pending" in parsed && Array.isArray(parsed.pending)) {
+          for (const item of parsed.pending) {
+            if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "string") out.pending.set(item[0] as FileKey, item[1]);
+          }
         }
         if ("assumed" in parsed && Array.isArray(parsed.assumed)) {
           for (const key of parsed.assumed) if (typeof key === "string") out.#assumed.add(key as FileKey);
@@ -109,6 +115,7 @@ export class SnapshotMap {
   }
 
   delete(key: FileKey): boolean {
+    this.pending.delete(key);
     this.#assumed.delete(key);
     const offset = this.#offsets.get(key);
     if (offset !== undefined) this.#forgetOrigin(key, offset);
@@ -116,8 +123,8 @@ export class SnapshotMap {
   }
 
   serialize(): string {
-    const encode = (entries: (string | number)[]) => JSON.stringify(this.departures.size || this.#assumed.size
-      ? { entries, departures: [...this.departures], assumed: [...this.#assumed] } : entries);
+    const encode = (entries: (string | number)[]) => JSON.stringify(this.departures.size || this.#assumed.size || this.pending.size
+      ? { entries, departures: [...this.departures], pending: [...this.pending], assumed: [...this.#assumed] } : entries);
     if (this.#offsets.size * 4 === this.#flat.length) {
       return encode(this.#flat);
     }
@@ -350,9 +357,15 @@ export function planStartupReconciliation(
   const doubtful = new Map<string, FileInfo>();
   const restored: string[] = [];
 
+  const moved: MovePair[] = [];
   index.forEachLiveCanonical((key, path) => {
     const exact = vault.get(path);
     const info = exact ? (exact.folder ? undefined : exact) : findFileInfo(vault, path);
+    const pending = snapshot.pending.get(key);
+    if (pending) {
+      if (!info && findFileInfo(vault, pending)) { moved.push({ from: path, to: pending }); return; }
+      if (info && snapshot.pending.delete(key)) snapshotDirty = true;
+    }
     if (info && snapshot.matches(key, path, info.bytes, info.changed)) return;
     if (snapshot.awaitingFile(key, path, vault)) return;
     const prev = snapshot.get(key);
@@ -369,8 +382,7 @@ export function planStartupReconciliation(
     if (canRestore(index, vault, key)) restored.push(path);
   });
 
-  let moved: MovePair[] = [];
-  let deleted: string[] = [];
+  const deleted: string[] = [];
   if (missing.length > 0) {
     const appeared: FileInfo[] = [];
     const liveDiskFolders = new Set<string>();
@@ -383,7 +395,7 @@ export function planStartupReconciliation(
       appeared.push(clean === info.path ? info : { ...info, path: clean });
     }
     const matched = matchOfflineMoves(missing, appeared, liveDiskFolders);
-    moved = matched.moved;
+    moved.push(...matched.moved);
     const targets = new Set(moved.map(move => move.to.normalize("NFC")));
     for (const path of matched.deleted) {
       const normalized = path.normalize("NFC");
@@ -440,6 +452,8 @@ export function planLiveFileChange(
     }
   };
 
+  const pending = new Map<string, FileKey>();
+  if (change.moved.length) for (const [key, path] of snapshot.pending) pending.set(path, key);
   for (const entry of change.moved) {
     const from = normalizePath(entry.from);
     const to = normalizePath(entry.to);
@@ -459,7 +473,13 @@ export function planLiveFileChange(
       }
       continue;
     }
+    const follow = (key: FileKey, next: string) => {
+      const row = index.rowOf(key);
+      if (row && !samePath(row.path, next)) recordMove(row.path, next);
+      else if (snapshot.pending.delete(key)) snapshotDirty = true;
+    };
     if (entry.folder) {
+      for (const [path, key] of pending) if (isUnderFolder(path, from)) follow(key, rebasePath(path, from, to));
       const liveChildren = index.liveUnderFolder(from);
       for (const child of liveChildren) {
         if (movedFromOriginal.has(child.path)) continue;
@@ -468,6 +488,7 @@ export function planLiveFileChange(
     } else {
       const liveKey = index.keyOf(from);
       if (liveKey) recordMove(index.rowOf(liveKey)?.path ?? from, to);
+      else if (pending.has(from)) follow(pending.get(from)!, to);
     }
   }
 
