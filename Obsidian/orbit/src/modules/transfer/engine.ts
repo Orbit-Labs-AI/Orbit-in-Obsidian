@@ -79,9 +79,9 @@ export class Switch {
     if (!d.desktop) throw new Refusal("desktop", { zh: "请在电脑上切换插件。", en: "Switch plugins on a computer." });
     const busy = d.busy();
     if (busy) throw new Refusal("busy", { zh: busy + " 尚未保存或同步完毕，请稍后重试。", en: busy + " has not finished saving or syncing. Try again shortly." });
-    if (!proof.carrierReady?.()) throw new Refusal("preview", proof.carrierRunning?.() ? {
+    if (!proof.carrierReady?.()) throw new Refusal("preview", proof.carrierProblem?.() ?? (proof.carrierRunning?.() ? {
       zh: "同步正在运行，但还不能由新版接管。", en: "Sync is running but is not ready for the switch.",
-    } : { zh: "尚未确认需要的同步服务正在运行。", en: "The required sync service is not confirmed running." });
+    } : { zh: "尚未确认需要的同步服务正在运行。", en: "The required sync service is not confirmed running." }));
     if (!proof.recordsReady?.()) {
       const missing = proof.missingReader?.();
       throw new Refusal("preview", missing ? {

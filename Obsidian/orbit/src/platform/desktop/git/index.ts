@@ -196,6 +196,11 @@ class Repository extends Recorder {
     if (count !== 1) throw new GitError("checked-out");
   }
 
+  async pendingFiles(signal: AbortSignal) {
+    const changed = await this.#git.read(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"], { signal });
+    return changed.length > 0;
+  }
+
   async staged(commit: string | null, signal: AbortSignal) {
     if (commit === null) return !!await this.#git.text(["ls-files", "--cached", "-z"], { signal });
     return !!await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", oid(commit, this.objectFormat), "--"], { signal });

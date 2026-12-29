@@ -39,6 +39,7 @@ export interface TransferSupport {
   recordsReady?(): boolean;
   missingReader?(): Words | undefined;
   carrierReady?(): boolean;
+  carrierProblem?(): Words | undefined;
   allSent?(): boolean;
   listIsLocal?(): boolean;
   carrierRunning?(): boolean;

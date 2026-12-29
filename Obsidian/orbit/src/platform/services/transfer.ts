@@ -170,17 +170,28 @@ type Manager = {
 };
 
 async function gitHandoff(root: string, path: string, signal: AbortSignal) {
-  const { openGit } = await import("../desktop/git/index.ts");
-  const repo = await openGit(root, signal);
+  const { openGit, GitError } = await import("../desktop/git/index.ts");
+  const blocked = (en: string, zh: string) => ({ ready: false, sent: false, local: false, follows: false, problem: { en, zh } });
+  const repo = await openGit(root, signal).catch(error => {
+    if (error instanceof GitError && error.kind === "shallow") return null;
+    throw error;
+  });
+  if (!repo) return blocked("Fetch the full history of this shallow Git clone before switching.", "请先获取这个 Git 浅克隆的完整历史记录，再切换插件。");
   try {
-    const head = await repo.head(signal), sample = logFolder + "sample.jsonl";
-    const ignored = await repo.ignored([path, sample], { signal });
-    const refs = await Array.fromAsync(repo.refs(signal));
-    const branch = refs.find(ref => ref.name === "HEAD")?.target?.replace(/^refs\/heads\//, "");
-    const remote = branch ? refs.filter(ref => ref.name.startsWith("refs/remotes/") && !ref.target && ref.name.split("/").slice(3).join("/") === branch) : [];
-    const ready = !!head && remote.length === 1 && !ignored.includes(sample);
-    const sent = !!head && remote.length === 1 && remote[0]!.oid === head && !await repo.unresolved(signal) && !await repo.staged(head, signal);
-    return { ready, sent, local: ignored.includes(path) };
+    const { remote, branch, noUpstream, excludes, ignoreCase } = await repo.settings(signal);
+    const sample = logFolder + "sample.jsonl";
+    const ignored = await repo.ignored([path, sample], { signal, excludes, ignoreCase });
+    if (!branch) return blocked("Check out a Git branch before switching.", "请先检出一个 Git 分支，再切换插件。");
+    if (ignored.includes(sample)) return blocked("Remove the Git exclusion for the Orbit-Ob records folder before switching.", "请先取消 Git 对 Orbit-Ob 记录文件夹的忽略规则，再切换插件。");
+    if (noUpstream) return blocked("Choose an upstream for the current Git branch before switching.", "请先为当前 Git 分支选择上游，再切换插件。");
+    if (!remote) return { ready: true, sent: true, local: true, follows: false };
+    const tracked = "refs/remotes/" + remote.name + "/" + remote.branch;
+    const head = await repo.head(signal);
+    let upstream: string | undefined;
+    for await (const ref of repo.refs(signal)) if (ref.name === tracked) { upstream = ref.oid; break; }
+    if (!upstream) return blocked("Fetch the upstream of the current Git branch before switching.", "请先获取当前 Git 分支的上游版本，再切换插件。");
+    const sent = upstream === head && !await repo.pendingFiles(signal);
+    return { ready: true, sent, local: ignored.includes(path), follows: true };
   } finally { await repo.dispose(); }
 }
 
@@ -205,7 +216,11 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     finally { db.close(); }
   };
   const native = borrow(app, () => globalThis.navigator?.onLine !== false);
-  const legacy = () => live().includes("orbit-sync") ? plugins.plugins["orbit-sync"]?.api?.status?.() : null;
+  const legacy = () => {
+    if (!live().includes("orbit-sync")) return null;
+    try { return plugins.plugins["orbit-sync"]?.api?.status?.(); }
+    catch { return undefined; }
+  };
   const pending = (s: ReturnType<typeof legacy>) => s !== null && (!s || !!(s.running || s.paused || s.unpushed || s.ahead || s.heldTotal || s.conflicts ||
     s.skipped?.length || s.holds?.some(hold => !hold.dead) || s.config?.pending?.length || s.teamLayoutPending || s.accountTabsPending || !["synced", "off"].includes(s.state)));
   const list = config + "/community-plugins.json";
@@ -244,7 +259,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     },
     async readiness() {
       const channels = await details();
-      const repository = channels.git && fs.getBasePath ? await gitHandoff(fs.getBasePath(), list, signal) : null;
+      const repository = channels.git && fs.getBasePath ? await gitHandoff(fs.getBasePath(), list, signal).catch(() => null) : null;
       return { ...channels, repository, live() {
         const s = legacy(), active = internalPlugins?.plugins.sync?.enabled;
         const phase = active ? native.check().reason : "not-set-up";
@@ -252,8 +267,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
           native: phase === "not-set-up" ? "off" : phase,
           legacy: s === null || s?.state === "off" ? "off" : s?.state === "synced" ? "settled" : s?.state === "syncing" ? "working" : "unknown",
           pending: pending(s),
-          sharesList: !!(active && phase !== "not-set-up" && native.check(list, 1).reason !== "excluded" ||
-            s && (s.config ? s.config.state !== "off" : channels.policy && s.state !== "off")),
+          sharesList: !!(active && phase !== "not-set-up" && native.check(list, 1).reason !== "excluded"),
         };
       } };
     },
