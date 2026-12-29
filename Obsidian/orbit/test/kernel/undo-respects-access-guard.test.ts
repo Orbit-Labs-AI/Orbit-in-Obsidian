@@ -1,5 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { agentModule } from "../../src/contracts/agent.ts";
+import runAgent from "../../src/modules/agent/index.ts";
 import { agentEntry, collection, contract, operation, resolveConflict, shape, switchModule, text, undo, type AgentEntry, type Asked, type Collection } from "../../src/kernel/index.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { accept, add, deskModule, drive, erase, notes, rename, split, start, trash, words } from "./review/desk.ts";
@@ -43,7 +45,7 @@ for (const reverse of [false, true]) for (const state of ["idle", "off", "failed
 test("before judging a change the guard can read a collection whose module has never run", { tags: ["ops.check-access"] }, async () => {
   const links = collection({ id: "links.records", feature: "links.link", key: { id: text(100) }, fields: { note: text(100) } });
   const source = contract({ id: "links", name: words("links"), collections: [links] });
-  const access = contract({ id: "access", name: words("access"), guards: true });
+  const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true });
   let checked = false, started = false;
   const { world, device, orbit } = await start([drive(source, () => { started = true; return {}; }), drive(access, context => ({
     guard: {
@@ -73,7 +75,7 @@ test("before judging a change the guard can read a collection whose module has n
 });
 
 test("a broken reads declaration refuses writes and saved answers without exposing the error", { tags: ["ops.check-access"] }, async () => {
-  const access = contract({ id: "access", name: words("access"), guards: true });
+  const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true });
   let reads: () => unknown = () => [];
   const { world, me, orbit } = await start([drive(access, () => ({
     guard: { reads: () => reads(), sees: () => true, may: () => ({ yes: true }) },
@@ -91,7 +93,7 @@ test("a broken reads declaration refuses writes and saved answers without exposi
 });
 
 test("a guard sees the record it is judging once; the second guard can still refuse it", { tags: ["ops.check-access"] }, async t => {
-  const access = contract({ id: "access", name: words("access"), guards: true });
+  const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true });
   const second = contract({ id: "second", name: words("second"), guards: true });
   let checking = false, firstCalls = 0, secondCalls = 0, permit = true;
   let outside!: (id: string) => string | undefined;
@@ -124,14 +126,16 @@ test("a guard sees the record it is judging once; the second guard can still ref
 });
 
 test("a private sibling used only by a guard neither taints an agent run nor discloses a failing rule", { tags: ["ops.check-access"] }, async t => {
-  const inspect = operation({ id: "access.inspect", feature: "ops.check-access", name: words("inspect"), what: words("inspect"),
+  const inspect = operation({ id: "desk-guard.inspect", feature: "ops.check-access", name: words("inspect"), what: words("inspect"),
     does: "read", agent: "may", input: shape({ id: text(200) }), output: text(100) });
-  const access = contract({ id: "access", name: words("access"), guards: true, reads: [notes], operations: { inspect } });
-  const agent = contract({ id: "agent", uses: [agentEntry] });
+  const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true, reads: [notes], operations: { inspect } });
   const hidden = "desk-hidden", secret = "Hidden signer";
   let entry!: AgentEntry, checking = false, broken = false;
   const { orbit, world, me, make, device } = await start([
-    drive(agent, context => { entry = context.use(agentEntry); return {}; }),
+    { of: agentModule, load: async () => ({ default: (context, caller) => {
+      entry = context.use(agentEntry);
+      return runAgent(context, caller);
+    } }) },
     drive(access, context => ({
       guard: {
         may: () => ({ yes: true }),
@@ -148,7 +152,7 @@ test("a private sibling used only by a guard neither taints an agent run nor dis
   ]);
   const signal = new AbortController();
   t.after(async () => { signal.abort(); await device.close(); });
-  await world.finish(orbit.part("agent").start());
+  await world.finish(orbit.part(agentModule.id).start());
   const id = await make();
   await world.finish(orbit.store.commit({ by: me.by, via: "test", op: "desk.add", do: [{
     in: notes.id, id: hidden, made: true, set: { title: secret, status: "open" }, seen: [],
@@ -169,7 +173,7 @@ test("a private sibling used only by a guard neither taints an agent run nor dis
 });
 
 test("a saved answer is checked for visibility, not for permission to make the same change again", { tags: ["ops.check-access"] }, async () => {
-  const access = contract({ id: "access", name: words("access"), guards: true });
+  const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true });
   let changed = false, visible = true, past = 0;
   const { world, me } = await start([drive(access, () => ({
     guard: {
@@ -195,7 +199,7 @@ test("a saved answer is checked for visibility, not for permission to make the s
 });
 
 function maintainerOnlyGuard() {
-  const access = contract({ id: "access", name: words("access"), guards: true });
+  const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true });
   return drive(access, () => ({
     guard: {
       sees: () => true,
