@@ -5,6 +5,7 @@ import { test } from "node:test";
 import type { Clock } from "../../../../src/kernel/index.ts";
 import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
 import { GitCarrier } from "../../../../src/platform/desktop/git-carrier/index.ts";
+import { RemoteChecks } from "../../../../src/platform/desktop/git-carrier/timing.ts";
 import { simpleGuard } from "./simple-guard.ts";
 import { shared, type Side } from "./two.ts";
 
@@ -200,4 +201,93 @@ test("six sync races keep the newer remote and leave my page here for the next r
   assert.equal(tries, 6);
   assert.equal(await there("Plan.md"), "one");
   assert.equal(await ann.read("Plan.md"), "two\n");
+});
+
+test("an unchanged GitHub hint saves Git launches, never the regular check or a changed tip", { tags: ["git.ask-github", "git.check-interval"] }, async () => {
+  const { clock, pass } = handClock(), signal = new AbortController().signal;
+  const tip = "a".repeat(40), calls: string[] = [];
+  let answer: string | null = tip;
+  const probe = async (repository: string, branch: string) => {
+    calls.push(repository + ":" + branch);
+    return answer;
+  };
+  const remote = { fetch: "git@github.com:somebody/notes.git", branch: "team/writing" };
+  const checks = new RemoteChecks(clock, remote, { probe, interval: 10 });
+  checks.checked(false);
+  await pass(1_999);
+  assert.ok(!checks.due());
+  await pass(1);
+  assert.ok(checks.due());
+  assert.ok(!await checks.fetch(tip, signal));
+  assert.deepEqual(calls, ["somebody/notes:team/writing"]);
+  assert.ok(!checks.due());
+  await pass(2_000);
+  answer = "b".repeat(40);
+  assert.ok(await checks.fetch(tip, signal));
+  checks.checked(false);
+  await pass(10_000);
+  answer = tip;
+  assert.ok(await checks.fetch(tip, signal));
+  checks.checked(false);
+  await pass(2_000);
+  answer = null;
+  assert.ok(await checks.fetch(tip, signal));
+  checks.checked(false);
+  await pass(2_000);
+  assert.ok(!checks.due(), "no answer restores the normal interval");
+  await pass(8_000);
+  assert.ok(checks.due());
+  for (const fetch of ["https://github.com.invalid/me/notes", "https://example.org/me/notes", "/path/to/notes", "git@github.com:me/../notes"]) {
+    const other = new RemoteChecks(clock, { ...remote, fetch }, { probe, interval: 120 });
+    other.checked(false);
+    await pass(2_000);
+    assert.ok(!other.due(), fetch);
+  }
+});
+
+test("a slow, refused or cancelled hint cannot park the carrier or wake it after disable", { tags: ["git.ask-github"] }, async () => {
+  const { clock, pass } = handClock(), life = new AbortController();
+  const remote = { fetch: "https://github.com/team/project.git", branch: "main" };
+  const tip = "a".repeat(40);
+  let cancelled = 0;
+  const stuck = new RemoteChecks(clock, remote, { interval: 10, probe: (_repository, _branch, signal) => new Promise(() => {
+    signal.addEventListener("abort", () => { cancelled++; }, { once: true });
+  }) });
+  stuck.checked(false);
+  await pass(2_000);
+  const timed = stuck.fetch(tip, life.signal);
+  await pass(3_000);
+  assert.ok(await timed);
+  assert.equal(cancelled, 1);
+  const refused = new RemoteChecks(clock, remote, { interval: 10, probe: async () => { throw new Error("offline"); } });
+  refused.checked(false);
+  await pass(2_000);
+  assert.ok(await refused.fetch(tip, life.signal));
+  const stopped = stuck.fetch(tip, life.signal);
+  life.abort();
+  assert.ok(!await stopped);
+  assert.equal(cancelled, 2);
+});
+
+test("active checks adapt to writing and recent incoming work, then return to the chosen interval", { tags: ["git.check-interval"] }, async () => {
+  const { clock, pass } = handClock();
+  const checks = new RemoteChecks(clock, { fetch: "/local/backup", branch: "main" }, { probe: null, interval: 60 });
+  checks.edited();
+  checks.checked(false);
+  await pass(2_999);
+  assert.ok(!checks.due());
+  await pass(1);
+  assert.ok(checks.due());
+  await pass(15_000);
+  checks.checked(true);
+  await pass(4_999);
+  assert.ok(!checks.due());
+  await pass(1);
+  assert.ok(checks.due());
+  await pass(120_000);
+  checks.checked(false);
+  await pass(5_000);
+  assert.ok(!checks.due());
+  await pass(55_000);
+  assert.ok(checks.due());
 });
