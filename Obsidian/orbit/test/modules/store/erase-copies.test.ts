@@ -56,7 +56,7 @@ import { memoryProfile } from "../../platform/host/profile.ts";
 const enc = (text: string) => new TextEncoder().encode(text);
 
 const stubInspection: StoreInspection = {
-  async health() { return { aside: [], missing: [], waiting: 0, held: [] }; },
+  async health() { return { aside: [], missing: [], waiting: 0, unwritten: 0, held: [] }; },
   logStats() { return { files: 0, totalBytes: 0, largestBytes: 0, limitBytes: 1_000_000, carrierKind: "none" }; },
   collections() { return []; },
   async legacyFolders() { return []; },

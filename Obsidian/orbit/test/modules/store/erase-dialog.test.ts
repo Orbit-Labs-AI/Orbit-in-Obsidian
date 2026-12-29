@@ -1,18 +1,14 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
-  eraseNow,
-  previewErase,
   unreachableLimits,
   type EraseEnvironment,
 } from "../../../src/contracts/erase.ts";
-import type { Gesture, Of, Speaker } from "../../../src/kernel/index.ts";
 import {
   buildEraseConfirmSpec,
-  confirmEraseTargets,
+  reviewedErase,
   type ErasePreview,
 } from "../../../src/modules/store/erase/dialog.ts";
-import type { From } from "../../../src/ui/index.ts";
 
 function makePreview(env: EraseEnvironment, labels: readonly string[]): ErasePreview {
   return {
@@ -98,7 +94,7 @@ test("buildEraseConfirmSpec reports only applicable unreachable notices for priv
   strictEqual(syncSpec.says[0].includes("Git"), false);
 });
 
-test("confirmEraseTargets previews targets first and builds reviewed eraseNow payload on confirmation", { tags: ["store.erase-dialog"] }, async () => {
+test("permanent erase sends only the reviewed scope, keys and revisions, including dependents", { tags: ["store.erase-dialog"] }, () => {
   const preview = makePreview({
     scope: "private",
     workspace: "solo",
@@ -110,58 +106,11 @@ test("confirmEraseTargets previews targets first and builds reviewed eraseNow pa
     localOnly: true,
   }, ["Secret chat", "Secret turn"]);
 
-  const calls: { readonly id: string; readonly input: unknown; readonly press?: Gesture | undefined }[] = [];
-  const stay: Pick<Speaker, "call"> = {
-    call(op, input, opts) {
-      calls.push({ id: op.id, input, press: opts?.press });
-      if (op.id === previewErase.id) {
-        return Promise.resolve({ out: preview }) as ReturnType<Speaker["call"]>;
-      }
-      if (op.id === eraseNow.id) {
-        const out: Of<typeof eraseNow.output> = {
-          act: "dev.1",
-          erased: 2,
-          rewrittenFiles: 1,
-          pendingRemovals: 0,
-          scrubbedCopies: 2,
-          purgedVersions: 1,
-          removedAttachments: 1,
-        };
-        return Promise.resolve({ out }) as ReturnType<Speaker["call"]>;
-      }
-      throw new Error("unexpected op: " + op.id);
-    },
-  };
-
-  let capturedSpec!: ReturnType<typeof buildEraseConfirmSpec>;
-  const fakeEvent = {} as Event;
-  const from = {
-    event: fakeEvent,
-    ground: {
-      view: null,
-    },
-  } as unknown as From;
-
-  capturedSpec = buildEraseConfirmSpec(preview, {
-    onConfirm: async nextFrom => {
-      const reviewed = preview.items.map(item => ({ of: item.of, key: item.key, revision: item.revision }));
-      await stay.call(eraseNow, { scope: preview.scope, targets: reviewed }, { press: { at: 123 } });
-      void nextFrom;
-    },
-  });
-  await stay.call(previewErase, { targets: [{ of: "alphaino.chats", key: "chat:1" }] });
-  await capturedSpec.act.onPress(from);
-
-  strictEqual(calls.length, 2);
-  strictEqual(calls[0]!.id, previewErase.id);
-  strictEqual(calls[1]!.id, eraseNow.id);
-  deepStrictEqual(calls[1]!.input, {
+  deepStrictEqual(reviewedErase(preview), {
     scope: "private",
     targets: [
       { of: "alphaino.chats", key: "chat:1", revision: "rev-1" },
       { of: "alphaino.chats", key: "chat:2", revision: "rev-2" },
     ],
   });
-  deepStrictEqual(calls[1]!.press, { at: 123 });
-  strictEqual(typeof confirmEraseTargets, "function");
 });

@@ -59,6 +59,13 @@ export function openEraseConfirm(
   }))(from);
 }
 
+export function reviewedErase(preview: ErasePreview): Of<typeof eraseNow.input> {
+  return {
+    scope: preview.scope,
+    targets: preview.items.map(({ of, key, revision }) => ({ of, key, revision })),
+  };
+}
+
 export async function confirmEraseTargets(
   stay: Pick<Speaker, "call">,
   from: From,
@@ -69,15 +76,10 @@ export async function confirmEraseTargets(
   return openEraseConfirm(from, preview, {
     ...(options.subject ? { subject: options.subject } : {}),
     onConfirm: async nextFrom => {
-      const reviewed = preview.items.map(item => ({
-        of: item.of,
-        key: item.key,
-        revision: item.revision,
-      }));
       const press = options.press?.(nextFrom.event);
       const { out } = await stay.call(
         eraseNow,
-        { scope: preview.scope, targets: reviewed },
+        reviewedErase(preview),
         press ? { press } : {},
       );
       options.onErased?.(out, preview);
