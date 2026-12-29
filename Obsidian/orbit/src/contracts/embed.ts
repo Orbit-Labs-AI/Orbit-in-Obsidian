@@ -147,8 +147,7 @@ export type ItemInNote = Of<typeof listItems.output>["items"][number];
 export const toBuild = {
   "embed-link": { operations: { openHere }, gives: [command(openHere, { needs: "note", icon: "square-arrow-out-up-right" })] },
   "embed-card": { operations: { updateLink } },
-  "embed-insert": { operations: { openPicker }, gives: [command(openPicker, { needs: "note", icon: "list-plus" })] },
-  "embed-places": { operations: { listPlaces, updateTitles } },
+  "embed-insert": { operations: { listPlaces, openPicker, updateTitles }, gives: [command(openPicker, { needs: "note", icon: "list-plus" })] },
 } as const;
 
 export const embedModule = contract({
