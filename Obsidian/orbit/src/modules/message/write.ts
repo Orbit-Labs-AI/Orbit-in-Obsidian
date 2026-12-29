@@ -193,7 +193,11 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         throw new Refusal("invalid", { zh: "正文中的引用位置无效", en: "A reference offset in the text does not fit the text" });
       }
       const alone = context.workspace.kind === "solo";
-      const to = validateRecipients(input.to, tx.by, alone, identity(), tx.by.agent !== undefined);
+      const idReads = identity();
+      if (alone && tx.by.person !== context.me && !idReads?.mine().includes(tx.by.person)) {
+        throw new Refusal("not-here", messageRefusals["not-here"]);
+      }
+      const to = validateRecipients(input.to, tx.by, alone, idReads, tx.by.agent !== undefined);
       const title = deriveTitle(input.title, input.text);
       const about = resolveAbout(tx, context, register(), input.about, input.notes, names, input.text);
       const days = input.days;
@@ -207,6 +211,13 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         }
         tx.create(messages, { to, title, said: { text: input.text, names }, about, ...(days !== undefined && { days }), automatic: false }, { key });
         return { message: key, was: "posted" as const };
+      }
+      const candidate = { by: tx.by, to, title, text: input.text, names, about, days };
+      for (const existing of tx.all(messages)) {
+        if (existing.$.made.old) continue;
+        if (firstDifference(existing, candidate, alone) === null) {
+          return { message: existing.message, was: "already" as const };
+        }
       }
       const key = tx.create(messages, { to, title, said: { text: input.text, names }, about, ...(days !== undefined && { days }), automatic: false });
       return { message: key, was: "posted" as const };

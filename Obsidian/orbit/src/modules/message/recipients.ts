@@ -20,6 +20,7 @@ export interface SoloRecipientInput {
 
 export function recipientKey(one: Recipient, alone: boolean): string {
   if (one.to === "everyone") return "everyone";
+  if (one.to === "agents-of") return `agents-of:${alone ? "" : one.person}`;
   if (one.to === "person") return `person:${alone ? "" : one.person}`;
   return `agent:${alone ? "" : one.person}:${one.agent}`;
 }
@@ -113,6 +114,21 @@ export function discoverSoloRecipients({
         addAgent(one.agent, agentDisplayName(me, one.agent, identity, nameOf));
       }
     }
+  }
+
+  if (choices.some(one => one.recipient.to === "agent")) {
+    const allAgents: Recipient = { to: "agents-of", person: me };
+    const allId = recipientKey(allAgents, true);
+    choices.push({
+      id: allId,
+      recipient: allAgents,
+      option: {
+        id: allId,
+        label: words.allMyAgents,
+        person: { name: language === "zh" ? words.allMyAgents[0] : words.allMyAgents[1], kind: "agent" },
+        keywords: [words.allMyAgents[0], words.allMyAgents[1], "*"],
+      },
+    });
   }
 
   const selfRecipient: Recipient = { to: "person", person: me };

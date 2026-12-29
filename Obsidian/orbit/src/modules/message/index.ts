@@ -6,6 +6,8 @@ import { screens, toast } from "../../ui/index.ts";
 import { boardView } from "./board.ts";
 import { composeDialog } from "./compose.ts";
 import { messageItemCode } from "./item.ts";
+import { readOps } from "./read.ts";
+import { waitingMessages } from "./waiting.ts";
 import { words } from "./words.ts";
 import { writeOps } from "./write.ts";
 
@@ -28,6 +30,7 @@ export default implement(messageModule, context => {
   return {
     operations: {
       ...writeOps(deps),
+      ...readOps(deps),
       async openMessages(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(messageBoard);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -39,6 +42,7 @@ export default implement(messageModule, context => {
       "message.board": boardView(deps),
       "message.item": messageItemCode(deps),
       "message.new": composeDialog(deps),
+      "message.waiting": waitingMessages(deps),
     },
   };
 });

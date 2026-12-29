@@ -7,14 +7,14 @@ import { decisions } from "./decision.ts";
 import { act, detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
-import { inboxModule, marks } from "./inbox.ts";
+import { inboxModule, marks, waiting } from "./inbox.ts";
 import { tasks } from "./task.ts";
 
 export type MessageKey = Key<"message">;
 export const limits = { title: 120, to: 50, about: 20, days: 90, usualDays: 30, start: 300, page: 100 } as const;
 
 const person = text<By["person"]>(80), agent = text<NonNullable<By["agent"]>["id"]>(80);
-export const recipient = either(shape({ to: one(["person"]), person }), shape({ to: one(["agent"]), person, agent }), shape({ to: one(["everyone"]) }));
+export const recipient = either(shape({ to: one(["person"]), person }), shape({ to: one(["agent"]), person, agent }), shape({ to: one(["agents-of"]), person }), shape({ to: one(["everyone"]) }));
 export type Recipient = Of<typeof recipient>;
 
 const days = whole(1, limits.days, { zh: "在消息板上显示几天；不写则为 30 天", en: "For how many days it stands on the board; 30 without it" });
@@ -55,7 +55,7 @@ export type Concern = "to-me" | "to-my-agents" | "from-me";
 /** What a message is to the one who looks. null: it isn't his, and he hears no more than that it is missing. The one rule for reading, answering, marking and showing. */
 export function concernOf({ to, automatic, $: { made } }: Pick<Message, "to" | "automatic" | "$">, by: By, mine: Mine): Concern | null {
   const own = made.by !== undefined && mine(made.by.person, made), wrote = made.by?.agent?.id, reads = by.agent?.id;
-  const toAgent = (id?: string) => to.some(one => one.to === "agent" && mine(one.person, made) && (id === undefined || one.agent === id));
+  const toAgent = (id?: string) => to.some(one => (one.to === "agent" && mine(one.person, made) && (id === undefined || one.agent === id)) || (one.to === "agents-of" && mine(one.person, made)));
   if (reads !== undefined) return made.old ? null : own && wrote === reads ? "from-me" : toAgent(reads) ? "to-me" : null;
   if (own && wrote === undefined && !automatic && !made.old) return "from-me";
   if (to.some(one => one.to === "everyone" || one.to === "person" && mine(one.person, made))) return "to-me";
@@ -91,6 +91,8 @@ export const messageRefusals = {
   taken: { zh: "这次发送已经有一条内容不同的消息，这次没有写入", en: "This sending already made a message with other content; nothing was written" },
   "not-yours": { zh: "只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读", en: "Only its author withdraws a message, or the person whose agent wrote it; messages of earlier versions can only be read" },
   "orbit-only": { zh: "只有 Orbit 自己可以这样发布", en: "Only Orbit itself posts this way" },
+  stale: { zh: "分页位置已失效，请重新从头列出消息", en: "This page cursor is no longer in the list; start again from the beginning" },
+  missing: { zh: "找不到这条消息", en: "This message can’t be found" },
 } as const satisfies Record<string, Name>;
 const refuses = <const K extends keyof typeof messageRefusals>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, messageRefusals[code]])) as Pick<typeof messageRefusals, K>;
 
@@ -106,7 +108,7 @@ const posted = shape({ message: which, was: one({ posted: { zh: "已发布", en:
 export const createMessage = operation({
   id: "message.create", feature: "message.write", does: "write", agent: "may",
   name: { zh: "写消息", en: "Write a message" },
-  what: { zh: "写给自己的 Agent，或由 Agent 写给使用者和其他 Agent。消息只供阅读，不会让任何 Agent 开始工作。", en: "Writes to your agents, or from an agent to its person and to other agents. A message is only read; it starts no agent." },
+  what: { zh: "写给自己的 Agent，或由 Agent 通知、提醒、告诉使用者和其他 Agent。消息进入收件箱供阅读，读后留在消息板，不会让任何 Agent 开始工作。", en: "Write to your agents, or let an agent notify, post a notice, or tell the person and other agents. It stands in the Inbox until read and on the board afterwards; it starts no agent." },
   input: shape({
     to: maybe(list(recipient, 1_000, { zh: "发给谁；Agent 不写时，发给它的使用者", en: "Whom it is for; without it an agent writes to its person" })),
     ...content,
@@ -182,6 +184,7 @@ export const listMessages = operation({
     most: maybe(whole(1, limits.page, { zh: "最多几条；不写则为 20 条", en: "At most how many; 20 without it" })),
   }),
   output: shape({ messages: list(line, limits.page), all: whole(0, 10_000_000), unread: whole(0, 10_000_000), more: orNull(which) }),
+  refuses: refuses("stale"),
   replaces: ["team/orbit-notify/operation/notify.board"],
   example: { input: { of: "to-me", unread: true } },
 });
@@ -198,6 +201,7 @@ export const getMessage = operation({
       is: one({ here: { zh: "在这里", en: "Here" }, deleted: { zh: "已删除", en: "Deleted" }, "on-its-way": { zh: "还没到这台设备", en: "Not on this device yet" }, unknown: { zh: "找不到", en: "Can’t be found" } }),
     }), 200),
   }),
+  refuses: refuses("missing"),
   replaces: ["team/orbit-notify/operation/notify.get"],
 });
 
@@ -247,17 +251,18 @@ export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
   when: { workspace: "solo" },
   needs: [detailModule, documentModule, editorModule, inboxModule], collections: [drafts, messages], reads: [decisions, marks, registeredFiles, tasks],
-  operations: { createMessage, createFromOrbit, openMessages, setDraft, withdrawMessage },
+  operations: { createMessage, createFromOrbit, getMessage, listMessages, openMessages, setDraft, withdrawMessage },
   gives: [
     messageBoard,
     command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
     newMessage,
     command(openMessages, { icon: "messages-square" }),
+    give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,
   skill: {
-    zh: "做完一件值得让使用者知道的事，用 message.create 写给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending，例如 weekly-2026-52，重试不会多出一条。",
-    en: "When you have done something your person should know, write to him with message.create: without to it goes to him; name the notes, tasks and decisions to look at in notes and about. To leave words for another agent, name him in to. A message starts nobody. Before you begin work, look with message.list { unread: true } whether something was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly use a fixed sending, such as weekly-2026-52, so that trying again makes no second one.",
+    zh: "需要通知、提醒或告诉使用者一件事时，用 message.create 发给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。它会停在收件箱直到被阅读，读完留在消息板；同样的内容发两次只保留一条。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending，例如 weekly-2026-52，重试不会多出一条。",
+    en: "To notify, post a notice, or tell the person something, call message.create: without to it goes to him; name the notes, tasks and decisions to look at in notes and about. It stands in the Inbox until read and on the board afterwards; sending the same subject and words twice keeps one message. To leave words for another agent, name him in to. A message starts nobody. Before you begin work, look with message.list { unread: true } whether something was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly use a fixed sending, such as weekly-2026-52, so that trying again makes no second one.",
   },
 });

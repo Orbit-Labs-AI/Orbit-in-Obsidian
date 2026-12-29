@@ -71,7 +71,7 @@ test("message module is registered in src/modules/index.ts", () => {
   assert.ok(appModules.some(one => one.of === messageModule));
 });
 
-test("contract rules from talk-message-cut proof hold for concernOf, mayWithdraw, messageOf, standsUntil, itemsOf and examples", () => {
+test("contract rules from talk-message-cut proof hold for concernOf, mayWithdraw, messageOf, standsUntil, itemsOf and examples", { tags: ["message.board", "message.for-agents", "message.shown-until"] }, () => {
   const by = (person: string, agent?: string) => ({ person, ...(agent ? { agent: { id: agent } } : {}) });
   const msg = (made: any, to: Recipient[], more: Record<string, unknown> = {}) => ({ to, automatic: false, days: null, said: { text: "", names: [] }, about: [], ...more, $: { made } }) as unknown as Message;
   const wrote = (person: string, agent?: string, more: Record<string, unknown> = {}) => ({ act: "a", n: 1, device: "d", at: "2026-12-29T00:00:00.000Z", by: by(person, agent), ...more });
@@ -130,7 +130,7 @@ test("contract rules from talk-message-cut proof hold for concernOf, mayWithdraw
   }
 });
 
-test("agent report registers notes, accepts tasks and decisions in about without private refusal, and derives non-empty title", async () => {
+test("agent report registers notes, accepts tasks and decisions in about without private refusal, and derives non-empty title", { tags: ["message.report", "message.write", "message.with-context"] }, async () => {
   const world = new World(11);
   const device = new SoloVaultDevice(world, "ada");
   device.vault.seed("Docs/Harbour guide.md", "# Harbour guide\nAll 214 links.\n");
@@ -168,7 +168,7 @@ test("agent report registers notes, accepts tasks and decisions in about without
   await assert.rejects(() => pi(createMessage, { text: "Missing decision", about: ["decision:missing123"] }), only("no-item"));
 });
 
-test("51 recipients, empty text, missing recipients, and broadcast in solo mode are refused in words", async () => {
+test("51 recipients, empty text, missing recipients, and broadcast in solo mode are refused in words", { tags: ["message.recipients", "message.write"] }, async () => {
   const world = new World(12);
   const device = new SoloVaultDevice(world, "ada");
   await device.open();
@@ -188,7 +188,7 @@ test("51 recipients, empty text, missing recipients, and broadcast in solo mode 
   await assert.rejects(() => me(createMessage, { to: [{ to: "person", person: "bob" }], text: "Wrong person" }), only("not-here"));
 });
 
-test("same sending from two solo devices with two person IDs makes one message, and changed content is refused as taken naming the field", async () => {
+test("same sending from two solo devices with two person IDs makes one message, and changed content is refused as taken naming the field", { tags: ["message.once"] }, async () => {
   const world = new World(13);
   const hub = new Hub(world);
   const mac = new SoloVaultDevice(world, "p-mac");
@@ -288,7 +288,7 @@ test("createFromOrbit deduplicates one matter across two devices regardless of w
   assert.equal(saved.days, 7);
 });
 
-test("withdrawing removes a message, undo brings it back, and unauthorised agents are refused", async () => {
+test("withdrawing removes a message, undo brings it back, and unauthorised agents are refused", { tags: ["message.withdraw"] }, async () => {
   const world = new World(15);
   const device = new SoloVaultDevice(world, "ada");
   await device.open();
@@ -317,7 +317,7 @@ test("withdrawing removes a message, undo brings it back, and unauthorised agent
   assert.equal(device.orbit.me.get(messages, reportKey), undefined);
 });
 
-test("read and put-away marks share inbox.marks and merge across two solo devices with different person IDs", async () => {
+test("read and put-away marks share inbox.marks and merge across two solo devices with different person IDs", { tags: ["message.archive"] }, async () => {
   const world = new World(16);
   const hub = new Hub(world);
   const mac = new SoloVaultDevice(world, "p-mac");
@@ -481,7 +481,7 @@ test("messageItemCode handles withdrawn state, put-away/put-back state, invalid 
   stop();
 });
 
-test("openMessages opens for a person and offers for an agent", async () => {
+test("openMessages opens for a person and offers for an agent", { tags: ["message.board", "message.find"] }, async () => {
   const world = new World(20);
   const opened: unknown[] = [];
   const fakeScreens = {

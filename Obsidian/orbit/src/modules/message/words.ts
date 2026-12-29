@@ -48,6 +48,8 @@ export const words = {
   failed: ["没有完成：{why}", "That did not work: {why}"],
   orbit: ["Orbit", "Orbit"],
   everyone: ["所有人", "Everyone"],
+  allMyAgents: ["我的所有 Agent", "All my agents"],
+  allAgentsOf: ["{who} 的所有 Agent", "All agents of {who}"],
   asWrittenLabel: ["原记录写法：{who}", "as written: {who}"],
   asWrittenUnsure: ["原记录写法（待确认）：{who}", "as written (uncertain): {who}"],
   asWrittenNote: ["旧版记录中的写法", "As an earlier version wrote it"],
@@ -163,6 +165,18 @@ export function senderWords(row: Pick<Message, "automatic" | "asWritten" | "$">,
 
 export function recipientWords(one: Recipient, made: Message["$"]["made"], ctx: NamingContext): Words {
   if (one.to === "everyone") return words.everyone;
+  if (one.to === "agents-of") {
+    const mine = mineOf(ctx.workspace, ctx.me, ctx.identity);
+    if (mine(one.person, made)) return words.allMyAgents;
+    const owner = authorLabel(nameAuthor({ person: one.person, old: made.old }, {
+      me: ctx.me,
+      workspace: ctx.workspace,
+      device: ctx.device,
+      identity: ctx.identity,
+      nameOf: ctx.nameOf,
+    }));
+    return [words.allAgentsOf[0].replace("{who}", owner[0]), words.allAgentsOf[1].replace("{who}", owner[1])];
+  }
   const input = one.to === "agent"
     ? { person: one.person, agent: one.agent, old: made.old }
     : { person: one.person, old: made.old };

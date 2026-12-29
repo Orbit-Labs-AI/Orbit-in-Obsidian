@@ -105,6 +105,7 @@ function isMacWindow(win: Window | null | undefined): boolean {
 
 function normalizeSoloRecipient(one: Recipient, me: string): Recipient {
   if (one.to === "agent") return { to: "agent", person: me, agent: one.agent };
+  if (one.to === "agents-of") return { to: "agents-of", person: me };
   if (one.to === "person") return { to: "person", person: me };
   return one;
 }
