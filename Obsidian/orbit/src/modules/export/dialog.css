@@ -67,6 +67,11 @@
     white-space: nowrap;
   }
 
+  /* In a row of tools nothing stands above its left edge to align with, and the width of the value is its own. */
+  .orbit-export-window .orbit-action-row .orbit-picker-trigger {
+    margin-inline: 0;
+  }
+
   .orbit-export-window .orbit-picker-val {
     overflow: hidden;
     text-overflow: ellipsis;

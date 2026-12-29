@@ -4,7 +4,7 @@ import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { boardLink } from "../../../src/contracts/board.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { createDecision, decisionModule } from "../../../src/contracts/decision.ts";
-import { blanks, detailModule, keepBlank, openNote, openNotes, parts as detailParts, type ItemNow, type Seen } from "../../../src/contracts/detail.ts";
+import { blanks, detailModule, keepBlank, openNote, parts as detailParts, type ItemNow, type Seen } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { identityChanged } from "../../../src/contracts/identity.ts";
@@ -12,7 +12,7 @@ import { archiveFolder } from "../../../src/contracts/lifecycle.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
 import { cancelTask, createTask, deleteTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { offer, Orbit, type Key, type Module, type Stay } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, one, Orbit, setting, updateSettings, type Key, type Module, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import { Page } from "../../../src/modules/detail/page.ts";
@@ -586,16 +586,8 @@ test("detail.place: detail.open-note passes line, block and words to the notes s
   stop();
 });
 
-test("detail.open-mode: open-notes offers known, current and new device values, remaps old openIn, and beside requests a fresh tab", { tags: ["detail.open-mode"] }, async () => {
-  strictEqual(openNotes.id, "detail.open-notes");
-  strictEqual(openNotes.for, "device");
-  strictEqual(openNotes.normal, "known");
-  for (const value of ["known", "current", "new"]) {
-    const checked = openNotes.type.check(value);
-    ok(checked.ok && checked.value === value, "open-notes accepts " + value);
-  }
-  strictEqual(openNotes.type.check("other").ok, false);
-  deepStrictEqual(openNotes.replaces?.map(one => [one.read!("reuse"), one.read!("tab"), one.read!("current"), one.read!("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
+test("detail.open-mode: no setting chooses the tab any more, beside still asks for a fresh tab, and a value stored for the old setting doesn't break the start", { tags: ["detail.open-mode"] }, async () => {
+  strictEqual("settings" in detailModule, false);
   const world = new World(23);
   const vdev = new VaultDevice(world, baseModules, "ada");
   vdev.vault.seed("Notes/Open.md", "# Open\n");
@@ -608,6 +600,17 @@ test("detail.open-mode: open-notes offers known, current and new device values, 
   await w.finish(orbit.me.call(openNote, { file, beside: true }, { press: orbit.press() }));
   deepStrictEqual(calls, [{ fresh: false }, { fresh: true }]);
   stop();
+
+  const words = { zh: "笔记打开在", en: "Notes open in" };
+  const old = contract({ id: "detail", name: words, what: words, settings: [setting({ id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", type: one("known", "current", "new"), normal: "known", name: words, what: words })] });
+  const before = new VaultDevice(new World(24), [{ of: old, load: async () => ({ default: implement(old, () => ({})) }) }], "ada");
+  const first = await before.open();
+  await before.world.finish(first.me.call(updateSettings, { set: { "detail.open-notes": "current" }, for: "device" }));
+  await before.world.finish(first.close());
+  before.modules = before.modules.map(one => one.of.id === "detail" ? baseModules.find(two => two.of.id === "detail")! : one);
+  const second = await before.open();
+  await before.world.finish(second.part("detail").start());
+  deepStrictEqual(second.problems, []);
 });
 
 test("PageView.written unregisters its editor handle from Page when its Life ends", async () => {

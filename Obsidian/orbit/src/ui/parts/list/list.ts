@@ -14,12 +14,12 @@ import { PATH_PX, whereabouts } from "../../whereabouts.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 
 /** Lengths in letters, so that larger type makes fewer columns instead of a shorter name. */
-const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3;
+const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2;
 /** What gives way in a narrow place shows itself in full to whoever points at it. */
 const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact";
 const WORDS = { ...entryWords, under: ["标题下：{names}", "Below the title: {names}"] } as const satisfies Record<string, Words>;
 
-type How = EntryLayout & Pick<Entries<Row>, "more"> & { readonly beside: number; readonly slim: boolean; readonly finger: boolean };
+type How = EntryLayout & Pick<Entries<Row>, "more"> & { readonly beside: number; readonly signs: number; readonly slim: boolean; readonly finger: boolean };
 
 /** What stands in a line. What reads a signal is drawn again only when that or one of its properties is another, and everything here reads the language. */
 function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
@@ -31,13 +31,12 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
   const drawn = facts.map(fact => fact.draw(row)), after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
   const quiet = [["after", after], ["belongs", belongs]].flatMap(([part, words]) => isNothing(words as Child) ? [] : [createElement("span", { ...at(part as string), key: part as string }, drawCell(say, words as Child))]);
-  /** The first acts are signs in one place, the others wait behind one more. A finger can't point at a row, so there it is that one alone. */
-  const direct = actions.length === 1 ? actions : phone ? [] : actions.length > SIGNS + 1 ? actions.slice(0, SIGNS) : actions;
-  const signs = direct.length + Number(actions.length > direct.length);
-  const acts = how.actions && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell", style: { "--orbit-acts": signs } },
+  /** The first acts are signs in a column of their own, the others wait behind one more. On a phone it is that one alone. */
+  const direct = actions.length <= how.signs ? actions : actions.slice(0, how.signs - 1);
+  const acts = how.actions && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell", style: { "--orbit-acts": how.signs } },
     direct.map(action => entryAction(action, action.id)),
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
-  const name = createElement("div", { ...at("name"), role: "gridcell", ...signs > 0 && !phone ? { style: { "--orbit-acts": signs } } : {} }, begin,
+  const name = createElement("div", { ...at("name"), role: "gridcell" }, begin,
     createElement("span", at("words"), ...entryName(row, how, say)), !slim && quiet);
   if (!slim) return [
     name,
@@ -87,9 +86,12 @@ export const List = component({
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
-    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;
-    const least = LEAST_NAME + (chosen ? 1.75 : 0);
-    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, finger: ground.win.value.matchMedia("(hover: none)").matches, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, rows } = ui.props.value;
+    const finger = ground.win.value.matchMedia("(hover: none)").matches, quarter = room.value ? Math.max(1, Math.floor(room.value / 4 / SIGN_EM)) : SIGNS + 1;
+    /** One width for the whole list, from its first rows and at most a quarter of its room: a row with more acts keeps the rest behind one sign. */
+    const most = actions ? Math.max(1, ...rows.slice(0, SAMPLE).map(row => actions(row)?.length ?? 0)) : 0, signs = Math.min(most, SIGNS + 1, slim.value && finger ? 1 : quarter);
+    const least = LEAST_NAME + (chosen ? 1.75 : 0) + signs * SIGN_EM;
+    return { name, title, sign, after, more, belongs, facts, unread, actions, signs, slim: slim.value, finger, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const grid = entryGrid(set, ui.at, host.language, how, Cells, true);
   let begun = false;
@@ -111,12 +113,12 @@ export const List = component({
   });
 
   return ({ label, name, heads, empty, chosen, facts, onOpen }) => {
-    const list = set.lines.value, { before, body, after } = grid(chosen, ui.props.value.moves), { beside } = how.value, template = facts.slice(facts.length - beside), hidden = facts.slice(0, facts.length - beside);
+    const list = set.lines.value, { before, body, after } = grid(chosen, ui.props.value.moves), { beside, signs } = how.value, template = facts.slice(facts.length - beside), hidden = facts.slice(0, facts.length - beside);
     const join = (at: 0 | 1) => hidden.map(fact => fact.name[at]).join(at ? ", " : "、");
     return createElement("div", {
       ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"),
-      ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, slim: slim.value },
-        { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`)].join(" ") }),
+      ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, picked: (chosen?.value.size ?? 0) > 0, slim: slim.value },
+        { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`), ...signs ? [`calc(${signs} * var(--orbit-act))`] : []].join(" ") }),
       ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
       ...set.on,
     },

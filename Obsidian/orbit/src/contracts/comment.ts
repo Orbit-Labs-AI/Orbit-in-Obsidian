@@ -500,9 +500,9 @@ export const oldThreadsWriter = oldWriter(threads, "comment.legacy-records");
 
 export interface BelowComment { readonly on: CommentKey }
 /** What one can do with a comment, shown beside its name. */
-export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; run(press: Gesture | undefined): Promise<void> }
+export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; /** It answers nothing that waits: it stands with the comment's own acts and comes when one points at it. */ readonly quiet?: true; run(press: Gesture | undefined): Promise<void> }
 export interface BelowCode {
-  readonly draw: Draw;
+  readonly draw?: Draw;
   /** `on`: the comments that are shown; it is asked again when others are. */
   acts?(stay: Stay, on: readonly CommentKey[], show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
 }

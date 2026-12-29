@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url)
 const { mergeTaskNotes } = require("../../../../orbit-core/collab/task-note-merge.js")
 export const { rejoinMovedTasks } = require("../../../../orbit-sync/src/moved-tasks.js")
 
+// M1 audit: available() is kept only for legacy assertions whose original form is filed as core-170..core-175; lists() is an added conservation check retained per review #22100. See legacy-cases.ts.
 export function available(r: { published?: string; text: string; conflicts: Clash[] }) {
   return [r.published ?? r.text, ...r.conflicts.flatMap(c => [c.ours, c.theirs])].join("\n")
 }
