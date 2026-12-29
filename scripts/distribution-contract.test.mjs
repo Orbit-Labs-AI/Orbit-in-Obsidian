@@ -9,19 +9,22 @@ import { fixture } from "../Obsidian/orbit/test/build/fixture.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const plugin = "Obsidian/orbit";
-const manifest = { id: "orbit", name: PRODUCT_NAME, version: "1.2.3" };
+const manifest = { id: "orbit", name: PRODUCT_NAME, version: "0.1.0-dev.24" };
 const telemetry = /telemetry\.(?:send|sent)|fhxgs\.cc|\/v1\/days|ORBIT_USAGE|fixture-direct-only|whether usage data is sent|是否发送使用数据/i;
 
 function project(t, changes = {}) {
   const cwd = fixture(t, {
     [plugin + "/manifest.json"]: JSON.stringify(manifest),
     [plugin + "/src/main.ts"]: 'if (ORBIT_USAGE) import("./modules/telemetry/start.ts");',
-    [plugin + "/src/modules/telemetry/start.ts"]: 'console.log("fixture-direct-only", ORBIT_USAGE.version, ORBIT_USAGE.to);',
+    [plugin + "/src/modules/index.ts"]: "export const modules = [];",
+    [plugin + "/src/modules/usage.ts"]: "export function usageBuild(_parts, version) { return { version }; }",
+    [plugin + "/src/modules/telemetry/start.ts"]: 'console.log("fixture-direct-only", "telemetry.send", "telemetry.sent", ORBIT_USAGE.version, ORBIT_USAGE.to);',
     ...changes
   });
   for (const path of ["package.json", "package-lock.json", ".github/rulesets", "scripts/public-readiness.mjs",
     "scripts/rulesets.mjs", "scripts/provenance-guard.mjs", plugin + "/package.json", plugin + "/scripts",
     plugin + "/src/kernel/brand.ts", plugin + "/src/shared/usage.ts", plugin + "/src/shared/day.ts",
+    plugin + "/src/shared/guide/book.ts",
     plugin + "/src/shared/match/pinyin-data.ts", plugin + "/src/shared/match/t2s-data.ts",
     plugin + "/src/shared/model/routes.ts"]) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
