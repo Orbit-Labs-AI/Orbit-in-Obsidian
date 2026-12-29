@@ -30,6 +30,7 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 - With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
 - One key is one call: the note, the version, the places, the texts. Calls with the same key wait for each other. The same call again never writes twice; any other one is refused with `reused`.
 - `saved` says whether the file got the words. `false` means that they stand in the open note and are saved with it. Until the file is known to have them, the same call again has them saved, if the note still reads exactly so, and is a `conflict` otherwise.
+- If the file on the disk reads exactly as the write with a `key` left it, that write is `saved`, also while the note is open and somebody has typed on. A dry run with the same request and `key` tells this and changes nothing: `kept` is what was noted, `meant`, `pending` or `saved`; it is missing if nothing was begun. `conflict` means here that it was `meant` and nobody can tell what became of it.
 - `already` means that it was written once before, not that it still stands: a person may have undone it. `wrote` is the version right after that write. If it is another one than `version`, the note has changed since, and `back` is empty.
 - Line ends, a byte order mark and everything outside the change stay as they are, byte for byte.
 

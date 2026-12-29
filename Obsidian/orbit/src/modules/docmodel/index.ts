@@ -40,6 +40,7 @@ export default implement(docmodelModule, context => {
   const notes = context.has(pages) ? new Notes({
     pages: context.use(pages), signal: context.signal, guards: () => guards,
     exists: path => vault?.get(path) !== undefined,
+    disk: path => context.use(files).read(path),
     keyOf: path => register?.keyOf(path) ?? null,
     soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }) } },
     lost: context.say({ en: "It is no longer certain which paragraph this answers. It is not in the note yet.", zh: "已无法确定所回答的是哪一段，这段回答还没有写入笔记。" }),

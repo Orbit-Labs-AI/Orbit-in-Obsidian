@@ -34,6 +34,8 @@ export type Yes = {
   readonly already: boolean
   /** What the note was right after that. */
   readonly wrote?: Version
+  /** Only in a dry run with a key: what was noted about the write that had it. */
+  readonly kept?: Intent["state"]
 }
 export type Patched = Yes | No
 
@@ -60,6 +62,8 @@ export interface Host {
   readonly guards: () => readonly Guard[]
   readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent): Promise<void> }
   exists(path: string): boolean
+  /** The file as it is on the disk, also while the note is open. */
+  disk(path: string): Promise<string>
   /** Runs once, soon, however often it is asked for under this name. */
   soon(name: string, run: () => void): void
   /** What stands above an answer whose block is gone. */

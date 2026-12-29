@@ -32,7 +32,7 @@ interface Live { path: string; tree: MarkdownTree; readonly past: Link[]; readon
 type Made = Plan | { readonly refused: readonly Refused[] }
 interface Job { readonly by: By; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string }
 
-export const asWritten = (path: string, { version, back, saved, already, wrote }: Yes): NoteWritten => ({ path, version, back, saved, already, ...(wrote && { wrote }) })
+export const asWritten = (path: string, { version, back, saved, already, wrote, kept }: Yes): NoteWritten => ({ path, version, back, saved, already, ...(wrote && { wrote }), ...(kept && { kept }) })
 const textOf = ({ raw, panes }: PageNow): string => panes[0]?.state.doc.toString() ?? new FileText(raw).text
 
 /** Where a block can't be proven: what may be meant, equal words first. */
@@ -257,7 +257,12 @@ export class Notes {
    * After a crash the same key finds the text before (nothing was written) or after (it was); any other text can't tell, so nothing is written.
    */
   async #attempt(path: string, job: Job, make: (live: Live, prepareRaw: PrepareRaw) => Made): Promise<Patched> {
-    const { intents, keyOf } = this.#host, { key, request, dryRun } = job
+    const { intents, keyOf, exists, disk } = this.#host, { key, request, dryRun } = job
+    const isOther = (old: Intent) => old.request !== request || !(old.path === path || (old.file !== null && old.file === keyOf(path)))
+    const begun = key === undefined ? undefined : intents.get(key)
+    /** The file itself proves it, also when somebody has typed on since. */
+    const isOnDisk = begun !== undefined && begun.state !== "saved" && !isOther(begun) && exists(path) && hash(new FileText(await disk(path)).text, 10) === begun.version
+    if (isOnDisk && !dryRun) await intents.set(key!, { ...begun, state: "saved" })
     let mine: Intent | undefined, stood: Intent | undefined, last: { readonly tree: MarkdownTree; readonly raw: string; readonly made: Made } | undefined
     for (let tries = 0; tries < TRIES; tries++) {
       const answer = await this.#turn<Patched | { readonly intent: Intent }>(path, job, (now, live) => {
@@ -265,11 +270,11 @@ export class Notes {
         const { tree } = live, was = digestOf(tree), at = this.#version(live), { panes, raw } = now
         const stay = (answer: Patched | { readonly intent: Intent }) => ({ write: null, then: () => answer })
         const no = (...refused: Refused[]) => stay({ ok: false, version: at, refused })
-        const stands = (saved: boolean, more: Pick<Yes, "back" | "wrote">): Patched => ({ ok: true, version: at, changes: [], saved, already: true, ...more })
+        const old = mine || key === undefined ? undefined : intents.get(key), isSame = old?.version === was, kept = dryRun && old ? { kept: old.state } : {}
+        const stands = (saved: boolean, more: Pick<Yes, "back" | "wrote">): Patched => ({ ok: true, version: at, changes: [], saved, already: true, ...more, ...kept })
         const save = (more: Pick<Yes, "back" | "wrote">) => (dryRun && panes.length ? stay(stands(false, more)) : { write: panes.length ? raw : null, then: (saved: boolean) => stands(saved, more) })
-        const old = mine || key === undefined ? undefined : intents.get(key), isSame = old?.version === was
-        if (old && (old.request !== request || !(old.path === path || (old.file !== null && old.file === keyOf(path))))) return no({ edit: 0, why: "reused" })
-        if (old?.state === "saved") return stay(stands(true, { back: isSame ? old.back : [], wrote: isSame ? at : old.version as Version }))
+        if (old && isOther(old)) return no({ edit: 0, why: "reused" })
+        if (old && (isOnDisk || old.state === "saved" || (dryRun && old.state === "pending" && !isSame))) return stay(stands(isOnDisk || old.state === "saved", { back: isSame ? old.back : [], wrote: isSame ? at : old.version as Version }))
         if (old && isSame) { stood = old; return save({ back: old.back, wrote: at }) }
         if (old && !(old.state === "meant" && old.was === was)) return no({ edit: 0, why: "conflict" })
         if (last?.tree !== tree || last.raw !== raw) last = { tree, raw, made: make(live, (changes, text) => fileWith(raw, tree.text, changes, text)) }
@@ -277,7 +282,7 @@ export class Notes {
         if ("refused" in made) return no(...made.refused)
         const { changes, moves, after, back } = made, version = digestOf(after)
         if (after.text === tree.text) return save({ back: [] })
-        if (dryRun) return stay({ ok: true, version: at, changes, back, saved: false, already: false })
+        if (dryRun) return stay({ ok: true, version: at, changes, back, saved: false, already: false, ...kept })
         if (key !== undefined && (mine?.was !== was || mine.version !== version)) return stay({ intent: { path, file: keyOf(path), request, was, version, back, state: "meant" } })
         stood = mine
         panes.forEach((pane, i) => pane.dispatch(i || job.quiet ? asMirror(changes, job.ends) : asOneStep(changes, job.ends)))
