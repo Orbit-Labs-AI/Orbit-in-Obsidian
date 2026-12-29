@@ -6,12 +6,10 @@ import { mobileErrors } from "../../scripts/mobile.ts";
 import { fixture } from "./fixture.ts";
 
 function phonePackage(t: TestContext, files: Record<string, string>) {
-  const own = ["tsconfig.json", "tsconfig.mobile.json", "scripts/phone/node.d.ts"];
-  const root = fixture(t, Object.fromEntries([
-    ...own.map(name => [name, readFileSync(new URL(`../../${name}`, import.meta.url), "utf8")]),
-    ["package.json", '{"type":"module"}'],
-    ...Object.entries(files),
-  ].map(([name, source]) => [`Obsidian/orbit/${name}`, source])));
+  const own = ["tsconfig.json", "tsconfig.mobile.json", "scripts/phone/node.d.ts"].map((name): [string, string] =>
+    [name, readFileSync(new URL(`../../${name}`, import.meta.url), "utf8")]);
+  const all = [...own, ["package.json", '{"type":"module"}'] as const, ...Object.entries(files)];
+  const root = fixture(t, Object.fromEntries(all.map(([name, source]) => [`Obsidian/orbit/${name}`, source])));
   symlinkSync(resolve(import.meta.dirname, "../../../../node_modules"), join(root, "node_modules"), "junction");
   return join(root, "Obsidian/orbit");
 }
