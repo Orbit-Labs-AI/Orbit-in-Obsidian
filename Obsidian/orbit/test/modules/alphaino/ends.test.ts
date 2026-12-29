@@ -135,12 +135,12 @@ test("each refusal of the door ends the request with a reason that is true", { t
   deepStrictEqual(lab.said(), []);
 });
 
-test("an exchange that the worker gives up while the sources are looked at once more doesn't go out", { tags: ["agent.once"] }, async () => {
+test("an exchange that the worker gives up while the sources are read doesn't go out", { tags: ["agent.once"] }, async () => {
   const lab = await new Lab({ worker: ({ post, onMessage }) => onMessage(message => {
-    const { kind, callId = "" } = message as { kind: string; callId?: string }, of = { callId, submissionId: 1 }, exchangeId = "exchange:1";
+    const { kind, callId = "", text } = message as { kind: string; callId?: string; text?: string }, of = { callId, submissionId: 1 }, exchangeId = "exchange:1";
     if (kind === "open") return post({ kind: "ready" });
     if (kind !== "submit") return;
-    for (const event of [{ kind: "accepted", ...of }, { kind: "send", callId, exchangeId, body: "{}" }, { kind: "abort", exchangeId }, { kind: "settled", ...of, status: "failed" }]) post(event);
+    for (const event of [{ kind: "accepted", ...of }, { kind: "send", callId, exchangeId, body: JSON.stringify({ text }) }, { kind: "abort", exchangeId }, { kind: "settled", ...of, status: "failed" }]) post(event);
   }) }).open(), request = await lab.ask();
   await lab.ends(request);
   await lab.pass();

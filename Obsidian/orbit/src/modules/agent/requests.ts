@@ -122,7 +122,7 @@ export class Runs {
 
   #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
   #break(run: Run, why: Why): void { run.why ??= why; run.stop.abort(); }
-  #late(run: Run): boolean { if (this.#context.now() < run.deadline) return false; this.#break(run, "time"); return true; }
+  #late(run: Run, now = this.#context.now()): boolean { if (now < run.deadline) return false; this.#break(run, "time"); return true; }
   #report(error: unknown): void { this.#context.work.once("failed", "now", () => { throw error; }); }
   #pause(ms: number, key: string): Promise<void> { return new Promise(done => this.#context.work.after(ms, key, () => done())); }
 
@@ -158,9 +158,6 @@ export class Runs {
     try {
       const code = await this.#only().load();
       if (!ask || !terms || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
-      if (signal.aborted) return;
-      if (isPast(until, this.#context.now())) return this.#break(live, "expired");
-      if (this.#late(live)) return;
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
       const outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, bounds: () => ({ yes: true }) }));
@@ -170,6 +167,10 @@ export class Runs {
         publish: (write: Write) => this.#publish(live, signal, write),
       });
       this.#outer.set(handoff, outer);
+      const now = this.#context.now();
+      if (signal.aborted) return;
+      if (isPast(until, now)) return this.#break(live, "expired");
+      if (this.#late(live, now)) return;
       const why = await code.run(handoff);
       live.ended = true;
       live.why ??= why;

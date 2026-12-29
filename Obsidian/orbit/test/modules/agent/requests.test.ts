@@ -429,6 +429,28 @@ test("nothing begins after its latest start, however long the device takes to sa
   assert.equal(ends.size, 2, "some were in time and some were not");
 });
 
+test("the time that runs out while the agent gets its speaker keeps the program from beginning", { tags: ["agent.request"] }, async () => {
+  const ends = new Set<string>();
+  for (let left = 244; left <= 262; left++) {
+    const bench = new Bench(), host = bench.device.host(), { now } = host.clock;
+    let looks = 0, began: number | null = null;
+    const time = () => Math.floor(now()) + looks;
+    bench.device.host = () => ({ ...host, clock: { ...host.clock, now: () => { looks++; return time(); } } });
+    await bench.open();
+    const until = Math.floor(bench.world.now) + 2_000 + left, request = { ...bench.request(), until: new Date(until).toISOString() }, seal = await bench.sealed(request), { work } = bench.program;
+    bench.device.local.slow = 300;
+    bench.program.work = handoff => { began = time(); return work(handoff); };
+    await bench.soon(bench.port().create(request, seal), 10_000);
+    await bench.pass();
+    const { state, why } = bench.row(request.ask.request)!;
+    assert.ok(began === null || began < until, `${left} ms left: it began ${began! - until} ms late`);
+    assert.deepEqual([state, why ?? null, bench.replies().length], began === null ? ["failed", "expired", 0] : ["answered", null, 1], `${left} ms left`);
+    ends.add(state);
+    await bench.device.close();
+  }
+  assert.equal(ends.size, 2, "some were in time and some were not");
+});
+
 test("the 15-minute limit holds across sleep and clock jumps, while an already admitted write keeps its grace", { tags: ["agent.progress"] }, async () => {
   {
     const bench = await new Bench().open(), release = Promise.withResolvers<void>();
