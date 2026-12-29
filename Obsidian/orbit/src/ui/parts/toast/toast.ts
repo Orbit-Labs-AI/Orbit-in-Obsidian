@@ -65,6 +65,8 @@ export const Toast = component({
   if (corner) {
     const win = ground.win.peek();
     watchRoom(win, life, soon);
+    const { main } = ground.host.front(win);
+    if (main) life.size(main, soon);
     watchLayers(ground, life, soon);
     for (const type of ["scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
   }

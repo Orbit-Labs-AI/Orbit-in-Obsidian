@@ -32,10 +32,12 @@ function crowd(card: Element, fronts: readonly Element[], presses: string): numb
 function bottomFeet(ground: Ground, { left, top, width, height }: Box): readonly Element[] {
   if (isCovered(ground)) return [];
   const win = ground.win.peek();
-  return [...win.document.querySelectorAll<HTMLElement>(".orbit-foot-line, .orbit-composer")].filter(foot => {
+  const last = (foot: Element, nearEnd: boolean) => {
     const rect = foot.getBoundingClientRect();
-    return rect.height > 0 && rect.right > left && rect.left < left + width && rect.top > top + height / 2 && (foot.matches(".orbit-composer") || rect.bottom > win.innerHeight - 120);
-  });
+    return rect.height > 0 && rect.right > left && rect.left < left + width && rect.top > top + height / 2 && (!nearEnd || rect.bottom > win.innerHeight - 120);
+  };
+  const fields = [...win.document.querySelectorAll(".orbit-composer")].map(field => field.getClientRects().length ? field : field.parentElement!);
+  return [...[...win.document.querySelectorAll(".orbit-foot-line")].filter(foot => last(foot, true)), ...fields.filter(field => last(field, false))];
 }
 
 /** What lies over the views with a face of its own, without the shade around it. */

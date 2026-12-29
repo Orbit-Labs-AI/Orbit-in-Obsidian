@@ -462,6 +462,13 @@ export const toasts: readonly Proof[] = [
     await say(screen, "二");
     await screen.rest(60);
     assert.deepEqual(await box(), { right: 784, bottom: 602 });
+    await screen.run(() => { const field = document.querySelector<HTMLElement>(".orbit-composer")!, line = document.createElement("div"); line.className = "bench"; line.style.cssText = field.style.cssText; field.replaceWith(line); field.style.cssText = "display:contents"; line.append(field); });
+    await say(screen, "三");
+    await screen.rest(60);
+    assert.deepEqual(await box(), { right: 784, bottom: 602 }, "a field without a box of its own has that of its line");
+    await screen.run(() => { document.querySelector<HTMLElement>(".mod-root")!.style.right = "0"; });
+    await screen.rest(80);
+    assert.deepEqual(await box(), { right: 1084, bottom: 602 }, "when the pane closes the message goes back to the corner");
     await screen.size(390, 844, true);
     await screen.run(() => { document.querySelector<HTMLElement>(".mod-root")!.style.cssText = "position:fixed;left:-328px;width:390px;top:0;bottom:0"; dispatchEvent(new Event("resize")); });
     await screen.rest(60);
