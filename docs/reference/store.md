@@ -2,7 +2,7 @@
 
 English | [简体中文](store.zh-CN.md) | [Reference index](README.md)
 
-Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records.
+Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records and authorized shared tasks and comments.
 
 | Property | Value |
 | --- | --- |
