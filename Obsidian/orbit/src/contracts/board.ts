@@ -282,7 +282,7 @@ const share = maybe(flag({ zh: "让团队都看到", en: "Show it to everybody i
 const toEverybody = { yes: { zh: "团队都能看到", en: "for everybody in the team" }, no: { zh: "只在自己的列表里", en: "only in one's own list" } } as const
 const saysView = (verb: Name) => <I extends { readonly view: string; readonly name?: string | undefined }>({ view, name }: I, language: Language, nameOf: (key: string) => string): string =>
   language === "zh" ? `${verb.zh}“${nameOf(view)}”${name ? `：${name}` : ""}` : `${verb.en} ${nameOf(view)}${name ? `: ${name}` : ""}`
-const taken = said("已有这个名称的视图", "A view has this name already"), unnamed = said("请写名称", "It needs a name"), noView = said("找不到这个视图", "This view can't be found"), noKind = said("没有启用能显示它的模块", "No module that shows it is on")
+const taken = said("已有这个名称的视图", "A view has this name already"), unnamed = said("请写名称", "It needs a name"), noView = said("找不到这个视图", "This view can't be found"), noToday = said("“今天”是单独的一页，不能存成视图；请用列表、表格或分列", "Today is a page of its own and can't be saved as a view; use list, table or columns"), noKind = said("没有启用能显示它的模块", "No module that shows it is on")
 
 export const createView = operation({
   id: "board.create-view", feature: "board.shared-views", does: "write", agent: "may",
@@ -290,7 +290,7 @@ export const createView = operation({
   input: shape({ name: called, of: maybe(text(40)), view: boardView, shared: share }), output: written,
   writes: [writes(views, { create: true }), writes(ownViews, { create: true })],
   says: ({ name, shared }, language) => `${language === "zh" ? `保存视图“${name}”` : `Save the view ${name}`}${shared ? `${language === "zh" ? "，" : ", "}${toEverybody.yes[language]}` : ""}`,
-  refuses: { taken, unnamed, "no-kind": noKind, "not-shared": { zh: "个人空间没有团队共享视图", en: "A personal workspace has no shared team views" } },
+  refuses: { taken, unnamed, today: noToday, "no-kind": noKind, "not-shared": { zh: "个人空间没有团队共享视图", en: "A personal workspace has no shared team views" } },
   example: { input: { name: "To the printer", view: { layout: "list", filters: { project: ["project:guide"], status: ["todo", "in-progress"] }, group: "assignees" } } },
 })
 export const updateView = operation({
@@ -304,7 +304,7 @@ export const updateView = operation({
   }), output: written,
   writes: [writes(views, { fields: ["name", ...viewFields] }), writes(ownViews, { fields: ["name", ...viewFields] })],
   says: saysView({ zh: "修改视图", en: "Change the view" }),
-  refuses: { taken, unnamed, missing: noView, "not-yours": { zh: "不能修改这个视图，请另存为自己的副本", en: "You cannot change this view; save a copy of your own instead" }, "maintainers-only": { zh: "团队先看到哪个视图由维护者决定，现在还没有维护者", en: "A maintainer decides which view the team sees first, and there is none yet" } },
+  refuses: { taken, unnamed, today: noToday, missing: noView, "not-yours": { zh: "不能修改这个视图，请另存为自己的副本", en: "You cannot change this view; save a copy of your own instead" }, "maintainers-only": { zh: "团队先看到哪个视图由维护者决定，现在还没有维护者", en: "A maintainer decides which view the team sees first, and there is none yet" } },
 })
 const deletes = { feature: "board.shared-views", does: "write", agent: "asks", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
 export const deleteView = operation({
@@ -329,7 +329,7 @@ export const updateLook = operation({
   id: "board.update-look", feature: "board.device-view", does: "write", silent: true, agent: "may",
   name: { zh: "记住看板的样子", en: "Remember how the board looks" }, what: { zh: "在这台设备上记住上次的视图和还没保存的修改。", en: "Remembers on this device which view was open and what isn't saved yet." },
   input: shape({
-    place: text(300, { zh: "谁的看板", en: "Whose board" }),
+    start: maybe(text(200, { zh: "修改属于哪个视图；不写就是看板本身", en: "The view that the changes belong to; without one the board itself" })),
     opened: maybe(orNull(text(200))),
     changed: maybe(orNull(boardView, { zh: "现在的样子", en: "How it looks now" })),
     base: maybe(orNull(boardView)),

@@ -67,7 +67,7 @@ export class Opened {
       draft = undefined
     }
     const { start, view, saved } = found ?? { start: "all", view: ALL }, today = view.layout === "today"
-    this.#seen = saved ? { view: viewOf(saved), revision: saved.$.revision } : null
+    this.#seen = saved && !today ? { view: viewOf(saved), revision: saved.$.revision } : null
     this.clash.value = null
     this.start.value = today ? "all" : start
     this.today.value = today
@@ -112,9 +112,9 @@ export class Opened {
     this.#waits()
     this.#waits = null
     const start = this.start.peek(), row = this.saved.peek(), kept = row && !this.changed.peek() ? { changed: null, base: null } : { changed: this.view.peek(), base: row ? this.clash.peek()?.base ?? this.#seen?.view ?? null : null }
-    await Promise.all([this.#stay.call(updateLook, { place: this.#stay.me, opened: this.today.peek() ? "today" : start }), this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, ...kept })])
+    await Promise.all([this.#stay.call(updateLook, { opened: this.today.peek() ? "today" : start }), this.#stay.call(updateLook, { start, ...kept })])
   }
-  #forget(start: string) { return this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, changed: null, base: null }) }
+  #forget(start: string) { return this.#stay.call(updateLook, { start, changed: null, base: null }) }
 
   select(start: string) {
     void this.keep()

@@ -19,7 +19,7 @@ const words = {
   saved: ["已保存视图“{name}”", "Saved view “{name}”"], updated: ["已更新视图“{name}”", "Updated view “{name}”"], renamed: ["已重命名为“{name}”", "Renamed to “{name}”"], deleted: ["已删除视图“{name}”", "Deleted view “{name}”"],
   changedMeanwhile: ["“{name}”刚被改过，这次没有动它，请再看一眼", "“{name}” has just been changed, so nothing was done; look at it again"], renamedMeanwhile: ["刚被改名为“{name}”，再按一次就改成你写的", "It has just been renamed to “{name}”; press again to use yours"],
   gone: ["这个视图已不在这里，现在显示全部任务。", "This view isn’t here any more; All tasks is shown."], draft: ["把我的修改存为新视图…", "Save my changes as a new view…"],
-  clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], somebody: ["别处", "Somebody"], theirs: ["用对方的", "Take theirs"], mine: ["保留我的", "Keep mine"],
+  clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], clashHere: ["别处刚改过：{what}", "Just changed elsewhere: {what}"], theirs: ["用对方的", "Take theirs"], saveds: ["用保存的", "Use the saved one"], mine: ["保留我的", "Keep mine"],
   unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
 } as const satisfies Record<string, Words>
 const CHOICES: Readonly<Record<Exclude<ViewField, "filters">, Words>> = {
@@ -122,9 +122,9 @@ export const ViewNews = component({
   const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (!row || opened.today.value || !opened.changed.value) return null
-  const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? words.somebody : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
+  const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? null : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
   return [
-    clash && h(AlertBar, { tone: "warn", text: fill(words.clash, { who, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: words.theirs, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
+    clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
     h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keep, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.reset, onPress: () => opened.reset() })),
   ]
 })

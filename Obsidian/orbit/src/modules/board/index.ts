@@ -44,8 +44,8 @@ export default implement(boardModule, context => {
         for (const { by, input } of calls) tx.do(by, input)
         return { task }
       },
-      updateLook(tx, { place, ...look }) {
-        const patch = look as { opened?: string | null; changed?: Json; base?: Json }
+      updateLook(tx, { start, ...look }) {
+        const place = start === undefined ? tx.by.person : `${tx.by.person}/${start}`, patch = look as { opened?: string | null; changed?: Json; base?: Json }
         if (tx.get(looks, place)) tx.change(looks, place, patch)
         else tx.create(looks, { opened: null, changed: null, base: null, ...patch }, { key: place })
       },

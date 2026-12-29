@@ -81,10 +81,10 @@ test("what waits for a person is counted without a board, and in a team only wha
 })
 
 test("the board remembers on this device how it looked, including table fields, grouping, order and levels, and forgets it on demand", async () => {
-  const { world, me } = await desk(), place = "ada/all", changed = { layout: "table", group: "priority", order: [{ field: "title", direction: "desc" as const }], fields: ["status", "due", "estimate", "tags"], levels: false, done: "all" as const, showCanceled: true, showArchived: true, filters: { overdue: [true] } }
-  await world.finish(me.call(updateLook, { place, changed }))
+  const { world, me } = await desk(), start = "all", place = "ada/all", changed = { layout: "table", group: "priority", order: [{ field: "title", direction: "desc" as const }], fields: ["status", "due", "estimate", "tags"], levels: false, done: "all" as const, showCanceled: true, showArchived: true, filters: { overdue: [true] } }
+  await world.finish(me.call(updateLook, { start, changed }))
   deepStrictEqual(me.get(looks, place)!.changed, changed)
-  await world.finish(me.call(updateLook, { place, changed: null }))
+  await world.finish(me.call(updateLook, { start, changed: null }))
   strictEqual(me.get(looks, place)!.changed, null)
 })
 

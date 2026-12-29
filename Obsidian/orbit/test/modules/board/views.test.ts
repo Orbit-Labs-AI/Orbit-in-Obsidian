@@ -72,6 +72,17 @@ test("a view has a name of its own, neither one that is there already nor that o
   strictEqual(me.get(views, key), undefined)
 })
 
+test("Today can't be saved as a view, and a view that has it from elsewhere opens as a list on the board and in board.list", async () => {
+  const from = await desk(), { world, me } = from, key = await saved(from, "Mine", { layout: "list" })
+  await from.make({ title: "Someday", status: "backlog" })
+  await rejects(world.finish(me.call(createView, { name: "Day", view: { layout: "today" } })), code("today"))
+  await rejects(world.finish(me.call(updateView, { view: key, set: { layout: "today" } })), code("today"))
+  deepStrictEqual(viewOf({ ...me.get(views, key)!, layout: "today" }), { layout: "list" })
+  const { opened, close } = await open(from, { start: key, view: { layout: "today" } })
+  deepStrictEqual([opened.today.value, opened.start.value, opened.gone.value], [true, "all", null])
+  await close()
+})
+
 test("in a team a private view stays on the device, a shared one belongs to its maker, and nobody sets the first one before there are maintainers", async () => {
   const { world, ada, bob, sync } = await teamPair(), create = async (name: string, view: BoardView, shared: boolean) => (await world.finish(ada.orbit.me.call(createView, { name, view, shared }))).out.view
   const secret = await create("Ada secret filter", { layout: "list", search: "confidential" }, false), sprint = await create("Team sprint", { layout: "columns", filters: { priority: ["high"] } }, true)
@@ -373,12 +384,16 @@ for (const name of ["ugly", "solo", "broken"] as const) {
   })
 }
 
-test("what this device remembers of the board is written field by field", async () => {
-  const { world, me } = await desk()
-  await world.finish(me.call(updateLook, { place: "ada", opened: "all" }))
-  await world.finish(me.call(updateLook, { place: "ada", changed: { layout: "columns", fields: [] } }))
+test("what this device remembers of the board is written field by field, and by each person only for himself", async () => {
+  const { world, me, orbit } = await desk(Member), bob = orbit.as({ person: "bob" }, "window")
+  await world.finish(me.call(updateLook, { opened: "all" }))
+  await world.finish(me.call(updateLook, { changed: { layout: "columns", fields: [] } }))
+  await world.finish(me.call(updateLook, { start: "view:one", changed: { search: "mine" } }))
+  await world.finish(bob.call(updateLook, { start: "view:one", changed: { search: "his" } }))
+  await rejects(world.finish(bob.call(updateLook, { place: "ada/view:one", changed: null } as never)), code("invalid"))
   const { opened, changed, base } = me.get(looks, "ada")!
   deepStrictEqual([opened, changed, base], ["all", { layout: "columns", fields: [] }, null])
+  deepStrictEqual(["ada/view:one", "bob/view:one"].map(place => me.get(looks, place)!.changed), [{ search: "mine" }, { search: "his" }])
 })
 
 test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", async () => {

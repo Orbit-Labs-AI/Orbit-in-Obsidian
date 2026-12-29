@@ -21,7 +21,7 @@ export const builtins = (workspace: "solo" | "team") => Object.entries(BUILTINS)
 const recordOf = (view: BoardView) => ({ ...Object.fromEntries(viewFields.map(field => [field, view[field] ?? null])), group: view.group === null ? "" : view.group ?? null, filters: view.filters ?? {} })
 export const viewOf = (row: Saved): BoardView => ({
   ...LIST,
-  ...Object.fromEntries(viewFields.flatMap(field => { const value = row[field]; return value === null || field === "filters" && !Object.keys(row.filters).length ? [] : [[field, field === "group" && value === "" ? null : value]] })),
+  ...Object.fromEntries(viewFields.flatMap(field => { const value = row[field]; return value === null || field === "layout" && value === "today" || field === "filters" && !Object.keys(row.filters).length ? [] : [[field, field === "group" && value === "" ? null : value]] })),
 })
 
 /** Every choice of a view by itself, a filter as `filters/<field>`, so that two people who change different ones don't meet. */
@@ -98,8 +98,12 @@ function named(tx: Tx, context: ViewContext, name: string, shared: boolean, exce
   return trimmed
 }
 
+/** Today is a page of its own that is always there; a view saved with it by an older build opens as a list. */
+function noToday({ layout }: BoardView) { if (layout === "today") throw new Refusal("today", createView.refuses!.today!) }
+
 export function createSavedView(tx: Tx, context: ViewContext, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }): { readonly view: ViewKey } {
   ofTasks(of)
+  noToday(view)
   if (context.workspace === "solo" && shared) throw new Refusal("not-shared", createView.refuses!["not-shared"]!)
   const fields = { ...recordOf(view), name: named(tx, context, name, shared), of: "task" }
   return { view: context.workspace === "team" && !shared ? tx.create(ownViews, { ...fields, owner: tx.by.person }) : tx.create(views, { ...fields, shared }) }
@@ -115,6 +119,7 @@ export function updateSavedView(tx: Tx, context: ViewContext, { view: key, name,
   readonly view: ViewKey; readonly name?: string | undefined; readonly set?: BoardView | undefined; readonly clear?: readonly ViewField[] | undefined; readonly drop?: readonly string[] | undefined; readonly first?: boolean | undefined
 }): { readonly view: ViewKey } {
   if (first !== undefined) throw new Refusal("maintainers-only", updateView.refuses!["maintainers-only"]!)
+  noToday(set)
   const row = changeable(tx, context, key, updateView), all = recordOf(set) as Record<string, unknown>, gone = clear.includes("filters") ? Object.keys(row.filters) : drop
   const patch = {
     ...Object.fromEntries(viewFields.flatMap(field => field === "filters" ? [] : clear.includes(field) ? [[field, null]] : set[field] !== undefined ? [[field, all[field]]] : [])),
