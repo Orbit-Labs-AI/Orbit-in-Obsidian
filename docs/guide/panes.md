@@ -35,8 +35,6 @@ Choose **New note here** or **New folder here** from a folder menu to create an 
 
 Revealing a file in the file explorer opens the pane that contains it. Orbit expands a folded pane and switches its folder when needed. In the unified tree, Obsidian handles the reveal. If you use Iconic, its file and folder icons appear in each pane.
 
-In a team, opening the file list expands your assigned member folder and folds the others. You can turn this off in the file settings. When no folder is selected or pinned in a pane, Orbit tries your member folder for a new note if it belongs in that pane and you can write there.
-
 ## Handle several files at once
 
 Select several files or folders in split view to run **Move to a folder…**, section switches (**Switch to Agent file section**, **Switch to Human file section**) or Agent log and Agent note marks across the outermost selected items as one undoable step. Run **Undo the last action in Files** to reverse it.

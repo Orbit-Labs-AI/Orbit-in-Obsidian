@@ -128,12 +128,12 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   const ui = optionalService<Screens>(context, screens);
   const lists = optionalService<ListHost>(context, listHost);
   let actor: Speaker | undefined;
-  const window = ui && {
+  const actions = ui && {
     get actor() { return actor ??= ui.stay(context.signal); },
     report: (error: unknown) => ui.host.report(error),
   };
-  const finding = watchFinding(engine, host, window);
-  const moving = fileMoves(engine, followChanges, window);
+  const finding = watchFinding(engine, host, actions);
+  const moving = fileMoves(engine, followChanges, actions);
 
   if (team) context.hear(policyChanged, async (_, caller) => {
     await followChanges(caller, [], [], true);

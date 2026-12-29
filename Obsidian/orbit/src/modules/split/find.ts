@@ -152,7 +152,7 @@ export async function revealInPane(
 export function watchFinding(
   engine: SplitEngine,
   host: SplitHostAdapter | undefined,
-  window: { readonly actor: Speaker; report(error: unknown): void } | undefined,
+  actions: { readonly actor: Speaker; report(error: unknown): void } | undefined,
 ): { readonly currentMemberFolder: () => string | undefined } {
   const { context } = engine;
   const lists = context.has(listHost) ? context.use(listHost) : undefined;
@@ -161,15 +161,15 @@ export function watchFinding(
   const assignedFolder = () => directory?.folder(context.me, "own");
   let generation = 0;
 
-  if (lists && window) {
+  if (lists && actions) {
     context.defer(lists.watchReveal(async path => {
       const layout = engine.readDeviceState(context);
       if (layout.unified || context.setting(settingLayout) === "single") return false;
       try {
-        const { out } = await window.actor.call(revealFile, { path });
+        const { out } = await actions.actor.call(revealFile, { path });
         return out.pane !== null;
       } catch (error) {
-        if (!context.signal.aborted) window.report(error);
+        if (!context.signal.aborted) actions.report(error);
         return false;
       }
     }));
