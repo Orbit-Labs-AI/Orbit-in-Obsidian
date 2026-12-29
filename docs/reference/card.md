@@ -44,8 +44,8 @@ With 0 nothing is kept.
 
 | Property | Value |
 | --- | --- |
-| Normal | `300` cards |
-| Type and limits | `integer (0..1000), step 50` cards |
+| Normal | `300` |
+| Type and limits | `integer (0..1000)` |
 | Who may set it | This device only |
 | Level | Advanced |
 
@@ -125,8 +125,8 @@ Keeps tall images from filling the screen.
 
 | Property | Value |
 | --- | --- |
-| Normal | `440` px |
-| Type and limits | `integer (160..900), step 20` px |
+| Normal | `440` |
+| Type and limits | `integer (160..900)` |
 | Who may set it | This device only |
 | Level | Advanced |
 
@@ -172,8 +172,8 @@ A card is renewed the next time you see it after that.
 
 | Property | Value |
 | --- | --- |
-| Normal | `12` hours |
-| Type and limits | `integer (1..168), step 1` hours |
+| Normal | `12` |
+| Type and limits | `integer (1..168)` |
 | Who may set it | This device only |
 | Level | Advanced |
 
@@ -221,8 +221,8 @@ Cards with a width of their own keep it.
 
 | Property | Value |
 | --- | --- |
-| Normal | `550` px |
-| Type and limits | `integer (320..800), step 10` px |
+| Normal | `550` |
+| Type and limits | `integer (320..800)` |
 | Who may set it | This device only |
 | Level | Advanced |
 

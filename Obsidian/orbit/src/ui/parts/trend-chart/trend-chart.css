@@ -28,7 +28,22 @@
   }
 
   .orbit-trend-chart-readout {
-    min-block-size: 1.8em;
+    position: relative;
+    z-index: 1;
+    block-size: 0;
+    margin-block-end: 0;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  .orbit-trend-chart-readout > * {
+    background: var(--orbit-ground);
+  }
+
+  .orbit-metric + .orbit-trend-chart .orbit-trend-chart-title {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: 400;
   }
 
   .orbit-trend-chart-swatch {

@@ -125,7 +125,7 @@ export class Screen implements Stage, Seat {
       return view;
     };
     return {
-      key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown.data.wide && !(shown instanceof Blank) && shown.says[shown.data.wide]?.value ? "large" : "medium",
+      key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown.data.wide && !(shown instanceof Blank) && shown.says[shown.data.wide]?.value ? "large" : "medium", surface: "detail.open",
       heading: form => viewOf(form).heading(), draw: (form): Child => withSurfacePlace(
         { kind: "dialog", features: [`${shown.data.kind}.${shown instanceof Blank ? "create" : "edit"}`, "detail.item"] },
         viewOf(form).body(),

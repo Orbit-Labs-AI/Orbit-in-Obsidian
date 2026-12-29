@@ -222,6 +222,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -245,6 +246,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 

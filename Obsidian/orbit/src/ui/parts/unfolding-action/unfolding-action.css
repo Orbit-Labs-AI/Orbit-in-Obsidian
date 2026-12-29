@@ -111,7 +111,7 @@
       transition-delay: 0ms;
     }
 
-    .orbit-unfolding-action[data-words="unfold"][data-named]:not(:is([data-fold="0"], [data-fold="1"]) .orbit-page-tool > *) > .orbit-unfolding-action-words {
+    .orbit-unfolding-action[data-words="unfold"][data-named] > .orbit-unfolding-action-words {
       --orbit-gap: calc(100% - var(--orbit-inset) + 6px);
       margin-inline: calc(var(--orbit-inset) - 100%);
       outline: inherit;

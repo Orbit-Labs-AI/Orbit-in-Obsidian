@@ -120,10 +120,10 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.clean();
   });
 
-  test("filters and days stand behind one sign: a filter is one sentence that one press takes off, and an empty day leads to the last one with entries", { timeout: 40_000, tags: ["logs.acts"] }, async t => {
+  test("what narrows the day stands behind one sign, what is rare behind another: a filter is one sentence that one press takes off, and an empty day leads to the last one with entries", { timeout: 40_000, tags: ["logs.acts"] }, async t => {
     const page = await Page.open(t), { screen } = page;
     await page.shows("Did not sync");
-    await page.press("More");
+    await page.press("Filter");
     await page.shows("From other devices and sync");
     assert.doesNotMatch(await page.text(), /others/);
     await page.picture("more");
@@ -148,7 +148,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
   test("a long keyboard query has one shared search control; clearing it by touch keeps the kind filter", { timeout: 40_000, tags: ["logs.acts"] }, async t => {
     const page = await Page.open(t), { screen } = page;
     await page.shows("Did not sync");
-    await page.press("More");
+    await page.press("Filter");
     await page.chooseFailures();
     await page.focus("Did not sync");
     await screen.key("/");
@@ -187,21 +187,20 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.clean();
   });
 
-  for (const language of ["zh", "en"] as const) test(`the state shows first what stands still, with one button beside it that does the step, and only points at the inbox (${language})`, { timeout: 40_000, tags: ["logs.state"] }, async t => {
+  for (const language of ["zh", "en"] as const) test(`the state shows first what stands still, with one button beside it that does the step, and leaves the inbox to the head of the page (${language})`, { timeout: 40_000, tags: ["logs.state"] }, async t => {
     const page = await Page.open(t, language), { screen, say } = page;
     await screen.run(async () => { await logs.breakMap(); await logs.wait(3); });
     await page.shows(say("没能启动，它的功能现在用不了。", "It could not start, so it can't be used now."));
-    await page.shows(say("有 3 件事等你决定。", "3 things wait for you."));
+    assert.equal(await screen.run(() => document.querySelector("#view .orbit-foot-line")), null, "how many wait stands in the head of every page");
     const text = await page.text();
     assert.ok(text.indexOf(say("港口地图", "Harbour map")) < text.indexOf(say("整理标签", "Sorting the labels")), text);
     await page.picture("state-" + language);
     await page.press(say("再试一次", "Try again"));
     await page.until("the map is well again", words => !document.body.innerText.includes(words), say("港口地图", "Harbour map"));
-    await page.press(say("打开收件箱", "Open the inbox"));
     await page.focus(say("整理标签", "Sorting the labels"));
     await page.press(say("停止", "Stop"));
     await page.shows(say("没有什么停着", "Nothing stands still"));
-    assert.deepEqual(await screen.run(() => logs.called), ["again frail", "inbox", "stop labels"]);
+    assert.deepEqual(await screen.run(() => logs.called), ["again frail", "stop labels"]);
     await page.clean("Error: no map");
   });
 

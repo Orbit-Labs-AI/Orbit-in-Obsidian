@@ -10,7 +10,7 @@ import {
 import { Refusal, undo, type ActId, type Context, type Draw, type Eye } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
+  AlertBar, asWritten, EmptyState, fill, FilterChip, find, h, list, mount, Page, screens, state, Time, toast,
   type Child, type Fact, type Group, type Tool, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { waitsInInbox } from "./waiting.ts";
@@ -98,12 +98,6 @@ const audienceOptions = [
   { id: "to-my-agents", label: words.toMyAgents },
   { id: "from-me", label: words.fromMe },
 ] as const;
-
-const audienceLabels: Readonly<Record<Concern, Words>> = {
-  "to-me": words.toMe,
-  "to-my-agents": words.toMyAgents,
-  "from-me": words.fromMe,
-};
 
 function bucketOrder(a: string, b: string): number {
   const fixed = ["day:today", "day:yesterday", "day:week", "day:month"];
@@ -285,15 +279,6 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       return start ? asWritten(start) : null;
     };
 
-    const filterPopover = popover({
-      title: words.filter,
-      draw: () => [
-        h(Segmented, { label: words.audience, options: audienceOptions, value: audience, along: "column" }),
-        h(FilterChip, { label: words.unreadOnly, on: unreadOnly }),
-        h(FilterChip, { label: words.waitingOnly, on: waitingOnly }),
-      ],
-    });
-
     return () => {
       void liveMarks.value;
       void identityTick.value;
@@ -354,19 +339,13 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       const onlyWaiting = waitingOnly.value;
       const foldSent = selectedAudience === "all" && !query && !onlyUnread && !onlyWaiting;
 
-      const filtered = allEntries.filter(one => {
-        if (one.is === "update") {
-          if (onlyWaiting) return false;
-          if (selectedAudience !== "all" && selectedAudience !== "to-me") return false;
-          if (onlyUnread && (one.read || one.away)) return false;
-          if (!query) return true;
-          return [one.title, one.line ?? "", "orbit"].some(part => foldText(part).includes(query));
-        }
-        if (!query && one.expired) return false;
-        if (selectedAudience !== "all" && one.concern !== selectedAudience) return false;
-        if (onlyUnread && (one.read || one.away || one.concern === "from-me")) return false;
-        if (onlyWaiting && !one.waiting) return false;
-        if (!query) return true;
+      const concernsOf = (one: BoardEntry): Concern => one.is === "update" ? "to-me" : one.concern;
+      const isUnread = (one: BoardEntry) => !one.read && !one.away && concernsOf(one) !== "from-me";
+      const isWaiting = (one: BoardEntry) => one.is === "message" && one.waiting;
+      const found = allEntries.filter(one => {
+        if (selectedAudience !== "all" && concernsOf(one) !== selectedAudience) return false;
+        if (one.is === "update") return !query || [one.title, one.line ?? "", "orbit"].some(part => foldText(part).includes(query));
+        if (!query) return !one.expired;
         const haystack = [
           one.row.title,
           one.row.said.text,
@@ -379,6 +358,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         ];
         return haystack.some(part => part && foldText(part).includes(query));
       });
+      const filtered = found.filter(one => (!onlyUnread || isUnread(one)) && (!onlyWaiting || isWaiting(one)));
 
       shownEntries = filtered;
 
@@ -400,7 +380,6 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       ];
 
       const readToPutAway = allEntries.filter(one => (one.is === "update" ? !one.away && one.read : !one.expired && !one.away && one.read && one.concern !== "from-me"));
-      const unreadCount = filtered.filter(one => !one.away && !one.read && (one.is === "update" || one.concern === "to-me")).length;
       const hasAgents = (idReads?.localAgents().length ?? 0) > 0;
       const hasFilter = selectedAudience !== "all" || onlyUnread || onlyWaiting || Boolean(query);
 
@@ -444,21 +423,13 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         return items;
       };
 
-      const activeChips: Child[] = [];
-      if (selectedAudience !== "all") {
-        activeChips.push(h(FilterChip, { key: "aud", label: audienceLabels[selectedAudience], onRemove: () => { audience.value = "all"; } }));
-      }
-      if (onlyUnread) {
-        activeChips.push(h(FilterChip, { key: "unread", label: words.unreadOnly, onRemove: () => { unreadOnly.value = false; } }));
-      }
-      if (onlyWaiting) {
-        activeChips.push(h(FilterChip, { key: "waiting", label: words.waitingOnly, onRemove: () => { waitingOnly.value = false; } }));
-      }
+      const audiences = audienceOptions.filter(({ id }) => id === "all" || id === selectedAudience || allEntries.some(one => concernsOf(one) === id));
+      const counts: Child[] = [
+        { id: "unread", label: words.unreadOnly, on: unreadOnly, count: found.filter(isUnread).length },
+        { id: "waiting", label: words.waitingOnly, on: waitingOnly, count: found.filter(isWaiting).length },
+      ].flatMap(({ id, ...chip }) => chip.count > 0 || chip.on.value ? [h(FilterChip, { key: id, ...chip })] : []);
 
       const tools: Tool[] = [];
-      if (allEntries.length > 0 || hasFilter) {
-        tools.push({ id: "filter", icon: "sliders-horizontal", label: words.filter, onPress: filterPopover });
-      }
       if (readToPutAway.length > 0) {
         tools.push({
           id: "archive-read",
@@ -483,12 +454,6 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
           icon: "messages-square",
         });
 
-      const foot: Child = filtered.length > 0 && h(
-        FootLine,
-        {},
-        sentence(unreadCount > 0 ? fill(words.shownUnread, { n: filtered.length, unread: unreadCount }) : fill(words.shown, { n: filtered.length }), {}),
-      );
-
       return h(
         Page,
         {
@@ -503,9 +468,9 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
           },
           find: allEntries.length > 0 || hasFilter ? { label: words.search, value: search } : undefined,
           tools: tools.length ? tools : undefined,
-          counts: activeChips.length ? activeChips : undefined,
+          views: audiences.length > 2 ? { label: words.audience, options: audiences, value: audience } : undefined,
+          counts: counts.length ? counts : undefined,
           news: problem.value ? h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }) : undefined,
-          foot,
         },
         filtered.length === 0
           ? empty
