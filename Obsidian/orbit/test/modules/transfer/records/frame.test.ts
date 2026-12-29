@@ -44,12 +44,14 @@ async function setup(store: string, kind = roots) {
 
 test("pack without index, or beside loose copies, gives each root once and names every undeclared kind", { tags: ["transfer.import-records"] }, async () => {
   for (const store of ["accident-pack-without-index", "accident-pack-beside-events"]) {
-    const { expected, run, reports, device } = await setup(store);
+    const { expected, run, reports, files, device } = await setup(store);
+    files.set("Collaboration/log/events/2026-09/99000000-0000-4000-8000-000000000099.json", Buffer.from(JSON.stringify({ schema: 1, id: "99000000-0000-4000-8000-000000000099", entity: "alien-kind", entityId: "alien-1", actor: "linwei", at: "2026-09-10T10:00:00Z", parents: [], patch: {} })));
     const result = await run();
     assert.equal(result.status, "partial");
     assert.equal(result.added.length, expected.collections.comments.length);
     assert.equal(reports[0]!.counts.find(row => row.kind === rows.id)?.seen, expected.collections.comments.length);
-    assert.ok(reports[0]!.remarks.some(one => one.is === "unknown" && one.field === "decision" && one.words?.includes("decision")));
+    assert.ok(reports[0]!.remarks.some(one => one.is === "unknown" && one.field === "alien-kind"));
+    assert.ok(!reports[0]!.remarks.some(one => one.is === "unknown" && one.field === "decision"));
     for (const row of expected.collections.comments) assert.equal(device.orbit.me.get(rows, `entry:${row.oldId}`)?.title, row.text);
     assert.deepEqual((await run()).added, []);
     await device.close();
@@ -420,7 +422,7 @@ test("readers prepare project names once per store and consume the settled looku
 
 test("project preparation sees unclaimed files without claiming their records", { tags: ["transfer.import-records"] }, async () => {
   let prepared = 0;
-  const { run, reports, device } = await setup("accident-pack-beside-events", {
+  const { run, reports, files, device } = await setup("accident-pack-beside-events", {
     ...roots,
     async projects(source) {
       for await (const file of source.files()) if (file.event === "decision") prepared++;
@@ -433,8 +435,10 @@ test("project preparation sees unclaimed files without claiming their records", 
       yield* roots.read(source);
     },
   });
+  files.set("Collaboration/log/events/2026-09/99000000-0000-4000-8000-000000000099.json", Buffer.from(JSON.stringify({ schema: 1, id: "99000000-0000-4000-8000-000000000099", entity: "alien-kind", entityId: "alien-1", actor: "linwei", at: "2026-09-10T10:00:00Z", parents: [], patch: {} })));
   await run();
-  assert.ok(reports[0]!.remarks.some(row => row.is === "unknown" && row.field === "decision"));
+  assert.ok(reports[0]!.remarks.some(row => row.is === "unknown" && row.field === "alien-kind"));
+  assert.ok(!reports[0]!.remarks.some(row => row.is === "unknown" && row.field === "decision"));
   await device.close();
 });
 

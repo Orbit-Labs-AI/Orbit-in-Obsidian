@@ -1129,7 +1129,6 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
       "guard.old",
       "guard.old-approved-builds",
       "guard.old-protected",
-      "guard.old-signer-pin",
       "guard.old-signers",
     ]);
 

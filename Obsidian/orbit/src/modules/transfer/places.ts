@@ -4,6 +4,8 @@ const own = { zh: "旧版为自己生成的文件，需要时会重新生成。"
 const look = { zh: "只是旧界面的样子；新界面会记住自己的。", en: "Only how an old view looked. The new ones remember their own." };
 const settled = { zh: "旧版同步在切换前已处理完；没处理完时不会提供切换。", en: "The old Sync is done with it before the switch. Until then the switch is not offered." };
 const file = { zh: "就是普通文件，照常打开。", en: "They are ordinary files and open as before." };
+const decisionsLeft = { zh: "旧版决策留在原文件中，仍可在原处阅读。", en: "The old decisions stay in their files and can be read there." };
+const syncAside = { zh: "旧版同步搁置的文件仍留在 .git/orbit-sync 原处，不带入新版。", en: "These files stay in .git/orbit-sync where the old Sync set them aside." };
 
 const read = (id: string, zh: string, en: string, where: OldPlace["in"], at: RegExp, by: string): OldPlace => ({ id, name: { zh, en }, in: where, at, by });
 const left = (id: string, zh: string, en: string, where: OldPlace["in"], at: RegExp, stays: OldPlace["name"]): OldPlace => ({ id, name: { zh, en }, in: where, at, stays });
@@ -20,9 +22,9 @@ export const oldPlaces: readonly OldPlace[] = [
   read("own-comments", "个人版评论", "Comments of Personal", "vault", /^Orbit\/data\/comments\//, "comment.old-comments"),
   read("deleted-comments", "已删除的评论", "Deleted comments", "vault", /^Collaboration\/log\/purged\//, "comment.old-comments"),
   read("passages", "评论所在的段落", "The passages of comments", "vault", /^Collaboration\/state\/anchors\//, "anchor.old-passages"),
-  read("decisions", "决策和投票", "Decisions and votes", "event", /^(?:decision|ballot)$/, "decision.old"),
-  read("decision-marks", "决策的归档、延期、平票与代改记录", "Archive, extension, tie and proxy marks of decisions", "vault", /^Collaboration\/log\/(?:flags|admin|purged)\//, "decision.old"),
-  read("choices", "个人版决策", "Decisions of Personal", "vault", /^Orbit\/data\/choices\//, "decision.old"),
+  left("decisions", "决策和投票", "Decisions and votes", "event", /^(?:decision|ballot)$/, decisionsLeft),
+  left("decision-marks", "决策的归档、延期、平票与代改记录", "Archive, extension, tie and proxy marks of decisions", "vault", /^Collaboration\/log\/(?:flags|admin)\//, decisionsLeft),
+  left("choices", "个人版决策", "Decisions of Personal", "vault", /^Orbit\/data\/choices\//, decisionsLeft),
   left("decision-notes", "显示决策的笔记", "Notes that show a decision", "vault", /^Collaboration\/records\/decisions\//, file),
   read("reviews", "审阅", "Reviews", "event", /^decision$/, "review.old"),
   read("views", "共享的看板视图", "Shared views of the board", "event", /^view$/, "board.old-views"),
@@ -39,7 +41,6 @@ export const oldPlaces: readonly OldPlace[] = [
   read("waiting-rules", "私人文件夹中笔记的权限", "Permissions of notes in the private folder", "storage", /^orbit-kept-settings$/, "access.old"),
   read("protected", "受保护的路径、私人文件夹、批准的插件和签名密钥", "Protected paths, private folder, approved plugins and signing keys", "vault", /^Tools\/obsidian\/(?:protection|collaboration-plugins|team-plugins)\.json$|^Tools\/obsidian\/allowed_signers$/, "guard.old"),
   read("maintainers", "维护者名单", "The maintainers", "vault", /^Tools\/obsidian\/sync\.json$/, "guard.old"),
-  read("signers", "信任的签名密钥", "The signing keys that this device trusts", "git", /^signers-pin\.json$/, "guard.old"),
 
   // Messages, marks, what has happened
   read("messages", "消息和收件人", "Messages and whom they were for", "vault", /^Collaboration\/records\/notice(?:s|-addresses)\//, "message.old"),
@@ -88,7 +89,7 @@ export const oldPlaces: readonly OldPlace[] = [
   left("programs", "旧插件本身", "The old plugins themselves", "plugins", /^orbit-[a-z-]+\/(?:main\.js|manifest\.json|styles\.css)$/, { zh: "保留安装但保持停用；如在第三方插件中重新启用，新版会自动暂停。", en: "They remain installed and disabled; re-enabling them in Community plugins pauses Orbit." }),
   left("damaged-settings", "损坏设置的副本", "Copies of damaged settings", "plugins", /\.unreadable-/, { zh: "旧版也无法读取，已原样保留。", en: "The earlier version could not read them either. They remain as they are." }),
   left("put-aside", "旧版同步搁置的版本", "Versions that the old Sync had put aside", "git", /^kept\//, { zh: "仍在 .git/orbit-sync/kept 中，按时间分文件夹；旧版不再清理它们。", en: "They are still in .git/orbit-sync/kept, a folder for each time. The old Sync no longer clears them away." }),
-  left("sync-notes", "旧版同步自己的记录", "Notes of the old Sync", "git", /^(?:held-|half-moves|pull\.json|emptied|commit-token|index-lock|remote-tip|renames|disk-names|private-moves|maintenance|transport|trust-cache|access-audit|(?:protection|access)-last|diagnostics\/)/, settled),
+  left("sync-notes", "旧版同步自己的记录", "Notes of the old Sync", "git", /^(?:signers-pin\.json$|held-|half-moves|pull\.json|emptied|commit-token|index-lock|remote-tip|renames|disk-names|private-moves|maintenance|transport|trust-cache|access-audit|(?:protection|access)-last|diagnostics\/)/, syncAside),
   left("sync-memory", "旧版同步在这台设备上的记录", "What the old Sync remembered here", "storage", /^orbit-(?:store-removals|sync-team-layout|sync-workspace-applied|sync-choice:|identity-(?:access|protection)|projects-publications?(?::|$))/, settled),
   left("looks", "旧界面的显示方式", "How old views looked", "storage", /^orbit-(?:projects-view:|sidebar-tabs|comments-show-resolved|personal-comments-show-resolved|changes-seen|guide|notify-device$|personal-started$|projects:device:|projects-last-login$)/, look),
   left("storage-caches", "旧插件在这台设备上的缓存", "Caches of the old plugins on this device", "storage", /^orbit-(?:comments-anchor-follow|decisions-homes|notify-releases|view-snapshot)/, own),

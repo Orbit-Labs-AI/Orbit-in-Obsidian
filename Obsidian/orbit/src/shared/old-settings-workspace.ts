@@ -84,14 +84,6 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
   {
     "edition": "team",
     "plugin": "orbit-sync",
-    "key": "enabled",
-    "to": "sync.method",
-    "for": "device",
-    "fromOld": "If orbit-sync existed: enabled===true maps to 'git' (or 'both' if Obsidian Sync is also active on this vault); enabled===false maps to 'obsidian-sync' if Obsidian Sync is active, else 'none'."
-  },
-  {
-    "edition": "team",
-    "plugin": "orbit-sync",
     "key": "fetchSeconds",
     "to": "git.check-interval",
     "for": "device",
