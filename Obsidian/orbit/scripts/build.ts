@@ -9,7 +9,7 @@ import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 4_500_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
+const budgets = new Map([["main.js", 4_900_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {

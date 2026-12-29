@@ -177,7 +177,7 @@ test("when the borrowed font preference stops working the rest of the host still
   }
 });
 
-test("test programs share the same open limit as real programs", async () => {
+test("test programs share the same open limit as real programs", { tags: ["jobs.git-budget"] }, async () => {
   const life = new AbortController();
   const fake = createFakeProcesses({ maxConcurrent: 1, signal: life.signal });
   const handles = [0, 1].map(() => fake.service.open({ program: "echo", args: [] }, life.signal));
@@ -240,7 +240,7 @@ test("the file service cannot replace a page directly instead of going through d
   assert.equal(await mem.service.read("note.md"), "draft");
 });
 
-test("module listeners get the two-second window even with a slow peer", async () => {
+test("module listeners get the three-second window even with a slow peer", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(25);
   const mac = new Device(world, []);
   const kit = createTestServices({ clock: mac.clock });
@@ -271,7 +271,7 @@ test("module listeners get the two-second window even with a slow peer", async (
     const result = await world.finish(kit.leaving.trigger().then(({ timedOut }) => ({
       saved, slowStarted, timedOut, waited: mac.clock.now() - start,
     })));
-    assert.deepEqual(result, { saved: true, slowStarted: true, timedOut: true, waited: 2000 });
+    assert.deepEqual(result, { saved: true, slowStarted: true, timedOut: true, waited: 3000 });
   } finally {
     await world.finish(orbit.close());
     await kit.dispose();

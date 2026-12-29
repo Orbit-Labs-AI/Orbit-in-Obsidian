@@ -9,8 +9,9 @@ import {
   type Beside, type Child, type Keep, type State,
 } from "../../../ui/index.ts";
 import { seatOf, type Seat } from "../seat.ts";
+import { untied } from "../ties.ts";
 import { arrangeMap, faultsOf, goalsOf } from "./arrange.ts";
-import { cutAction, TaskExplanation } from "./explain.ts";
+import { TaskExplanation } from "./explain.ts";
 import { looseCount, readKept, resolveOpen, stepBack, stepIntoGoal, writeKept, type OpenMap } from "./open.ts";
 import { emptyGraph } from "./sentence.ts";
 
@@ -182,17 +183,16 @@ const GraphView = component({
     };
   };
 
-  const mayAct = (what: ReturnType<typeof cutAction>) => stay.may(what.by, what.input).yes;
+  const mayAct = (what: ReturnType<typeof untied>) => stay.may(what.by, what.input).yes;
 
   const mayCut = (tie: Tie) => {
     const read = seat.read.peek();
-    const action = cutAction(tie, read, mayAct);
-    return mayAct(action);
+    return mayAct(untied(tie, read, mayAct));
   };
 
   const onCut = (tie: Tie, says: Name, event: Event) => {
     const read = seat.read.peek();
-    const action = cutAction(tie, read, mayAct);
+    const action = untied(tie, read, mayAct);
     const aboutKey = tie.to;
     const title = read.title(aboutKey) ?? aboutKey;
     void seat.does({ key: aboutKey, title }, action, says, event);

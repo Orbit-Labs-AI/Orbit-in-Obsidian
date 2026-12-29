@@ -7,6 +7,7 @@ import { Refusal, type Context, type Implementation, type Key, type Look } from 
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 
+import type { ProposalReads } from "./proposal.ts";
 import { poll, settled, showPoll } from "./poll.ts";
 
 export const answer = (row: Decision, result: Outcome | null = standing(row)): string[] =>
@@ -60,7 +61,7 @@ export function source(context: Context): TieSource {
 
 export const waiting = (look: Look, key: DecisionKey) => [...look.all(tasks)].filter(one => one.prerequisites.includes(key));
 
-export function reads(context: Context): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
+export function reads(context: Context, receipts: ProposalReads): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
   const team = context.workspace.kind === "team";
   const due = (row: Decision) => !row.archived && !!row.again && row.again <= addDays(localDay(context.now()), 3);
   return {
@@ -76,17 +77,18 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
       const stamp = eye.wrote(decisions, decision, "outcome") ?? row.$.last;
       const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
+      const proposal = !replacedBy.length && receipts.suggestion(row, current, eye);
       const related = new Set(row.related);
       for (const task of eye.all(tasks)) if (task.related.includes(decision)) related.add(task.key);
       return {
         decision, revision: row.$.revision, wording: wordingOf(row), question, closes: current?.closes ?? closes, again, priority, archived, state,
-        ...pollData && { poll: pollData },
+        ...pollData && { poll: pollData }, ...proposal && { proposal },
         background: background.text, reason: reason.text, due: (state === "decided" || state === "applied") && due(row),
         options: options.map(one => {
           const side = (side: "for" | "against") => points.filter(p => p.option === one.id && p.side === side).map(({ id, words }) => ({ id, words }));
           return { ...one, for: side("for"), against: side("against") };
         }),
-        outcome: outcome && { by: current && outcome !== row.outcome ? { person: null, agent: null, at: current.closes } : by, options: outcome.options, words: outcome.words ?? null },
+        outcome: outcome && { ...outcome.preparedBy && { preparedBy: outcome.preparedBy }, by: current && outcome !== row.outcome ? { person: null, agent: null, at: current.closes } : by, options: outcome.options, words: outcome.words ?? null },
         earlier: row.outcome && outcome !== row.outcome ? { by, words: answer(row, row.outcome) } : null,
         waiting: waiting(eye, decision).slice(0, 100).map(task => named(task.key)), related: [...related].slice(0, 200).map(named),
         follows: follows.map(named), replaces: replaces.map(named), replacedBy: replacedBy.slice(0, 100).map(one => named(one.key)),
