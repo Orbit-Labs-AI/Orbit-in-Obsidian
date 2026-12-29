@@ -21,6 +21,8 @@ Under **Notification events** in **Notifications**, turn off any kind you do not
 
 Choose how much appears on a locked screen with **System banners** on this device: **No banners**, **Banners without the text**, or **Banners with the text**. With **Banners without the text**, a banner names the item and who acted without showing written text. Private items show only that something private waits for you, even when **Banners with the text** is selected.
 
+Under **Advanced**, choose **Group repeated notifications** to set the interval from 5 to 240 minutes. The default is 30 minutes. For example, if you choose 15 minutes and your agent updates the same task again after 10 minutes, you won’t see another banner. Comments in a thread always use 5 minutes.
+
 Under **Advanced**, set **Quiet hours** to **None**, **From 10 pm to 8 am**, or **From 7 pm to 9 am and on weekends**. During quiet hours nothing pops up; once they end, one banner summarizes what arrived while the inbox keeps collecting items as usual.
 
 ## When no banner comes
