@@ -63,7 +63,8 @@ test("a guarded history opens the guard's inputs before it decides whether a col
   const [key] = (await world.finish(a.me.call(createTask, { title: "Open", project }))).out.tasks;
   await world.finish(a.me.call(createTask, { title: "Not published" }));
   await device.close();
-  const coldTask = { ...taskModules.find(m => m.of.id === "task")!, of: { ...taskModule, follows: undefined } };
+  const { follows: _follows, ...coldTaskContract } = taskModule;
+  const coldTask = { ...taskModules.find(m => m.of.id === "task")!, of: coldTaskContract };
   const b = await world.finish(Orbit.open(device.host(), [...taskModules.filter(m => m.of.id !== "access" && m.of.id !== "task"), coldTask, guard], device.setup()));
   const bob = b.stay(b.as({ person: "bob" }, "window"), new AbortController().signal);
   assert.equal(b.store.has(tasks), false);

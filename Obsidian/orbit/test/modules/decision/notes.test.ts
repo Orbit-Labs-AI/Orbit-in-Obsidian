@@ -12,7 +12,7 @@ import { projectModule } from "../../../src/contracts/project.ts";
 import { contract, implement, offer, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { syncModule, transport, type Transport } from "../../../src/contracts/sync.ts";
-import { locations } from "../../../src/modules/decision/placement.ts";
+import { blockText, locations } from "../../../src/modules/decision/placement.ts";
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
@@ -226,8 +226,9 @@ test("a Team quick conversion opens the vote in one reversible act and leaves no
 });
 
 test("quick conversion preflights the 500-card index limit and rolls back note text if indexing fails after writing", { tags: ["decision.quick", "decision.places"] }, async () => {
-  const fullCards = Array.from({ length: 500 }, (_, n) => `\`\`\`orbit\ndecision: d${String(n).padStart(4, "0")}\n\`\`\``).join("\n\n");
+  const fullCards = Array.from({ length: 500 }, (_, n) => blockText(`decision:d${String(n).padStart(4, "0")}`, `Card ${n}`)).join("\n\n");
   const fullNote = `${fullCards}\n\nWhich paper?\n- Smooth\n- Rough\n`;
+  assert.equal(locations(fullNote).length, 500);
   const { one, read, me, text } = await setup(fullNote);
   const since = (await read()).version;
   await assert.rejects(one.finish(me.call(quickDecision, {
