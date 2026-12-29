@@ -62,11 +62,15 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
+  { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
+  { kind: "operation", id: "agent.place-answer", gate: "never", zone: "agent", rule: "private-to-shared", why: "Places a kept answer that drew on private records or targets a changed passage only after the person decides." },
   { kind: "operation", id: "auth.create-account", gate: "never", zone: "talk", rule: "only-person-knows", why: "Connects a billing account with an API key entered by the person in the window." },
   { kind: "operation", id: "auth.delete-account", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently deletes the API key from the system keychain." },
   { kind: "operation", id: "auth.update-account", gate: "never", zone: "talk", rule: "irreversible", why: "Replacing a key permanently overwrites the active key in the system keychain." },
   { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
+  { kind: "operation", id: "editor.age-drafts", gate: "never", zone: "content", rule: "irreversible", why: "Permanently deletes 90-day-old closed device drafts without an Undo receipt." },
   { kind: "operation", id: "editor.delete-draft", gate: "asks", zone: "content", rule: "irreversible", why: "Device draft deletion has no Undo receipt and permanently erases unsent words." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
   { kind: "operation", id: "identity.confirm-device", gate: "never", zone: "talk", rule: "rights", why: "Clears a security pause after the person confirms the device is theirs." },
@@ -97,6 +101,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.openRemove", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.openRenew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
+  { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [
@@ -139,6 +144,7 @@ export const goes = [
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
+  { kind: "operation", id: "mention.put-away-request", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; hides a finished request while keeping its answer." },
   { kind: "operation", id: "mention.settle-sending", gate: "asks", zone: "talk", instead: "Change to agent may; internal device cleanup." },
   { kind: "operation", id: "mention.store-sending", gate: "asks", zone: "talk", instead: "Change to agent may; internal device bookkeeping." },
   { kind: "confirm", id: "src/modules/comment/window/index.ts#windowOf.threadPage.endActions", zone: "talk", instead: "Delete thread at once with Toast and Undo." },
@@ -146,6 +152,9 @@ export const goes = [
   { kind: "operation", id: "config.begin-start", gate: "asks", zone: "core", instead: "Change to agent may; internal device bookkeeping." },
   { kind: "operation", id: "config.finish-start", gate: "asks", zone: "core", instead: "Change to agent may; internal first-start dismissal." },
   { kind: "operation", id: "config.update", gate: "asks", zone: "core", instead: "Change to agent may with Undo; guard only rights, money, or privacy-lowering settings individually." },
+  { kind: "operation", id: "guard.list-versions", gate: "never", zone: "core", instead: "Change to agent may; read operation." },
+  { kind: "operation", id: "guard.restore-version", gate: "never", zone: "core", instead: "Change to agent may with Undo; keeps the current file first so restoring is reversible." },
+  { kind: "operation", id: "guard.show-version", gate: "never", zone: "core", instead: "Change to agent may; read operation." },
   { kind: "operation", id: "pages.both-versions", gate: "never", zone: "core", instead: "Change to agent may; read operation." },
   { kind: "operation", id: "runtime.switch-module", gate: "never", zone: "core", instead: "Change to agent may with Undo; guard only disabling guard or access." },
   { kind: "operation", id: "transfer.stop", gate: "asks", zone: "core", instead: "Change to agent may with Undo; takeover is resumable without loss." },
@@ -158,10 +167,28 @@ export const goes = [
   { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
   { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
   { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.mounted.actions", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
+  { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", instead: "Drop shown: true and per-call dry-run confirmation; start own agent on Send while model.create-consent and limits gate once." },
+  { kind: "operation", id: "agent.keep-answer", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit bookkeeping." },
+  { kind: "operation", id: "agent.move-request", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; run progress bookkeeping." },
+  { kind: "operation", id: "agent.settle-request", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit bookkeeping." },
+  { kind: "operation", id: "agent.stop-request", gate: "asks", zone: "agent", instead: "Change to agent may; stops an in-flight request without losing work." },
+  { kind: "operation", id: "agent.view-answer", gate: "asks", zone: "agent", instead: "Change to agent may; read operation." },
+  { kind: "operation", id: "alphaino.clear-next", gate: "asks", zone: "agent", instead: "Change to agent may; internal post-send cleanup on this device." },
+  { kind: "operation", id: "alphaino.create-question", gate: "asks", zone: "agent", instead: "Change to agent may with Undo; writes chat words only and wakes no agent." },
+  { kind: "operation", id: "alphaino.delete-chat", gate: "asks", zone: "agent", instead: "Change to agent may with Undo; hides chat and stays restorable." },
+  { kind: "operation", id: "alphaino.keep-reading", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit source-recording bookkeeping." },
+  { kind: "operation", id: "alphaino.restore-chat", gate: "asks", zone: "agent", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "alphaino.send-question", gate: "asks", zone: "agent", instead: "Change to agent may for the authorized run; model.create-consent and budget limits gate once, never per call." },
+  { kind: "operation", id: "alphaino.set-next", gate: "asks", zone: "agent", instead: "Change to agent may with Undo; reversible device attachment and model draft." },
+  { kind: "operation", id: "alphaino.update-chat", gate: "asks", zone: "agent", instead: "Change to agent may with Undo; reversible title or model change." },
   { kind: "operation", id: "model.choose", gate: "never", zone: "agent", instead: "Change to agent may with Undo; model.create-consent gates outbound text." },
   { kind: "operation", id: "model.delete-consent", gate: "never", zone: "agent", instead: "Change to agent may with Undo; revoking consent is reversible." },
+
+  { kind: "operation", id: "docmodel.drop-intent", gate: "never", zone: "content", instead: "Keep as internal device bookkeeping or agent may; not a person-only act." },
+  { kind: "operation", id: "docmodel.set-intent", gate: "never", zone: "content", instead: "Keep as internal device bookkeeping or agent may; not a person-only act." },
 ] as const satisfies readonly GoesAsk[];
 
 export function countByZone(rows: readonly { readonly zone: AskZone }[]): Record<AskZone, number> {

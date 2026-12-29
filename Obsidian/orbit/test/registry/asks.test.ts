@@ -399,19 +399,29 @@ function readGitGoesBaselines(root: string): { readonly label: string; readonly 
   const head = gitText(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (!head) return [];
 
+  const trunkRefs = ["next", "origin/next", "core/noon-next", "core/noon"];
+  let hasTrunkRef = false;
+  let trunkHasAsks = false;
   const commits = new Map<string, string>();
   commits.set(head, "HEAD");
 
-  for (const ref of ["next", "origin/next", "core/noon-next", "core/noon"]) {
+  for (const ref of trunkRefs) {
     const hasRef = gitText(root, ["rev-parse", "--verify", "--quiet", ref]);
-    const base = hasRef ? gitText(root, ["merge-base", "HEAD", ref]) : null;
+    if (!hasRef) continue;
+    hasTrunkRef = true;
+    if (gitText(root, ["rev-parse", "--verify", "--quiet", `${ref}:Obsidian/orbit/registry/asks.ts`])) {
+      trunkHasAsks = true;
+    }
+    const base = gitText(root, ["merge-base", "HEAD", ref]);
     if (base && !commits.has(base)) commits.set(base, `merge-base with ${ref}`);
   }
 
-  const parentsLine = gitText(root, ["rev-list", "--parents", "-n", "1", "HEAD"]);
-  const parents = parentsLine ? parentsLine.split(" ").slice(1) : [];
-  for (const [index, sha] of parents.entries()) {
-    if (sha && !commits.has(sha)) commits.set(sha, `HEAD^${index + 1}`);
+  if (!hasTrunkRef || trunkHasAsks) {
+    const parentsLine = gitText(root, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+    const parents = parentsLine ? parentsLine.split(" ").slice(1) : [];
+    for (const [index, sha] of parents.entries()) {
+      if (sha && !commits.has(sha)) commits.set(sha, `HEAD^${index + 1}`);
+    }
   }
 
   const byBlob = new Map<string, readonly string[]>();
