@@ -56,11 +56,13 @@ async function readPages(side: "zh" | "en") {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     return (await orbit.me.call(orbit.named("identity.get"), {})).out.name as string;
   });
+  const versionLine = await hand.run(() => "Orbit " + ((window as any).app.plugins.plugins.orbit.manifest.version as string));
   const check = (page: string, text: string) => {
     assert.ok(text.trim(), "no text on " + page);
     visited.push(page);
     for (const line of text.split("\n")) {
       if ((page === "identity" || page === "identity.page") && line === deviceName) continue;
+      if (page === "maintenance" && line === versionLine) continue;
       const copy = page === "files" ? excludedFolders.normal.reduce((words, path) => words.replace(path, ""), line) : line;
       if (mixed(copy, side).length) mistakes.push(page + ": " + line);
     }

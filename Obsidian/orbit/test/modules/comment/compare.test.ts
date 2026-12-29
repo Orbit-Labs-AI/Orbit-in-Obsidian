@@ -180,6 +180,24 @@ test("a comparison stays open and follows a live edit of the passage", { tags: [
   assert.match(diff(), /45/);
 });
 
+test("a comparison stays open when an answer in the middle of an edit says the passage is lost", { tags: ["comment.passage-state", "anchor.compare"] }, async t => {
+  const text = { [A]: "# Harbour\n\nBoats must pay 40 crowns in winter.\n" };
+  const h = await stand(t, { texts: text });
+  const more = () => h.view.all(".orbit-thread-passage-more").length;
+  const diff = () => h.view.all(".orbit-diff").map(one => one.textContent).join(" ");
+  await h.tell({ now: { is: "here", version: SINCE, text: "40 crowns", length: 9, headings: [], words: "same", around: "changed" } });
+  await h.open(h.thread);
+  await h.view.press("Same words, but the paragraph around them changed");
+  assert.equal(more(), 1);
+  text[A] = "# Harbour\n\nBoats must pay 45 crowns in winter.\n";
+  await h.tell({ standing: { is: "gone", near: null }, span: null, now: { is: "gone", version: SINCE, near: null, last: null, history: null } });
+  assert.equal(more(), 0, "while the passage is lost, its story is folded");
+  await h.tell({ now: { is: "here", version: SINCE, text: "45 crowns", length: 9, headings: [], words: "changed", around: "changed" } });
+  assert.equal(more(), 1, "the comparison is open again when the passage is found");
+  assert.match(diff(), /45/);
+  assert.doesNotMatch(diff(), /40/);
+});
+
 test("a cleared comparison folds and forgets its cache, while a looking answer and a filtered place keep it open", { tags: ["comment.passage-state", "anchor.compare"] }, async t => {
   const h = await stand(t);
   const more = () => h.view.all(".orbit-thread-passage-more").length;

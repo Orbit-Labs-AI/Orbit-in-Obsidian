@@ -2,9 +2,6 @@
 
 English | [简体中文](live-parts.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Keep a reading log in a table and put a form just below it. Each time you stop reading, you can add the book and page without editing the table.
 
 ## Insert a block

@@ -467,7 +467,7 @@ try {
       { page: "activity", owner: "talk", commands: ["orbit:activity.open"] },
       { page: "calendar", owner: "work", commands: ["orbit:calendar.open"] },
       { page: "statistics", owner: "work", commands: ["orbit:metrics.open"] },
-      { page: "agents", owner: "agent", commands: ["orbit:agent.open", "orbit:agents.open", "orbit:chat.open"] },
+      { page: "agents", owner: "agent", commands: ["orbit:alphaino.open"] },
     ];
     for (const opt of optionalPages) {
       let matched: string | null = null;

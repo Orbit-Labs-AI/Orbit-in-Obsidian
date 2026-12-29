@@ -2,9 +2,6 @@
 
 English | [简体中文](done.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Run **Open Activity** from the command palette. To look back over a week, open the page menu and choose **Time**, then **The last 7 days**. The newest changes come first.
 
 ## Read what happened

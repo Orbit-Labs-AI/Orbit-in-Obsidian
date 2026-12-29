@@ -20,8 +20,8 @@ Refusal codes declared by the kernel and by module operations.
 | `invalid` | Only team settings can be locked or unlocked. | 4 |
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
 | `missing` | The record is not here. | 41 |
-| `mixed-scope` | Only private records can be erased together in this operation. | 3 |
-| `not-allowed` | This setting is locked by the team. | 22 |
+| `mixed-scope` | Only private records can be erased together in this operation. | 4 |
+| `not-allowed` | This setting is locked by the team. | 23 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
 | `on-its-way` | The record or part of its content has not reached this device yet. | 5 |
 | `over` | This operation ended. | 25 |
@@ -32,7 +32,7 @@ Refusal codes declared by the kernel and by module operations.
 | `stale` | The action no longer matches the current state. Check the latest version and try again. | 15 |
 | `too-large` | This file is larger than 20 MB and cannot be attached. | 3 |
 | `too-long` | The operation exceeded its time limit. | 5 |
-| `too-many` | This run has reached the limit for private proposals. | 17 |
+| `too-many` | This run has reached the limit for private proposals. | 18 |
 | `uncertain` | This may have happened; check before trying again. | 3 |
 | `unknown` | Orbit cannot find the requested operation, view, part or collection. | 8 |
 | `unreadable` | A newer Orbit wrote this field. Update Orbit to read it before deciding. | 2 |
@@ -281,6 +281,7 @@ Refusal codes declared by the kernel and by module operations.
 | `empty` | [`review.hand-in`](review.md) | Write one sentence of summary and name what there is to look at. |
 | `empty` | [`store.erase`](store.md) | Choose at least one item to erase for good. |
 | `empty` | [`store.erase-preview`](store.md) | Choose at least one item to erase for good. |
+| `empty` | [`store.open-erase`](store.md) | Choose at least one item to erase for good. |
 | `empty` | [`store.schedule-erase`](store.md) | Choose at least one item to erase for good. |
 | `empty` | [`tool.allow-steps`](tool.md) | Nothing is chosen |
 | `empty` | [`tool.run-steps`](tool.md) | Nothing is chosen |
@@ -485,6 +486,7 @@ Refusal codes declared by the kernel and by module operations.
 | `missing-template` | [`layout.delete-team-layout`](layout.md) | The team layout offer to delete was not found. |
 | `mixed-scope` | [`store.erase`](store.md) | Erase private and shared items in separate steps. |
 | `mixed-scope` | [`store.erase-preview`](store.md) | Erase private and shared items in separate steps. |
+| `mixed-scope` | [`store.open-erase`](store.md) | Erase private and shared items in separate steps. |
 | `mixed-scope` | [`store.schedule-erase`](store.md) | Erase private and shared items in separate steps. |
 | `month-limit` | [`model.reserve-request`](model.md) | This request could go beyond the limit for the month, so it wasn't sent. |
 | `more` | [`memory.forget`](memory.md) | Something more was made from it meanwhile. Look at it again before you forget it |
@@ -745,6 +747,7 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed` | [`model.settle-request`](model.md) | Only Orbit itself records use, when it sends a request. |
 | `not-allowed` | [`store.erase`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
 | `not-allowed` | [`store.erase-preview`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
+| `not-allowed` | [`store.open-erase`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
 | `not-allowed` | [`store.schedule-erase`](store.md) | Only the author or a verified maintainer may erase a shared item for good. |
 | `not-allowed` | [`tool.allow-steps`](tool.md) | Only Orbit itself records this |
 | `not-allowed` | [`tool.forget-plan`](tool.md) | Only Orbit itself records this |
@@ -1215,6 +1218,7 @@ Refusal codes declared by the kernel and by module operations.
 | `too-many` | [`review.update`](review.md) | Ask fewer reviewers. |
 | `too-many` | [`store.erase`](store.md) | Erase at most 500 items at once. |
 | `too-many` | [`store.erase-preview`](store.md) | Erase at most 500 items at once. |
+| `too-many` | [`store.open-erase`](store.md) | Erase at most 500 items at once. |
 | `too-many` | [`tool.create-access`](tool.md) | 20 programs can be connected at most; disconnect one that you don’t use |
 | `too-many-senders` | [`message.create`](message.md) | Up to 9 co-senders can join (10 senders in all) |
 | `too-much` | [`memory.merge`](memory.md) | Together they have more subjects, sources or details than one memory can hold. Merge fewer, or read them with memory.get and write shorter details |

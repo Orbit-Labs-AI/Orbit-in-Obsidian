@@ -9,7 +9,7 @@ Orbit's interface and the look of the window.
 | Module | `ui` |
 | Needs | [`runtime`](runtime.md) |
 | Availability | Always on |
-| Platforms | 16 all, 1 different ([details](platforms.md)) |
+| Platforms | 17 all, 1 different ([details](platforms.md)) |
 
 ## Commands
 
