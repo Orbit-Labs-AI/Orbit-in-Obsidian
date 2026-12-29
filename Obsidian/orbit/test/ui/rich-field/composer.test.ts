@@ -905,6 +905,38 @@ test("withdrawal via discard() during asking wins over a late before() resolutio
   composer.unload();
 });
 
+test("editor.composer: reopening the empty field finishes a sent draft deletion even after close failed too", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), draft = ["comment", "sent"] as const;
+  const writings = new Writings(store, clock);
+  const open = async (writings: Shared["writings"]) => {
+    const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
+      label: "Comment", draft, send: async () => ({ done: true }),
+    }, { clock, writings, triggers: [] });
+    box.load();
+    await box.ready;
+    return box;
+  };
+  const first = await open(writings);
+  first.headlessField.append("Sent once");
+  await clock.flushMicrotasks();
+  store.failDeletes("full");
+  await first.send();
+  first.unload();
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(draft))?.text, "Sent once");
+  store.failDeletes(null);
+  const reads = () => store.events.filter(event => event.startsWith("get:start:")).length, before = reads();
+  const reopened = await open(writings);
+  assert.equal(reads(), before);
+  assert.equal(reopened.headlessField.text, "");
+  assert.equal(await store.get(draft), null);
+  assert.equal(reopened.barText, "");
+  const restarted = await open(new Writings(store, clock));
+  assert.equal(restarted.headlessField.text, "");
+  reopened.unload();
+  restarted.unload();
+});
+
 test("editor.composer: failed send after close does not promise recovery of a refused merge", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), gate = deferred<Sent>();
   const notices: string[] = [];

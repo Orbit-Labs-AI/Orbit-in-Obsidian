@@ -65,9 +65,9 @@ export class PageSweep {
       }
     };
     await sample("board/trash", ".orbit-page", async () => {
-      await hand.reach("Deleted tasks", () => [...document.querySelectorAll<HTMLElement>(".orbit-page-foot button")]
-        .find(one => /deleted|已删除/i.test(one.innerText)));
-      await hand.until("Trash shows the deleted item", () => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("Old index of species"));
+      await hand.press("Deleted tasks", "1 deleted");
+      await hand.until("Trash shows the deleted item", () => [...document.querySelectorAll<HTMLElement>(".orbit-page")]
+        .some(one => one.offsetWidth >= 20 && one.innerText.includes("Old index of species")));
     });
     await controls.clear();
     await controls.ensureGuideActive();

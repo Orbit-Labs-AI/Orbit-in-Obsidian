@@ -64,6 +64,12 @@
     white-space: pre-line;
   }
 
+  .orbit-thread-passage-text[data-expanded] {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
+  }
+
   .orbit-thread-passage-says {
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
@@ -175,7 +181,7 @@
 
   .orbit-thread-entry-actions {
     align-self: center;
-    margin-inline-start: auto;
+    margin-inline: auto var(--orbit-hang);
     margin-block: -6px;
     gap: 2px;
   }
@@ -234,6 +240,7 @@
 
   .orbit-thread-steps-head,
   .orbit-thread-divider-btn,
+  .orbit-thread-fold-btn,
   .orbit-thread-resolved-toggle {
     display: inline-flex;
     align-items: center;

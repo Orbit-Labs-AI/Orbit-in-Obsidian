@@ -76,7 +76,16 @@ export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context
     }
   };
   stay.on(changed, ({ reset, problem, repository, number }) => {
-    if (signal.aborted || !reset || (repository && repository.toLowerCase() !== point?.repository.toLowerCase())) return;
+    if (signal.aborted || (repository && repository.toLowerCase() !== point?.repository.toLowerCase())) return;
+    if (!reset) {
+      if (!point || !shown) return;
+      if (number && point.number && number !== point.number) return;
+      const target = point;
+      void stay.call(readGitHub, { ...target, mode: "copy" }, { signal }).then(({ out }) => {
+        if (!signal.aborted && target === point && out.source === "copy" && out.checked > (shown?.checked ?? 0)) tell(out);
+      }, () => {});
+      return;
+    }
     if (number && number !== point?.number) {
       if (!point?.number && shown?.items.some(item => item.number === number)) tell(withoutItem(shown, number));
       return;

@@ -1,0 +1,115 @@
+# Checks, hooks, and continuous integration
+
+English | [简体中文](contributing-checks.zh-CN.md)
+
+Detailed rules supporting [CONTRIBUTING.md](../CONTRIBUTING.md): verification commands, local Git hooks, continuous integration, labels, documentation standards, and design principles.
+
+## Verification commands
+
+Run every command below from the repository root.
+
+| Command | What it verifies |
+| --- | --- |
+| `npm run typecheck` | TypeScript checks for `Obsidian/orbit/` plus mobile check (`tsconfig.mobile.json`) without Node types |
+| `npm run check:boundaries` | Layer rules, no cross-module imports, desktop isolation, and privacy-checked vault readers (`scripts/policy.ts`) |
+| `npm run check:craft` | Existing code-health ratchets (cycles, unused code, duplicates, loose types, module-level state) |
+| `npm run check:settings` | Settings declarations, bilingual sentences, commands, and page metadata |
+| `npm run check:look` | Generated look stylesheet matches its source |
+| `npm run check:registry` | Module registry, feature declarations, origin mapping, and word list |
+| `npm run check:docs` | Guide manifest, generated entry tables, bilingual pairs, links, anchors, bold spacing, and code names |
+| `npm run check:budgets` | Bundle byte limits (`manifest.json`, `main.js`, `styles.css`) and third-party notices |
+| `npm run check:notices` | `Obsidian/orbit/THIRD_PARTY_NOTICES.txt` matches bundled dependencies |
+| `npm run check:public` | Pre-public readiness: provenance, distribution checks, and branch rulesets |
+| `npm run build` | Builds the unified plugin into `Obsidian/orbit/dist/` (or pass `-- --out <dir>`) |
+| `npm test -- <file>` | Runs named tests under `Obsidian/orbit/test/` (local fixtures, no network or paid calls) |
+| `npm run test:changed -- --base <ref>` | Runs tests impacted by changes relative to `<ref>` |
+| `git diff --check` | Flags trailing whitespace and conflict markers |
+
+Note: `npm run check:craft` currently reports pre-existing violations in parts of `Obsidian/orbit/src/` on the integration branch; check only that your change does not introduce new ones.
+
+## Local hooks and repository checks
+
+Running `node scripts/repo-check.mjs install` once copies `orbit-repo-check.mjs`, `pre-commit`, and `commit-msg` into the shared Git hooks directory so they cover every worktree. The installer refuses custom `core.hooksPath` values or conflicting files; compare existing copies before replacing them.
+
+The hooks enforce these rules:
+
+- Reject direct commits to permanent branches (`main`, `next`, `orbit-collab`, and `orbit-personal`).
+- Require `type(scope): summary` in plain ASCII, up to 120 characters, with a lowercase scope. Standard Git revert and reapply subjects may wrap a valid subject or merge subject.
+- Scan staged files and commit messages for likely credentials, private keys, submodules, whitespace errors, and new generated files (such as `main.js`, logs, archives, `node_modules`, or `.obsidian`).
+- Test fixtures that use URL passwords may use placeholders (`pass`, `password`, `secret`, `token`, `$NAME`, `${...}`) or reserved hosts (`example.invalid`, `example.com`, `example.net`, `example.org`, `*.test`, `localhost`). Intentionally malformed fixtures declare `-whitespace conflict-marker-size=99` in `.gitattributes`.
+
+Run `node scripts/repo-check.mjs range BASE HEAD` (requires Git 2.41 or newer, with `BASE` an ancestor of `HEAD`) to scan every commit in a branch range. If a pushed commit fails the check, do not rewrite history: open a clean branch from the target and apply only the corrected changes. Revoke any exposed credential immediately.
+
+Local hooks do not intercept reverts, cherry-picks, clean merges, untracked files, other clones, or direct pushes. Remote protection relies on repository rulesets once applied ([Governance](../GOVERNANCE.md#pre-public-release-gates)).
+
+## Continuous integration
+
+Pull requests to `next` run `.github/workflows/verify.yml`:
+
+- `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout. It checks the commit range, PR title, docs, registry, boundaries, budgets, and reproducible builds, and writes the `test_groups`, `test_mode`, and `windows_checks` outputs.
+- `Tests (<group>)` runs the selected package test groups (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`) in parallel from `test_groups` when `test_mode` is `full` or `changed`.
+- `windows` runs targeted Windows checks on `windows-latest` when `windows_checks` is `true` or `ci: cross-platform` is applied.
+- `cross-platform` runs on `macos-latest` when a maintainer adds the `ci: cross-platform` label.
+- `Verify` confirms every required job succeeded. A new push cancels the outdated run.
+
+Preview the same checks locally with `node scripts/ci.mjs origin/next` on a clean topic branch after fetching `next`. Set `PR_TITLE` to test a proposed pull request title.
+
+A separate workflow (`.github/workflows/windows-app.yml`) checks the plugin inside Obsidian for Windows when manually dispatched or when its workflow/test file changes.
+
+As of 2026-12-29, [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for a free organization is USD 12 per month. Standard Linux, Windows, and macOS runners cost USD 0.006, 0.010, and 0.062 per minute. At the 6-minute job limit, 200 Linux jobs use USD 7.20 and 5 extra pairs of Windows and macOS jobs use USD 2.16, leaving USD 2.64. Keep paid Actions budgets at 0 with spending blocked, and apply `ci: cross-platform` only when platform behavior warrants it.
+
+## Language and documentation policy
+
+English is the source language for identifiers, file names, branch names, commit messages, pull request titles, and repository metadata. The Obsidian interface supports English and Simplified Chinese, defaulting to Chinese.
+
+Everything people read in the repository exists in both languages and matches in structure and content:
+
+| Content | English | Simplified Chinese |
+| --- | --- | --- |
+| Root docs, guides, and READMEs | `<name>.md` | `<name>.zh-CN.md` beside it |
+| Legacy member guides | `docs/human/en-US/` | Matching path under `docs/human/zh-CN/` |
+| Changelogs | `CHANGELOG.md` | `CHANGELOG.zh-CN.md` |
+| Pull requests, release notes, and `.github/` bilingual files | First | Below the `---` divider |
+
+- Translate completely in the same commit: identical headings, list items, table rows, numbers, links, and code blocks in the same order.
+- Put the reciprocal language link directly below the title. Chinese pages link to Chinese targets when they exist.
+- Place spaces around Chinese bold spans that end or begin with punctuation beside a letter so GitHub renders bold correctly.
+- Use backticks for code identifiers and paths, and bold for exact interface labels matching the catalogs.
+- Name Orbit version strings only under headings titled `Older builds` (or `旧版本`) in active docs outside changelogs, so the name checker passes.
+- Do not edit or translate `docs/archive/`; move superseded pages there and note what replaced them.
+- Never link into a private team vault; use synthetic names in examples.
+- Diagrams use SVG (or compressed PNG) stored under `docs/assets/` with light and dark variants via `<picture>` and descriptive alt text.
+- Preserve non-English regression fixtures and exact matching bytes.
+
+### Which page changes with what
+
+| You change | Update |
+| --- | --- |
+| User-facing behavior in `Obsidian/orbit/` | The page assigned in `docs/guide/pages.json`, in both languages |
+| A feature's status, contract, or setting | `Obsidian/orbit/src/modules/<module>/features.ts` and `Obsidian/orbit/src/contracts/<module>.ts`, then run `npm run docs` |
+| Module structure or boundaries | `docs/architecture.md` and `docs/architecture.zh-CN.md` (and the module README if present) |
+| Contributor, check, or repository rules | `CONTRIBUTING.md`, this page, or `GOVERNANCE.md` (and their `.zh-CN.md` pairs) |
+| Versions, changelogs, or release steps | `docs/releases.md` and `docs/releases.zh-CN.md` |
+| Help channels or security reporting | `SUPPORT.md` or `.github/SECURITY.md` |
+
+Note: `docs/README*.md`, `docs/team*.md`, and `docs/maintainers*.md` contain generated index blocks between `<!-- guide:start -->` and `<!-- guide:end -->`. Keep those markers intact and run `node Obsidian/orbit/scripts/docs.ts` after guide changes.
+
+## Issue and pull request labels
+
+Label definitions live in [`/.github/labels.json`](../.github/labels.json) across six groups: `zone:`, `kind:`, `risk:`, `size:`, `state:`, and `ci:`. Size labels count added and removed lines excluding generated `main.js` bundles and dependency lockfiles.
+
+Preview or apply label updates (never deleting unrelated labels) with:
+
+```sh
+node --test scripts/labels.test.mjs
+node scripts/labels.mjs
+node scripts/labels.mjs --apply
+```
+
+## Design rules
+
+- One kernel, isolated modules: Shared behavior lives once in `src/kernel/`, `src/contracts/`, `src/shared/`, or `src/ui/`. Modules communicate through declared operations, events, and contributions.
+- One source of truth: Names, wording, defaults, and limits are declared once; checks compare generated files against their sources.
+- Cross-device compatibility: Devices update at different times. New builds read prior records, and older builds ignore unknown fields without errors. Per-device state stays in per-device files. Exceptions require maintainer approval and appear first under Major changes in the changelog.
+- Fail closed: When an operation cannot proceed safely, stop and explain why instead of silently falling back.
+- No hidden costs: Add no runtime dependency without clear need, keep dependency licenses approved (`npm run check:notices`), and keep tests offline.

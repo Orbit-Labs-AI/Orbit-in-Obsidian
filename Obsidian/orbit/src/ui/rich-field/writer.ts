@@ -179,9 +179,7 @@ export abstract class Writer extends Component {
     if (this.#first) {
       writing.base ??= options.base;
       await writing.load(found => this.#join(found));
-      if (retained && writing.mine && writing.kept === "only here") {
-        await writing.flush();
-      }
+      if (writing.kept === "only here") await writing.flush();
       if (retained && writing.mine) {
         this.restore(writing.read(), writing.picks, writing.lapsed);
       }

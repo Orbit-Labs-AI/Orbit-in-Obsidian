@@ -133,7 +133,7 @@ export const taskOf = (card: Key<"card">) => `task:${card.slice("card:".length)}
 export const places = collection({
   id: "graph.places", feature: "graph.positions", name: { zh: "卡片的位置", en: "Places of cards" },
   key: { card: key("card") }, fields: { at }, quiet: ["at"],
-  replaces: ["team/orbit-board/record/Collaboration/state/boards/default/<login>--<device>.jsonl", "personal/orbit-personal/record/Orbit/state/whiteboard--<device>.jsonl"],
+  replaces: ["team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json", "personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json"],
 });
 export type CardPlace = Rec<typeof places>;
 
@@ -146,7 +146,7 @@ export const listPlaces = operation({
 });
 export const moveCards = operation({
   id: "graph.move-card", feature: "graph.positions", does: "write", agent: "may",
-  name: { zh: "移动卡片", en: "Move cards" },
+  name: { zh: "移动自由摆放卡片", en: "Move plane cards" },
   what: { zh: "把卡片放到“自由摆放”里的新位置，团队都看得到。写明看到的位置，期间被别人移动过的卡片就留在对方放的地方。", en: "Puts cards of Free arrangement into a new place, for everybody in the team. Say where you saw them: a card that somebody else has moved meanwhile stays where he put it." },
   input: shape({ cards: list(shape({ task: key("task", { zh: "哪一张", en: "Which one" }), to: at, seen: orNull(at, { zh: "移动前看到的位置；还没有人摆过就写空", en: "Where it was seen before; null if nobody had put it anywhere" }) }), graphLimits.cards) }),
   output: shape({ moved: whole(0, graphLimits.cards), kept: list(task, graphLimits.cards, { zh: "期间被别人移动过，没有动的", en: "Those that somebody else had moved meanwhile" }) }),
@@ -195,8 +195,10 @@ export const canvasWay = way("menu", createCanvas, { id: "graph.export", at: "bo
 export const graphModule = contract({
   id: "graph", name: { zh: "关联", en: "Relations" }, what: { zh: "知道谁属于谁、谁要等谁，并从头到尾画出来。", en: "Knows what belongs to what and what waits for what, and draws it from beginning to end." },
   needs: [boardModule, detailModule, taskModule], reads: [projects, tasks],
-  operations: { checkRelations, explainTask, listNext, listSteps },
-  gives: [mapLayout, openGraph],
+  collections: [places],
+  operations: { checkRelations, createCanvas, explainTask, listNext, listPlaces, listSteps, moveCards },
+  events: [cardMoved],
+  gives: [canvasDialog, canvasWay, mapLayout, openGraph, planeLayout],
   skill: {
     zh: "问“接下来做什么”用 graph.list-next（验收只能由人来做）；问“为什么还不能做”或“它影响什么”用 graph.explain；问“还要多久、卡在哪里”用 graph.list-steps，没有给出 days 时只说步数，lacks 含 holidays 时不把任何日期说成确定。建立或去掉前置、相关用 task.update，换父任务用 task.move；会形成循环时它们会拒绝并说明路径。graph.check 只报告矛盾，去掉哪条关系由人决定。",
     en: "For “what next” use graph.list-next (only a person accepts), for “why not yet” or “what does it hold up” graph.explain, for “how far is it and where is it stuck” graph.list-steps; without days speak of steps only, and when lacks includes holidays call no calendar day certain. Prerequisites and related tasks are written with task.update, another parent with task.move; both refuse a loop and name the way. graph.check only reports; which relation goes is for the person to decide.",

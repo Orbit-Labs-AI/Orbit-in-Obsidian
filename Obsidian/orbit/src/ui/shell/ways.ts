@@ -3,7 +3,7 @@ import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, t
 import type { Line, Section } from "../parts/menu/lines.ts";
 import type { Host } from "../host.ts";
 import { inLanguage, pair, type Language, type Words } from "../words.ts";
-import { absence, gone } from "./absence.ts";
+import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
@@ -36,7 +36,13 @@ export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, i
   return dialog && start?.ok ? () => open(dialog, start.value) : lacking(invokes.name);
 }
 /** The entry itself comes first: one that is withdrawn is refused without a word about it, whatever its operation would say. */
-export const goes = (offers: Offers, way: AnyWay, about?: Json) => absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way, about);
+export const goes = (offers: Offers, way: AnyWay, about?: Json) => {
+  const found = absence(offers.orbit, way.module, way.data.when);
+  if (found) return found.is === "elsewhere" && found.unmet === "device"
+    ? deviceRefusal(pair(way.data.name ?? way.data.invokes.name), found.on ?? "computer", way.data.invokes.feature)
+    : gone();
+  return ask(offers, way, about);
+};
 const offered = (offers: Offers, way: AnyWay, about?: Json) => !(goes(offers, way, about) instanceof Refusal);
 /** Obsidian keeps a command that only lacks what is open now, so that its hotkey can be set and pressed at any time. */
 const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs && !offers.note
