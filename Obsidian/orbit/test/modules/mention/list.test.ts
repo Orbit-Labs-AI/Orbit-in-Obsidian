@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EditorState } from "@codemirror/state";
 import { installObsidianStub } from "../../ui/rich-field/obsidian-stub.ts";
 import type { PickedItem, TriggerAsking } from "../../../src/contracts/editor.ts";
 import { choiceOf, recipients, TRIGGER } from "../../../src/contracts/mention.ts";
@@ -15,7 +16,7 @@ import { state } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
 
 installObsidianStub();
-const { openedAll } = await import("../../../src/ui/rich-field/triggers.ts");
+const { collectTriggerFound, isProgressiveFound, openedAll, Triggers } = await import("../../../src/ui/rich-field/triggers.ts");
 
 const TIDE = "# Tide\n\n## Fees\n\n### Boats\n\n## Rules\n\n### Boats\n\n## Night: late\n";
 class Vault {
@@ -171,4 +172,45 @@ test("above Send one agent stands once, and it is asked as long as one of its na
   assert.deepEqual(lines("`@AlphainO`", [pick("c", 1, true)]), [["lost", true, "c"]]);
   assert.deepEqual(lines("@AlphainOx", [], [pick("d", 0, true)]), [["lost", true, "d"]]);
   assert.deepEqual(lines("`@AlphainO` or @AlphainO", [pick("c", 1, true), pick("e", 15, true)]), [["asked", true, "ce"]]);
+});
+
+test("agents from @ complete synchronously on Enter even while async extra sources are still pending", { tags: ["mention.choose"] }, async () => {
+  const vault = new Vault("Tide.md"), notes = new Notes(vault.files);
+  await notes.fill(async () => {});
+  const pending = Promise.withResolvers<readonly { readonly target: { readonly to: "person"; readonly person: string }; readonly kind: "person"; readonly name: string; readonly where: null; readonly also: readonly string[]; readonly cannot: null; readonly into: false; readonly outside: null }[]>();
+  const list = listOf({
+    host: { ...fakeFrame(), language: state("en" as const) } as unknown as Host,
+    notes,
+    agents: () => [alphaino],
+    fileOf: path => ({ to: "file", path }),
+    names: () => new Names([{ address: alphaino.agent, names: ["AlphainO", "alphaino"] }], false),
+    extra: () => pending.promise,
+  });
+  const asking: TriggerAsking<Row> = { query: "al", note: "", where: "short", sends: true, asksAgents: true, inside: [], signal: new AbortController().signal };
+  const found = list.find(asking);
+  assert.ok(isProgressiveFound(found), "matching agents must be delivered synchronously via ProgressiveFound");
+  assert.equal(found.items.length, 1);
+  assert.equal(found.items[0]?.is === "agent" && found.items[0].name, "AlphainO");
+
+  let doc = EditorState.create({ doc: "@al", selection: { anchor: 3 } });
+  const dom = { isConnected: true, contains: () => true };
+  const cm = {
+    dom,
+    get state() { return doc; },
+    dispatch(tr: { changes?: { from: number; to: number; insert: string }; selection?: { anchor: number } }) {
+      if (tr.changes) doc = doc.update({ changes: tr.changes, selection: tr.selection }).state;
+    },
+  };
+  const editor = { cm, getLine: () => doc.doc.toString() };
+  const app = { workspace: { activeEditor: { editor, orbitField: true, shape: "short", path: "", sends: true, asksAgents: true }, editorSuggest: { suggests: [] } } } as never;
+  const triggers = new Triggers(app);
+  const trigger = { id: TRIGGER, opens: "@", blanks: true, ...list };
+  triggers.add(trigger);
+  triggers.onTrigger({ line: 0, ch: 3 }, editor as never);
+  triggers.selectSuggestion({ trigger, item: alphaino, query: "a" } as never);
+  assert.equal(doc.doc.toString(), "@AlphainO ", "Enter with stale row.query must still complete @AlphainO while extra is pending");
+
+  pending.resolve([{ target: { to: "person", person: "p:alice" }, kind: "person", name: "Alice", where: null, also: [], cannot: null, into: false, outside: null }]);
+  const all = await collectTriggerFound(list.find({ ...asking, query: "" }));
+  assert.deepEqual(all.map(row => row.is === "entry" ? row.entry.name : row.is === "agent" || row.is === "note" ? row.name : ""), ["AlphainO", "Alice", "Tide"]);
 });

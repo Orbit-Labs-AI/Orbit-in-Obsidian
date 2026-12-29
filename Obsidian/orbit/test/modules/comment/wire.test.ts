@@ -55,7 +55,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { unconfirmedList } from "../guard/unconfirmed.ts";
-import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import { guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { give, resolveConflict } from "../../../src/kernel/index.ts";
@@ -1382,4 +1382,57 @@ test("late guard still fails closed on unconfirmed team protection, shared agent
   await headless.bootEarly();
   t.after(async () => { headlessGate.resolve(); await headless.dispose(); });
   await assert.rejects(headless.world.finish(headless.device.orbit.me.call(openNew, {})), { reason: "off" });
+});
+
+/** GitCarrier's ignore lookup answers for the paths it asked Git about and null for every other path (platform/desktop/git-carrier/exchange.ts, guard.test.ts). */
+const gitLookup = (covered: Readonly<Record<string, boolean>>) => (path: string): boolean | null => covered[path] ?? null;
+
+const guardOf = async (h: Awaited<ReturnType<typeof createHarness>>): Promise<Guard> => {
+  let guard: Guard | undefined;
+  const stop = h.device.orbit.me.items(transferGuard, items => { guard = items[0]?.code; });
+  await h.world.run();
+  stop();
+  assert.ok(guard, "the guard must be published");
+  return guard;
+};
+
+test("comment.create settles at once when the Git ignore lookup answers only for vault paths", { tags: ["comment.write"] }, async t => {
+  const h = await createHarness({ withGuard: true, withAnchors: true });
+  t.after(() => h.dispose());
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  (await guardOf(h)).ignoresChanged(gitLookup({ [NOTE_A]: false }));
+  await h.world.run();
+  const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
+  const { thread, comment } = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Friday or Saturday?" }))).out;
+  assert.equal(h.device.orbit.me.get(threads, thread)?.$.private, false);
+  assert.equal(h.device.orbit.me.get(comments, comment)?.$.private, false);
+});
+
+test("a Git-ignored note takes a private comment and never a shared one", { tags: ["comment.write"] }, async t => {
+  const h = await createHarness({ withGuard: true, withAnchors: true });
+  t.after(() => h.dispose());
+  const ignored = "Secret/Chart.md";
+  h.services.files.put(ignored, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  (await guardOf(h)).ignoresChanged(gitLookup({ [ignored]: true }));
+  await h.world.run();
+  const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: ignored }))).out;
+  const { thread, comment } = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Only for me" }))).out;
+  assert.equal(h.device.orbit.me.get(threads, thread)?.$.private, true);
+  assert.equal(h.device.orbit.me.get(comments, comment)?.$.private, true);
+});
+
+test("a note the Git ignore lookup cannot classify is refused at once instead of waited for", { tags: ["comment.write"] }, async t => {
+  const h = await createHarness({ withGuard: true, withAnchors: true });
+  t.after(() => h.dispose());
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
+  (await guardOf(h)).ignoresChanged(gitLookup({}));
+  await h.world.run();
+  await assert.rejects(h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Friday or Saturday?" })), { reason: "private" });
 });

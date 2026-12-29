@@ -74,7 +74,7 @@ function extractTerms(record: MaintainerRoster): readonly RosterTerm[] {
     const { at, before: b, after: a } = value as Record<string, unknown>;
     const atMs = typeof at === "string" ? Date.parse(at) : NaN;
     const before = parseWrittenList(b), after = parseWrittenList(a);
-    if (!Number.isFinite(atMs) || (!before.length && !after.length)) return;
+    if (!Number.isFinite(atMs) || (!before.length && !after.length) || samePeople(before, after)) return;
     const dedup = `${atMs}|${before}=>${after}`;
     if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after }); }
   };
@@ -258,6 +258,52 @@ function importsLegacyRoster(
   return expected.length === founding.maintainers.length && samePeople(expected, members);
 }
 
+function validAttestTerm(value: unknown, maintainers: readonly string[]): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { at, before, after, erased } = value as Record<string, unknown>;
+  if (typeof at !== "string" || !Number.isFinite(Date.parse(at))) return false;
+  if (!samePeople(parseWrittenList(before), maintainers) || !samePeople(parseWrittenList(after), maintainers)) return false;
+  if (!Array.isArray(erased) || !erased.length) return false;
+  return erased.every(item => !!item && typeof item === "object" && !Array.isArray(item)
+    && typeof (item as { act?: unknown }).act === "string"
+    && typeof (item as { sum?: unknown }).sum === "string"
+    && /^[0-9a-f]{64}$/.test((item as { sum: string }).sum));
+}
+
+function sameLogins(a: Readonly<Record<string, string>> | undefined, b: Readonly<Record<string, string>>): boolean {
+  const left = Object.entries(a ?? {}), right = Object.entries(b);
+  return left.length === right.length && left.every(([k, v]) => b[k] === v);
+}
+
+function attestsErases(change: MaintainerRecordChange, roster: ResolvedRoster | undefined): boolean {
+  if (roster?.verified !== true || !roster.maintainers.length) return false;
+  if (change.is === "change") {
+    if (change.field !== "terms" || !change.new || typeof change.new !== "object" || Array.isArray(change.new)) return false;
+    const oldTerms = (change.old && typeof change.old === "object" && !Array.isArray(change.old) ? change.old : {}) as Record<string, unknown>;
+    const newTerms = change.new as Record<string, unknown>;
+    for (const [k, v] of Object.entries(oldTerms)) {
+      if (!k.startsWith("erased:") && JSON.stringify(newTerms[k]) !== JSON.stringify(v)) return false;
+    }
+    let added = false;
+    for (const [k, v] of Object.entries(newTerms)) {
+      if (JSON.stringify(oldTerms[k]) === JSON.stringify(v)) continue;
+      if (!k.startsWith("erased:") || !validAttestTerm(v, roster.maintainers)) return false;
+      added = true;
+    }
+    return added;
+  }
+  if (change.is === "create") {
+    const { administrator, members, written, terms, logins, genesis, source } = change.set;
+    if ((administrator ?? null) !== roster.administrator) return false;
+    if (!samePeople(roster.maintainers, members ?? []) || !samePeople(roster.maintainers, written ?? [])) return false;
+    if ((genesis ?? null) !== roster.genesis || source !== (roster.source ?? "store")) return false;
+    if (!sameLogins(logins, roster.logins)) return false;
+    const entries = Object.entries(terms ?? {});
+    return entries.length > 0 && entries.every(([k, v]) => k.startsWith("erased:") && validAttestTerm(v, roster.maintainers));
+  }
+  return false;
+}
+
 export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, founding?: ResolvedRoster): May {
   if (by.solo) return { yes: true };
   const roster = change.is === "create" ? founding : resolveRoster(change.before);
@@ -266,7 +312,8 @@ export function checkMaintainerRecord(change: MaintainerRecordChange, by: Mainta
       && samePeople(roster.maintainers, change.set.written ?? [])
     : change.is === "change" && change.field === "administrator" && appointsFirst(roster, by.person, change.new));
   const legacy = change.is === "create" && importsLegacyRoster(change.set, by.person, founding);
-  if (by.agent || !by.maintains || by.person !== roster?.administrator && !initial && !legacy || change.key !== TEAM_ROSTER_KEY) {
+  const attest = attestsErases(change, roster);
+  if (by.agent || !by.maintains || by.person !== roster?.administrator && !initial && !legacy && !attest || change.key !== TEAM_ROSTER_KEY) {
     return { yes: false, code: "maintainers", says: handOverMaintainers.refuses.denied };
   }
   const empty: May = { yes: false, code: "empty", says: handOverMaintainers.refuses.empty };

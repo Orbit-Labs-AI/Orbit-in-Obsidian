@@ -34,6 +34,7 @@ export class Work {
   readonly #resting: (() => void)[] = [];
   #inside: Job | undefined;
   #slice = 0;
+  #pumping = false;
   readonly report: (where: string, error: unknown) => void;
 
   constructor(clock: Clock, report: (where: string, error: unknown) => void) {
@@ -118,12 +119,23 @@ export class Work {
   }
 
   #pump(): void {
-    const wanted = new Set(this.#busy);
-    for (const job of this.#waiting) {
-      const free = !job.keys.some(key => wanted.has(key)) && (job.lane === "now" ||
-        [...this.#running].filter(active => active.owner === job.owner && active.lane === job.lane).length < ROOM[job.lane]);
-      for (const key of job.keys) wanted.add(key);
-      if (free) job.start();
+    if (this.#pumping) return;
+    this.#pumping = true;
+    try {
+      for (;;) {
+        const wanted = new Set(this.#busy);
+        let next: Job | undefined;
+        for (const job of this.#waiting) {
+          const free = !job.keys.some(key => wanted.has(key)) && (job.lane === "now" ||
+            [...this.#running].filter(active => active.owner === job.owner && active.lane === job.lane).length < ROOM[job.lane]);
+          for (const key of job.keys) wanted.add(key);
+          if (free) { next = job; break; }
+        }
+        if (!next) break;
+        next.start();
+      }
+    } finally {
+      this.#pumping = false;
     }
     this.#changed();
     if (this.#waiting.size + this.#running.size === 0) for (const rest of this.#resting.splice(0)) rest();
