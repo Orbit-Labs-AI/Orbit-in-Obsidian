@@ -92,6 +92,12 @@ Selecting a name from the @ menu inserts the name without sending a question. If
 
 A module can use [the editor contract](src/contracts/editor.ts) to put a panel below a paragraph. A panel keeps its input across edits by `id`; change `key` to redraw it. A failed render shows a short message in place, without changing the note. A call to `set()` during an editor update takes effect after that update.
 
+## Usage data
+
+The default build has no sender, setting or receiver address. For a local integration test, run `npm run build -- --usage --out <folder>/orbit` from the repository root. Only this build includes [the sender](src/modules/telemetry/index.ts). It sends to `127.0.0.1:8411`. The [server](#the-server-for-usage-data) needs the matching `<folder>/usage/<version>.json` and `<folder>/usage/<version>.map`, not the plugin folder.
+
+The first page explains the switch, which starts on. Nothing leaves the device until that page has shown the switch and closed. Orbit sends a daily summary of usage and errors, never note contents, names, titles or paths. In **Settings → Orbit in Obsidian → Maintenance**, turn sending off to stop an active request and clear pending counts. **See what was sent** shows each message for 30 days. Open a day to read the summary and expand **Exact message** to copy the original bytes. An interrupted request may already have arrived. Offline messages expire after 14 days.
+
 ## The server for usage data
 
 [`server/telemetry/`](server/telemetry/pulse.ts) is a program of its own for the maintainer's machine and never part of the plugin. It shares only `src/shared/usage.ts`, the one check that every message has to pass on both sides. It needs macOS, Node.js 26 and a disk of its own for the messages, and listens on `127.0.0.1` only.

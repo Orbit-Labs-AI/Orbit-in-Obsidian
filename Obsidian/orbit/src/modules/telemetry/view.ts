@@ -1,5 +1,5 @@
 import { listMessages, messages, send, states, telemetryModule } from "../../contracts/telemetry.ts";
-import type { Of, Screen, Stay, Words as Name } from "../../kernel/index.ts";
+import type { ModuleState, Of, Screen, Stay, Words as Name } from "../../kernel/index.ts";
 import { floors, type Message, type Use } from "../../shared/usage.ts";
 import { Button, Disclosure, FailedState, LoadingState, PlainField, PropertyList, SettingIntro, SettingSheet, asWritten, h, list, mount, state, type Property, type Words } from "../../ui/index.ts";
 import { claimKeys } from "../../ui/layers.ts";
@@ -8,45 +8,50 @@ type Receipt = Of<typeof listMessages.output>[number];
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const labels = telemetryModule.labels;
 const title = pair(messages.name), back: Words = ["返回日期列表", "Back to days"];
-const actor: Record<Use["who"], Words> = { person: ["本人", "Person"], agent: ["智能体", "Agent"], itself: ["自动", "Orbit"] };
+const actor: Record<Use["who"], Words> = { person: ["本人", "You"], agent: ["智能体", "Agent"], itself: ["自动", "Orbit"] };
+const systems = { mac: "macOS", windows: "Windows", linux: "Linux", android: "Android", ios: "iOS", other: "" };
 const range = (value: number, steps: readonly number[]) => {
   const low = steps[value]!, high = steps[value + 1];
   return !high ? low + "+" : high === low + 1 ? String(low) : low + "–" + (high - 1);
 };
 
-export function describe(body: string) {
+function describe(body: string, parts: readonly ModuleState[]) {
   const message: Message = JSON.parse(body);
   const { app, carrier, system, workspace, notes, uses, errors } = message;
-  const size = range(notes, floors.notes);
+  const size = range(notes, floors.notes), os = systems[system];
+  const sync = carrier === "git" ? "Git" : carrier === "obsidian-sync" ? "Obsidian Sync" : "";
   const facts: Words = [
-    `Obsidian ${app}（${system}） · ${workspace === "solo" ? "个人" : "团队"} · ${carrier === "none" ? "未同步" : carrier} · ${size} 篇笔记`,
-    `Obsidian ${app} (${system}) · ${workspace} · ${carrier === "none" ? "no sync" : carrier} · ${size} notes`,
+    `在${os ? " " + os + " 上的" : ""} Obsidian ${app} 中，${workspace === "solo" ? "个人" : "团队"}工作区有 ${size} 篇笔记，${sync ? "用 " + sync + " 同步" : "未启用同步"}。`,
+    `Obsidian ${app}${os ? " on " + os : ""} used a ${workspace === "solo" ? "personal" : "team"} workspace with ${size} notes${sync ? ", synced by " + sync : " and no sync"}.`,
   ];
+  const names = new Map(parts.flatMap(({ of }) => Object.values(of.operations ?? {}).map(op => [op.id, op.name] as const)));
   const rows: Property[] = uses.map(({ op, who, ms, bad }, index) => {
     const times = ms.flatMap((n, i) => n ? [range(n, floors.count) + " (" + range(i, floors.ms) + " ms)"] : []);
     for (const [code, n] of Object.entries(bad)) times.push(code + ": " + range(n, floors.count));
-    return { id: "use" + index, name: [op + " · " + actor[who][0], op + " · " + actor[who][1]], draw: times.join(", ") };
+    const name = names.get(op);
+    return { id: "use" + index, name: [actor[who][0] + "：" + (name?.zh ?? op), actor[who][1] + ": " + (name?.en ?? op)], draw: times.join(", ") };
   });
   errors.forEach(({ in: where, kind, at, times }, i) => {
-    rows.push({ id: "error" + i, name: asWritten(where + " · " + kind), draw: [range(times, floors.count), ...at].join(" · ") });
+    rows.push({ id: "error" + i, name: asWritten(where + ": " + kind), draw: [range(times, floors.count), ...at].join(", ") });
   });
   return { facts, rows };
 }
 
 const status = (row: Receipt): Words => {
   const { zh, en } = states[row.state];
-  return row.body ? [zh, en] : [`${zh} · ${row.calls} 次操作，${row.errors} 次出错`, `${en} · Calls: ${row.calls}, errors: ${row.errors}`];
+  return row.body ? [zh, en] : [`${zh}：${row.calls} 次操作，${row.errors} 次出错`, `${en}. Calls: ${row.calls}, errors: ${row.errors}.`];
 };
 
 export function draw(screen: Screen, stay: Stay) {
   mount(screen, stay, surface => {
     const result = surface.answer<readonly Receipt[]>(listMessages, {}), enabled = surface.setting(send);
+    const parts = surface.modules<ModuleState>();
     const current = state<Receipt | null>(null), bytes = state(""), unfolded = state(false);
     const open = (row: Receipt | null) => {
       unfolded.value = false;
       bytes.value = row?.body ?? "";
       current.value = row;
-      surface.title(row ? asWritten(row.day + " · " + row.version) : title);
+      surface.title(row ? asWritten(row.day + " (" + row.version + ")") : title);
       surface.life.frame(() => screen.el.querySelector<HTMLElement>(row ? "button" : '[role="row"][tabindex="0"]')?.focus());
     };
     claimKeys(surface.ground, surface.life, event => {
@@ -61,7 +66,7 @@ export function draw(screen: Screen, stay: Stay) {
       const selected = current.value;
       if (selected) {
         const { body } = selected;
-        const message = body && describe(body);
+        const message = body && describe(body, parts.value);
         return h(SettingSheet, { act: h(Button, { icon: "arrow-left", label: back, onPress: () => open(null) }) },
           h(SettingIntro, { text: status(selected) }),
           message ? [
@@ -80,7 +85,7 @@ export function draw(screen: Screen, stay: Stay) {
         h(SettingIntro, { text: intro }),
         rows.length ? list({
           label: title, place: messages.id, rows, facts: [], empty: pair(labels.empty),
-          id: row => String(rows.indexOf(row)), name: row => row.day + " · " + row.version,
+          id: row => String(rows.indexOf(row)), name: row => row.day + " (" + row.version + ")",
           more: status, onOpen: open,
         }) : null,
       ];
