@@ -121,7 +121,11 @@ export async function controls(context: Context, tell: () => void, carrier: () =
 
   return {
     byGit, byNative, snapshot, settle, update,
-    pending(operation: string) { reserved.add(operation); road?.suspend(true); },
+    pending(operation: string) {
+      reserved.add(operation);
+      road?.suspend(true);
+      return () => { if (reserved.delete(operation) && !context.signal.aborted) update(); };
+    },
     operations: {
       recordHold: add,
       syncHold: {

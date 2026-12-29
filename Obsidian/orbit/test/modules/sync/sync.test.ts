@@ -5,7 +5,7 @@ import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  chooseDevice, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
+  chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
@@ -237,6 +237,27 @@ test("sync.holds: ending one batch cannot release another, and a crash leaves it
   deepStrictEqual(out.holds, [{ ...next, for: { zh: "清理", en: "Cleanup" }, operation: "b", interrupted: true }]);
   await world.finish(after.me.call(syncRelease, next));
   await world.finish(after.still());
+  strictEqual(road.suspended, false);
+});
+
+test("a cancelled move releases only its own reservation, never a saved sync hold", { tags: ["sync.holds"] }, async t => {
+  const { orbit, road, call } = await open(t);
+  let owner: SyncBoundary | undefined;
+  const off = orbit.me.items(syncBoundary, ([item]) => { owner = item?.code; });
+  t.after(off);
+  ok(owner);
+  const finish = owner.pending("move:a");
+  const other = owner.pending("move:b");
+  strictEqual(road.suspended, true);
+  finish();
+  strictEqual(road.suspended, true);
+  other();
+  strictEqual(road.suspended, false);
+  const release = owner.pending("move:c");
+  const hold = await call(syncHold, { operation: "move:c", for: { zh: "移动", en: "Move" } });
+  release();
+  strictEqual(road.suspended, true);
+  await call(syncRelease, hold);
   strictEqual(road.suspended, false);
 });
 

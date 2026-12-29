@@ -337,7 +337,7 @@ export const syncItem = give(statusItems, {
 
 export interface SyncBoundary {
   settle(signal: AbortSignal): Promise<{ settled: boolean; says: Name | null }>;
-  pending(operation: string): void;
+  pending(operation: string): () => void;
 }
 export const syncBoundary = point<Record<string, never>, SyncBoundary>({
   id: "sync.boundary", feature: "sync.settled-check", name: { zh: "大批修改前的同步检查", en: "Sync checks before batch changes" },
