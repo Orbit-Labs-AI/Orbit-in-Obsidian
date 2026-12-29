@@ -34,6 +34,7 @@ export interface NotePanelsRuntime {
 
 interface PanelOwner {
   readonly id: string;
+  readonly active: boolean;
   readonly calls: EditorCalls;
   readonly effects: NoteEffects;
 }
@@ -221,7 +222,11 @@ class NotePanelWidget extends WidgetType {
     this.#view = undefined;
     this.#endLife?.();
     this.#endLife = undefined;
-    if (hadFocus) view?.focus();
+    if (hadFocus && view && host) void Promise.resolve().then(() => {
+      if (!this.#owner.active) return;
+      const { activeElement, body } = host.ownerDocument;
+      if (!activeElement || activeElement === active || activeElement === body) view.focus();
+    });
   }
 }
 
@@ -380,7 +385,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
         for (const [ownerId, contributor] of wanted) {
           if (this.#watchers.has(ownerId)) continue;
           const token = { stop: () => {}, active: true };
-          const owner = { id: ownerId, calls: runtime.calls, effects: this.#effects };
+          const owner = { id: ownerId, calls: runtime.calls, effects: this.#effects, get active() { return token.active; } };
           const host: NotePanelHost = {
             get note() {
               return noteInfoOf(view.state)?.note ?? "";
@@ -389,6 +394,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
             get mode() {
               return noteInfoOf(view.state)?.mode ?? "live";
             },
+            text: () => view.state.doc.toString(),
             set: panels => {
               if (!token.active || !this.#alive) return;
               this.#effects.send(setPanelsEffect.of({ owner, panels }), ownerId);

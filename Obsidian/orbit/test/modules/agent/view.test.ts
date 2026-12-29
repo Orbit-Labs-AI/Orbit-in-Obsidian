@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stopRequest } from "../../../src/contracts/agent.ts";
+import { requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import type { FieldsService } from "../../../src/contracts/editor.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
+import { inlay } from "../../../src/ui/inlay.ts";
 import { comparedOf, drawRequests, lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
 import { NOTE, NoteDesk } from "./note-desk.ts";
 
-const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
+const fields = (() => ({
+  show(parent: HTMLElement, { text }: { text: string }) {
+    parent.textContent = text;
+    return { update(next: string) { parent.textContent = next; } };
+  },
+})) as unknown as FieldsService;
 const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
 const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
 
@@ -93,6 +99,46 @@ for (const language of ["en", "zh"] as const) test(`the partial preview shows an
     assert.ok(!desk.text.includes(raw));
     assert.equal(errors.length, 0, String(errors[0]));
   } finally { dispose(); }
+});
+
+test("replacing inline replies releases their watches without taking Stop from other views", { tags: ["agent.progress", "agent.stop"] }, async () => {
+  const desk = await new NoteDesk().open(), { ask: { request } } = await desk.askNote();
+  const { host, life, win, dispose, flushFrames, errors } = domHost();
+  const owner = life.child(), stay = desk.orbit.stay(desk.orbit.me, owner.signal);
+  const baseline = desk.orbit.store.watched;
+  const draw = drawRequests(desk.answering, () => ({ host, fields }));
+  const mount = async (el: HTMLElement) => {
+    const place = life.child();
+    inlay(draw, el, place, stay, { host, input: { on: request }, pressed: () => desk.orbit.press() });
+    await desk.pass();
+    flushFrames();
+    return place;
+  };
+  try {
+    const here = win.document.createElement("div"), there = win.document.createElement("div");
+    await mount(here);
+    const oneOpen = desk.orbit.store.watched;
+    assert.ok(oneOpen > baseline);
+    for (let i = 0; i < 50; i++) {
+      const place = await mount(there);
+      assert.match(there.textContent!, /Stop/);
+      assert.ok(there.textContent!.includes(TEXT));
+      place.end();
+    }
+    assert.equal(desk.orbit.store.watched, oneOpen);
+    await mount(there);
+    here.querySelector("button")!.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(desk.row(request)?.state, "stopped");
+    assert.match(there.textContent!, /Stopped/);
+    owner.end();
+    assert.equal(desk.orbit.store.watched, baseline);
+    assert.equal(errors.length, 0);
+  } finally {
+    dispose();
+    await desk.go();
+  }
 });
 
 test("the person reads the current note before confirming; copying never places the answer", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {

@@ -192,9 +192,9 @@ export const stops = {
 const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);
 const toFile = shape({ to: one(["file"]), file: key("file") }), toPlace = shape({ to: one(["place"]), place: text(4_000) });
 const toItem = shape({ to: one(["item"]), item: text<Key>(400) }), toTool = shape({ to: one(["tool"]), tool: text(400) });
-const toAgent = shape({ to: one(["agent"]), person: id, agent: id });
+export const toAgent = shape({ to: one(["agent"]), person: id, agent: id }), toPerson = shape({ to: one(["person"]), person: id });
 const target = either(
-  toFile, toPlace, toItem, toTool, toAgent, shape({ to: one(["person"]), person: id }), shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
+  toFile, toPlace, toItem, toTool, toAgent, toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
 );
 export const asked = shape({
   request: key("request"),
