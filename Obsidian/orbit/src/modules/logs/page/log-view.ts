@@ -113,8 +113,8 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   };
 
   const narrowedTo = (): Words | null => {
-    const { kind, person, agent, item } = filter.value, typed = search.value.trim();
-    const all = [kind && kindWords(kind), person ? who({ person, agent: agent ?? null }) : agent && asWritten(agent), item && itemName(item), typed && asWritten(typed)].filter(one => !!one) as Words[];
+    const { kind, person, agent, item } = filter.value;
+    const all = [kind && kindWords(kind), person ? who({ person, agent: agent ?? null }) : agent && asWritten(agent), item && itemName(item)].filter(one => !!one) as Words[];
     return all.length ? [all.map(one => one[0]).join(" · "), all.map(one => one[1]).join(" · ")] : null;
   };
   const nothing = (answer: Answer, narrowed: boolean): Child => {
@@ -128,13 +128,13 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
     const answer = found.value.value, failed = found.error.value, narrowed = narrowedTo(), typed = foldText(search.value).trim(), missing = answer?.missing ?? [];
     const rows = (answer?.entries ?? []).filter(one => !typed || [...title(one), one.reason, ...one.by ? who(one.by) : []].some(text => text && foldText(text).includes(typed)));
     const body = !answer ? !failed && h(LoadingState, { shape: "rows", count: 8 })
-      : rows.length === 0 ? nothing(answer, narrowed !== null)
+      : rows.length === 0 ? nothing(answer, narrowed !== null || !!typed)
       : list<LogEntry>({ label: words.label, place: "logs.log", rows, id, name, title, sign, more, facts, actions, onOpen, empty: null });
     return h(Page, {
       ...head(),
       act: { label: dayWords(day.value ?? today(), today()), icon: "calendar", tone: "quiet", onPress: pickDay },
       find: { label: words.search, value: search }, more: lines,
-      counts: narrowed && h(FilterChip, { label: narrowed, onRemove: clearAll }),
+      counts: narrowed && h(FilterChip, { label: narrowed, onRemove: () => narrow({}) }),
       news: [
         problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
         !!failed && h(AlertBar, { key: "failed", tone: "crit", text: why(failed), exits: [{ label: words.again, onPress: again }] }),
