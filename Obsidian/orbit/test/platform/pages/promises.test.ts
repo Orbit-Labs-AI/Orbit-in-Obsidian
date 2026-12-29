@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { protection } from "../../../src/platform/host/protection.ts";
 import { isolateHistory } from "@codemirror/commands";
 import { ChangeSet, Transaction, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -90,7 +94,8 @@ function createMemoryHarness(): PagesHarness {
   };
 }
 
-function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: string) => Promise<void> = async () => {}, mobile = true): PagesHarness & Pick<ObsidianPagesController, "note"> & { read(pane: HarnessPane): () => readonly string[] } {
+/** Also shows a note as a page to read. What it gives reads the text in the editor behind the page, in the view, and on the page. */
+function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: string) => Promise<void> = async () => {}, mobile = true, guarded?: { root?: string }): PagesHarness & Pick<ObsidianPagesController, "note"> & { read(pane: HarnessPane): () => readonly string[] } {
   const world = new World(2);
   const device = new Device(world, []);
   const lifetime = new AbortController();
@@ -141,7 +146,7 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
     getViewType() { return "markdown"; }
     getMode() { return this.mode; }
     getViewData() { return this.mode === "preview" ? this.page : this.editor.cm.text; }
-    setViewData(data: string, _clear: boolean) { this.data = data; if (this.mode === "preview") this.page = data; }
+    setViewData(data: string, clear: boolean) { if (!clear && this.data === data) return; this.data = data; if (this.mode === "preview") this.page = data; }
     requestSave() { this.dirty = true; }
     async save(clear = false) {
       this.dirty = false;
@@ -178,6 +183,7 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
   const app = {
     vault: {
       adapter: {
+        ...(guarded?.root ? { getBasePath: () => guarded.root } : {}),
         exists: async (p: string) => p === "Archive" || files.has(p),
         writeBinary: async (p: string, bytes: ArrayBuffer) => { files.set(p, new TextDecoder().decode(bytes)); },
         readBinary: async (p: string) => new TextEncoder().encode(files.get(p)).buffer,
@@ -242,12 +248,22 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
     composePollMs: 10,
     viewPrototype: FakeMarkdownView.prototype as unknown as Record<string, unknown>,
     origins,
-    protection: {
+    protection: guarded ? {
+      ...protection(app, () => undefined, device.clock.now, path => path.startsWith("Private/")),
+      keep,
+    } : {
       excluded: path => path.startsWith("Archive/"),
       check(path) { if (this.excluded(path)) throw new Error("read only"); },
       keep,
     },
-    clashes: deviceClashes(() => undefined),
+    clashes: deviceClashes(() => ({
+      read: async keys => new Map(keys.map(k => [k, files.get("device:" + k)])),
+      async write(put, remove = []) {
+        for (const k of remove) files.delete("device:" + k);
+        for (const [k, v] of put) files.set("device:" + k, String(v));
+      },
+      keys: async prefix => [...files.keys()].filter(k => k.startsWith("device:" + prefix)).map(k => k.slice("device:".length)),
+    })),
     keptAside: () => {},
     outlived: () => {},
   });
@@ -411,6 +427,54 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
     },
   };
 }
+
+const requested: Origin = { is: "orbit", by: { person: "ada" }, module: "docmodel", via: "window" };
+
+it("asked writes: ticking a private task uses the latest words on desktop and phone, open and closed", async t => {
+  const root = await mkdtemp(join(process.env.ORBIT_GATE_OUT ?? tmpdir(), "orbit-asked-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = "Private/Plan.md", disk = "- [ ] Draft\n";
+  for (const device of ["desktop", "phone"]) for (const open of [true, false]) {
+    const kept: string[] = [];
+    const h = createObsidianHarness(async (_, bytes) => {
+      kept.push(new TextDecoder().decode(bytes));
+    }, device === "phone", device === "phone" ? {} : { root });
+    try {
+      h.seed(path, disk);
+      const pane = open ? h.openPane(path) : undefined;
+      const extra = open ? "正在写的文字\n" : "";
+      pane?.type(extra, disk.length);
+      let processes = 0;
+      h.setBeforeProcess(() => { processes++; });
+      const saved: boolean | null = await h.service.turn<boolean>(path, requested, now => {
+        assert.equal(now.raw, disk + extra);
+        return { write: now.raw.replace("[ ]", "[x]"), then: ok => ok };
+      }, t.signal);
+      assert.equal(saved, true);
+      assert.equal(h.readDisk(path), "- [x] Draft\n" + extra);
+      if (pane) assert.equal(pane.text(), h.readDisk(path));
+      assert.equal(processes, 1);
+      assert.deepEqual(kept, [disk]);
+    } finally {
+      h.dispose();
+    }
+  }
+});
+
+it("asked writes: ending the caller while the old version is being kept stops the pending private edit", async t => {
+  const path = "Private/Plan.md", turn = new AbortController();
+  const kept: string[] = [];
+  const h = createObsidianHarness(async (_, bytes) => {
+    kept.push(new TextDecoder().decode(bytes));
+    turn.abort();
+  }, true, {});
+  t.after(() => h.dispose());
+  h.seed(path, "last good");
+  const done = await h.service.turn(path, requested, () => ({ write: "new", then: saved => saved }), turn.signal);
+  assert.deepEqual(kept, ["last good"]);
+  assert.equal(h.readDisk(path), "last good");
+  assert.notEqual(done, true);
+});
 
 const ORBIT: Origin = { is: "orbit", by: { person: "ada", agent: { id: "helper" } }, module: "docmodel" };
 
@@ -1170,5 +1234,38 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
     }, "A\n");
     assert.equal(await kit.save("notes/rank.md"), true);
     assert.equal(kit.readRaw("notes/rank.md"), "A12\n");
+  });
+
+  it("Reading view refreshes on carrier update, and Source plus Reading panes never erase a colleague's words", { tags: ["sync.delivery-status"] }, async t => {
+    const h = createObsidianHarness(undefined, false);
+    t.after(() => h.dispose());
+    const init = "Para one.\n\nPara two.\n";
+    const remote = "Para one.\n\nPara two from Ann.\n";
+    const seen = (raw: string) => (bytes: Uint8Array | null) => bytes !== null && new TextDecoder().decode(bytes) === raw;
+    const encode = (text: string) => new TextEncoder().encode(text);
+
+    h.seed("notes/reading.md", init);
+    const readingOnly = h.openPane("notes/reading.md", "win-r");
+    const readingState = h.read(readingOnly);
+    assert.equal(await h.note("notes/reading.md", seen(init), encode(remote), {
+      guard: { async beforeWrite() {} },
+      async install() { h.setRawDiskQuietly("notes/reading.md", remote); },
+    }), true);
+    assert.deepEqual(readingState(), [remote, remote, remote]);
+
+    h.seed("notes/both.md", init);
+    const sourcePane = h.openPane("notes/both.md", "win-s");
+    const previewPane = h.openPane("notes/both.md", "win-p");
+    const previewState = h.read(previewPane);
+    sourcePane.type(" from Ben", 8);
+    assert.equal(await h.note("notes/both.md", seen(init), encode(remote), {
+      guard: { async beforeWrite() {} },
+      async install() { h.setRawDiskQuietly("notes/both.md", remote); },
+    }), true);
+    assert.equal(await h.save("notes/both.md"), true);
+    const expected = "Para one from Ben.\n\nPara two from Ann.\n";
+    assert.equal(h.readDisk("notes/both.md"), expected);
+    assert.equal(sourcePane.text(), expected);
+    assert.deepEqual(previewState(), [expected, expected, expected]);
   });
 });

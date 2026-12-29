@@ -7,13 +7,33 @@ import { words } from "./align.ts"
 import { uncount } from "./rows.ts"
 export type { Kind, Versions, Result, Clash } from "./types.ts"
 
-function places(s: string, c: Clash) {
+function places(s: string, c: Clash, values = [c.quote, c.ours, c.theirs, c.base]) {
   const hits = new Set<number>()
-  for (const q of [c.quote, c.ours, c.theirs, c.base]) {
+  for (const q of values) {
     const key = c.prefix + q + c.suffix
     if (key) for (let i = s.indexOf(key); i >= 0; i = s.indexOf(key, i + 1)) hits.add(i)
   }
   return [...hits].sort((a, b) => a - b)
+}
+
+export function reviewedPassage(text: string, clash: Clash, both?: string) {
+  if (clash.reason === "managed") return null
+  const { prefix, suffix, repeat } = clash
+  const values = [...new Set([clash.quote, clash.ours, clash.theirs, clash.base, ...(both ? [both] : [])])]
+  if (clash.kind === "json") {
+    if (!clash.pointer) return null
+    for (const quote of values) {
+      if (jsonChoice(text, { ...clash, quote }, quote) !== null) return { quote, from: 0 }
+    }
+    return null
+  }
+  if (!prefix && !suffix && !repeat) return values.includes(text) ? { quote: text, from: 0 } : null
+  const hits = places(text, clash, values)
+  const [index, count] = repeat ?? [0, 1]
+  const at = hits[index]
+  if (hits.length !== count || at === undefined) return null
+  const matched = values.filter(q => text.startsWith(prefix + q + suffix, at))
+  return matched.length === 1 ? { quote: matched[0]!, from: at + prefix.length } : null
 }
 
 export function apply(text: string, clash: Clash, choice: "ours" | "theirs" | "base") {
@@ -86,7 +106,7 @@ export function merge(kind: Kind, { base, ours, theirs, unrelated, tasks }: Vers
     if (!json && covers(b, a)) return done(second)
     return hold(origin)
   }
-  const managed = kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
+  const managed = !!tasks && kind === "note" && v.some(s => s.includes("<!-- orbit-tasks:"))
   const draft = managed ? tasks?.codec.mergeTaskNotes(...v, context(tasks.path, work, rows => body(rows, kind, work))) : body(v, kind, work)
   if (!draft) return hold(managed ? "managed" : "unsafe")
   const bom = style(raw, s => s.startsWith("\uFEFF")) ? "\uFEFF" : "", cr = style(raw, s => s.includes("\r\n"))
