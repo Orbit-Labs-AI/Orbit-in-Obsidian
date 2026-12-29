@@ -89,7 +89,7 @@ export function versions(
     !!place && sentence(words.place, { place: asWritten(place) }, "side"),
     settled && !!current && sentence(asWritten("{now}"), { now: asWritten(current) }),
     h(Pair, { label: ["两个版本", "Two versions"], first: version("first"), second: version("second") }),
-    folds.length > 0 && h(Disclosure, { label: ["核对详情", "Review details"], place: "sync.conflict", folds }),
+    folds.length > 0 && h(Disclosure, { label: ["核对详情", "Check details"], place: "sync.conflict", folds }),
     h(ActionRow, {
       label: ["其他选择", "Other choices"],
       end: beside ? h(Button, { label: ["并排打开两版", "Open side by side"], blocked, onPress: beside })
