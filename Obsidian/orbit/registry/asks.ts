@@ -114,6 +114,7 @@ export const stays = [
   { kind: "operation", id: "ops.resolve-conflict", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses between competing concurrent versions when automatic merge cannot reconcile them." },
   { kind: "operation", id: "project.import-projects", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
   { kind: "operation", id: "project.import-projects-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
+  { kind: "operation", id: "property.hand-over", gate: "asks", zone: "content", rule: "rights", why: "Grants the recipient ownership and the right to hand the note on." },
   { kind: "operation", id: "review.approve", gate: "never", zone: "work", rule: "final-acts", why: "Approves a note version; one press by a person." },
   { kind: "operation", id: "review.keep-seen", gate: "never", zone: "work", rule: "internal", why: "Remembers the note version shown in the review window on this device." },
   { kind: "operation", id: "review.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens an approved review; opening a final act again stays with a person." },
