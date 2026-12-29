@@ -7,7 +7,7 @@ import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../..
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { files as vaultFiles, Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
-import { sources } from "./sources.ts";
+import { checksum, sources } from "./sources.ts";
 import { taskPage, taskVersions } from "./tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
@@ -16,10 +16,6 @@ const inStore = (path: string) => isOrbitRoot(path.split("/", 1)[0]!) || /^(?:Co
 const changed = () => new Refusal("changed", { en: "Both versions are kept. Check the file again.", zh: "两版内容均已保留，请重新核对文件。" });
 const fits = (s: string) => s.isWellFormed() && encoder.encode(s).length <= conflictLimits.passage;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-export async function checksum(bytes: Uint8Array) {
-  const hash = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
-  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
-}
 function words(bytes: Uint8Array | null) {
   if (bytes === null || bytes.includes(0)) return null;
   try { return decoder.decode(bytes); } catch (error) {
@@ -56,8 +52,8 @@ export type CompareHooks = {
 
 export function join(context: Context, ledger: Pick<ConflictLedger, "save">, files: JoiningFiles): JoinConflicts {
   let guard: Guard | undefined, register: FileRegister | undefined;
-  context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
-  context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; });
+  context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
+  context.defer(context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; }));
 
   function permitted(paths: readonly string[], signal: AbortSignal) {
     const rule = guard, generation = rule?.generation;
