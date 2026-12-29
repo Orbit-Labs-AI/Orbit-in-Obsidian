@@ -14,12 +14,13 @@ export const inside = (path: string, parent: string) => path === parent || path.
 export const refused = (code: keyof typeof refusals) => new Refusal(code, refusals[code]);
 export const note = (path: string) => /\.(?:md|markdown|canvas)$/i.test(path);
 
-export function allowed(engine: SplitEngine, caller: Speaker, path: string, into: string, copy = false) {
-  if (engine.gate.team) throw refused("rights-unknown");
+export function allowed(engine: SplitEngine, caller: Speaker, path: string, into: string, copy = false, target = join(into, leaf(path))) {
+  if (engine.gate.waitingForRights) throw refused("rights-unknown");
   for (const item of [path, into]) {
     if (item && (item.length > 1000 || engine.isStoreRoot(item) || engine.isProtected(item) || /[\\:\x00-\x1f]/.test(item)
       || item.split("/").some(part => !part || part.startsWith(".") || /[. ]$/.test(part)))) throw refused("not-allowed-here");
   }
+  engine.gate.checkPath(target, path, caller);
   const may = copy ? caller.may(copyFiles, { paths: [path], into }) : caller.may(moveFiles, { paths: [path], into });
   if (!may.yes) throw new Refusal(may.code, may.says);
 }
@@ -62,7 +63,8 @@ export async function plan(engine: SplitEngine, caller: Speaker, paths: readonly
     contents.get(dir)!.push(leaf(info.path));
     for (let p = key; p; p = parentOf(p)) {
       if (!selected.has(p)) continue;
-      allowed(engine, caller, info.path, into, copy);
+      const relative = info.path.split("/").slice(p.split("/").length - 1).join("/");
+      allowed(engine, caller, info.path, parentOf(join(into, relative)), copy);
       if (!members.has(p)) members.set(p, []);
       members.get(p)!.push(info);
       break;

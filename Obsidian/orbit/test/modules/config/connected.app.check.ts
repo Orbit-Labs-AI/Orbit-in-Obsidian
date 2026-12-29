@@ -264,6 +264,7 @@ if (scenario === "first") {
       const at = input.getBoundingClientRect();
       return document.elementFromPoint(at.right - 35, at.y + at.height / 2) === input;
     });
+    await hand.until("no page row cuts its value", () => [...document.querySelectorAll<HTMLElement>(".orbit-settings .setting-item.mod-navigable .setting-item-value")].every(one => one.scrollWidth <= one.clientWidth));
     await hand.picture("back");
   });
 } else if (scenario === "find") {
