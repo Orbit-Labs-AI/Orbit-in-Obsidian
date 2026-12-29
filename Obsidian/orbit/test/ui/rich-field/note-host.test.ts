@@ -239,6 +239,9 @@ class MiniEl extends MiniNode {
   getBoundingClientRect(): DOMRect {
     return this.rect;
   }
+  focus(): void {
+    this.ownerDocument.activeElement = this;
+  }
   scrollIntoView(): void {}
 }
 
@@ -273,6 +276,7 @@ class MiniEvent {
 
 class MiniDoc {
   readonly name: string;
+  activeElement: MiniEl | null = null;
   readonly defaultView = {
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
@@ -351,6 +355,12 @@ class NotePaneHarness {
       },
       get visibleRanges() {
         return [{ from: 0, to: self.state.doc.length }];
+      },
+      get hasFocus() {
+        return self.doc.activeElement === self.scrollDOM;
+      },
+      focus() {
+        self.doc.activeElement = self.scrollDOM;
       },
       coordsAtPos(pos: number) {
         return { left: 10 + pos, right: 20 + pos, top: 30, bottom: 50 };
@@ -1756,6 +1766,117 @@ test(
     assert.equal(formulaWidget.getAttribute("data-orbit-mark-owner"), null);
     assert.equal(calloutWidget.getAttribute("data-orbit-mark-owner"), null);
     assert.ok(tableWidget.classList.contains("cm-table-widget"), "Obsidian widget classes must survive cleanup");
+
+    pane.destroy();
+    host.deactivate();
+  },
+);
+
+test(
+  "F6 and focusPanel move keyboard focus into the note panel without changing Tab in text, and Escape or close returns to the cursor",
+  { tags: ["editor.submit-keys", "editor.live-field"] },
+  async () => {
+    const body = "First paragraph.\n\nSecond paragraph.";
+    let panelHost: NotePanelHost | null = null;
+    let stopBtn: MiniEl | null = null;
+    let undoBtn: MiniEl | null = null;
+    let secondBtn: MiniEl | null = null;
+    let panelClose: (() => void) | null = null;
+
+    const contributor: ContributedNotePanels = {
+      id: "mention.panel",
+      data: { order: 1 },
+      code: {
+        watch(h) {
+          panelHost = h;
+          return () => { panelHost = null; };
+        },
+      },
+    };
+    const host = createNoteHost();
+    host.activate({
+      triggers: () => [],
+      noteMarks: () => [],
+      notePanels: () => [contributor],
+      isSuggestOpen: () => false,
+    });
+
+    const pane = new NotePaneHarness(body, host.extension, { note: "Harbour.md" });
+    pane.view.focus();
+    pane.dispatch({ selection: { anchor: 5 } });
+
+    const f6NoPanel = new MiniEvent("keydown", { key: "F6", target: pane.scrollDOM });
+    assert.equal(pane.fireDom("keydown", f6NoPanel), false, "F6 must not consume key when no panel is open");
+    assert.equal(f6NoPanel.defaultPrevented, false);
+
+    assert.ok(panelHost);
+    panelHost!.set([
+      {
+        id: "p-1",
+        at: 5,
+        label: "Agent answer",
+        render(el, ctx) {
+          panelClose = ctx.close;
+          const doc = el.ownerDocument as unknown as MiniDoc;
+          stopBtn = doc.createElement("button");
+          stopBtn.textContent = "Stop";
+          undoBtn = doc.createElement("button");
+          undoBtn.textContent = "Undo";
+          el.appendChild(stopBtn as unknown as Node);
+          el.appendChild(undoBtn as unknown as Node);
+        },
+      },
+      {
+        id: "p-2",
+        at: body.indexOf("Second") + 2,
+        label: "Second answer",
+        render(el) {
+          const doc = el.ownerDocument as unknown as MiniDoc;
+          secondBtn = doc.createElement("button");
+          secondBtn.textContent = "Stop 2";
+          el.appendChild(secondBtn as unknown as Node);
+        },
+      },
+    ]);
+    await flushMicrotasks();
+
+    const tabEvent = new MiniEvent("keydown", { key: "Tab", target: pane.scrollDOM });
+    assert.equal(pane.fireDom("keydown", tabEvent), false, "Tab must stay ordinary Tab in editor text");
+    assert.equal(tabEvent.defaultPrevented, false);
+    assert.equal(pane.state.doc.toString(), body);
+
+    const f6Enter = new MiniEvent("keydown", { key: "F6", target: pane.scrollDOM });
+    assert.equal(pane.fireDom("keydown", f6Enter), true, "F6 enters the current paragraph panel");
+    assert.equal(f6Enter.defaultPrevented, true);
+    assert.ok(pane.doc.activeElement === stopBtn, "focus must land on Stop in the current paragraph panel");
+    assert.equal(pane.state.doc.toString(), body, "entering panel must never edit the note");
+
+    const f6Next = new MiniEvent("keydown", { key: "F6", target: stopBtn! });
+    stopBtn!.dispatchEvent(f6Next);
+    assert.equal(f6Next.defaultPrevented, true);
+    assert.ok(pane.doc.activeElement === secondBtn, "F6 inside a panel cycles to the next panel");
+
+    const escEvent = new MiniEvent("keydown", { key: "Escape", target: secondBtn! });
+    secondBtn!.dispatchEvent(escEvent);
+    assert.equal(escEvent.defaultPrevented, true);
+    assert.ok(pane.doc.activeElement === pane.scrollDOM, "Escape inside a panel returns focus to the editor");
+    assert.equal(pane.state.selection.main.head, 5, "cursor position must be preserved");
+
+    assert.equal((host as unknown as { focusPanel(): boolean }).focusPanel(), true, "command focusPanel enters panel");
+    assert.ok(pane.doc.activeElement === stopBtn);
+
+    panelClose!();
+    await flushMicrotasks();
+    assert.ok(pane.doc.activeElement === pane.scrollDOM, "closing a focused panel returns focus to the editor");
+
+    const prevMobile = Platform.isMobile;
+    (Platform as { isMobile: boolean }).isMobile = true;
+    try {
+      const f6Mobile = new MiniEvent("keydown", { key: "F6", target: pane.scrollDOM });
+      assert.equal(pane.fireDom("keydown", f6Mobile), false, "mobile leaves F6 alone");
+    } finally {
+      (Platform as { isMobile: boolean }).isMobile = prevMobile;
+    }
 
     pane.destroy();
     host.deactivate();
