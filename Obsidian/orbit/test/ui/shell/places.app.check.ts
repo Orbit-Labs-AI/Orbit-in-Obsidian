@@ -49,14 +49,17 @@ const go = async (id: string, at = hand, modifiers = 0) => {
   for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1, modifiers });
 };
 const find = async (words: string, at = hand, whole = words) => {
-  await at.run(() => { const app = (window as any).opener?.app ?? (window as any).app; app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-more button").click(); });
-  await at.until("search in More", () => document.querySelector('[data-line="page.find"]'));
-  await at.run(() => document.querySelector<HTMLElement>('[data-line="page.find"]')!.click());
+  const focusTitle = () => at.run(() => {
+    const app = (window as any).opener?.app ?? (window as any).app;
+    app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-title button").focus();
+  });
+  await focusTitle();
+  await at.key("/", "Slash", 191);
   await at.until("search has focus", () => !!document.activeElement?.closest(".orbit-page-find"));
   await at.run(() => { const field = document.activeElement as HTMLInputElement; field.setSelectionRange(field.value.length, field.value.length); });
   await at.type(words);
   await at.until("it is typed", (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input").value === words; }, whole);
-  await at.run(() => { const app = (window as any).opener?.app ?? (window as any).app; app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-find button").click(); });
+  await focusTitle();
 };
 const searched = (words: string, at = hand) => at.until(`the search says "${words}"`, (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input")?.value === words; }, words);
 const activate = (which: number) => hand.run(which => { const { workspace } = (window as any).app, all: any[] = []; workspace.iterateRootLeaves((leaf: any) => { all.push(leaf); }); workspace.setActiveLeaf(all[which], { focus: true }); }, which);
@@ -75,14 +78,14 @@ if (scenario === "real") {
     assert.deepEqual([line.includes("board"), line.includes("decision"), line.includes("inbox"), here, stops], [true, true, true, "board.main", 1]);
     await hand.picture("board");
   });
-  step("a page that cannot give its look yet stays, and Decisions change with it and come back", async () => {
+  step("Board and Decisions give way to each other in one tab, and Back brings each as it was", async () => {
     await go("decision.list");
     await comes("decision.list");
-    assert.deepEqual(await tabs(), ["board.main", "decision.list"]);
+    assert.deepEqual(await tabs(), ["decision.list"]);
     await find("paper");
     await go("board.main");
     await comes("board.main");
-    assert.deepEqual(await tabs(), ["board.main", "board.main"]);
+    assert.deepEqual(await tabs(), ["board.main"]);
     await command("app:go-back");
     await comes("decision.list");
     await searched("paper");
