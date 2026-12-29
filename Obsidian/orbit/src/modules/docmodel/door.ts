@@ -1,3 +1,4 @@
+import { vaultPathInput } from "../../shared/path.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, ManagedWork, NoteText } from "../../contracts/docmodel.ts"
 import { pages, Refusal } from "../../kernel/index.ts"
@@ -22,7 +23,7 @@ export function answered(path: string, answer: Patched) {
   return asWritten(path, answer)
 }
 /** As the host names the file, so that the right is asked for the note that is made. */
-const canonical = (path: string) => path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").normalize("NFC")
+const canonical = (path: string) => vaultPathInput(path).normalize("NFC")
 const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText => ({
   path, version, text: tree.text,
   headings: tree.roots.flatMap(root => { if (root.kind !== "heading") return []; const { from, to } = tree.section(root); return [{ level: root.level, title: root.title, from, to }] }),
@@ -62,17 +63,17 @@ export function doorFor(module: string, house: House, isHeld: () => boolean): Ma
       if (!now.ok) throw refuse(now.refused, now.version, "read")
       return inFull(path, now.tree, now.version)
     },
-    async write({ file, key, undo, make }, work) {
+    async write({ file, key, undo, rawBack, make }, work) {
       mayWork(file, work)
       const { turn } = work, { path, check, mayWrite } = await house.writable(file, turn)
       const result = await mayWork(path, work).write({
-        path, check: mayWrite, by: turn.by, key: house.keyFor(turn, module, key), module, undo, work: nameOf(work), life: turn.signal,
+        path, check: mayWrite, by: turn.by, key: house.keyFor(turn, module, key), module, undo, rawBack, work: nameOf(work), life: turn.signal,
         ask: () => { mayWork(path, work) },
         askFor: (edits, since) => mayPatch(path, work, edits, since),
         make: (tree, version) => make(inFull(path, tree, version)).map(({ from, to, insert }) => ({ from, to, insert: unix(insert) })),
       })
       check()
-      return answered(path, result)
+      return { ...answered(path, result), ...(result.ok && result.rawBack && { rawBack: result.rawBack }) }
     },
     async create({ path: asked, key, text: given }, work) {
       const text = unix(given), path = canonical(asked), { turn } = work

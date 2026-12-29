@@ -99,6 +99,8 @@ import { Switch } from "../../src/ui/parts/switch/switch.ts";
 import { examples as switchExamples } from "./parts/switch/examples.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "../../src/ui/parts/text-field/text-field.ts";
+import { examples as margin } from "./parts/margin/examples.ts";
+import { Margin } from "../../src/ui/parts/margin/margin.ts";
 import { examples as thread } from "./parts/thread/examples.ts";
 import { Thread } from "../../src/ui/parts/thread/thread.ts";
 import { examples as time } from "./parts/time/examples.ts";
@@ -176,6 +178,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Places.declaration, examples: places },
   { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
+  { group: "patterns", declaration: Margin.declaration, examples: margin },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
   { group: "patterns", declaration: FailedState.declaration, examples: failedState },

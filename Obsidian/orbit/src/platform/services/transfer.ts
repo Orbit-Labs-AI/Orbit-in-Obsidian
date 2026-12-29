@@ -1,5 +1,5 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
-import type { Kept, TransferSupport } from "../../contracts/transfer.ts";
+import type { DeviceFiles, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { database, local, type Local } from "../host/local.ts";
 import { keepVersion } from "../host/versions.ts";
 import { workspace } from "../host/location.ts";
@@ -43,6 +43,20 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   const key = config + "/previous-plugins";
   return {
     config, installed, live, read, support, desktop: !!fs.getBasePath,
+    versions: (build: string): DeviceFiles => ({
+      build,
+      local(name) {
+        if (!appId) throw new Error("Missing Obsidian vault ID");
+        return localStorage.getItem(appId + "-" + name);
+      },
+      async read(path) {
+        const stat = await adapter.stat(path);
+        if (!stat) return null;
+        if (stat.type !== "file" || stat.size > 1_048_576) throw new Error("Unexpected device or team file");
+        return adapter.read(path);
+      },
+      async list(path) { return await adapter.exists(path) ? (await adapter.list(path)).files : []; },
+    }),
     current: () => !signal.aborted,
     exists: (path: string) => adapter.exists(path),
     unsupported: () => /^0\.0\.1(?:$|[+-])/.test(plugins.manifests["orbit-personal"]?.version ?? ""),
@@ -78,7 +92,13 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
         .map(k => [k.slice(prefix.length), localStorage.getItem(k)]));
     },
     saved: () => device(async store => (await store.read([key])).get(key) as Kept | undefined),
-    save: (value: Kept) => device(store => store.write(new Map([[key, value]]))),
+    async save(value: Kept) {
+      if (fs.getBasePath && value.list?.includes("orbit-sync")) {
+        const { importGitTimers } = await import("../desktop/git-carrier/obsidian.ts");
+        await importGitTimers(fs.getBasePath(), config, signal);
+      }
+      await device(store => store.write(new Map([[key, value]])));
+    },
     async replace(path: string, before: string, after: string, check: () => void) {
       if (!fs.getBasePath) throw new Error("Atomic replacement needs desktop Obsidian");
       const { replaceVaultFile } = await import("../desktop/replace-file.ts");

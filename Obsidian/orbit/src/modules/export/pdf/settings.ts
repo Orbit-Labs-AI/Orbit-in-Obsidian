@@ -42,7 +42,7 @@ export const DEFAULT_SETTINGS: Readonly<PdfSettings> = Object.freeze({
   zoomMode: "manual",
   scale: 100,
   theme: "light",
-  pageBackground: true,
+  pageBackground: false,
   includeTitle: true,
   showProperties: false,
   outline: true,
@@ -81,8 +81,8 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export function settingsFrom(data: Record<string, unknown> | null | undefined): PdfSettings {
-  const out: PdfSettings = { ...DEFAULT_SETTINGS };
+export function settingsFrom(data: Record<string, unknown> | null | undefined, defaultPageSize: PdfPaperSize = DEFAULT_SETTINGS.pageSize): PdfSettings {
+  const out: PdfSettings = { ...DEFAULT_SETTINGS, pageSize: defaultPageSize };
   if (!data || typeof data !== "object") return out;
   const assign = <K extends keyof PdfSettings>(key: K, value: PdfSettings[K]): void => {
     out[key] = value;
@@ -108,9 +108,6 @@ export function applyObsidianPdfExportConfig(settings: PdfSettings, rawConfig: u
   if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) return settings;
   const cfg = rawConfig as Record<string, unknown>;
   const next: PdfSettings = { ...settings };
-  if (typeof cfg.pageSize === "string" && Object.hasOwn(PAPER, cfg.pageSize)) {
-    next.pageSize = cfg.pageSize as PdfPaperSize;
-  }
   if (typeof cfg.landscape === "boolean") next.landscape = cfg.landscape;
   if (typeof cfg.includeName === "boolean") next.includeTitle = cfg.includeName;
   if (typeof cfg.downscalePercent === "number" && Number.isFinite(cfg.downscalePercent)) {

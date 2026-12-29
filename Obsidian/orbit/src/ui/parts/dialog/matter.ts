@@ -50,7 +50,7 @@ export type DialogSpec<V extends Values> = {
   readonly secret?: readonly (keyof V & string)[];
   /** What the member knows a field by, where no control with a label writes into it: a conflict has to say which one it is about. */
   readonly names?: { readonly [K in keyof V]?: Words };
-  readonly width?: "small" | "medium" | "large";
+  readonly width?: "small" | "medium" | "large" | "full";
   readonly onClose?: (reason: Reason) => void;
   /** Asked before a person leaves it, also by the way back: true keeps it open, and `go` leaves it later. */
   readonly holds?: (go: () => void) => boolean;
@@ -355,7 +355,7 @@ class DialogWindow {
     if (!layer?.open) return;
     if (open?.open) open.focus();
     else if (this.#second?.layer?.open) this.#second.go(spec);
-    else if (layer.partner || roomOf(this.#ground.win.peek()).width < PAGE_BELOW_PX) this.go(spec);
+    else if (layer.partner || layer.hands.peek().form === "phone" || roomOf(this.#ground.win.peek()).width < PAGE_BELOW_PX) this.go(spec);
     else this.#second = new DialogWindow(this.#ground, this.#owner, spec as unknown as DialogSpec<Values>, layer);
   }
 
