@@ -5,8 +5,12 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
+  ...scenario === "file-moves" && {
+    "Desk/one.md": "[read](../Books/page.md) and `../Books/page.md`", "Books/page.md": "# Book",
+    "Port/New/empty.md": "# Empty", "Index.md": "[one](Desk/one.md)",
+  },
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
   ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
   ...(scenario === "team" || scenario === "solo-private") && { "Private/brief.md": "# Private" },
@@ -92,6 +96,47 @@ if (scenario === "solo-private") {
     });
     await settle();
     await hand.picture("restart");
+  });
+} else if (scenario === "file-moves") {
+  step("move a linked note without a question; reverse links without replacing newer words", async () => {
+    await sidebar();
+    await hand.until("the source and its backlink are indexed", () => {
+      const meta = (window as any).app.metadataCache.resolvedLinks;
+      return meta["Index.md"]?.["Desk/one.md"] && meta["Desk/one.md"]?.["Books/page.md"];
+    });
+    const action = async (id: string, input: object) => hand.run(async (id, input) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named(id), input, { press: orbit.press() });
+      await orbit.still();
+      return out;
+    }, id, input);
+    const read = (path: string) => hand.run(async path => {
+      const { vault } = (window as any).app, file = vault.getFileByPath(path);
+      return file ? vault.read(file) : null;
+    }, path);
+    const result = await action("split.move", { paths: ["Desk/one.md"], into: "Port/New", section: "agent" });
+    assert.deepEqual(result.moved, [{ from: "Desk/one.md", to: "Port/New/one.md" }]);
+    assert.equal(await read("Desk/one.md"), null);
+    assert.equal(await read("Port/New/one.md"), "[read](../../Books/page.md) and `../Books/page.md`");
+    assert.equal(await read("Index.md"), "[one](Port/New/one.md)");
+    assert.equal(result.repaired, 2);
+    assert.equal((await action("split.inspect-path", { path: "Port/New/one.md" })).section, "agent");
+    await hand.run(async () => {
+      const app = (window as any).app;
+      await app.workspace.getLeaf().openFile(app.vault.getFileByPath("Port/New/one.md"));
+      await app.vault.modify(app.vault.getFileByPath("Index.md"), "[one](Books/page.md) updated");
+    });
+    await settle();
+    await hand.picture("moved");
+    await action("split.undo-move", { move: result.move });
+    assert.equal(await read("Desk/one.md"), "[read](../Books/page.md) and `../Books/page.md`");
+    assert.equal(await read("Index.md"), "[one](Books/page.md) updated");
+    assert.equal((await action("split.inspect-path", { path: "Desk/one.md" })).section, "human");
+    const copies = await action("split.copy", { paths: ["Desk/one.md"], into: "Desk" });
+    assert.deepEqual(copies.copied, [{ from: "Desk/one.md", to: "Desk/one 1.md" }]);
+    assert.equal(await read("Desk/one 1.md"), await read("Desk/one.md"));
+    await settle();
+    await hand.picture("undone");
   });
 } else if (scenario === "takeover") {
   step("take over folders, folds and a named device snapshot once without changing old files", async () => {

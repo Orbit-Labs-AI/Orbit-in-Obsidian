@@ -2,8 +2,8 @@
 {"old":"split/split.atomic-rule-writes","to":"split.section-rules"}
 {"old":"split/split.batch-actions","to":"split.batch-actions"}
 {"old":"split/split.change-history-undo","to":"split.section-history"}
-{"old":"split/split.drag-drop-relink","why":"Drag, paste and link repair are not available in the pane list yet. 分栏尚不支持拖放、粘贴及链接修复。"}
-{"old":"split/split.drop-crash-recovery","why":"Drag, paste and link repair are not available in the pane list yet. 分栏尚不支持拖放、粘贴及链接修复。"}
+{"old":"split/split.drag-drop-relink","to":"split.drag-drop"}
+{"old":"split/split.drop-crash-recovery","to":"split.drag-drop"}
 {"old":"split/split.fold-and-heights","to":"split.collapse-panes"}
 {"old":"split/split.folder-switcher","to":"split.folder-switcher"}
 {"old":"split/split.hidden-items","to":"split.hidden-items"}
@@ -21,7 +21,7 @@
 {"old":"split/split.move-to-picker","to":"split.move-to-folder"}
 {"old":"split/split.new-item-routing","to":"split.new-item-routing"}
 {"old":"split/split.pane-options-menu","to":"split.pane-options","why":"Merges the pane right-click options menu and explorer commands into one feature while routing all file and folder actions through layout's unified context menu."}
-{"old":"split/split.paste-and-import","why":"Drag, paste and link repair are not available in the pane list yet. 分栏尚不支持拖放、粘贴及链接修复。"}
+{"old":"split/split.paste-and-import","to":"split.paste-and-import"}
 {"old":"split/split.private-history-redaction","to":"split.section-history"}
 {"old":"split/split.public-api-events","to":"split.api"}
 {"old":"split/split.reveal-in-pane","why":"This file-list integration is not available yet. 分栏尚未接入这项文件列表功能。"}

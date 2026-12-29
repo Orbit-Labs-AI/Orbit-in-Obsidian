@@ -12,6 +12,7 @@ import { mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type 
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { previousSplit } from "./old.ts";
+import { fileMoves } from "./moves/run.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces } from "./records.ts";
@@ -145,6 +146,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     }
   };
 
+  const moving = fileMoves(engine, followChanges);
+
   if (team) context.hear(policyChanged, async (_, caller) => {
     await followChanges(caller, [], [], true);
   });
@@ -160,6 +163,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         return team && (!gate.isShared(move.from) || !gate.isShared(move.to));
       });
       await followChanges(caller, moves, shared);
+      await moving.observed(change.moved);
     }
     if (change.files.length) engine.notify("place", change.files.map(f => f.path));
   });
@@ -232,6 +236,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     } finally {
       retryOnGrant = !canManage(caller);
       await takeoverLegacy(caller);
+      await moving.resume(caller);
       if (team && canManage(caller) && !context.get(deviceState, context.device)?.teamMigrated) {
         await followChanges(caller, [], [], true);
       }
@@ -302,6 +307,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
     operations: {
       ...previousSplit(engine, host),
+      ...moving.operations,
       restoreStep: {
         ...review,
         do(tx, { snapshot, stage }) {
@@ -474,6 +480,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         const dRules = engine.readDeviceRules(eye);
         const snaps = [...eye.all(snapshots)];
         const combined = [
+          ...moving.history(),
           ...(engine.readDeviceState(eye).oldHistory ?? []).map(entry => ({ ...entry, summary: entry.summary.en, source: "device-rule" as const, undoable: false })),
           ...dRules.history.map(entry => ({
             id: entry.id,

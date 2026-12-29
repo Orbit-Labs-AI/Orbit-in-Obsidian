@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { posix } from "node:path";
+import type { App } from "obsidian";
+import { createLinkHost } from "../../../src/platform/services/split-moves.ts";
 import { describe, it, type TestContext } from "node:test";
 import { splitHost } from "../../../src/contracts/split.ts";
 import {
-  continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove, type LinkHost, type MoveHost,
+  continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove, type MoveHost,
 } from "../../../src/contracts/split-moves.ts";
 import { contract, files, implement, offer, Orbit, Refusal, type Context, type Module } from "../../../src/kernel/index.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { makeHost, splitMod } from "./kit.ts";
 
+const { parseNote } = await import(new URL("../../../../orbit-testkit/obsidian/notes.mjs", import.meta.url).href);
 const source = "Desk/one.md", next = "Desk/two.md", target = "Port/one.md", other = "Port/two.md";
 const pair = { [source]: "first", [next]: "second" };
 type Image = { world: World; disk: Device["disk"]; local: Device["local"] };
@@ -50,7 +53,6 @@ async function desk(t: TestContext, notes: Record<string, string>, previous?: Im
   const fs = vault.service, read = (path: string) => world.finish(fs.read(path));
   const host: MoveHost = {
     async save() {},
-    rename: async (from, to) => vault.rename(from, to),
     make: async path => { if (fs.get(path)) return false; vault.putFolder(path); return true; },
     clear: async path => {
       if ([...fs.all()].some(file => file.path.startsWith(path + "/"))) return false;
@@ -63,27 +65,28 @@ async function desk(t: TestContext, notes: Record<string, string>, previous?: Im
       return true;
     },
   };
-  const links: LinkHost = {
-    updatesByItself: false,
-    linkers: paths => paths.includes(source) && fs.get("Index.md") ? ["Index.md"] : [],
-    leads(note, raw) {
-      const path = posix.normalize(posix.join(posix.dirname(note), raw));
-      return fs.get(path) ? path : null;
+  const asFile = (path: string) => fs.get(path) && !fs.get(path)?.folder ? { path, extension: path.split(".").at(-1) } : null;
+  const links = createLinkHost({
+    vault: {
+      getAbstractFileByPath: asFile,
+      read: (file: { path: string }) => fs.read(file.path),
+      async process(file: { path: string }, write: (text: string) => string) {
+        const before = await fs.read(file.path);
+        const after = write(before);
+        if (after !== before) vault.put(file.path, after);
+        return after;
+      },
     },
-    async linksIn(note) {
-      const text = await fs.read(note);
-      const raw = note === "Index.md" ? "Desk/one.md" : "../Books/page.md";
-      const leads = this.leads(note, raw);
-      return leads && text.includes("(" + raw + ")") ? [{ n: 0, raw, leads }] : [];
+    metadataCache: {
+      resolvedLinks: { "Index.md": { [source]: 1, [target]: 1, "Port/New/one.md": 1 } },
+      getFileCache: () => null,
+      computeMetadataAsync: async (data: ArrayBuffer) => parseNote(new TextDecoder().decode(data)),
+      getFirstLinkpathDest(raw: string, path: string) {
+        return asFile(posix.normalize(posix.join(posix.dirname(path), raw))) ?? asFile(raw);
+      },
     },
-    async rewrite(note, changes) {
-      let text = await fs.read(note);
-      const kept = changes.filter(change => text.includes("(" + change.before + ")"));
-      for (const change of kept) text = text.replace("(" + change.before + ")", "(" + change.after + ")");
-      if (kept.length) vault.put(note, text);
-      return kept;
-    },
-  };
+    workspace: { getLeavesOfType: () => [] },
+  } as unknown as App);
   const orbit = await world.finish(Orbit.open(device.host(), modules, {
     ...device.setup(), services: [offer(files, vault.provider), offer(splitHost, makeHost()), offer(moveHost, host), offer(linkHost, links)],
   }));

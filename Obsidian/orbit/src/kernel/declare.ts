@@ -278,7 +278,7 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string, options?: { readonly links?: "stay" }): Promise<boolean>;
+  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
   trash(path: string): Promise<void>;
 }
 

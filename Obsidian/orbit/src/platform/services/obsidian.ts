@@ -49,6 +49,8 @@ import { createObsidianSaveAs } from "./save-as.ts";
 import { splitHost, type SplitHostAdapter } from "../../contracts/split.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSplitHost } from "./split-host.ts";
+import { createMoveHost, createLinkHost } from "./split-moves.ts";
+import { linkHost, moveHost } from "../../contracts/split-moves.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
@@ -290,6 +292,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<SplitHostAdapter>(splitHost, splitHostSvc),
+    offer(moveHost, createMoveHost(app)), offer(linkHost, createLinkHost(app)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
