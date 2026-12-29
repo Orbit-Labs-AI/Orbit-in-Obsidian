@@ -57,6 +57,7 @@ export default class OrbitPlugin extends Plugin {
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
+        versions: () => this.#home?.host.versions,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
@@ -68,6 +69,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
+        protection: services.protection,
         storage: () => this.#home?.host.local,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
       });

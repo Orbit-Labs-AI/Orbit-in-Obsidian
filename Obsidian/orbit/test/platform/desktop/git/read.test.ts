@@ -9,7 +9,7 @@ test("the root must be a repository of its own; an unborn, packed and detached H
   const { home, root, git, commit, write } = await lab(t);
   await assert.rejects(openGit(home), { kind: "not-repository" });
   await write("dir/first", "file");
-  await assert.rejects(openGit(join(root, "dir")), { kind: "not-repository" });
+  await assert.rejects(openGit(join(root, "dir")), { kind: "subfolder" });
   const repo = await openGit(root);
   t.after(() => repo.dispose());
   assert.equal(await repo.head(), null);

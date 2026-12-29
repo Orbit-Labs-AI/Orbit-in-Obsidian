@@ -1,3 +1,4 @@
+import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
@@ -29,6 +30,7 @@ export interface PagesHostAdapter {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly clashes: ClashStore;
+  readonly protection?: Pick<Protection, "excluded" | "check" | "keep">;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -330,6 +332,12 @@ export class PagesEngine {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         if (panes.some(item => item.isComposing())) continue;
+        if (this.#adapter.protection?.excluded(page.path)) {
+          const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
+          const step = work({ raw, panes: [] });
+          if (step.write !== null) this.#adapter.protection.check(page.path);
+          return step.then(false);
+        }
         const done = panes.length
           ? await this.#turnOpen(page, disk, panes, origin, work, ended)
           : this.#wordsOf(page).length ? undefined : await this.#turnClosed(page, disk, origin, work, ended);
@@ -475,6 +483,10 @@ export class PagesEngine {
       const found = await this.#adapter.readBytes(page.path);
       const panes = this.#adapter.panesOf(page.path);
       if (page.gone || signal.aborted || !isSeen(found) || panes.some(item => item.isComposing())) return false;
+      if (found && this.#adapter.protection) {
+        await this.#adapter.protection.keep(page.path, found, "carrier");
+        if (page.gone || signal.aborted || !isSeen(await this.#adapter.readBytes(page.path))) return false;
+      }
       const now = found && new TextDecoder().decode(found);
       const next = bytes && new TextDecoder().decode(bytes);
       const plan = this.#plan(page, next ?? now ?? "", panes);
@@ -517,6 +529,7 @@ export class PagesEngine {
 
   async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string): Promise<void> {
     for (const [key, clash] of open) {
+      if (whole === undefined) await this.#adapter.protection?.keep(page.path, new TextEncoder().encode(clash.ours), "merge");
       const id = page.kept.get(key)?.id ?? crypto.randomUUID();
       await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, whole ?? clash.ours, this.#adapter.clock.now()));
       page.kept.set(key, { id, other: clash.theirs });

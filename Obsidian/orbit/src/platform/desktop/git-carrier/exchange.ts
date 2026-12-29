@@ -36,7 +36,6 @@ export class Exchange {
   readonly held = new Map<string, HeldWhy>();
   readonly #is: Parts;
   readonly #there = new Map<string, string>();
-  readonly #checkout = new Map<string, string>();
   readonly #links = new Set<string>();
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
@@ -103,8 +102,8 @@ export class Exchange {
   async round(all: boolean, signal: AbortSignal, pause: (tries: number) => Promise<void>) {
     const { folder, copy } = this.#is;
     try {
-      await copy.verify(signal);
-      if (!this.#started) await this.#begin(signal);
+      await copy.verify(signal, true);
+      if (!this.#started && copy.points.shared) await this.#begin(signal);
       else if (folder.pending) await this.#resume(signal);
       for (let tries = 0; ; tries++) {
         const touched = [...this.#touched], policy = folder.policy;
@@ -117,13 +116,13 @@ export class Exchange {
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
         if (this.#started && !this.#refresh && policy !== folder.policy) this.invalidateRules();
         if (all) for (const path of folder.blocked) { this.#open.add(path); this.held.set(path, "name"); }
-        const first = !this.#started;
-        await this.#ask(first, signal);
+        await this.#ask(signal);
         this.#started = true;
         this.#newLog = false;
         await this.#plan(signal);
         if (await this.#send(signal)) {
           await this.#bring(signal);
+          await copy.follow(signal);
           if (!this.#newLog || ![...this.held.values()].includes("unexpected")) return;
         }
         if (tries === 5) throw new GitError("rejected");
@@ -138,8 +137,6 @@ export class Exchange {
     this.#there.clear();
     this.#apart.clear();
     for await (const { path, oid, mode } of repo.tree(shared, signal)) this.#set(path, mode, oid);
-    if (copy.head === shared) for (const [path, oid] of this.#there) this.#checkout.set(path, oid);
-    else for await (const { path, oid } of repo.tree(copy.head, signal)) this.#checkout.set(path, oid);
     if (common !== shared) {
       for await (const { path, oldPath, status, before } of repo.diff(common, shared, signal)) {
         if (status === "R") this.#apart.set(oldPath, before);
@@ -175,38 +172,21 @@ export class Exchange {
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
   }
 
-  async #ask(first: boolean, signal: AbortSignal) {
-    const { repo, remote, copy, passed, folder } = this.#is, { local, shared } = copy.points;
+  async #ask(signal: AbortSignal) {
+    const { repo, remote, copy, passed } = this.#is;
     const tip = await repo.fetch(remote.fetch, remote.branch, { signal }).catch(away);
     await passed("fetched");
-    if (!tip) return copy.stop("no-branch");
-    if (tip !== shared && await repo.mergeBase(shared, tip, signal) !== shared) return copy.stop("rewritten");
-    if (tip !== shared || this.#open.size) await copy.verify(signal);
-    const accepted = local !== shared && await repo.mergeBase(local, tip, signal) === local;
-    if (accepted) await this.#advance(local, true, signal);
-    if (!accepted && (first || this.#tip !== copy.head)) for (const path of this.#open) {
-      const here = folder.files.get(path)?.oid;
-      if (first && copy.fresh && !here && this.#there.has(path)) { this.#apart.set(path, null); this.#dirty = true; }
-      if (!here && (!first || path.startsWith("Orbit/log/"))) continue;
-      if (here === this.#checkout.get(path) && here !== this.#there.get(path) && !this.#apart.has(path)) this.held.set(path, "restored");
+    if (!tip) throw new Trouble("no-branch");
+    await copy.verify(signal);
+    if (!copy.points.shared) {
+      await copy.begin(tip, signal);
+      await this.#begin(signal);
     }
-    if (first && !accepted && copy.head !== this.#tip) {
-      const paths = this.#list("out").filter(path => this.#there.has(path) && folder.files.has(path));
-      if (paths.length) for await (const commit of repo.history(this.#tip, { paths, after: copy.head, signal })) {
-        for (const diff of commit.diffs) for (const { path, before } of diff.changes) {
-          if (before === folder.files.get(path)?.oid) this.held.set(path, "restored");
-        }
-      }
-    }
-    if (tip !== this.#tip && !this.#dirty) {
-      await this.#advance(tip, false, signal);
-      await copy.advance({ shared: tip, local: tip }, signal);
-      this.#dirty = false;
-      await passed("saved");
-    } else {
-      await this.#advance(tip, false, signal);
-      await this.#save(signal);
-    }
+    const { local, shared } = copy.points;
+    if (tip !== shared && await repo.mergeBase(shared, tip, signal) !== shared) throw new Trouble("rewritten");
+    if (local !== shared && await repo.mergeBase(local, tip, signal) === local) await this.#advance(local, true, signal);
+    await this.#advance(tip, false, signal);
+    await this.#save(signal);
   }
 
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
@@ -262,7 +242,7 @@ export class Exchange {
     }
     for (const path of this.#open) {
       const prior = this.held.get(path);
-      if (prior === "restored" || prior === "clash") continue;
+      if (prior === "clash") continue;
       let end = path.length;
       while (end > 0 && names.get(path.slice(0, end).normalize("NFC").toLowerCase()) !== null) end = path.lastIndexOf("/", end - 1);
       if (end > 0 || folder.blocked.has(path)) { this.held.set(path, "name"); continue; }
