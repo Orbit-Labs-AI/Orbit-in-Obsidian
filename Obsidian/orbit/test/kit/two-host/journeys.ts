@@ -1,5 +1,6 @@
+import { buildDayOfWorkSteps, DAY_OPEN_NOTE, DAY_OPEN_QUOTE, evaluateDayOfWork } from "./day-of-work.ts";
 import type {
-  BlameLine, Capability, Comment, JourneyId, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
+  BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
 } from "./types.ts";
 
 export const TARGET_NOTE = "产品与研发/协作测试/并发编辑.md";
@@ -25,6 +26,7 @@ export interface JourneyDefinition {
   requiredWords: Record<Side, readonly (keyof SideWords)[]>;
   makeWords: (token: () => string) => Record<Side, SideWords>;
   steps: Record<Side, readonly Step[]>;
+  buildSteps?: (order: JourneyOrder) => Record<Side, readonly Step[]>;
   checkPreconditions?: (reports: Record<Side, Report>) => string | null;
   check: (plan: Plan, reports: Record<Side, Report>) => JourneyEvaluation;
 }
@@ -1356,5 +1358,29 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
 
       return { checks };
     },
+  },
+
+  "day-of-work": {
+    id: "day-of-work",
+    title: "Two people make ten changes each in turn with the lid closed once on each side",
+    note: DAY_OPEN_NOTE,
+    openQuote: DAY_OPEN_QUOTE,
+    moments: {
+      here: ["before", "afterHereWake", "afterMiniWake", "after"],
+      mini: ["before", "afterHereWake", "afterMiniWake", "after"],
+    },
+    requiredWords: {
+      here: [],
+      mini: [],
+    },
+    makeWords: () => ({ here: {}, mini: {} }),
+    steps: { here: [], mini: [] },
+    buildSteps: buildDayOfWorkSteps,
+    checkPreconditions(reports) {
+      if (reports.here.checks?.hereLidClosed !== true) return "here did not close and reopen Obsidian during the day of work";
+      if (reports.mini.checks?.miniLidClosed !== true) return "mini did not close and reopen Obsidian during the day of work";
+      return null;
+    },
+    check: evaluateDayOfWork,
   },
 };
