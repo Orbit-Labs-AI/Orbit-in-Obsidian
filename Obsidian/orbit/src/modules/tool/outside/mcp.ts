@@ -3,6 +3,7 @@ import type { Json } from "../../../kernel/index.ts";
 
 export interface McpBridge {
   instructions(): string;
+  wait(ms: number, signal: AbortSignal): Promise<void>;
   call(toolName: "help" | "read" | "change", args: Record<string, Json>, signal: AbortSignal): Promise<OutsideReply>;
 }
 
@@ -95,21 +96,19 @@ export async function handleMcpBody(
     const work = bridge.call(name, args, signal);
     let reply: OutsideReply;
     if (name === "change") {
-      reply = await new Promise<OutsideReply>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          resolve({
-            ok: true,
-            result: {
-              state: "waits",
-              note: "Waiting for the person in Orbit. Check tool.get-steps before calling again.",
-            },
-          });
-        }, waitMs);
-        work.then(
-          val => { clearTimeout(timer); resolve(val); },
-          err => { clearTimeout(timer); reject(err); },
-        );
-      });
+      const waitStop = new AbortController();
+      const timeout = bridge.wait(waitMs, AbortSignal.any([signal, waitStop.signal])).then((): OutsideReply => ({
+        ok: true,
+        result: {
+          state: "waits",
+          note: "Waiting for the person in Orbit. Check tool.get-steps before calling again.",
+        },
+      }));
+      try {
+        reply = await Promise.race([work, timeout]);
+      } finally {
+        waitStop.abort();
+      }
     } else {
       reply = await work;
     }

@@ -115,13 +115,15 @@ const Results = component({
         const where: Words = loc.advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en];
         const name = toWords(hit.of.data.name ?? { zh: hit.of.id, en: hit.of.id });
         const available = matchesWhen(hit.of.data.when, around.env());
+        const on = hit.of.data.when?.device ?? "computer";
         return h(SettingFound, {
           key: "part:" + hit.of.id,
           where,
           ...(available ? { onOpen: go(loc.page.id, loc.advanced, `part:${hit.of.id}`) } : {}),
         }, h(SettingItemRow, {
           key: hit.of.id,
-          name: available ? name : filled(words.computer, name),
+          ...(!available ? { icon: on === "computer" ? "monitor" : "smartphone" } : {}),
+          name: available ? name : worksOn({ name, on }),
         }));
       }
       case "page": return h(SettingFound, { key: "page:" + hit.of.id, where: toWords(hit.of.name), onOpen: go(hit.of.id), note: asWritten(around.pages().get(hit.of.id) ?? "") });

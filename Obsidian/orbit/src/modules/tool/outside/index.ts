@@ -34,6 +34,24 @@ export class OutsideHub implements Outside {
   #doorPort: number | null = null;
   #doorStop: AbortController | null = null;
   #doorOpening: Promise<number | null> | null = null;
+  #waitSeq = 0;
+
+  #wait(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    const key = `tool.mcp.wait:${++this.#waitSeq}`;
+    return new Promise<void>(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        this.#context.work.forget(key);
+        resolve();
+      };
+      const link = AbortSignal.any([signal]);
+      link.onabort = done;
+      this.#context.work.after(ms, key, () => done());
+    });
+  }
 
   constructor(context: Context, changes: Changes, catalogue: Catalogue) {
     this.#context = context;
@@ -99,8 +117,8 @@ export class OutsideHub implements Outside {
     if (this.#doorOpening) return this.#doorOpening;
     this.#doorOpening = (async () => {
       const controller = new AbortController();
-      const onContextAbort = () => controller.abort();
-      this.#context.signal.addEventListener("abort", onContextAbort, { once: true });
+      const link = AbortSignal.any([this.#context.signal]);
+      link.onabort = () => controller.abort();
       this.#doorStop = controller;
       try {
         const preferredPort = this.#accessRows[0]?.port ?? null;
@@ -181,6 +199,7 @@ export class OutsideHub implements Outside {
       try {
         return await handleMcpBody(request.body, {
           instructions: () => this.#instructions(),
+          wait: (ms, waitSig) => this.#wait(ms, waitSig),
           call: (toolName, args, callSig) => this.#dispatchMcpTool(
             { way: "program", agent: auth.row.agent, session: auth.row.access },
             null,
@@ -197,6 +216,7 @@ export class OutsideHub implements Outside {
 
     return await handleMcpBody(request.body, {
       instructions: () => this.#instructions(),
+      wait: (ms, waitSig) => this.#wait(ms, waitSig),
       call: (toolName, args, callSig) => this.#dispatchMcpTool(
         { way: "program", agent: auth.session.run.by.agent?.id ?? "program", session: auth.session.id },
         auth.session.run,
@@ -258,7 +278,8 @@ export class OutsideHub implements Outside {
       teardown();
       throw new Refusal("cancelled", { zh: "会话已结束", en: "Session ended" });
     }
-    signal.addEventListener("abort", teardown, { once: true });
+    const link = AbortSignal.any([signal]);
+    link.onabort = teardown;
     const port = await this.#ensureDoor();
     if (port === null) {
       teardown();
