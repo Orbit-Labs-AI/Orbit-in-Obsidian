@@ -381,12 +381,9 @@ try {
           await ensureGuideActive();
           await execCommand("orbit:export.run-pdf");
         },
-        ".orbit-dialog",
-        [".orbit-dialog"],
-        () => hand.until("pdf preview settled", () => Boolean(
-          document.querySelector(".orbit-dialog .orbit-export-page canvas")
-          && !document.querySelector(".orbit-dialog .orbit-loading-state"),
-        )),
+        ".orbit-dialog:has(.orbit-export-page canvas)",
+        [".orbit-dialog:has(.orbit-export-page)"],
+        () => hand.until("the pages have settled", () => !document.querySelector(".orbit-dialog .orbit-loading-state")),
       );
     } else {
       skipped.push({ page: "dialog/export-pdf", size: sz.name, reason: "command orbit:export.run-pdf unavailable on this form factor" });
@@ -400,12 +397,9 @@ try {
           await ensureGuideActive();
           await execCommand("orbit:export.run-word");
         },
-        ".orbit-dialog",
-        [".orbit-dialog"],
-        () => hand.until("word summary settled", () => Boolean(
-          document.querySelector(".orbit-dialog .orbit-export-sheet")
-          && !document.querySelector(".orbit-dialog .orbit-loading-state"),
-        )),
+        ".orbit-dialog:has(.orbit-export-sheet)",
+        [".orbit-dialog:has(.orbit-export-sheet)"],
+        () => hand.until("the sheet has settled", () => !document.querySelector(".orbit-dialog .orbit-loading-state")),
       );
     } else {
       skipped.push({ page: "dialog/export-word", size: sz.name, reason: "command orbit:export.run-word unavailable" });
