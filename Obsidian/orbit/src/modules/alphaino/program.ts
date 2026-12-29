@@ -4,6 +4,7 @@ import {
 } from "../../contracts/agent.ts";
 import { answerLength, instructions, isTeamTurn, sendQuestion, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
+import type { PartWorker } from "../../contracts/crew.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
@@ -16,6 +17,7 @@ import type { ToolSpec } from "../../shared/model/session.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
 import { history, turnIn } from "./history.ts";
+import { partWorker, startPart, SWARM_TOOL } from "./part.ts";
 import { pictures, type Attached } from "./pictures.ts";
 import { questionFor, withQuestion, type Reading } from "./question.ts";
 import { talk, whyOf, type Ended, type Errand, type Talk, type ToolInvoke } from "./talk.ts";
@@ -136,6 +138,12 @@ export class Program implements Driver {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
   }
 
+  /** The agents of this device that may take a part of this ask: only the built-in one, and only for the person himself. */
+  participants(ask: Ask): ReadonlyMap<string, PartWorker> {
+    if (ask.asker !== this.#context.me || ask.to.person !== this.#context.me || ask.to.agent !== BUILT_IN) return new Map();
+    return new Map([[BUILT_IN, partWorker(this.#context, this.#door)]]);
+  }
+
   async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
     const { wish } = ask, door = await this.#door(), may = as.may(sendQuestion);
     if (!may.yes) throw cannot("rule", may.says);
@@ -196,7 +204,13 @@ export class Program implements Driver {
     }, whole => draft?.say(whole.includes("⟦") ? unmarked(whole) : whole));
     if ("why" in ended) return ended.why;
     if (!draft) return "no-answer";
-    const { words, cited } = cite(ended.text, sources);
+    let whole = ended.text;
+    if (handoff.crew) {
+      try { whole = await handoff.crew.join(whole); }
+      catch (error) { if (!signal.aborted) throw error; }
+      if (signal.aborted) return "interrupted";
+    }
+    const { words, cited } = cite(whole, sources);
     draft.say(words);
     const used = new Set(cited);
     await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
@@ -271,6 +285,7 @@ export class Program implements Driver {
           recordOwnChanges(parsed.steps, outcome, ownChanged);
           return { text: JSON.stringify(outcome), isError: outcome.state === "failed" || outcome.state === "declined" };
         }
+        case "swarm": return startPart(handoff.crew, call.input);
         case "ask": {
           const raw = call.input;
           const question = typeof raw["question"] === "string" ? raw["question"].trim() : "";
@@ -351,7 +366,7 @@ export class Program implements Driver {
       const begins = await work.run({ lane: "now", signal }, async me => {
         if (!this.#may(me, handoff)) return false;
         this.#starts.set(run, { by: me.by, request, begin: () => {
-          now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, ...(hasTools ? { tools: MODEL_TOOLS } : { answerOnly: true }), pictures: attached.map(({ name, mimeType }) => ({ name, mimeType })) }, take, ...(invoke && { invoke }), say });
+          now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, ...(hasTools ? { tools: handoff.crew ? [...MODEL_TOOLS, SWARM_TOOL] : MODEL_TOOLS } : { answerOnly: true }), pictures: attached.map(({ name, mimeType }) => ({ name, mimeType })) }, take, ...(invoke && { invoke }), say });
           return now.begun;
         } });
         await me.call(sendQuestion, { request, run }, { key: run, signal });
