@@ -321,11 +321,17 @@ export const layers: readonly Proof[] = [
     const result = await screen.run(() => {
       const box = document.querySelector<HTMLElement>(".orbit-picker-list-listbox")!;
       const row = box.querySelector<HTMLElement>('[role="option"]')!;
+      const layer = box.closest<HTMLElement>(".orbit-layer")!;
       const { top, bottom } = box.getBoundingClientRect();
+      const caret = orbit.caretRectOf(window, document.getElementById("compose")!);
       document.body.style.removeProperty("--keyboard-height");
-      return [box.closest<HTMLElement>(".orbit-layer")!.dataset.side, top >= 8 && bottom <= 220, box.clientHeight > 100 && box.clientHeight < box.scrollHeight, row.offsetHeight >= 44, document.activeElement?.id];
+      return {
+        side: layer.dataset.side, inside: top >= 8 && bottom < caret.top,
+        listScrolls: box.clientHeight > 100 && box.clientHeight < box.scrollHeight,
+        layerScrolls: layer.scrollHeight > layer.clientHeight + 1, touch: row.offsetHeight >= 44, focus: document.activeElement?.id,
+      };
     });
-    assert.deepEqual(result, ["above", true, true, true, "compose"]);
+    assert.deepEqual(result, { side: "above", inside: true, listScrolls: true, layerScrolls: false, touch: true, focus: "compose" });
   } },
   { name: "layers stay inside what can be seen, also when the seen part is smaller than the page, as above a keyboard", async run({ screen }) {
     await screen.size(390, 700, true);

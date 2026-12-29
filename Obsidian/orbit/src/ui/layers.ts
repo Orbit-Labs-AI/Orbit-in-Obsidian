@@ -810,7 +810,12 @@ export class Layer implements Steps {
       target = { left: box.left, width: box.width, top: caret.top, height: caret.bottom - caret.top };
     }
     const at = place({ anchor: target, size, room, side, align, gap: GAP_PX, edge: EDGE_PX });
-    if (beside && at.height < size.height) applyRoomVars(element, this.#stack.win, { ...at, height: Math.max(0, at.height - border) });
+    if (beside && at.height < size.height) {
+      const style = this.#stack.win.getComputedStyle(element);
+      const start = parseFloat(style.paddingTop) + element.clientTop;
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      applyRoomVars(element, this.#stack.win, { ...room, top: at.top + start, height: Math.max(0, at.height - border - padding) });
+    }
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
