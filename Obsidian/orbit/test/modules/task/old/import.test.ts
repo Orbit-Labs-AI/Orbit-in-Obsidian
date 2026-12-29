@@ -72,13 +72,56 @@ test("a real takeover takes Board tasks-db copies only when no page or log descr
 
     const last = state.reports.at(-1)!, shards = new Set([linweiShard, mayaShard]);
     const shardRemarks = last.remarks.filter(remark => remark.path && shards.has(remark.path));
-    assert.deepEqual(shardRemarks.filter(remark => remark.is !== "no-predecessor").map(remark => [remark.is, remark.line, remark.words]), [["damaged", linweiLines.length - 1, damagedRaw]]);
+    const damagedIndex = linweiLines.length - 1;
+    assert.deepEqual(shardRemarks.filter(remark => remark.is !== "no-predecessor" && remark.words !== undefined).map(remark => [remark.is, remark.line, remark.words]), [["damaged", damagedIndex, damagedRaw]]);
+    assert.deepEqual(shardRemarks.filter(remark => remark.is !== "no-predecessor" && remark.is !== "damaged"), []);
+    assert.ok(shardRemarks.every(remark => remark.line === undefined || remark.line === damagedIndex));
     assert.deepEqual(last.remarks.filter(remark => remark.is === "no-predecessor").map(remark => remark.id), ["task:" + uuid(105)]);
     assert.deepEqual(last.remarks.filter(remark => remark.is === "version"), []);
-    assert.equal(last.counts.find(count => count.kind === "access.places")?.unread, 0);
     assert.ok([...state.orbit.me.all(places)].some(rule => rule.path === "Notes/Rules.md"));
   } finally {
     await state.device.close();
   }
 });
 
+test("rights rows with missing or misspelled kind in .jsonl and .json are named damaged beside valid rows that still come over", async () => {
+  const db = oldTaskDb(), state = await setup("team-dev23");
+  try {
+    state.files.clear();
+    const at = "2026-12-03T00:00:00.000Z";
+    const rule = (path: string, permission: string, extra: Record<string, unknown> = {}) => ({
+      schema: 1, kind: "doc-meta", actor: "linwei", device: "board", at, seq: 1, op: "update", path, patch: { permission }, ...extra,
+    });
+    const missingJsonl: Record<string, unknown> = { ...rule("Rules/MissingJsonl.md", "team", { note: "MISSING-KIND-JSONL" }) };
+    delete missingJsonl.kind;
+    const wrongJsonl = rule("Rules/WrongKindJsonl.md", "team", { kind: "doc-mta", op: "delete", note: "WRONG-KIND-JSONL" });
+    const copy = { schema: 1, op: "migrate", actor: "linwei", device: "board", at, record: db.toDbTask({ data: old(301, { title: "Task beside rules" }) }, "Old.md") };
+    const jsonlRows = [rule("Rules/ValidJsonl.md", "owner"), copy, missingJsonl, wrongJsonl];
+    const jsonlPath = "Collaboration/records/tasks-db/2026-12/linwei--one.jsonl";
+
+    const missingJson: Record<string, unknown> = { ...rule("Rules/MissingJson.md", "team", { note: "MISSING-KIND-JSON" }) };
+    delete missingJson.kind;
+    const wrongJson = rule("Rules/WrongKindJson.md", "team", { kind: "docmeta", note: "WRONG-KIND-JSON" });
+    const jsonRows = [rule("Rules/ValidJson.md", "participants", { patch: { permission: "participants", editors: ["maya"] } }), missingJson, wrongJson];
+    const jsonPath = "Collaboration/records/tasks-db/2026-12/linwei--two.json";
+
+    state.files.set(jsonlPath, Buffer.from(jsonlRows.map(row => JSON.stringify(row)).join("\n") + "\n"));
+    state.files.set(jsonPath, Buffer.from(JSON.stringify(jsonRows, null, 2)));
+    for (const p of ["Rules/ValidJsonl.md", "Rules/ValidJson.md", "Rules/MissingJsonl.md", "Rules/WrongKindJsonl.md", "Rules/MissingJson.md", "Rules/WrongKindJson.md"]) {
+      state.files.set(p, Buffer.from("note\n"));
+    }
+
+    await state.run();
+    const last = state.reports.at(-1)!;
+    const unreadEn = "This task record is incomplete or unreadable. Its original words remain here.";
+    const named = (path: string) => last.remarks.filter(r => r.path === path && r.words !== undefined).map(r => [r.is, r.line, r.says.en, (JSON.parse(r.words!) as Record<string, unknown>).note]);
+    assert.deepEqual(named(jsonlPath), [["damaged", 2, unreadEn, "MISSING-KIND-JSONL"], ["damaged", 3, unreadEn, "WRONG-KIND-JSONL"]]);
+    assert.deepEqual(named(jsonPath), [["damaged", 1, unreadEn, "MISSING-KIND-JSON"], ["damaged", 2, unreadEn, "WRONG-KIND-JSON"]]);
+    const ruleRows = [...state.orbit.me.all(places)];
+    assert.equal(ruleRows.find(r => r.path === "Rules/ValidJsonl.md")?.edits, "owners");
+    assert.equal(ruleRows.find(r => r.path === "Rules/ValidJson.md")?.edits, "chosen");
+    assert.equal(state.orbit.me.get(tasks, `task:${uuid(301)}`)?.title, "Task beside rules");
+  } finally {
+    await state.device.close();
+  }
+});

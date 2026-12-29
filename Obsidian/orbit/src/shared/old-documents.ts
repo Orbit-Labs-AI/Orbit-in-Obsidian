@@ -3,7 +3,12 @@ import { login } from "./old-discussion.ts";
 import { compare, plain, timeOf, UUID, type Remark } from "./old.ts";
 
 export const policyFile = /^(?:collaboration|agent\/collaboration)\/(?:records\/)?tasks-db\/.+\.jsonl?$/i;
-export const isTaskDbRow = (row: unknown): boolean => plain(row) && row.kind !== "doc-meta" && (row.op === "migrate" || row.op === "create" || row.op === "update" || row.op === "delete");
+export function isTaskDbRow(row: unknown): boolean {
+  if (!plain(row) || row.kind === "doc-meta" || typeof row.path === "string" && row.patch !== undefined) return false;
+  if (row.op === "migrate") return plain(row.record) && typeof row.record.id === "string" && UUID.test(row.record.id);
+  if (row.op === "delete") return typeof row.id === "string" && UUID.test(row.id);
+  return (row.op === "create" || row.op === "update") && typeof row.id === "string" && UUID.test(row.id) && plain(row.values);
+}
 
 export interface DocumentLine {
   at: string; file: string; document: string; event: string;
