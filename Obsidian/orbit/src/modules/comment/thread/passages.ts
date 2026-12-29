@@ -12,6 +12,7 @@ import {
 import { startOnPassages } from "../window/sending.ts";
 import { drawnQuote, passageView } from "../window/standing.ts";
 import { words } from "../window/words.ts";
+import { storiesOf } from "./compare.ts";
 import type { CommentEnv } from "./ground.ts";
 
 export interface PassageSet {
@@ -86,11 +87,17 @@ export function createPassages(
     });
   };
 
+  const stories = storiesOf({
+    env,
+    row: anchor => pointed.value.find(one => one.key === anchor),
+    shownOf: anchor => places.value.get(anchor)?.shown,
+  });
   const forThread = (row: Thread, canPoint: boolean): readonly ThreadPassage[] =>
     row.anchors.map(anchor => {
       const { shown: now } = places.value.get(anchor) ?? {};
-      const file = on.value;
+      const file = on.value, anew = stories.says(anchor), unfold = stories.unfold(anchor, now, canPoint);
       return passageView(anchor, quotes.value.get(anchor) ?? "…", now, {
+        ...(anew ? { says: anew } : {}), ...(unfold ? { unfold } : {}),
         ...(now?.span ? { onJump: jump(anchor) } : {}),
         ...(file && canPoint ? { onChoose: () => env.away(() => choose({ on: file, thread: row.thread, anchor })) } : {}),
       });

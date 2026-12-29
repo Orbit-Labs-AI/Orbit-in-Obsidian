@@ -285,8 +285,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       snapshot: async file => {
         const [engine, text] = await Promise.all([anchorsNow(), textOf(file)]);
         if (!engine || text === null) return null;
-        const { version } = engine.see(file, text);
-        return { version, locate: (read: Evidence) => engine.locate(file, version, read) };
+        const { version, text: words } = engine.see(file, text);
+        return { version, text: words, locate: (read: Evidence) => engine.locate(file, version, read) };
       },
     };
   };

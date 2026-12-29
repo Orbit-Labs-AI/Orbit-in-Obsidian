@@ -28,7 +28,7 @@ export { Diagram, type DiagramError } from "./parts/diagram/diagram.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
 export { dependencyGraph } from "./parts/dependency-graph/dependency-graph.ts";
 export { Diff } from "./parts/diff/diff.ts";
-export { applyDecisions, type Decision, type Passage } from "./parts/diff/engine.ts";
+export { applyDecisions, wordRanges, type Decision, type Passage } from "./parts/diff/engine.ts";
 export { Disclosure, type Fold, type Opened } from "./parts/disclosure/disclosure.ts";
 export { columns, type ColumnsProps, type Lane, type Widths } from "./parts/columns/columns.ts";
 export { describedOf, Field, FieldContext, fieldIds, type FieldIds, type FieldPlace, type ForeignEdit } from "./field/index.ts";

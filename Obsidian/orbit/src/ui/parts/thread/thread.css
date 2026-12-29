@@ -82,7 +82,22 @@
     cursor: auto;
   }
 
+  .orbit-thread-passage-more {
+    display: grid;
+    gap: 6px;
+    min-inline-size: 0;
+    padding-block: 2px 8px;
+  }
+
+  .orbit-thread-passage-unfold > .orbit-icon {
+    flex: none;
+    inline-size: var(--orbit-side);
+    block-size: var(--orbit-side);
+    color: var(--orbit-soft);
+  }
+
   .orbit-thread-passage-btn,
+  .orbit-thread-passage-unfold,
   .orbit-thread-quote {
     display: inline-flex;
     align-items: center;
