@@ -22,6 +22,7 @@ import type { Base, ComposerOptions, DraftKey, FieldOptions, Picked, Sent, TextO
 import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 
 class TestEl {
+  dispatchEvent(_: Event): boolean { return true; }
   readonly tagName: string;
   readonly classes = new Set<string>();
   readonly attrs = new Map<string, string>();
@@ -39,6 +40,7 @@ class TestEl {
   overflowY = "visible";
   readonly ownerDocument: {
     readonly defaultView: {
+      readonly Event: typeof Event;
       readonly localStorage: { getItem(k: string): string | null };
       readonly document: { readonly documentElement: { readonly lang: string } };
       getSelection(): { readonly isCollapsed: boolean } | null;
@@ -59,6 +61,7 @@ class TestEl {
     this.tagName = tag.toUpperCase();
     this.ownerDocument = {
       defaultView: {
+        Event,
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
         getSelection: () => ({ isCollapsed: true }),
