@@ -212,6 +212,18 @@ try {
     20_000,
   );
 
+  const settled = () => until(
+    "Git sync settled",
+    () => session.host.eval(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named("sync.now"), {});
+      return out.phase;
+    }),
+    phase => phase === "settled",
+    20_000,
+  );
+  // Whether Git ignores a file is known only after a round has covered it (core-169).
+  await settled();
   const preview = await call(session, "lifecycle.impact", { path: "Plans/Target.md", action: "delete" }) as {
     stamp: string;
     attachments?: readonly { path: string; destination: string; stays: { en: string; zh: string } | null }[];
@@ -231,16 +243,7 @@ try {
     assert.equal(row!.stays!.en.includes("Private") || row!.stays!.en.includes("Secret"), false, "stays reason must never leak private path");
   }
 
-  await until(
-    "Git sync settled",
-    () => session.host.eval(async () => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const { out } = await orbit.me.call(orbit.named("sync.now"), {});
-      return out.phase;
-    }),
-    phase => phase === "settled",
-    20_000,
-  );
+  await settled();
   await call(session, "lifecycle.delete", { path: "Plans/Target.md", stamp: preview.stamp });
 
   const afterDelete = await until(
