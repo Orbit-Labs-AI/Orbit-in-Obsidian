@@ -163,7 +163,33 @@ test("an OpenAI answer limit below 16 tells a person what to choose in plain wor
   const found = plan({ ...openai, longest: 5 }, { model: "openai/gpt-5.4", level: "high" });
   ok("why" in found && found.why === "hard-output-limit-unsupported");
   match(found.says.en, /Choose 0 or at least 16 tokens for this model/);
+  match(found.says.en, /0.*decide/i);
   strictEqual(/length guidance|route|cap/i.test(found.says.en), false);
+  match(found.says.zh, /0.*由模型决定/);
   match(found.says.zh, /0.*16/);
   strictEqual(/路线|长度提示/.test(found.says.zh), false);
+});
+
+test("duplicate account IDs or more than 100 accounts are refused as unreadable", { tags: ["model.why-not"] }, () => {
+  strictEqual(why({ accounts: [work, { ...work, state: "missing" }] }), "accounts-unreadable");
+  const over = Array.from({ length: 101 }, (_, i) => ({ ...work, account: `account:m${i}` as const, label: `Key ${i}` }));
+  strictEqual(why({ accounts: over }), "accounts-unreadable");
+  const atCap = over.slice(0, 100);
+  strictEqual(why({ accounts: atCap, payers: [{ provider: "anthropic", account: atCap[0]!.account, label: atCap[0]!.label }] }), null);
+});
+
+test("the default 16,000-token answer limit works at the highest thinking level of every offered model and clamps to smaller models", { tags: ["model.longest-answer"] }, () => {
+  for (const model of piModels) {
+    const payer = { ...work, provider: model.provider };
+    const levels = selection(facts()).models().find(one => one.model === `${model.provider}/${model.id}`)!.levels;
+    const highest = levels.at(-1)!;
+    const resolved = planned({ accounts: [payer], payers: [{ provider: model.provider, account: payer.account, label: payer.label }], longest: 16_000 },
+      { model: `${model.provider}/${model.id}`, level: highest });
+    strictEqual(resolved.handle.answerLimit?.maxOutputTokens, Math.min(16_000, model.maxTokens));
+  }
+  const smallCat = {
+    ...catalogue,
+    providers: catalogue.providers.map(p => ({ ...p, models: p.models.map(m => m.type === "chat" ? { ...m, maxTokens: 8_192 } : m) })),
+  };
+  strictEqual(planned({ catalogue: smallCat, longest: 16_000 }).handle.answerLimit?.maxOutputTokens, 8_192);
 });

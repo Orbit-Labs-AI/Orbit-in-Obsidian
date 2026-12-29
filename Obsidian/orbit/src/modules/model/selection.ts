@@ -27,25 +27,30 @@ export interface Plan {
 
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
+export const accountsFailed = blockedBy("accounts-off", "现在读不到模型账号，暂时不会发送。请稍后再试。", "Model accounts can't be read right now, so nothing is sent. Try again in a moment.");
 export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
 
+const MAX_ACCOUNTS = 100;
 const unsafeText = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 const concrete = (value: string) => value.length > 0 && value === value.trim() && !unsafeText.test(value);
 const checkedAccounts = new WeakSet<readonly AccountFacts[]>();
 
 export function readAccounts(raw: unknown): readonly AccountFacts[] | Blocked {
-  if (!Array.isArray(raw)) return accountsUnreadable;
+  if (!Array.isArray(raw) || raw.length > MAX_ACCOUNTS) return accountsUnreadable;
   if (checkedAccounts.has(raw as readonly AccountFacts[])) return raw as readonly AccountFacts[];
   const out: AccountFacts[] = [];
+  const seen = new Set<string>();
   for (const row of raw) {
     const valid = accountFacts.check(row);
     if (!valid.ok) return accountsUnreadable;
     const { value } = valid;
-    if (!concrete(value.account) || !concrete(value.provider) || !concrete(value.label)) return accountsUnreadable;
+    if (!concrete(value.account) || !concrete(value.provider) || !concrete(value.label) || seen.has(value.account)) return accountsUnreadable;
+    seen.add(value.account);
     out.push(value);
   }
-  checkedAccounts.add(out);
-  return out;
+  const frozen = Object.freeze(out);
+  checkedAccounts.add(frozen);
+  return frozen;
 }
 
 const addresses: Readonly<Record<string, (model: string) => string>> = {
@@ -121,7 +126,7 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
     if (!found.ok) {
       if (found.code === "hard-output-limit-unsupported") {
         return model.api === "openai-responses" && longest > 0 && longest < 16
-          ? blockedBy(found.code, "这个模型的一次回答上限请选择 0，或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model.")
+          ? blockedBy(found.code, "这个模型的一次回答上限请选择 0（由模型决定），或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model (0 lets the model decide).")
           : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
       }
       return { why: found.code, says: found.text };
