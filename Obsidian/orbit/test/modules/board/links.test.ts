@@ -13,7 +13,7 @@ import { Looks } from "../../../src/ui/shell/looks.ts"
 import { linkAddress, readLink } from "../../../src/ui/index.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 import { effect } from "@preact/signals"
 
@@ -24,8 +24,8 @@ const beside: readonly Module[] = [
 ]
 
 async function desk(Kind: typeof Alone = Alone, person = "ada", options: { readonly world?: World; readonly withClipboard?: boolean } = {}) {
-  const world = options.world ?? new World(17), opened: unknown[] = [], copied: string[] = [], mods = [projectMod, taskMod, ...beside, boardMod]
-  const device = new Kind(world, mods, person)
+  const world = options.world ?? new World(17), opened: unknown[] = [], copied: string[] = [], mods = [projectMod, anchor, taskMod, ...beside, boardMod]
+  const device = new Kind(world, mods, person, { privacy: { tell() {} } })
   let orbit!: Orbit
   const setup = device.setup()
   orbit = await world.finish(Orbit.open(device.host(), mods, {
@@ -54,7 +54,7 @@ function openTab(from: Awaited<ReturnType<typeof desk>>, input: { readonly start
   return { opened, close: () => { ctrl.abort(); for (const stop of stops) stop() } }
 }
 
-test("two tabs keep independent looks over restart via screen.look/screen.keep, back/forward restores filter and layout, and no search word enters workspace.json or kept look", async () => {
+test("two tabs keep independent looks over restart via screen.look/screen.keep, back/forward restores filter and layout, and no search word enters workspace.json or kept look", { tags: ["board.device-view"] }, async () => {
   const from = await desk(Member, "ada")
   const { out: { view: savedKey } } = await from.world.finish(from.me.call(createView, { name: "Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true }))
   const storage = new Map<string, unknown>(), keep = { read: (k: string) => storage.get(k) ?? null, write: (k: string, v: unknown) => { if (v === null) storage.delete(k); else storage.set(k, v); return true } }
@@ -87,7 +87,7 @@ test("two tabs keep independent looks over restart via screen.look/screen.keep, 
   reopenedB.close(); restoredB.end()
 })
 
-test("board.open with person visits that member's tasks in a team without touching kept tab look, and ignores person when alone", async () => {
+test("board.open with person visits that member's tasks in a team without touching kept tab look, and ignores person when alone", { tags: ["board.open"] }, async () => {
   const team = await desk(Member, "ada")
   const aliceTask = await team.make({ title: "Alice item" })
   await team.world.finish(team.me.call(assignTask, { tasks: [aliceTask], add: [{ to: "person", person: "gh-alice" }] }))
@@ -184,4 +184,28 @@ test("board.copy-link names saved views by ID only, strips search and team field
 
   const noClip = await desk(Alone, "ada", { withClipboard: false })
   strictEqual(noClip.me.may(copyViewLink, { start: "all" }).yes, false)
+})
+
+test("board.copy-link refuses private saved views and strips private task filters from copied view links", { tags: ["board.visit-view", "board.shared-views"] }, async () => {
+  const team = await desk(Member, "ada")
+  const sharedTask = await team.make({ title: "Team work" })
+  const privateTask = await team.make({ title: "Personal work", private: true })
+  const { out: { view: privateView } } = await team.world.finish(team.me.call(createView, { name: "My private view", view: { layout: "list", filters: { parent: [privateTask] } }, shared: false }))
+  const { out: { view: sharedView } } = await team.world.finish(team.me.call(createView, { name: "Team sprint", view: { layout: "list", filters: { parent: [sharedTask] } }, shared: true }))
+
+  await rejects(team.world.finish(team.me.call(copyViewLink, { start: privateView }, { press: team.orbit.press() })), (err: unknown) => err instanceof Refusal && err.code === "private")
+  strictEqual(team.copied.length, 0)
+
+  const { out: unsaved } = await team.world.finish(team.me.call(copyViewLink, {
+    view: { layout: "list", filters: { parent: [sharedTask, privateTask], related: { not: [privateTask] } } },
+  }, { press: team.orbit.press() }))
+  ok(!unsaved.link.includes(privateTask), "private task key is stripped from unsaved view link")
+  deepStrictEqual(readLink(boardLink, unsaved.link), { view: { layout: "list", filters: { parent: [sharedTask] } } })
+
+  const { out: onlyPriv } = await team.world.finish(team.me.call(copyViewLink, {
+    start: sharedView,
+    view: { layout: "list", filters: { parent: [sharedTask, privateTask] } },
+  }, { press: team.orbit.press() }))
+  ok(!onlyPriv.link.includes(privateTask), "private filter override is stripped before comparing with saved view")
+  deepStrictEqual(readLink(boardLink, onlyPriv.link), { start: sharedView })
 })

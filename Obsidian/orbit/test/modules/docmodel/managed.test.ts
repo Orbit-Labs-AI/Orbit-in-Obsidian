@@ -504,8 +504,34 @@ test("the notes of a module end with it, and it gets new ones when it is back", 
   await turn(true)
   await one.world.run()
   assert.notEqual(doors.task, notes)
+  assert.equal(await refused(one, notes.read({ file: DELTA }, me)), "off")
   assert.equal((await one.world.finish(doors.task.read({ file: DELTA }, me))).text, TEXT)
   await one.close()
+})
+
+test("a refused start leaves notes pending until the holder runs, without reissuing anyone else's notes", { tags: ["docmodel.managed-regions"] }, async t => {
+  const received: ManagedNotes[] = [], other: ManagedNotes[] = []
+  const property = keeps("property", notes => received.push(notes))
+  let ready = false, attempts = 0
+  const one = await openDesk({ [DELTA]: TEXT }, true, [keeps("task", notes => other.push(notes)), {
+    of: property.of, async load() {
+      attempts++
+      if (!ready) throw new Refusal("off", "The window is not ready")
+      return property.load()
+    },
+  }])
+  t.after(() => one.close())
+  await one.world.finish(one.orbit.part("docmodel").start())
+  await one.world.run()
+  assert.equal(attempts, 1)
+  assert.equal(received.length, 0)
+  assert.equal(other.length, 1)
+  ready = true
+  await one.world.finish(one.orbit.part("property").start())
+  await one.world.run()
+  assert.equal(received.length, 1)
+  assert.equal(other.length, 1)
+  assert.equal((await one.world.finish(received[0]!.read({ file: DELTA }, one.orbit.me))).text, TEXT)
 })
 
 test("a module that needs docmodel gets its notes when it starts, whoever starts first", { tags: ["docmodel.managed-regions"] }, async () => {

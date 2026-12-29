@@ -1429,4 +1429,66 @@ export const patterns: readonly Proof[] = [
       assert.equal(result.latestAfterNewAppend, true, `real new entry must still show Jump to latest: ${JSON.stringify(result)}`);
     },
   },
+  {
+    name: "an interactive block keeps its distance from the text around it and from the next block",
+    async run({ screen }) {
+      await screen.run(() => {
+        const block = () => orbit.createElement(orbit.InteractiveBlock, { kind: "form", title: ["表单", "Form"] });
+        orbit.stand("blk-gap", () => [orbit.createElement("p", { class: "orbit" }, "before"), block(), block(), orbit.createElement("p", { class: "orbit" }, "after")], "width:420px;padding:12px");
+      });
+      await screen.rest(40);
+      const gaps = await screen.run(() => {
+        const [before, first, second, after] = [...document.querySelectorAll<HTMLElement>("#blk-gap > .orbit-root > *")].map(one => one.getBoundingClientRect());
+        return [first!.top - before!.bottom, second!.top - first!.bottom, after!.top - second!.bottom].map(Math.round);
+      });
+      assert.ok(gaps.every(gap => gap >= 4), "the distances around the blocks: " + gaps);
+    },
+  },
+  {
+    name: "an entry whose text cannot be drawn says so in one line, and the other entries stay",
+    async run({ screen }) {
+      await screen.run(() => {
+        const body = (text: string) => ({ key: text, draw(el: HTMLElement) { el.textContent = text; } }), person = { name: "林澈", kind: "person" as const };
+        orbit.stand("thr-undrawn", () => orbit.h(orbit.Thread, { label: ["讨论", "Thread"], entries: [
+          { id: "e1", author: person, body: body("第一条") },
+          { id: "e2", author: person, body: { key: "bad", draw() { throw new Error("draw failed"); } } },
+          { id: "e3", author: person, body: body("第三条") },
+        ] }), "width:420px;height:420px;overflow:auto");
+      });
+      await screen.rest(60);
+      const seen = await screen.run(() => ({ bodies: [...document.querySelectorAll("#thr-undrawn .orbit-thread-entry-body")].map(one => one.textContent), errors: orbit.errors.splice(0) }));
+      assert.deepEqual(seen, { bodies: ["第一条", "这条记录的内容没能显示。", "第三条"], errors: ["draw failed"] });
+    },
+  },
+  {
+    name: "a resolved thread says so once, and the count of its entries stands beside the sign",
+    async run({ screen }) {
+      await screen.size(360, 600);
+      await screen.run(() => {
+        const body = (text: string) => ({ key: text, draw(el: HTMLElement) { el.textContent = text; } }), person = { name: "林澈", kind: "person" as const };
+        orbit.stand("thr-done", () => orbit.h(orbit.Thread, { label: ["已解决讨论", "Resolved thread"], status: "resolved", onReopen: () => {}, entries: [1, 2, 3].map(n => ({ id: "e" + n, author: person, body: body("第 " + n + " 条") })) }), "width:360px");
+      });
+      await screen.rest(60);
+      const row = await screen.run(() => {
+        const toggle = document.querySelector<HTMLElement>("#thr-done .orbit-thread-resolved-toggle")!;
+        return { said: (toggle.textContent!.match(/已解决|resolved/gi) ?? []).length, entries: toggle.textContent!.includes("3 条记录") };
+      });
+      assert.deepEqual(row, { said: 1, entries: true });
+    },
+  },
+  {
+    name: "the seal of a person mark stands on the middle of the name beside it, alone and in a picker",
+    async run({ screen }) {
+      await screen.run(() => {
+        const value = orbit.state("a");
+        orbit.stand("pm", () => [orbit.h(orbit.PersonMark, { name: "林澈", kind: "person", seal: true }), orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], kind: "people", options: [{ id: "a", label: ["林澈", "Lin"], person: { name: "林澈", kind: "person" } }], value })], "width:400px;padding:20px");
+      });
+      await screen.rest(60);
+      const offs = await screen.run(() => [...document.querySelectorAll("#pm .orbit-person-mark")].map(mark => {
+        const seal = mark.querySelector(".orbit-person-mark-seal")!.getBoundingClientRect(), name = mark.querySelector(".orbit-person-mark-name")!.getBoundingClientRect();
+        return Math.round(((seal.top + seal.bottom) / 2 - (name.top + name.bottom) / 2) * 10) / 10;
+      }));
+      assert.ok(offs.length >= 2 && offs.every(off => Math.abs(off) <= 1), "seal middle against name middle, in px: " + offs);
+    },
+  },
 ];

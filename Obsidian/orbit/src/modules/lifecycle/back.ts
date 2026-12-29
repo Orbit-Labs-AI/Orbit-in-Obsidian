@@ -7,6 +7,7 @@ import { digest, files, type Context, type Stamp, type Eye, type Origin, type Re
 import { pathKey } from "./attachments.ts";
 import type { OutcomeEntry } from "./move.ts";
 import { approvedFiles } from "./members.ts";
+import { wasRenamedElsewhere } from "./move.ts";
 import { changed, planAction, type PlannedRoot, type PlanDeps } from "./plan.ts";
 
 export interface BackDeps extends PlanDeps {
@@ -69,7 +70,7 @@ async function returnFiles(
   caller: Speaker,
   selection?: readonly string[],
 ): Promise<void> {
-  const { context, results, proof } = deps;
+  const { context, results, proof, register } = deps;
   if (row.$.open.length) return;
   if (row.$.made.old) {
     if (row.action !== "archive" || !selection?.length || !approvedReturn(context, context.wrote(outcomes, row.ticket, "returning"))) return;
@@ -100,6 +101,10 @@ async function returnFiles(
     try {
       if (vault.get(item.path)) {
         if ((!item.to || !vault.get(item.to)) && await matchingProof(item.path, item.evidence)) back.add(item.path);
+        continue;
+      }
+      if (row.action !== "archive" && item.path === row.path && wasRenamedElsewhere(register, context, row.file ?? undefined, item.path)) {
+        back.add(item.path);
         continue;
       }
       if (row.action === "archive") {

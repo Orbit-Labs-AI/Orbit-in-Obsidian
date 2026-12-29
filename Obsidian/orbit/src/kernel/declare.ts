@@ -239,7 +239,7 @@ export interface Pane {
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
 export type RequestVia = "window" | "note" | "agent";
 export type Origin =
-  | { readonly is: "typed" }
+  | { readonly is: "typed"; readonly pasted?: true; readonly history?: true }
   | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
@@ -270,6 +270,7 @@ export interface FileInfo {
 }
 
 export interface Files {
+  readonly notes?: number;
   all(): Iterable<FileInfo>;
   get(path: string): FileInfo | undefined;
   read(path: string): Promise<string>;
@@ -293,6 +294,7 @@ export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesCh
 
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
+
 export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
@@ -306,7 +308,7 @@ export interface Setting<T = any> extends Meta {
   readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device"; readonly private?: true; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
-  readonly agent?: "may" | "asks";
+  readonly agent: "may" | "asks";
 }
 export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type" | "locks"> & { type: Type<T>; normal: NoInfer<T>; locks?: readonly NoInfer<T>[] } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export interface Contract {
@@ -320,6 +322,7 @@ export interface Contract {
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
+  readonly writeReads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;
   readonly events?: readonly Event<any>[];

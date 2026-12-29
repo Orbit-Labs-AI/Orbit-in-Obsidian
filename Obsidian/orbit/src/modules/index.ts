@@ -1,4 +1,5 @@
 import { accessModule, recordRule } from "../contracts/access.ts";
+import { activityModule } from "../contracts/activity.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule, chats, turns } from "../contracts/alphaino.ts";
@@ -18,9 +19,11 @@ import { diagramModule } from "../contracts/diagram.ts";
 import { composeModule } from "../contracts/compose.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
+import { propertyModule } from "../contracts/property.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
+import { flowModule } from "../contracts/flow.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { gitModule } from "../contracts/git.ts";
 import { genuiModule } from "../contracts/genui.ts";
@@ -35,16 +38,17 @@ import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { entries, forgotten, memoryModule, memoryRefusals } from "../contracts/memory.ts";
-import { mentionModule } from "../contracts/mention.ts";
+import { mentionLinks, mentionModule } from "../contracts/mention.ts";
 import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
-import { metricsModule } from "../contracts/metrics.ts";
+import { countKey, days, metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
-import { projectModule } from "../contracts/project.ts";
-import { reviewModule } from "../contracts/review.ts";
+import { projectModule, projects } from "../contracts/project.ts";
+import { reviewModule, reviews, reviewTexts } from "../contracts/review.ts";
 import { searchModule } from "../contracts/search.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule } from "../contracts/sync.ts";
+import { systemModule } from "../contracts/system.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
 import { toolModule } from "../contracts/tool.ts";
 import { templateModule } from "../contracts/template.ts";
@@ -54,12 +58,27 @@ import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeLink } from "./mention/convert/rights.ts";
 import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
+import { mayChangeProject } from "./project/rights.ts";
+import { mayChangeReview, mayChangeReviewText } from "./review/rule.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
   ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
+});
+
+const daysDenied = { yes: false, code: "not-allowed", says: { zh: "只有本人可以修改自己的每日统计。", en: "Only the author can change their own daily counts." } } as const;
+const daysRule = recordRule(days, (change, by) => {
+  if (by.agent) return daysDenied;
+  if (change.is === "create") {
+    const { day, from } = change.set;
+    if (!day || !from) return daysDenied;
+    return change.key === countKey(day, from, by.person, by.device, false) || change.key === countKey(day, from, by.person, by.device, true) ? { yes: true } : daysDenied;
+  }
+  const maker = change.before.$.made.by;
+  return maker && !maker.agent && maker.person === by.person ? { yes: true } : daysDenied;
 });
 
 const forgottenRule = recordRule(forgotten, (change, by) => {
@@ -76,6 +95,7 @@ const forgottenRule = recordRule(forgotten, (change, by) => {
 
 export const modules: readonly Module[] = [
   { of: accessModule, load: () => import("./access/index.ts") },
+  { of: activityModule, load: () => import("./activity/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: guarded(alphainoModule, recordRule(chats, mayChangeChat), recordRule(turns, mayChangeTurn, [chats])), load: () => import("./alphaino/index.ts") },
@@ -95,9 +115,11 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: composeModule, load: () => import("./compose/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
+  { of: propertyModule, load: () => import("./property/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
+  { of: flowModule, load: () => import("./flow/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
   { of: gitModule, load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
@@ -113,16 +135,17 @@ export const modules: readonly Module[] = [
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },
-  { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
   { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
-  { of: metricsModule, load: () => import("./metrics/index.ts") },
+  { of: guarded(metricsModule, daysRule), load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
-  { of: projectModule, load: () => import("./project/index.ts") },
-  { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
+  { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: searchModule, load: () => import("./search/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
-  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/wire.ts") },
+  { of: systemModule, load: () => import("./system/index.ts") },
   { of: toolModule, load: () => import("./tool/index.ts") },
   { of: templateModule, load: () => import("./template/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },

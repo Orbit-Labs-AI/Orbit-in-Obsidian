@@ -432,7 +432,7 @@ test("card requests follow live Orbit language changes via surroundingsChanged a
   await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
 
   const snap = (language: "zh" | "en"): Surroundings => ({
-    language,
+    language, app: "1.16",
     platform: "mac",
     system: "mac",
     form: "computer",

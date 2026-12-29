@@ -2,14 +2,15 @@ import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { createGuideHelp } from "../guide-help.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Child, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
-import { focusDialog } from "../layers.ts";
+import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -70,7 +71,10 @@ export class Shell extends Component {
   });
   readonly #around: Around;
   readonly pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.pressed);
+  readonly #refused = refusals(() => this.#running, this.pressed, async (path, line) => {
+    const before = (await this.#notes.text(path) ?? "").split("\n").slice(0, line), to = before.join("\n").length;
+    await this.#notes.show(path, { from: to - (before.at(-1)?.length ?? 0), to });
+  });
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
@@ -91,8 +95,27 @@ export class Shell extends Component {
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
+    const guide = createGuideHelp(
+      () => {
+        this.#turn.value;
+        const orbit = (this.#orbit.value, this.#running);
+        if (!orbit || !orbit.operations().some(op => op.id === "system.open-guide")) return null;
+        return {
+          workspace: orbit.me.workspace.kind,
+          role: orbit.me.workspace.kind === "team" && orbit.me.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+          allows: when => orbit.unmet(when) === undefined,
+        };
+      },
+      async (target, event) => {
+        const orbit = this.#running;
+        if (!orbit) throw notReady();
+        const op = orbit.operations().find(one => one.id === "system.open-guide");
+        if (!op) return;
+        await orbit.me.call(op, target, { press: this.pressed(event) });
+      },
+    );
     this.#pluginHost = obsidianHost(plugin.app, {
-      language, leaving: this.#ending.signal,
+      language, leaving: this.#ending.signal, guide,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error) && !isQuiet(error)) console.error(error);
@@ -100,7 +123,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     this.#standIns = new StandInRegistry(error => this.#pluginHost.report(error));
     this.#pasting = new PastingRegistry(error => this.#pluginHost.report(error));
@@ -185,6 +208,21 @@ export class Shell extends Component {
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      async openFolder(path) {
+        const { vault, workspace } = shell.#plugin.app;
+        const folder = path ? vault.getFolderByPath(path) : vault.getRoot();
+        const leaf = workspace.getLeavesOfType("file-explorer")[0];
+        if (!folder || !leaf) return false;
+        await workspace.revealLeaf(leaf);
+        const view = leaf.view as typeof leaf.view & {
+          revealInFolder?(target: TAbstractFile): void;
+          fileItems?: Record<string, { setCollapsed?(closed: boolean): Promise<void> | void }>;
+        };
+        if (!view.revealInFolder) return false;
+        view.revealInFolder(folder);
+        await view.fileItems?.[folder.path]?.setCollapsed?.(false);
+        return true;
+      },
       searchVault: query => searchVault(this.#plugin.app, query),
       stay: until => {
         if (session.life.ended || !shell.#running) throw notReady();
@@ -360,7 +398,7 @@ export class Shell extends Component {
     if (!this.#belongs(declared)) throw this.#running ? gone() : notReady();
     const type = (what.data as ViewData | DialogData).input, found = taken(type, input);
     if (!found.ok) throw lacking(declared.what.name);
-    if (what.to === views) await reveal(this.#plugin.app, declared, found.value, activeWindow);
+    if (what.to === views) { closeDialogs(this.here); await reveal(this.#plugin.app, declared, found.value, activeWindow); }
     else this.#dialog(declared, found.value);
   }
 
@@ -378,6 +416,7 @@ export class Shell extends Component {
   #placesFor(id: string, leaf: WorkspaceLeaf) {
     const { app } = this.#plugin;
     return computed(() => {
+      if (id === "system.guide-view") return [];
       this.#layout.value;
       const all = this.#places.value;
       if (!all || isBeside(app, leaf)) return [];

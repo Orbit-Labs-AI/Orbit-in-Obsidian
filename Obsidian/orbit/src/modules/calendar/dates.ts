@@ -4,7 +4,7 @@ import { Refusal, type Context, type Day, type Eye, type Item, type Key } from "
 import { daysBetween, localDay } from "../../shared/day.ts";
 
 export type Source = Item<Record<never, never>, DatedSource>;
-export interface Asked { readonly from: Day; readonly to: Day; readonly mine?: boolean | undefined; readonly project?: Key<"project"> | undefined; readonly undated?: boolean | undefined }
+export interface Asked { readonly from: Day; readonly to: Day; readonly mine?: boolean | undefined; readonly project?: Key<"project"> | undefined; readonly undated?: boolean | undefined; readonly visibility?: "shared" | undefined }
 
 const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0, last = "~";
 /** By day; in a day what is still open comes first, then what has an hour. */
@@ -29,10 +29,10 @@ export class Dates {
   get today(): Day { return localDay(this.#context.now()) as Day; }
 
   /** `today`: as it would be on another day. */
-  async read(look: Eye, { from, to, mine, project, undated = false }: Asked, today: Day = this.today) {
+  async read(look: Eye, { from, to, mine, project, undated = false, visibility }: Asked, today: Day = this.today) {
     if (to < from || daysBetween(from, to) > limits.days) throw new Refusal("span", listDated.refuses!["span"]!);
     await this.#sources.ready;
-    const span: Span = { from, to, today, late: from <= today && today <= to, undated }, missing: Missing[number][] = [];
+    const span: Span = { from, to, today, late: from <= today && today <= to, undated, visibility }, missing: Missing[number][] = [];
     const found = (await Promise.all(this.#sources.now.map(async source => {
       try {
         const all = await (source.code ?? await source.load()).read(look, span);

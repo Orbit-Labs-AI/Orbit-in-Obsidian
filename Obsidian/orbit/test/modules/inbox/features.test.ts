@@ -267,6 +267,75 @@ test("inbox.held-rows surfaces unreadable, pending and conflicting tasks and dec
   assert.ok(heldDecision.line);
 });
 
+test("snoozed Progress stands under Put away until its time and returns to Progress, unread, never to waiting work", { tags: ["inbox.progress", "inbox.snooze"] }, async () => {
+  const { world, me, list, orbit } = await alone();
+  const during = async <T>(work: PromiseLike<T>) => {
+    let settled: { value: T } | { error: unknown } | undefined;
+    work.then(value => { settled = { value }; }, error => { settled = { error }; });
+    await world.run(world.now + 1_000);
+    assert.ok(settled, "work did not settle within 1s");
+    if ("error" in settled) throw settled.error;
+    return settled.value;
+  };
+  const agent = orbit.as({ person: "me", agent: { id: "alphaino", model: "claude-opus" } }, "agent");
+  await me(createTask, { title: "Charts delivered", status: "done", due: null });
+  const [one] = (await list("progress")).entries;
+  assert.ok(one);
+  const entries = [{ entry: one.entry, round: one.round }];
+  await me(updateEntries, { entries, set: { read: true } });
+  assert.equal((await list("progress")).entries[0]?.read, true);
+
+  const seenProgress: Listed[][] = [], seenWaiting: number[] = [];
+  const stopProgress = orbit.me.answer(listWaiting, { of: "progress" }, ({ entries: rows }) => { seenProgress.push([...rows]); });
+  const stopWaiting = orbit.me.answer(countWaiting, {}, ({ count }) => { seenWaiting.push(count); });
+  await world.run(world.now + 1_000);
+
+  const until = new Date(world.now + HOUR).toISOString();
+  await during(orbit.me.call(updateEntries, { entries, set: { until } }));
+
+  const away = (await during(orbit.me.call(listWaiting, { of: "away" }))).out;
+  assert.deepEqual(away.entries.map(({ entry, round, until: at }) => ({ entry, round, until: at })), [{ entry: one.entry, round: one.round, until }]);
+  assert.equal(away.all, 1);
+  assert.equal((await during(orbit.me.call(listWaiting, { of: "progress" }))).out.all, 0);
+  const waitingWhile = (await during(orbit.me.call(listWaiting, {}))).out;
+  assert.deepEqual(waitingWhile.counts, { waiting: 0, unread: 0, away: 1 });
+  assert.equal(waitingWhile.entries.length, 0);
+  assert.equal((await during(orbit.me.call(countWaiting, {}))).out.count, 0);
+  assert.equal(seenProgress.at(-1)?.length, 0);
+  assert.equal(seenWaiting.at(-1), 0);
+
+  await world.run(world.now + 2 * HOUR);
+  assert.deepEqual(seenProgress.at(-1)?.map(row => [row.entry, row.read, row.until]), [[one.entry, false, null]]);
+  assert.equal(seenWaiting.at(-1), 0);
+  stopProgress();
+  stopWaiting();
+
+  assert.deepEqual((await list("progress")).entries.map(row => [row.entry, row.read, row.until]), [[one.entry, false, null]]);
+  assert.equal((await list("away")).all, 0);
+  assert.deepEqual((await list()).counts, { waiting: 0, unread: 0, away: 0 });
+  assert.equal((await list()).entries.length, 0);
+  assert.equal((await me(countWaiting, {})).count, 0);
+
+  await me(updateEntries, { entries, set: { read: true } });
+  const agentUntil = new Date(world.now + HOUR).toISOString();
+  await during(agent.call(updateEntries, { entries, set: { until: agentUntil } }));
+  assert.deepEqual((await during(orbit.me.call(listWaiting, { of: "away" }))).out.entries.map(row => [row.entry, row.until]), [[one.entry, agentUntil]]);
+  assert.equal((await during(orbit.me.call(listWaiting, { of: "progress" }))).out.all, 0);
+  assert.equal((await during(orbit.me.call(countWaiting, {}))).out.count, 0);
+  await world.run(world.now + 2 * HOUR);
+  assert.deepEqual((await list("progress")).entries.map(row => [row.entry, row.read, row.until]), [[one.entry, false, null]]);
+  assert.equal((await list("away")).all, 0);
+  assert.equal((await me(countWaiting, {})).count, 0);
+
+  const putBackUntil = new Date(world.now + HOUR).toISOString();
+  await during(orbit.me.call(updateEntries, { entries, set: { until: putBackUntil } }));
+  assert.equal((await during(orbit.me.call(listWaiting, { of: "away" }))).out.all, 1);
+  await during(orbit.me.call(updateEntries, { entries, set: { away: false } }));
+  assert.deepEqual((await list("progress")).entries.map(row => [row.entry, row.until]), [[one.entry, null]]);
+  assert.equal((await list("away")).all, 0);
+  assert.equal((await me(countWaiting, {})).count, 0);
+});
+
 test("put-away Progress counts under Put away and returns to Progress, never to waiting work", { tags: ["inbox.progress", "inbox.todo-archive"] }, async () => {
   const { me, list } = await alone();
   await me(createTask, { title: "Charts delivered", status: "done", due: null });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { assertSteps, countSteps } from "../kit/count-steps.ts";
 import { changeOf, linesOf, wordsIn } from "../../src/shared/writing/change.ts";
 import { FEWEST, keywords, termsIn, termsOfDay } from "../../src/shared/writing/terms.ts";
 import { countWords, visible } from "../../src/shared/writing/words.ts";
@@ -33,11 +34,11 @@ test("what was rewritten counts both ways, what moved or only looks different co
   assert.deepEqual(counts("一二三四", "一二五三四"), [1, 0, true]);
 });
 
-test("a note that is replaced as a whole is counted in time that grows with its length", { tags: ["metrics.bulk-writing"] }, () => {
+test("a note that is replaced as a whole is counted in steps that grow with its length", { tags: ["metrics.bulk-writing"] }, t => {
   const lines = (word: string) => Array.from({ length: 20_000 }, (_, n) => word + " " + n).join("\n"), before = linesOf(lines("old")), after = linesOf(lines("new"));
-  const began = performance.now(), { plus, minus } = changeOf(before, after);
+  const steps = countSteps(), { plus, minus } = changeOf(before, after);
+  assertSteps(t, steps() / 40_000, 50, "counting 40,000 lines, for each line");
   assert.deepEqual([plus, minus], [40_000, 40_000]);
-  assert.ok(performance.now() - began < 2_000);
 });
 
 test("a name that somebody writes goes along whole, so that it is known whom the words name", { tags: ["metrics.collaboration"] }, () => {

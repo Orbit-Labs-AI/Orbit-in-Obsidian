@@ -31,6 +31,8 @@ export type LayerOptions = {
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
   readonly beside?: true;
+  /** It speaks of the place beside it. What opens elsewhere leaves it open, and Escape belongs to the place in which the focus is. */
+  readonly stays?: true;
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
@@ -420,7 +422,12 @@ class Stack {
     for (const claim of [...this.claims].reverse()) if (claim(event)) return true;
     const top = this.#top("message");
     if (!top) return false;
-    if (event.key === "Escape") { top.close("escape"); return true; }
+    if (event.key === "Escape") {
+      const { activeElement: at, body } = this.win.document;
+      if (top.stays && at && at !== body && !top.element.contains(at)) return false;
+      top.close("escape");
+      return true;
+    }
     const dialog = this.#top("message", "hint");
     return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog, event.shiftKey);
   }
@@ -702,6 +709,7 @@ export class Layer implements Steps {
   }
 
   get open() { return this.#stack.layers.includes(this); }
+  get stays() { return this.#options.stays === true; }
 
   holds(target: Node): boolean {
     return this.element.contains(target) || Boolean(this.anchor?.contains(target));
@@ -771,7 +779,7 @@ export class Layer implements Steps {
   #replace(holders: readonly Layer[]) {
     if (this.kind === "message") return;
     for (const other of [...this.#stack.layers].reverse()) {
-      if (other === this || holders.includes(other) || other.kind === "dialog" || other.kind === "message") continue;
+      if (other === this || holders.includes(other) || other.kind === "dialog" || other.kind === "message" || other.stays && !this.stays) continue;
       if (this.kind !== "hint" || other.kind === "hint") other.close("replaced");
     }
   }
@@ -911,6 +919,13 @@ export const isCovered = ({ host, win }: Ground) => Boolean(host.front(win.peek(
 
 /** What of ours stands in front of the views of this window and can be pressed. */
 export const inFront = (ground: Ground): readonly Element[] => stacks.get(ground.host)?.get(ground.win.peek())?.layers.filter(({ kind }) => kind !== "hint" && kind !== "message").map(({ element }) => element) ?? [];
+
+/** Closes the dialogs open in this window, newest first, as a person closes them by hand: what was typed is kept and a question comes first. */
+export function closeDialogs(ground: Ground, reason: Reason = "closed"): void {
+  const stack = stacks.get(ground.host)?.get(ground.win.peek());
+  if (!stack) return;
+  for (const layer of [...stack.layers].reverse()) if (layer.kind === "dialog" && layer.open) layer.close(reason);
+}
 
 /** Asks for keys before every layer, for as long as a gesture or an open list needs them. */
 export function claimKeys(ground: Ground, owner: Life, take: (event: KeyboardEvent) => boolean): End {

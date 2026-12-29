@@ -7,7 +7,7 @@ import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { fields, notePanels, triggers, type FieldsService, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
-import { mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
+import { askAgents, mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
 import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/index.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -109,6 +109,56 @@ class Open extends Desk {
   get asked() { return this.program.runs.map(({ ask }) => ask); }
   stored(): number { return [...this.orbit.me.all(sendings)].length; }
 }
+
+test("mention.ask refuses to turn an agent call into its owner’s request, even for a dry run or retry", { tags: ["mention.ask", "mention.question"] }, async t => {
+  const note = await new Open().open();
+  t.after(() => note.device.close());
+  const agent = note.orbit.as({ person: "ada", agent: { id: "other" } }, "agent");
+  for (const input of [requestFromOperation, { sending: requestFromOperation.key }]) {
+    await assert.rejects(note.soon(agent.call(askAgents, input, { dry: true })), (error: unknown) => error instanceof Refusal && error.code === "person-only");
+    await assert.rejects(note.soon(agent.call(askAgents, input, { press: note.orbit.press() })), (error: unknown) => error instanceof Refusal && error.code === "person-only");
+  }
+  assert.deepEqual([note.asked.length, note.stored(), note.rows().length], [0, 0, 0]);
+});
+
+const requestFromOperation = {
+  key: "send:verified", words: "When is the tide?", to: [{ agent: { person: "ada", agent: "alphaino" } }],
+  about: [{ on: { to: "item", item: "task:labels" }, seen: null, words: "Compare the harbour figures", why: "here" }],
+  answer: "reply",
+} as const;
+
+test("mention.ask primes real offers and binds one fresh press to the shown recipient, passage and terms", { tags: ["mention.ask", "mention.question"] }, async t => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(undefined, "solo", host).open();
+  t.after(async () => { await note.device.close(); dispose(); });
+  const { me } = note.orbit;
+  const begin = () => me.call(askAgents, requestFromOperation, { press: note.orbit.press() }).then(({ out }) => out, (error: unknown) => error instanceof Refusal ? error.code : String(error));
+  const start = async () => {
+    const sent = begin();
+    await note.pass();
+    const dialog = win.document.querySelector('[role="alertdialog"]');
+    assert.ok(dialog, "the actual agent offer must be visible before sending");
+    for (const label of ["AlphainO", requestFromOperation.words, requestFromOperation.about[0].words, note.program.current.model, note.program.current.account, note.program.current.destination]) {
+      assert.ok(dialog.textContent?.includes(label), label);
+    }
+    assert.deepEqual([note.asked.length, note.stored(), note.rows().length], [0, 0, 0]);
+    const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Send request");
+    assert.ok(confirm);
+    return { sent, confirm };
+  };
+  const stale = await start();
+  note.program.current = { ...note.program.current, account: "account-2", seal: "seal-2" };
+  stale.confirm.click();
+  assert.equal(await note.soon(stale.sent), "terms");
+  const next = await start();
+  next.confirm.click();
+  const out = await note.soon(next.sent);
+  assert.ok(typeof out === "object", String(out));
+  assert.deepEqual(out.open, []);
+  assert.deepEqual(out.asked, note.asked.map(ask => ask.request));
+  assert.deepEqual([note.asked.length, note.stored(), note.rows().length], [1, 0, 1]);
+  assert.deepEqual(note.asked[0]?.words, requestFromOperation.words);
+});
 
 test("a name that was picked waits and starts nothing, whatever is typed, left, undone or restarted", { tags: ["mention.ask-here"] }, async () => {
   const note = await new Open().open(), pick = await note.pick();
@@ -262,6 +312,43 @@ test("a name that comes into code afterwards stops waiting once the typing rests
   note.type("\`\`\`\n\n", "");
   await note.pass();
   assert.deepEqual([note.waiting, note.refreshed], [["a"], 2]);
+});
+
+test("Save and ask waits for the item save, then sends the exact saved text as a reply on the task", { tags: ["mention.ask", "mention.recipients"] }, async t => {
+  const { host, win, dispose } = domHost();
+  t.after(dispose);
+  const note = await new Open(ASK, "solo", host).open(), pick = await note.pick();
+  const row = win.document.createElement("div");
+  win.document.body.append(row);
+  const stored = Promise.withResolvers<void>();
+  let saves = 0;
+  note.list.strip!([pick], row, () => {}, {
+    text: ASK, picks: [pick], lapsed: [],
+    save: { item: "task:harbour", async run(after) {
+      saves++;
+      await stored.promise;
+      await after(ASK, { key: "item:harbour", base: undefined, action: "save-and-ask", question: "none", picks: [pick], lapsed: [] });
+    } },
+  });
+  await note.pass();
+  const ask = [...row.querySelectorAll("button")].find(button => button.textContent?.includes("Save and ask"));
+  assert.ok(ask, row.textContent ?? "");
+  ask.click();
+  assert.deepEqual([saves, note.asked.length], [1, 0]);
+  stored.resolve();
+  await note.pass();
+  assert.deepEqual(note.asked.map(ask => [ask.words, ask.about[0].on, ask.answer]), [[ASK, { to: "item", item: "task:harbour" }, "reply"]]);
+});
+
+test("taking a name out of a quotation cannot ask before the renewed terms stand below it", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open(around(`> ${ASK}`)).open();
+  await note.pick();
+  note.type("> ", "");
+  await note.press(note.text.indexOf(NAME));
+  assert.equal(note.asked.length, 0);
+  assert.deepEqual(note.waiting, ["a"]);
+  await note.press(note.text.indexOf(NAME));
+  assert.equal(note.asked.length, 1);
 });
 
 test("what the page does by itself is no click: nothing is asked, the reason stands below, and the name waits again", { tags: ["mention.ask-here"] }, async () => {
