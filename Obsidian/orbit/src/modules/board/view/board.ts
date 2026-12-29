@@ -69,6 +69,8 @@ export class Board {
   readonly fields: Live<readonly BoardField[]>
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
+  /** On a phone the acts of a row open with the row, and the rest waits under More. */
+  readonly phone: Live<boolean>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
@@ -105,6 +107,7 @@ export class Board {
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
+    this.phone = derived(() => host.hands.value.form === "phone")
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
     this.name = derived(() => {

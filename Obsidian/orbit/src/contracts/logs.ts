@@ -1,7 +1,18 @@
+import { requests, runJournal } from "./agent.ts";
+import { answers } from "./answer.ts";
+import { readings } from "./alphaino.ts";
+import { comments } from "./comment.ts";
+import { decisions } from "./decision.ts";
+import { registeredFiles } from "./document.ts";
+import { entries } from "./memory.ts";
+import { exchanges } from "./model.ts";
+import { projects } from "./project.ts";
+import { tasks } from "./task.ts";
+import { syncChanged } from "./sync.ts";
 import {
-  collection, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, service, shape, signal, text, view, whole, writes,
+  collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import type { Act, ActId, Change, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
 import { clipboard } from "./services.ts";
 
 export type IncidentDayKey = Key<"day">;
@@ -99,7 +110,7 @@ export type IncidentEntry = Of<typeof incidentEntry>;
 export const incidentDays = collection({
   id: "logs.incidents",
   feature: "logs.incidents",
-  name: { zh: "本机错误与拒绝日志", en: "Local error and refusal log" },
+  name: { zh: "这台设备的错误与拒绝日志", en: "Device error and refusal log" },
   place: "device",
   most: logLimits.incidentDays,
   key: { day: key("day") },
@@ -171,7 +182,7 @@ export interface Past {
     readonly acts: readonly {
       readonly act: Act;
       readonly fresh: boolean;
-      readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
+      readonly happened: readonly { readonly event: Event; readonly change: Change }[];
     }[];
     readonly next: string | null;
     readonly arrived: string;
@@ -206,7 +217,7 @@ export interface StateSource {
 }
 
 /** `changes`: the signals after which its entries are read again. Records that `read` looks at need none. */
-export const stateSources = point<{ readonly changes?: readonly Signal<any>[] }, StateSource>({
+export const stateSources = point<{ readonly changes?: readonly Signal<never>[] }, StateSource>({
   id: "logs.state-sources",
   feature: "logs.state",
   name: { zh: "当前状态来源", en: "Live state sources" },
@@ -246,27 +257,7 @@ export const runSources = point<{ readonly order?: number }, RunSource>({
   name: { zh: "Agent 运行补充来源", en: "Agent run enrichment sources" },
 });
 
-export interface ProblemEvent {
-  readonly at: Moment;
-  readonly kind: IncidentKind;
-  readonly where: string;
-  readonly code: string;
-  readonly op?: string;
-  readonly person?: string;
-  readonly agent?: string;
-  readonly item?: Key;
-  readonly message: string;
-  readonly private?: boolean;
-}
-
-export interface RuntimeDiagnostics {
-  watch(hear: (event: ProblemEvent) => void, signal: AbortSignal): void;
-}
-
-export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostics", {
-  en: "Runtime diagnostics are not connected on this device.",
-  zh: "这台设备尚未接入运行诊断服务。",
-}, "named");
+export { runtimeDiagnostics, type RuntimeDiagnostics, type ProblemEvent } from "../kernel/index.ts";
 
 const onlyOrbit: Words = {
   zh: "只有 Orbit 程序本身可以写入日志记录。",
@@ -343,12 +334,12 @@ export const clearIncidents = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清空本机错误日志", en: "Clear local error log" },
-  what: { zh: "由本人点击清空这台设备上的错误与拒绝日志，不影响工作空间记录。", en: "Clears local error and refusal entries on this device when clicked by the person; workspace acts are untouched." },
+  name: { zh: "清空这台设备的错误日志", en: "Clear device error log" },
+  what: { zh: "由本人点击清空这台设备上的错误与拒绝日志，不影响工作空间记录。", en: "Clears error and refusal entries on this device when clicked by the person; workspace acts are untouched." },
   input: shape({}),
   output: shape({ clearedDays: whole(0, 1_000_000), clearedEntries: whole(0, 1_000_000) }),
   writes: [writes(incidentDays, { delete: true })],
-  refuses: { "person-only": { zh: "只有本人可以在窗口中清空本机错误日志。", en: "Only the person in the window can clear local error logs." } },
+  refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的错误日志。", en: "Only the person in the window can clear this device’s error log." } },
   example: { input: {} },
 });
 
@@ -358,12 +349,12 @@ export const clearRuns = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清空本机运行记录", en: "Clear local run traces" },
-  what: { zh: "由本人点击清空这台设备上的 Agent 运行记录，不影响工作空间记录。", en: "Clears local agent run traces on this device when clicked by the person; workspace acts are untouched." },
+  name: { zh: "清空这台设备的运行记录", en: "Clear device run traces" },
+  what: { zh: "由本人点击清空这台设备上的 Agent 运行记录，不影响工作空间记录。", en: "Clears agent run traces on this device when clicked by the person; workspace acts are untouched." },
   input: shape({}),
   output: shape({ cleared: whole(0, 1_000_000) }),
   writes: [writes(runs, { delete: true })],
-  refuses: { "person-only": { zh: "只有本人可以在窗口中清空本机运行记录。", en: "Only the person in the window can clear local run traces." } },
+  refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的运行记录。", en: "Only the person in the window can clear this device’s run traces." } },
   example: { input: {} },
 });
 
@@ -545,15 +536,18 @@ export const logsModule = contract({
   id: "logs",
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
-  collections: [incidentDays, runs],
-  uses: [clipboard],
+  collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
+  uses: [clipboard, runtimeDiagnostics],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, openLogs, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, openLogs, recordIncident, recordRun, getState },
   points: [stateSources, runSources],
   gives: [
+    give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
     command(openLogs, { icon: "scroll-text" }),
     command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
     logsPage,
+    give(runSources, { id: "logs.usage", feature: "logs.runs", data: {} }),
+    give(stateSources, { id: "logs.work", feature: "logs.state", data: { changes: [syncChanged] } }),
   ],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
@@ -561,12 +555,3 @@ export const logsModule = contract({
     en: "Orbit maintains logs and state on this device. Do not edit the records or send their contents to others.",
   },
 });
-
-/**
- * Pieces to land after piece 1 (library/agent/design/journal.md).
- * Each piece moves its slice into logsModule and adds its handlers in src/modules/logs/index.ts; the last removes this.
- */
-export const toBuild = {
-  read: { operations: { getRun, listEntries } },
-  report: { operations: { exportReport } },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

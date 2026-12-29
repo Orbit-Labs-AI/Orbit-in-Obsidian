@@ -152,18 +152,20 @@ class NotePanelWidget extends WidgetType {
       other.#owner === this.#owner
       && other.#spec.id === this.#spec.id
       && (other.#spec.key ?? other.#spec.id) === (this.#spec.key ?? this.#spec.id)
+      && other.#spec.beside === this.#spec.beside
       && other.#note === this.#note
     );
   }
 
   override toDOM(view: EditorView): HTMLElement {
     const doc = view.dom.ownerDocument;
-    const host = doc.createElement("div");
+    const { beside } = this.#spec, host = doc.createElement(beside ? "span" : "div");
     host.className = "orbit-note-panel";
+    if (beside) host.setAttribute("data-beside", "");
     host.contentEditable = "false";
     host.setAttribute("data-orbit-panel-owner", this.#owner.id);
     host.setAttribute("data-orbit-panel-id", this.#spec.id);
-    const body = doc.createElement("div");
+    const body = doc.createElement(beside ? "span" : "div");
     body.className = "orbit-note-panel-body";
     host.appendChild(body);
     if (this.#spec.label) {
@@ -248,6 +250,10 @@ function buildPanelDecorations(
         if (pick) anchorPos = clamp(pick.to, doc.length);
       }
       const paragraph = paragraphAt(doc, anchorPos);
+      if (tracked.spec.beside) {
+        ranges.push(Decoration.widget({ side: 2, widget: new NotePanelWidget(tracked.owner, tracked.spec, note, paragraph) }).range(doc.lineAt(anchorPos).to));
+        continue;
+      }
       const { at, side } = seatOf(state, { ...paragraph, where: "after" });
       ranges.push(
         Decoration.widget({ block: true, side, widget: new NotePanelWidget(tracked.owner, tracked.spec, note, paragraph) }).range(at),

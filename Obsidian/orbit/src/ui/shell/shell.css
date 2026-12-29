@@ -3,6 +3,10 @@
     outline: none;
   }
 
+  .orbit-view {
+    position: relative;
+  }
+
   .orbit-picture {
     position: absolute;
     inset: 0;

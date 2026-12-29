@@ -1,13 +1,16 @@
 import type { Keys } from "../../contracts/auth.ts";
 import type { Catalogue } from "../../contracts/door.ts";
-import { choiceFor, choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, servers, supplies, type AccountFacts, type Blocked, type Supply, type SupplyRole, type Work } from "../../contracts/model.ts";
+import { choiceFor, choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, servers, settingUp, status, supplies, type AccountFacts, type Blocked, type Supply, type SupplyRole, type Work } from "../../contracts/model.ts";
+import { connected, connecting } from "../../contracts/auth.ts";
+import { openSettings } from "../../contracts/config.ts";
 import { surroundings } from "../../contracts/services.ts";
-import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Words } from "../../kernel/index.ts";
+import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
 import { belongsTo } from "../../shared/model/profiles.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
 import { spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
+import { dialogFor } from "./next.ts";
 import { drawAccounts } from "./page.ts";
 import { routes } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
@@ -17,6 +20,7 @@ import { searchModels } from "./search-models.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Facts, type Wanted } from "./selection.ts";
 import { serverOperations, serverWay } from "./servers.ts";
 import { vectorMaker } from "./vectors.ts";
+import { screens, type Screens } from "../../ui/host.ts";
 
 const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Rec<typeof choices> | undefined): Choice | null => row?.model ? { model: row.model, name: row.name, level: row.level } : null;
@@ -35,6 +39,20 @@ export default implement(modelModule, async context => {
   const mine = belongsTo(context), paying = (look: Look) => [...look.all(payers)].filter(mine), ownServers = (look: Look) => [...look.all(servers)].filter(mine);
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
+  let person: Stay | undefined;
+  const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
+  const goOn = async (): Promise<void> => {
+    if (!context.has(screens)) return;
+    const ui = context.use(screens), next = dialogFor((await me(ui).call(status, {})).out.blocked);
+    if (next) await ui.open(next, {});
+  };
+  context.hear(connected, goOn);
+  context.hear(settingUp, async () => {
+    if (!context.has(screens)) return;
+    const ui = context.use(screens), [{ out: { blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
+    const next = accounts.length ? dialogFor(blocked) : connecting;
+    if (next) await ui.open(next, {}); else await me(ui).call(openSettings, { page: "agents" });
+  });
   const catalogueFacts = (catalogue: Catalogue) => ({ catalogue, routes, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
     listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], servers: [], longest: 0 }).models()).ok);
@@ -202,7 +220,7 @@ export default implement(modelModule, async context => {
         for (const row of [...tx.all(consents)]) if (row.account === account && row.notice) tx.change(consents, row.key, { notice: "" });
       },
     },
-    gives: { "model.accounts": drawAccounts, "model.pick": picker, "model.terms": reader, "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts, "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door), "model.vectors": vectorMaker(() => door),

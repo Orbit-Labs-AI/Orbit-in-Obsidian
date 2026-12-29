@@ -106,6 +106,7 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
     notes: {
       text: async path => pages.files.get(path) ?? null,
       picked: () => null,
+      cursor: () => null,
       show: async () => {},
     },
     pressed: () => runningOrbit ? runningOrbit.press() : undefined,

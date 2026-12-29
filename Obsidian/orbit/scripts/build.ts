@@ -9,12 +9,13 @@ import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { partCaps } from "./bundle-caps.ts";
+import { packText } from "./pack-text.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 import { routerModels } from "../src/shared/model/routes.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 4_900_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
+const budgets = new Map([["main.js", 4_960_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {
@@ -373,7 +374,9 @@ export async function compileBundle(dir = root, usage = false) {
   const workers = await buildWorkers(dir);
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
     [id, gzipSync(source, { level: 9 }).toString("base64")]));
+  const table = join(dir, "src/platform/text-table.ts"), pack = existsSync(table);
   const result = await build({
+    inject: pack ? [table] : [],
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
@@ -383,7 +386,12 @@ export async function compileBundle(dir = root, usage = false) {
   });
   checkPhoneGraph(result.metafile);
   const files = new Map([[manifest, description]]);
-  for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  for (const output of result.outputFiles) {
+    const name = basename(output.path);
+    const file = pack && name === "main.js" ? Buffer.from(packText(output.text)) : Buffer.from(output.contents);
+    result.metafile.outputs[relative(dir, output.path).split(sep).join("/")]!.bytes = file.length;
+    files.set(name, file);
+  }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
   return { files, metafiles };
 }

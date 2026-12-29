@@ -35,6 +35,8 @@ A rejected call has made nothing. Any answer means that the account exists, and 
 
 [dialogs.ts](dialogs.ts) holds the only windows that take a key: `auth.connect` and `auth.new-key`. The key stands in one field of the open dialog. It is emptied after every answer except `not-kept`, when another provider is chosen, and when the dialog closes. The dialog shows only sentences of Orbit's own and reports an unknown error without its text. `auth.rename` and `auth.remove` never see a key.
 
+The dialog asks for the provider and the key and for nothing else. A pasted key that shows whose it is chooses the provider by itself. The account is called like its provider, with a number where that name is taken, until the person renames it. Once the provider accepts a key, the signal `auth.connected` says so, and `model` goes on with the next question.
+
 The check after a new key runs for the person who entered it. It goes on when the dialog is closed meanwhile.
 
 ## Sending with a key

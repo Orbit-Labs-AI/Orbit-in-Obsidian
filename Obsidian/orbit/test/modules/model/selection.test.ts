@@ -148,8 +148,8 @@ test("thinking at Google needs room for an answer, and a limit without it is ref
   const google = { accounts: [googleWork], payers: [{ provider: "google", account: work.account, label: work.label }] }, model = "google/gemini-2.5-pro";
   const found = plan({ ...google, longest: 1_535 }, { model, level: "high" });
   ok("why" in found && found.why === "hard-output-limit-unsupported");
-  match(found.says.en, /With thinking on, choose 0 or at least 1536 tokens/);
-  match(found.says.zh, /开着思考时.*0.*1536/);
+  match(found.says.en, /With thinking enabled, choose 0 or at least 1536 tokens/);
+  match(found.says.zh, /启用思考模式时.*0.*1536/);
   strictEqual(why({ ...google, longest: 1_536 }, { model, level: "high" }), null);
   strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
   const always = selection(facts({ ...google, longest: 1 })).models().find(({ provider, levels }) => provider === "google" && !levels.includes("off"))!;

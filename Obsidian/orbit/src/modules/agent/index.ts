@@ -25,7 +25,7 @@ export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
   let allowed: ((request: NewRequest) => Permit | undefined) | undefined;
-  context.items(permission, items => { allowed = items.find(item => item.module === "delivery")?.code; });
+  context.defer(context.items(permission, items => { allowed = items.find(item => item.module === "delivery")?.code; }));
   type Input = Of<typeof createRequest.input>;
   const accept = (remote: boolean) => ({
     async look(input: Input, eye: Eye) {
@@ -72,7 +72,7 @@ export default implement(agentModule, async context => {
       "agent.counted": agentCounted(context),
       "agent.happened": agentHappened(context),
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
-      "agent.here": { session: runs.session },
+      "agent.here": { session: runs.session, askedByOwner: by => runs.askedByOwner(by) },
       "agent.answers-here": answers,
       "agent.below-comment": { draw, acts: undoBeside(answers) },
       "agent.requests-here": { draw },

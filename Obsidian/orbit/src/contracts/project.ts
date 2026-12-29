@@ -257,7 +257,7 @@ export const projectItem = on.item({
     notes: on.part({ name: { zh: "笔记", en: "Notes" }, place: "folded", order: 300, as: "own" }),
   },
   creates: {
-    by: createProject, name: { zh: "新项目", en: "New project" }, needs: ["name"], missing: { zh: "写好名称就能新建。", en: "It can be created once it has a name." },
+    by: createProject, name: { zh: "新项目", en: "New project" }, needs: ["name"], asks: { zh: "项目叫什么？", en: "What is the project called?" }, missing: { zh: "写好名称就能新建。", en: "It can be created once it has a name." },
     act: (values: Of<typeof createProject.input>) => act(createProject, values, []), made: ({ project }: Of<typeof written>) => project,
   },
 });

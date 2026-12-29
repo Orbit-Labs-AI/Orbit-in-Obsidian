@@ -1,12 +1,12 @@
 import { taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
-import { Advanced, Button, component, derived, fill, h, menu, popover, PropertyList, s, state, Switch, UnfoldingAction, type Line, type Live, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { Advanced, Button, component, derived, fill, h, menu, popover, PropertyList, s, state, Switch, UnfoldingAction, type Line, type Live, type Option, type Property, type Tool, type Words } from "../../../ui/index.ts"
 import { canUse, orderBy } from "../looks.ts"
 import { pair, type Board } from "./board.ts"
 import { Toggle } from "./find.ts"
 import { fieldLabel } from "./words.ts"
 
 const words = {
-  display: ["分组和排序", "Group and order"], finished: ["已结束的任务", "Finished tasks"], progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
+  display: ["显示", "Display"], finished: ["已结束的任务", "Finished tasks"], progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
   asc: ["升序，按一下改为降序", "Ascending; press for descending"], desc: ["降序，按一下改为升序", "Descending; press for ascending"],
   levels: ["子任务缩进", "Subtask levels"], done: ["显示已完成的", "Show finished ones"], canceled: ["显示已取消的", "Show canceled ones"], archived: ["显示已归档的", "Show archived ones"],
   fields: ["显示字段", "Fields"], addField: ["添加字段", "Add field"],
@@ -127,12 +127,15 @@ const Display = component({
   }
 })
 
-export function displayLines(board: Board): Line[] {
+/** How the tasks are grouped and ordered and which fields one sees, in one place beside the filter. */
+export function displayTool(board: Board): Tool | undefined {
   const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what)
-  const show = (fields: boolean) => popover({ title: fields ? words.fields : words.display, draw: () => h(Display, { board, fields }) })
-  const lines: Line[] = []
-  if (!guest || takes("order") || takes("group") || takes("levels")) lines.push({ id: "board.arrange", label: words.display, icon: "sliders-horizontal", section: "change", order: 1, onPress: show(false) })
-  if (takes("fields") || board.guests.value?.some(one => one.data.level === "advanced")) lines.push({ id: "board.fields", label: words.fields, icon: "columns-3", section: "change", order: 2, onPress: show(true) })
+  const arranged = takes("order") || takes("group") || takes("levels"), fields = takes("fields") || board.guests.value?.some(one => one.data.level === "advanced")
+  return arranged || fields ? { id: "board.arrange", label: words.display, icon: "sliders-horizontal", onPress: popover({ title: words.display, draw: () => [arranged && h(Display, { key: "arranged", board, fields: false }), fields && h(Display, { key: "fields", board, fields: true })] }) } : undefined
+}
+/** Whether finished, canceled and archived tasks stand here as well. */
+export function closedLines(board: Board): Line[] {
+  const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), lines: Line[] = []
   const shown = board.shown.value
   if (takes("closed")) lines.push({ id: "board.finished", label: words.finished, note: shown ? fill(words.progress, { done: shown.done, all: shown.all }) : undefined, icon: "circle-check", section: "change", order: 3, onPress: menu(() => {
     const { done, showCanceled, showArchived } = board.asked.value

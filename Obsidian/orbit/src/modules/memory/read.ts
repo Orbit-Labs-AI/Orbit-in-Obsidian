@@ -1,12 +1,13 @@
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  dimensions, entries, getEntry, holdsOn, keysOf, restsOn, subjectOf, type EntryShown, type listEntries, type listSubjects, type Memory, type MemoryKey, type Subject,
+  dimensions, entries, getEntry, holdsOn, keysOf, restsOn, subjectOf, type EntryShown, type listEntries, type listFitting, type listSubjects, type Memory, type MemoryKey, type Subject,
 } from "../../contracts/memory.ts";
 import { Refusal, type Context, type Day, type Eye, type Language, type Look, type Name, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { formatDay, formatMonthTitle } from "../../ui/index.ts";
 import { begins, bringing, fold, monthOf, spanOf, Subjects } from "./about.ts";
+import { ranking } from "./along.ts";
 import { missing } from "./entries.ts";
 import { needsLook, type Checked, type CheckSources } from "./looks.ts";
 
@@ -48,6 +49,7 @@ export function entryReads(context: Context, check: CheckSources) {
     identity = first?.code;
     if (first && !first.code) void first.load().then(code => { if (!context.signal.aborted) identity = code; }, () => {});
   }));
+  const rank = ranking();
   const today = () => localDay(context.now()) as Day;
   const parsed = new Map<string, Subject>();
   const parse = (about: string): Subject => { let one = parsed.get(about); if (!one) parsed.set(about, one = subjectOf(about)); return one; };
@@ -95,6 +97,12 @@ export function entryReads(context: Context, check: CheckSources) {
   } satisfies Record<NonNullable<Of<typeof listEntries.input>["only"]>, (row: Memory, day: Day) => boolean>;
 
   return {
+    async listFitting(input: Of<typeof listFitting.input>, eye: Eye): Promise<Of<typeof listFitting.output>> {
+      const day = input.on ?? today(), { page, left } = rank(eye, input, day);
+      const checked = await check(eye, page, "page");
+      return { entries: page.map(row => show(row, eye, day, checked)), left };
+    },
+
     async listEntries({ search, about, on = today(), only: which = "holds", limit = 50, after }: Of<typeof listEntries.input>, eye: Eye): Promise<Of<typeof listEntries.output>> {
       let rows = [...eye.all(entries)].filter(row => only[which](row, on));
       if (about !== undefined) {

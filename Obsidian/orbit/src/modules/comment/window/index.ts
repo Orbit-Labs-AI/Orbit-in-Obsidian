@@ -17,6 +17,7 @@ import {
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
+import { modelTitle } from "../../../shared/model/levels.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf, taskBarrier,
@@ -203,7 +204,7 @@ function windowOf(
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      ? { kind: "agent", name, ...(named.model ? { model: modelTitle(named.model) } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };
@@ -546,20 +547,32 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 
 export interface Shell {
   readonly about: Around["about"];
-  /** The open note and what is selected in it, taken at the moment of asking. */
-  here(eye: Look): Promise<WindowInput | null>;
+  readonly signal?: AbortSignal;
+  ready?(eye?: Look): Promise<unknown>;
+  here(eye: Look, still?: () => boolean): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-    const about = on ? { on: writeKey(locate, on, eye) } : await here(eye);
-    if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
-    await open(about);
-    return { shown: "here" } as const;
-  },
-  async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }) {
-    await open(input);
-    return { shown: "here" } as const;
-  },
-});
+export const commentWindow = ({ here, open, about: locate, ready, signal }: Shell) => {
+  let opening = 0;
+  const still = (turn: number) => turn === opening && !signal?.aborted;
+  return {
+    async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+      const turn = ++opening;
+      await ready?.(eye);
+      if (!still(turn)) return { shown: "here" } as const;
+      const about = on ? { on: writeKey(locate, on, eye) } : await here(eye, () => still(turn));
+      if (!still(turn)) return { shown: "here" } as const;
+      if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
+      await open(about);
+      return { shown: "here" } as const;
+    },
+    async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }, eye?: Look) {
+      const turn = ++opening;
+      await ready?.(eye);
+      if (!still(turn)) return { shown: "here" } as const;
+      await open(input);
+      return { shown: "here" } as const;
+    },
+  };
+};

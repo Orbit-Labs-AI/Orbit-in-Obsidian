@@ -20,7 +20,7 @@ export const pages: readonly Proof[] = [
     await screen.rest(160);
     assert.deepEqual(await at(), ["BUTTON"]);
     await screen.size(2200, 800);
-    await screen.run(() => { (window as unknown as { wide: { value: number } }).wide.value = 2000; });
+    await screen.run(() => { (window as unknown as { wide: { value: number } }).wide.value = 2200; });
     await screen.rest(60);
     await screen.key("Shift+Tab");
     assert.notEqual((await at())[0], "H2");

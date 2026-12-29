@@ -9,6 +9,7 @@ export interface Provider {
   /** The key goes to nothing outside this address. */
   readonly address: string;
   readonly begins: readonly string[];
+  readonly keys?: string;
   /** Where the models are listed, which shows whether a key works. A server of the person's own may not have it; then its first request shows it. */
   readonly list: { readonly path: string; readonly holds: string; readonly headers?: Readonly<Record<string, string>>; readonly missing?: true };
   readonly keyName?: Words;
@@ -38,7 +39,7 @@ const kimiCode = {
 
 export const providers: readonly Provider[] = [
   {
-    id: "anthropic", name: "Anthropic", address: "https://api.anthropic.com", begins: ["sk-ant-"],
+    id: "anthropic", name: "Anthropic", address: "https://api.anthropic.com", begins: ["sk-ant-"], keys: "https://console.anthropic.com/settings/keys",
     list: { path: "/v1/models?limit=1", holds: "data", headers: { "anthropic-version": "2023-06-01" } },
     signIn: (key, web) => ({ "x-api-key": key, ...web && { "anthropic-dangerous-direct-browser-access": "true" } }), refuses: status => status === 401,
     plan: plan("Claude 订阅", "Claude subscription", "not-allowed", {
@@ -47,13 +48,13 @@ export const providers: readonly Provider[] = [
     }),
   },
   {
-    id: "openai", name: "OpenAI", address: "https://api.openai.com", begins: ["sk-proj-", "sk-svcacct-", "sk-admin-"],
+    id: "openai", name: "OpenAI", address: "https://api.openai.com", begins: ["sk-proj-", "sk-svcacct-", "sk-admin-"], keys: "https://platform.openai.com/api-keys",
     list: { path: "/v1/models", holds: "data" },
     signIn: key => ({ authorization: `Bearer ${key}` }), refuses: status => status === 401,
     plan: plan("ChatGPT 订阅", "ChatGPT subscription", "not-registered", notRegistered("OpenAI")),
   },
   {
-    id: "google", name: "Google", address: "https://generativelanguage.googleapis.com", begins: ["AIza"],
+    id: "google", name: "Google", address: "https://generativelanguage.googleapis.com", begins: ["AIza"], keys: "https://aistudio.google.com/apikey",
     list: { path: "/v1beta/models?pageSize=1", holds: "models" },
     signIn: key => ({ "x-goog-api-key": key }), refuses: (status, body) => status === 401 || status === 400 && body.includes("API_KEY_INVALID"),
     plan: plan("Google AI Ultra 订阅", "Google AI Ultra subscription", "not-registered", notRegistered("Google")),

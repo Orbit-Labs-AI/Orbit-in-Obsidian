@@ -1,5 +1,5 @@
 import { anchors } from "../../contracts/anchor.ts";
-import { contextModule, privacy, type Visibility } from "../../contracts/context.ts";
+import { beside, contextModule, privacy, type Visibility } from "../../contracts/context.ts";
 import { noteMoments } from "../../contracts/docmodel.ts";
 import { fileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Item, type Key, type Point, type Words } from "../../kernel/index.ts";
@@ -12,9 +12,8 @@ export default implement(contextModule, async context => {
     let all: readonly Item<Data, T>[] = [];
     context.items(point, now => { all = now; ready(() => all); });
   });
-  const [classifiers, moments, engines, registers] = await Promise.all([
-    given(privacy), given(noteMoments), given(anchors), given(fileRegister),
-  ]);
+  /** Nothing is read before it is known who judges what is private and who knows the notes. */
+  const [classifiers, moments, engines, registers, nearby] = await Promise.all([given(privacy), given(noteMoments), given(anchors), given(fileRegister), given(beside)]);
   async function first<T>(all: () => readonly Item<unknown, T>[], off: Words): Promise<T> {
     const [one] = all();
     if (!one) throw new Refusal("off", off);
@@ -71,7 +70,7 @@ export default implement(contextModule, async context => {
     },
     gives: {
       "context.pack": {
-        pack: (as, ask, limit, takes) => pack(context, as, ask, limit, { classify: classified, scope }, notesNow, takes),
+        pack: (as, ask, limit, takes) => pack(context, as, ask, limit, { classify: classified, scope }, notesNow, takes, nearby()),
         isCurrent,
         check: (as, sources) => checkStanding(standingDeps, as, sources),
       },

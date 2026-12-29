@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal, type RecordedRun, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
 import { maxMinutes, type CostRecord } from "../../contracts/crew.ts";
@@ -19,6 +19,7 @@ type Write = Parameters<Handoff["publish"]>[0];
 /** `planned`: when the terms were shown that the press agreed to. */
 interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms; readonly permit?: Permit | undefined }
 interface Run {
+  readonly ownerAsked: boolean;
   readonly request: RequestKey;
   readonly run: RunKey;
   readonly driver: string | undefined;
@@ -33,6 +34,11 @@ interface Run {
 
 export class Runs {
   readonly session: string;
+  askedByOwner({ person, agent }: By): boolean {
+    const live = this.#live;
+    return person === this.#context.me && agent?.id === BUILT_IN && !!live && live.run === agent.session &&
+      live.ownerAsked && !live.ended && !live.stop.signal.aborted;
+  }
   readonly #context: Context;
   readonly #previews = new Map<string, { readonly run: RunKey; readonly terms: Terms }>();
   readonly #asked = new Map<RunKey, Asked>();
@@ -40,6 +46,7 @@ export class Runs {
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
   #drivers: readonly Item<DriverData, Driver>[] = [];
+  #journal: ((event: RecordedRun) => void) | undefined;
   #live: Run | undefined;
 
   readonly swarm: Swarm;
@@ -52,7 +59,8 @@ export class Runs {
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
       ready();
     }));
-    this.#context.live(requests, {}, rows => this.#follow(rows));
+    this.#context.defer(this.#context.items(runJournal, items => { this.#journal = items.find(one => one.module === "logs")?.code; }));
+    this.#context.defer(this.#context.live(requests, {}, rows => this.#follow(rows)));
   }
 
   /** Everything the run does goes through this caller, so what the kernel learns of the reading holds for the writing. Only an issued handoff has one. */
@@ -159,10 +167,12 @@ export class Runs {
     const { work, signal: open } = this.#context, longest = this.#context.setting(maxMinutes) * 60_000, deadline = this.#context.now() + longest;
     const targetAgent = asked?.ask.to.agent ?? BUILT_IN;
     const matchedDriver = this.#drivers.filter(({ data }) => data.agent === targetAgent);
-    const live: Run = this.#live = { request, run, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
+    const live: Run = this.#live = { request, run, ownerAsked: asked?.ask.asker === this.#context.me && !asked.permit, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal, ...asked?.permit ? [asked.permit.signal] : []]);
     work.after(longest, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
+    const record = { request, run, started: this.#context.now(), question: asked?.ask.words ?? "", model: terms?.model ?? "" };
+    this.#journal?.(record);
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
     this.#clear();
     if (live.written && !open.aborted && live.why !== "unclear") {
@@ -173,6 +183,7 @@ export class Runs {
     this.#clear();
     live.stop.abort();
     await this.#end(live, live.why ?? "no-answer");
+    this.#journal?.({ ...record, ended: this.#context.now() });
     this.#live = undefined;
     if (!open.aborted) this.#follow([...this.#context.all(requests)]);
   }

@@ -141,7 +141,7 @@ export const createRequest = operation({
     pays: text(200),
     stays: one(["device"]),
     starts: one(["at-once"]),
-    change: one({ suggest: { zh: "只回答，不改动其他内容", en: "Only answers; changes nothing else" } }),
+    change: one({ suggest: { zh: "只回答，不修改其他内容", en: "Only answers; changes nothing else" } }),
     ...terms.fields,
   }),
   writes: [writes(requests, { create: true })],
@@ -233,7 +233,20 @@ export const requestEnded = signal<null>({
   id: "agent.request-ended", feature: "agent.progress", name: { zh: "请求处理已结束", en: "Request finished" },
 });
 
-export const desk = point<Record<never, never>, { readonly session: string }>({
+export interface RecordedRun {
+  readonly run: RunKey;
+  readonly request: RequestKey;
+  readonly started: number;
+  readonly ended?: number;
+  readonly question: string;
+  readonly model: string;
+}
+export const runJournal = point<Record<never, never>, (event: RecordedRun) => void>({
+  id: "agent.run-journal", feature: "agent.progress", eager: true,
+  name: { en: "Local agent run journal", zh: "本机 Agent 运行日志" },
+});
+
+export const desk = point<Record<never, never>, { readonly session: string; askedByOwner(by: By): boolean }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
@@ -242,7 +255,7 @@ export interface RequestAct { readonly name: Words; run(event: Event): void; rea
  * Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more.
  * `stops`: the place has a Stop of its own for what is at work. `end`: what the place itself offers in the same line; the press goes along, for what only a person may start.
  */
-export interface RequestsShown { readonly on: Key; readonly done?: true; readonly stops?: true; readonly end?: RequestAct; readonly again?: RequestAct }
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly stops?: true; readonly beside?: true; readonly end?: RequestAct; readonly again?: RequestAct }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
@@ -341,7 +354,7 @@ export const agentModule = contract({
     askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },
   signals: [requestEnded],
-  points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView],
+  points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),

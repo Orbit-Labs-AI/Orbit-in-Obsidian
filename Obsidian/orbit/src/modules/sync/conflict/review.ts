@@ -4,7 +4,7 @@ import { FileText } from "../../../shared/markdown/text.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { apply, reviewedPassage, type Clash } from "../../../shared/merge/index.ts";
 import { sha256 } from "../../../kernel/index.ts";
-import { checksum } from "./join.ts";
+import { checksum } from "./sources.ts";
 
 type Take = ConflictChoice["take"];
 type Option = { bytes: Uint8Array | null; selected: string; change?: NoteChange };

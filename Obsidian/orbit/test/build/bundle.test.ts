@@ -11,6 +11,38 @@ import { partCaps } from "../../scripts/bundle-caps.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
+test("the shipped text table preserves bilingual data, object identity, escapes and tagged literals without evaluating code", { tags: ["runtime.staged-startup"] }, async t => {
+  const words = { zh: "离线编辑后，先核对团队维护者。🌎", en: "Verify team maintainers after offline changes.\nUse \"Review\"." };
+  const tag = "a long tagged template with \\n and escaped words";
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": `export function read() { return ${JSON.stringify(words)}; }
+      export const keyed = {"a long property name": "not a directive"};
+      export function mixed() { return { flag: true, items: [null, 12, false, "Another long string passed through the dictionary"] }; }
+      export const tagged = String.raw\`${tag}\`;
+      export const other = ${JSON.stringify(Array.from({ length: 350 }, (_, i) => "Review changes on the local device before sync: " + i))};`,
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+  });
+  linkDependencies(root);
+  const { files, metafiles } = await compileBundle(root);
+  const main = files.get("main.js")!;
+  assert.equal(metafiles[0]!.outputs["dist/main.js"]!.bytes, main.length);
+  const exports = {} as { read(): typeof words; mixed(): { flag: boolean; items: unknown[] }; keyed: Record<string, string>; tagged: string; other: string[] };
+  const module = { exports };
+  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  assert.equal(JSON.stringify(module.exports.read()), JSON.stringify(words));
+  assert.notEqual(module.exports.read(), module.exports.read());
+  const mixed = module.exports.mixed();
+  assert.equal(mixed.flag, true);
+  assert.deepEqual([...mixed.items], [null, 12, false, "Another long string passed through the dictionary"]);
+  assert.notEqual(mixed.items, module.exports.mixed().items);
+  assert.equal(module.exports.keyed["a long property name"], "not a directive");
+  assert.equal(module.exports.tagged, tag);
+  assert.equal(module.exports.other[349], "Review changes on the local device before sync: 349");
+  assert.ok(main.length < 12_000, "repeated static text should be packed once");
+});
+
 test("a script runs as the entry point even on Node without import.meta.main", () => {
   const filename = import.meta.filename;
   assert.equal(isEntryPoint({ filename }, filename), true);
