@@ -4701,6 +4701,7 @@
         "access.lock",
         "access.note-policy",
         "access.protect",
+        "access.rules",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",

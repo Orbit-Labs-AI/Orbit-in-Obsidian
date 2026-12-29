@@ -94,7 +94,7 @@ const agentsWords = { may: { zh: "Agent 可以修改", en: "Agents may change it
  * a folder's record gets another `path` when the folder is moved. Who owns a note stands in the note itself (`propertyReads`), never here.
  */
 export const places = collection({
-  id: "access.places", feature: "access.rules", name: { zh: "文件夹和笔记的编辑规则", en: "Edit rules of folders and notes" },
+  id: "access.places", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
   key: { place: key("place") }, shownAs: "path",
   fields: {
     path: text(1_000, { zh: "文件夹路径；笔记则为上次设置时的路径", en: "The folder; for a note, where it was when this was last set" }),
@@ -197,7 +197,7 @@ const row = shape({
 export type PlaceRow = Of<typeof row>;
 export const listPlaces = operation({
   id: "access.list-places", feature: "access.rules", does: "read", agent: "may",
-  name: { zh: "列出编辑规则", en: "List the edit rules" },
+  name: { zh: "列出权限设置", en: "List permission settings" },
   what: { zh: "列出已设置规则的文件夹和笔记，可只看某个文件夹之内。", en: "Lists the folders and notes for which something is set, all or only those in one folder." },
   input: shape({ under: maybe(text(1_000, { zh: "只看这个文件夹之内", en: "Only in this folder" })), after: maybe(text(1_000, { zh: "从上一页最后一个路径继续", en: "Go on after this path, the last one of the page before" })) }),
   output: shape({ rows: list(row, 200), all: whole(0, 1_000_000), enforced: flag() }),
@@ -344,23 +344,24 @@ export const accessModule = contract({
   collections: [places, editRequests], reads: [tasks, known], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
   operations: { askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, listPlaces, openAccess, protectPlace, setPriority, updateRule },
   gives: [
-    accessWindow, foldersPart,
-    command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
-    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
-    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    foldersPart,
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
     protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
     protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
+    command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
+    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
+    give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
+    { ...recordRule(places, "owner"), id: "access.places" as const },
+    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
     recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person
       ? { yes: true }
       : { yes: false, code: "not-yours", says: { zh: "只有申请人才能更改申请。", en: "Only the requester can change this request." } }),
-    { ...recordRule(places, "owner"), id: "access.places" as const },
-    give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
-    give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
     touching(setPriority, ({ path }) => [{ does: "edit", path }]),
     command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
     protectWay("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
+    accessWindow,
   ],
   skill: {
     zh: "修改笔记前可用 access.check 查询能否修改。被拒绝时不要换一种方式写入：告诉本人原因和可以询问的人。锁定和对 Agent 的限制只能由本人解除。",

@@ -155,6 +155,7 @@ interface HostServicesOptions {
   readonly pages?: () => Pages | undefined;
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
+  readonly watchEditors: (refresh: () => void) => () => void;
   readonly app: App;
   readonly person?: string;
 }
@@ -294,7 +295,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
-    offer(noteLock, createNoteLock(app, options.registerEditorExtension)),
+    offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
     offer<NoteLinks>(noteLinks, linksCtrl.service),
     offer(keptVersions, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),

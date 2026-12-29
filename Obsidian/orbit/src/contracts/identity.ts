@@ -991,10 +991,6 @@ export const identityModule = contract({
     updateMember,
   },
   gives: [
-    touching(planFolder, ({ from, to }) => from && to ? [
-      { does: "move", path: from, into: to.slice(0, Math.max(0, to.lastIndexOf("/"))) },
-      { does: "create", path: to },
-    ] : []),
     cardDialog,
     identityLink,
     give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
@@ -1003,10 +999,14 @@ export const identityModule = contract({
     command(openMembers, { when: team }),
     overview,
     page,
+    touching(planFolder, ({ from, to }) => from && to ? [
+      { does: "move", path: from, into: to.slice(0, Math.max(0, to.lastIndexOf("/"))) },
+      { does: "create", path: to },
+    ] : []),
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
-    workspacePart,
     waitingDevices,
+    workspacePart,
   ],
 });
 
