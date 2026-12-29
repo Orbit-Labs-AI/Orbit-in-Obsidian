@@ -1,4 +1,4 @@
-import { docmodelModule, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
@@ -56,6 +56,10 @@ export default implement(docmodelModule, context => {
       },
       /** By the module itself: whoever asked for the write may have ended before it is known what became of it. */
       async set(key, intent) { await context.work.run({ lane: "now", from: context.own }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
+      async drop(key) {
+        const row = context.get(intents, key)
+        if (row) await context.work.run({ lane: "now", from: context.own }, turn => turn.call(dropIntent, { key }, { expect: row.$.revision }))
+      },
     },
   }) : undefined
   if (notes) context.defer(() => notes.end())
@@ -163,7 +167,7 @@ export default implement(docmodelModule, context => {
           const { file, since, edits, key, dryRun } = input
           const path = await noteAt(file), asked = editsIn(path, edits)
           await loadGuards()
-          return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) }))
+          return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) }))
         },
       },
       keepIntent(tx, { key, ...intent }) {
@@ -171,6 +175,7 @@ export default implement(docmodelModule, context => {
         if (tx.get(intents, key)) tx.change(intents, key, row)
         else tx.create(intents, row, { key })
       },
+      dropIntent(tx, { key }) { tx.delete(intents, key) },
     },
   }
 })

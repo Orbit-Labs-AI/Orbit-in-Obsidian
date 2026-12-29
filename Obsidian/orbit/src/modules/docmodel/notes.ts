@@ -30,7 +30,7 @@ interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null }
 interface Live { path: string; tree: MarkdownTree; readonly past: Link[]; readonly marks: WeakMap<Pane, Edited>; readonly drafts: Set<Draft>; readonly told: WeakMap<MarkdownTree, Version>; readonly times: Map<string, number> }
 
 type Made = Plan | { readonly refused: readonly Refused[] }
-interface Job { readonly by: By; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string; ask?(): void; askFor?(tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | null }
+interface Job { readonly by: By; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string; readonly life?: AbortSignal | undefined; ask?(): void; askFor?(tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | null }
 
 export const asWritten = (path: string, { version, back, saved, already, wrote, kept }: Yes): NoteWritten => ({ path, version, back, saved, already, ...(wrote && { wrote }), ...(kept && { kept }) })
 const textOf = ({ raw, panes }: PageNow): string => panes[0]?.state.doc.toString() ?? new FileText(raw).text
@@ -116,6 +116,15 @@ export class Notes {
     }
   }
 
+  /** A write that was taken out of the editors again before the file had it has never been: what was read before it still holds. */
+  #forget(live: Live, before: MarkdownTree) {
+    const panes = this.#host.pages.panes(live.path), [pane] = panes, mark = pane && live.marks.get(pane)
+    if (!mark || live.drafts.size || live.past.at(-1)?.tree !== before || pane.state.doc.toString() !== before.text || editsSince(panes, mark)?.length !== 1) return
+    live.past.pop()
+    live.tree = before
+    this.#mark(live, panes)
+  }
+
   /** Once the text rests. */
   rested(path: string) {
     const live = this.#live.get(path), panes = this.#host.pages.panes(path)
@@ -139,8 +148,8 @@ export class Notes {
     return "at" in now && [start, found].some(({ state }) => state !== "same") ? { ...now, state: "edited" } : now
   }
 
-  async #turn<T>(path: string, job: Pick<Job, "by" | "module">, work: (now: PageNow, live: Live) => { readonly write: string | null; then(saved: boolean): T }): Promise<T | No> {
-    const { pages, signal, exists } = this.#host
+  async #turn<T>(path: string, job: Pick<Job, "by" | "module" | "life">, work: (now: PageNow, live: Live) => { readonly write: string | null; then(saved: boolean): T }): Promise<T | No> {
+    const { pages, exists } = this.#host, signal = job.life ? AbortSignal.any([this.#host.signal, job.life]) : this.#host.signal
     const answer = await pages.turn(path, { is: "orbit", by: job.by, module: job.module }, now => work(now, this.#meet(path, now)), signal)
     if (answer !== null) return answer
     const why: Why = signal.aborted ? "stopped" : pages.panes(path).length || exists(path) ? "busy" : "no-note"
@@ -163,19 +172,20 @@ export class Notes {
     return { refused: { edit: 0, why: found.state, ...(found.state === "unsure" && { candidates: asCandidates(live.tree, found.candidates) }) } }
   }
 
-  async patch({ path, since, edits, by, key, dryRun, ask }: PatchRequest): Promise<Patched> {
-    return this.#write(path, { by, key, dryRun, ...(ask && { ask }), module: "docmodel", request: hash(JSON.stringify(["patch", since, edits]), 10) },
+  async patch({ path, since, edits, by, key, dryRun, life, ask }: PatchRequest): Promise<Patched> {
+    return this.#write(path, { by, key, dryRun, life, ...(ask && { ask }), module: "docmodel", request: hash(JSON.stringify(["patch", since, edits]), 10) },
       (live, prepareRaw) => plan(live.tree, edits, place => this.#prove(live, place, since), this.#host.guards(), prepareRaw))
   }
   /** For modules that work their changes out from the text of the moment. The same checks, except those of their own regions. */
-  async write({ path, by, key, module, undo, work, ask, askFor, make }: WriteRequest): Promise<Patched> {
+  async write({ path, by, key, module, undo, work, life, ask, askFor, make }: WriteRequest): Promise<Patched> {
+    const others = () => this.#host.guards().filter(({ owner }) => owner !== module)
     const permit = (tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | null => {
-      const edits = editsOutside(tree, changes, this.#host.guards().filter(({ owner }) => owner === module))
+      const edits = editsOutside(tree, changes, this.#host.guards().filter(({ owner }) => owner === module), others())
       if (edits?.length) askFor(edits, at)
       return edits ? null : { edit: 0, why: "spills" }
     }
-    return this.#write(path, { by, key, module, quiet: undo === "none", ask, askFor: permit, request: hash(JSON.stringify(["write", module, undo, work]), 10) },
-      (live, prepareRaw) => checked(live.tree, make(live.tree, this.#version(live)), this.#host.guards().filter(({ owner }) => owner !== module), prepareRaw))
+    return this.#write(path, { by, key, module, quiet: undo === "none", life, ask, askFor: permit, request: hash(JSON.stringify(["write", module, undo, work]), 10) },
+      (live, prepareRaw) => checked(live.tree, make(live.tree, this.#version(live)), others(), prepareRaw))
   }
 
   /** A whole new note, or nothing. After a crash the same key finds the note that it has made. */
@@ -271,8 +281,10 @@ export class Notes {
     if (isOnDisk && !dryRun) await intents.set(key!, { ...begun, state: "saved" })
     let mine: Intent | undefined, stood: Intent | undefined, last: { readonly tree: MarkdownTree; readonly raw: string; readonly made: Made } | undefined
     for (let tries = 0; tries < TRIES; tries++) {
+      let put: { readonly live: Live; readonly before: MarkdownTree } | undefined
+      const never = async () => { if (mine) await intents.drop(key!) }
       const answer = await this.#turn<Patched | { readonly intent: Intent }>(path, job, (now, live) => {
-        stood = undefined
+        stood = put = undefined
         job.ask?.()
         const { tree } = live, was = digestOf(tree), at = this.#version(live), { panes, raw } = now
         const stay = (answer: Patched | { readonly intent: Intent }) => ({ write: null, then: () => answer })
@@ -287,24 +299,28 @@ export class Notes {
         if (last?.tree !== tree || last.raw !== raw) last = { tree, raw, made: make(live, (changes, text) => fileWith(raw, tree.text, changes, text)) }
         const { made } = last
         if ("refused" in made) return no(...made.refused)
-        const { changes, moves, after, back } = made, version = digestOf(after)
-        if (after.text === tree.text) return save({ back: [] })
-        const against = job.askFor?.(tree, changes, at)
+        const { changes, moves, after, back } = made, version = digestOf(after), isDone = after.text === tree.text
+        const against = isDone ? null : job.askFor?.(tree, changes, at)
         if (against) return no(against)
-        if (dryRun) return stay({ ok: true, version: at, changes, back, saved: false, already: false, ...kept })
-        if (key !== undefined && (mine?.was !== was || mine.version !== version)) return stay({ intent: { path, file: keyOf(path), request, was, version, back, state: "meant" } })
+        if (dryRun) return isDone ? save({ back: [] }) : stay({ ok: true, version: at, changes, back, saved: false, already: false, ...kept })
+        if (key !== undefined && (mine?.was !== was || mine.version !== version)) return stay({ intent: { path, file: keyOf(path), request, was, version, back: isDone ? [] : back, state: "meant" } })
         stood = mine
+        if (isDone) return save({ back: [] })
         panes.forEach((pane, i) => pane.dispatch(i || job.quiet ? asMirror(changes, job.ends) : asOneStep(changes, job.ends)))
         const advance = () => { this.#advance(live, after, [moves], true); this.#mark(live, panes) }
+        put = { live, before: tree }
         if (panes.length) advance()
         return { write: made.raw!, then: (saved): Patched => { if (!panes.length) advance(); return { ok: true, version: this.#version(live), changes, back, saved, already: false } } }
-      })
+      }).catch(async (error: unknown) => { if (!put) await never(); throw error })
       if (!("intent" in answer)) {
+        if (put && !answer.ok) this.#forget(put.live, put.before)
+        if (!answer.ok) await never()
         if (answer.ok && stood && !dryRun) await intents.set(key!, { ...stood, state: answer.saved ? "saved" : "pending" })
         return answer
       }
       await intents.set(key!, (mine = answer.intent))
     }
+    if (mine) await intents.drop(key!)
     return { ok: false, version: null, refused: [{ edit: 0, why: "busy" }] }
   }
 }
