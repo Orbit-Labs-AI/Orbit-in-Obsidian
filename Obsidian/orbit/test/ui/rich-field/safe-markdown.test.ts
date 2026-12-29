@@ -192,7 +192,7 @@ const makeEl = (doc: MockDocument, tag: string, attrs: Record<string, string> = 
 
 const shown = (markdown: string): string => escapeHtmlOutsideCode(markdown).replaceAll(SAFE_BREAK, "");
 
-test("sanitizeRenderedDom strips dangerous tags, event handlers, unsafe URLs, CSS expressions, and allows vault media when opted in", () => {
+test("sanitizeRenderedDom strips dangerous tags, event handlers, unsafe URLs, CSS expressions, and allows vault media when opted in", { tags: ["ui.safe-markdown"] }, () => {
   const doc = makeDoc();
   const script = makeEl(doc, "script");
   const iframe = makeEl(doc, "iframe", { src: "https://evil.test" });
@@ -237,7 +237,7 @@ test("sanitizeRenderedDom strips dangerous tags, event handlers, unsafe URLs, CS
   assert.equal(remoteImg.hasAttribute("srcset"), false);
 });
 
-test("escapeHtmlOutsideCode escapes raw HTML and remote beacons while preserving code spans, fences, math, and vault embeds", () => {
+test("escapeHtmlOutsideCode escapes raw HTML and remote beacons while preserving code spans, fences, math, and vault embeds", { tags: ["ui.safe-markdown"] }, () => {
   const md = [
     'Hello <h1>Title</h1> <script>alert(1)</script> and `<img src="https://kept.test/a.png">`!',
     "",
@@ -258,7 +258,7 @@ test("escapeHtmlOutsideCode escapes raw HTML and remote beacons while preserving
   assert.ok(out.includes("remote"));
 });
 
-test("safeUrl allows https/http/mailto links and local/vault images while blocking obsidian://, javascript:, and remote media", () => {
+test("safeUrl allows https/http/mailto links and local/vault images while blocking obsidian://, javascript:, and remote media", { tags: ["ui.safe-markdown"] }, () => {
   assert.equal(safeUrl("https://example.com/a", "href", "A"), true);
   assert.equal(safeUrl("http://example.com/a", "href", "A"), true);
   assert.equal(safeUrl("mailto:team@example.com", "href", "A"), true);
@@ -283,7 +283,7 @@ test("splitPlainTextParagraphs separates plain paragraphs and rejects any Markdo
   assert.equal(splitPlainTextParagraphs("   "), null);
 });
 
-test("flattenLineBlocks unwraps headings, lists, blockquotes, tables, and rules into a single inline paragraph while keeping inline formatting (V10)", () => {
+test("flattenLineBlocks unwraps headings, lists, blockquotes, tables, and rules into a single inline paragraph while keeping inline formatting (V10)", { tags: ["editor.line-field"] }, () => {
   const doc = makeDoc();
   const strong = makeEl(doc, "strong", {}, [doc.createTextNode("bold")]);
   const h1 = makeEl(doc, "h1", {}, [doc.createTextNode("Heading "), strong]);
