@@ -1,6 +1,7 @@
 import {
   checkReview, reviewStates, reviews, type ReviewCheckOutput, type ReviewKey, type ReviewRequest,
 } from "../../contracts/review.ts";
+import { comments, threads } from "../../contracts/comment.ts";
 import type { ItemCode, Line, Mark, Row, Seen } from "../../contracts/detail.ts";
 import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -40,13 +41,17 @@ export function page(context: Context, reads: Reviews, names: Names): ItemCode {
   return {
     watch(item, stay, show) {
       const key = item as ReviewKey;
-      let turn = 0;
+      let turn = 0, path: string | null = null;
       const tell = async () => {
         const at = ++turn, { out } = await stay.call(checkReview, { review: key });
         if (at !== turn || stay.signal.aborted) return;
+        path = out.path;
         if (!out.exists || !out.review || !out.state || !out.revision) { show({ fate: stay.fate(reviews, key) === "on-its-way" ? "on-its-way" : "unknown" }); return; }
         const title = noteTitle(out.path, out.review), seen: Seen = { key, title, revision: out.revision }, looker = lookerOf(context, stay, names), fate = fates[out.fileState], told = toldOf(out, looker, { reason: false }), [zh, en] = told ? fill([told.words.zh, told.words.en], told.with) : [reviewStates[out.state].zh, reviewStates[out.state].en];
-        const { steps, next } = offeredOf({ ...out, review: out.review }, seen, looker, by => stay.may(by).yes);
+        const register = await reads.register();
+        if (at !== turn || stay.signal.aborted) return;
+        const hasRemarks = !!out.file && !!out.round && out.can.includes("send-back") && reads.remarks(stay, register, out.file, out.round).some(one => one.writers.has(stay.me));
+        const { steps, next } = offeredOf({ ...out, review: out.review, hasRemarks }, seen, looker, by => stay.may(by).yes);
         show({
           fate: "here", item: seen, state: { words: { zh: zh.trim(), en }, mark: stateMarkOf(out.state), whole: true }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
           values: { title, path: out.path ?? "", round: out.round ?? 1 },
@@ -56,7 +61,7 @@ export function page(context: Context, reads: Reviews, names: Names): ItemCode {
           mayNot: ["title", "path", "round", "note", "reason"],
         });
       };
-      const stop = follow(stay, () => { void tell().catch(() => { if (!stay.signal.aborted) show({ fate: "unknown" }); }); });
+      const stop = follow(stay, news => { if (news && path && !reads.versions.affected(path, news)) return; void tell().catch(() => { if (!stay.signal.aborted) show({ fate: "unknown" }); }); }, [threads, comments]);
       return () => { turn++; stop(); };
     },
     parts: {

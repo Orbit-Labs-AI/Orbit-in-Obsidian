@@ -16,10 +16,11 @@ export function waitingReviews(context: Context, reads: Reviews): WaitingSource 
   return {
     async read(look: Eye) {
       const entries: Found[] = [], register = await reads.register();
-      listed.clear();
-      for (const one of await reads.all(look)) if (one.waiting && one.path) {
+      const rows = await reads.all(look), local = !look.by.agent && look.by.person === context.me;
+      if (local) listed.clear();
+      for (const one of rows) if (one.waiting && one.path) {
         const { review, state, round, version, latestRequest: request } = one;
-        if (version && state !== "changed") listed.set(review, version);
+        if (local && one.seen && version && state !== "changed" && one.can.includes("approve")) listed.set(review, version);
         const row = look.get(reviews, review), about = register?.about(one.file, look);
         const filePrivate = about && about.is !== "unknown" && about.private !== undefined ? about.private : pagePrivacy(context.workspace, one.path) !== "shared";
         entries.push({
@@ -33,7 +34,7 @@ export function waitingReviews(context: Context, reads: Reviews): WaitingSource 
     },
     steps({ item, title }, stay): readonly Step[] {
       const key = item as ReviewKey, row = stay.get(reviews, key), version = listed.get(key);
-      return !row || !version ? [] : [{
+      return !row || !version || stay.by.agent || stay.by.person !== context.me || !stay.may(approveReview).yes ? [] : [{
         id: "approve", icon: "check", name: approveReview.name, after: { zh: "已通过当前版本", en: "Approved this version" },
         item: { key, title, revision: row.$.revision }, act: () => act(approveReview, { review: key, version }, []),
       }];

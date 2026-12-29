@@ -326,6 +326,15 @@ export const PAGES: readonly Page[] = [
         }
       },
       {
+        "id": "reviews",
+        "level": "advanced",
+        "module": "review",
+        "name": {
+          "zh": "审阅",
+          "en": "Reviews"
+        }
+      },
+      {
         "id": "card-look",
         "level": "advanced",
         "as": "lines",
@@ -370,6 +379,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "评论",
         "en": "comments"
+      },
+      {
+        "of": [
+          "review.free-properties"
+        ],
+        "zh": "哪些属性不影响审阅",
+        "en": "properties that can change after approval"
       },
       {
         "of": [
