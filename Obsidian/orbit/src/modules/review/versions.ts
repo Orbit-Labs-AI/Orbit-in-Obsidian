@@ -13,7 +13,6 @@ export type KeptText =
   | { readonly is: "too-long" }
   | { readonly is: "missing" | "on-its-way" };
 
-/** Finds the text that a verdict was about, checking live records first and then deleted ones kept in the archive (so another reviewer's Undo never strips a shared text). */
 export async function keptTextOf(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<KeptText> {
   const about = visibleNote(file, eye, register);
   if (about?.is !== "here") return { is: "missing" };
@@ -59,6 +58,7 @@ export class Versions {
   readonly #vault: () => Files;
   readonly #links: () => NoteLinks | undefined;
   readonly #known = new Map<string, Entry>();
+  readonly #parts: PartCache = new Map();
   readonly #dependencies = new Map<string, ReadonlyMap<string, string | null>>();
   constructor(vault: () => Files, links: () => NoteLinks | undefined = () => undefined) {
     this.#vault = vault;
@@ -73,10 +73,14 @@ export class Versions {
   }
 
   async fresh(note: ReadNote, look: Look, register: FileRegister | undefined, cache?: PartCache): Promise<Shown> {
-    const shown = await shownIn(note, look, register, this.#vault(), this.#links(), cache);
+    const parts: PartCache = cache ?? new Map();
+    const shown = await shownIn(note, look, register, this.#vault(), this.#links(), parts);
     if (shown.depends.size) this.#dependencies.set(note.path, shown.depends);
     else this.#dependencies.delete(note.path);
-    if (!cache && this.#known.get(note.path)?.now?.version !== shown.version) this.#known.delete(note.path);
+    if (!cache) {
+      if (this.#known.get(note.path)?.now?.version !== shown.version) this.#known.delete(note.path);
+      for (const [path, content] of parts) if (this.#parts.has(path)) this.#parts.set(path, content);
+    }
     return shown;
   }
 
@@ -98,14 +102,14 @@ export class Versions {
     return this.note(path, look, register)?.version;
   }
 
-  async of(path: string, look: Look, register: FileRegister | undefined, cache: PartCache = new Map()): Promise<string | null> {
+  async of(path: string, look: Look, register: FileRegister | undefined): Promise<string | null> {
     if (notePrivacy(path, look, register) === "unknown") return null;
     const stamp = stampOf(this.#vault().get(path)), known = this.#known.get(path);
     if (!stamp) { this.#known.delete(path); this.#dependencies.delete(path); return null; }
     const prior = known?.stamp === stamp ? known.now ?? await known.pending : null;
     if (prior && this.#current(prior, look, register)) return prior.version;
-    const pending = prior ? this.fresh({ ...prior, version: prior.textVersion }, look, register, cache)
-      : readVaultFile(path, look, register, this.#vault()).then(res => res.is === "ok" ? this.fresh(res.note, look, register, cache) : null, () => null);
+    const pending = prior ? this.fresh({ ...prior, version: prior.textVersion }, look, register, this.#parts)
+      : readVaultFile(path, look, register, this.#vault()).then(res => res.is === "ok" ? this.fresh(res.note, look, register, this.#parts) : null, () => null);
     const entry: Entry = { stamp, pending };
     this.#known.set(path, entry);
     const now = await pending;
@@ -115,7 +119,13 @@ export class Versions {
   }
 
   async read(paths: Iterable<string>, look: Look, register: FileRegister | undefined): Promise<void> {
-    const open = [...new Set(paths)].filter(path => this.peek(path, look, register) === undefined), cache: PartCache = new Map();
-    for (let at = 0; at < open.length; at += AT_ONCE) await Promise.all(open.slice(at, at + AT_ONCE).map(path => this.of(path, look, register, cache)));
+    const here = new Set(paths), open = [...here].filter(path => this.peek(path, look, register) === undefined);
+    for (const path of this.#known.keys()) if (!here.has(path)) this.#known.delete(path);
+    for (let at = 0; at < open.length; at += AT_ONCE) await Promise.all(open.slice(at, at + AT_ONCE).map(path => this.of(path, look, register)));
+    if (this.#parts.size) {
+      const unused = new Set(this.#parts.keys());
+      for (const note of this.#known.values()) if (note.now) for (const [path, stamp] of note.now.depends) if (stamp) unused.delete(path);
+      for (const path of unused) this.#parts.delete(path);
+    }
   }
 }
