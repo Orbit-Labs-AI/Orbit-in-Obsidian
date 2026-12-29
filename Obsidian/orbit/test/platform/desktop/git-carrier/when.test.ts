@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Clock } from "../../../../src/kernel/index.ts";
 import { shared } from "./two.ts";
@@ -27,7 +29,8 @@ test("a quiet hour starts no program, and a person at the window is what asks", 
   const { add } = await shared(t), { clock, pass } = handClock();
   const ann = await add("Ann", { clock });
   await ann.now();
-  const rest = async () => { while (ann.carrier.state.phase !== "settled") await new Promise(done => setTimeout(done, 5)); };
+  const locked = () => access(join(ann.root, ".git", "orbit-sync.lock")).then(() => true, () => false);
+  const rest = async () => { while (ann.carrier.state.phase !== "settled" || await locked()) await new Promise(done => setTimeout(done, 5)); };
   const quiet = ann.carrier.processes;
   for (let second = 0; second < 3_600; second++) await pass(1_000);
   assert.equal(ann.carrier.processes, quiet);
