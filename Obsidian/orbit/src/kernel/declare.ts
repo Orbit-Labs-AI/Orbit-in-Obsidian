@@ -57,7 +57,7 @@ interface Base<I, O, P> {
   readonly example?: { readonly input: I; readonly output?: O };
 }
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true; readonly imports?: true }
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: boolean; readonly imports?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
