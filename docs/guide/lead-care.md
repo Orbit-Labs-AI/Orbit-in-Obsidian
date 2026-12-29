@@ -2,9 +2,6 @@
 
 English | [简体中文](lead-care.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 As a maintainer, use **Maintenance**, the sync view and **Identity and devices** to verify updates across the team, clean up obsolete shared files, recover unexpected deletions and close out departing members. For everyday repairs that apply to any device, see [When something is wrong](trouble.md).
 
 ## Bring a new version to everybody

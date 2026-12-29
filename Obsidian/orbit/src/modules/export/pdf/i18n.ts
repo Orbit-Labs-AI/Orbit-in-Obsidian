@@ -1,3 +1,4 @@
+import { Refusal } from "../../../kernel/index.ts";
 import { asWritten, type Words } from "../../../ui/index.ts";
 import { ExportRefusalError } from "../run.ts";
 
@@ -24,6 +25,7 @@ export function createTranslator(language: () => "zh" | "en"): TranslateFn {
 /** An error as a person reads it. */
 export function inWords(error: unknown): Words {
   if (error instanceof ExportRefusalError) return [error.bilingual.zh, error.bilingual.en];
+  if (error instanceof Refusal) return [error.says.zh, error.says.en];
   const said = error instanceof Error ? error.message : String(error);
   return Object.hasOwn(CATALOG, said) ? [CATALOG[said]!, said] : asWritten(said);
 }

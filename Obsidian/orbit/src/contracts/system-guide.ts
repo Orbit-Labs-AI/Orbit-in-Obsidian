@@ -62,21 +62,30 @@ export interface ModuleTourPlace {
   readonly id: string;
   readonly within?: string;
 }
-export interface ModuleTourStep {
-  readonly id: string;
-  readonly title: Name;
-  readonly buttonHint: Name;
-  readonly body: Name;
-  readonly featureIntro: Name;
+export interface ModuleTourPhoneStep {
+  readonly icon?: string;
+  readonly press: Name;
+  readonly soloPress?: Name;
   readonly selectors: readonly string[];
   readonly label?: Name;
   readonly labelSelector?: string;
-  readonly fallbackAnchor?: string;
-  readonly side?: "top" | "bottom" | "left" | "right";
+}
+export interface ModuleTourStep {
+  readonly id: string;
+  readonly title: Name;
+  readonly icon: string;
+  readonly what: Name;
+  readonly press: Name;
+  readonly selectors: readonly string[];
+  readonly label?: Name;
+  readonly labelSelector?: string;
+  readonly side?: "below" | "above" | "after" | "before";
   readonly teamOnly?: boolean;
+  readonly desktopOnly?: boolean;
   readonly soloTitle?: Name;
-  readonly soloButtonHint?: Name;
-  readonly soloBody?: Name;
+  readonly soloWhat?: Name;
+  readonly soloPress?: Name;
+  readonly phone?: ModuleTourPhoneStep;
   readonly guidePage?: string;
 }
 export interface ModuleTourDef {

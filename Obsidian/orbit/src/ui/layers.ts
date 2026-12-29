@@ -33,6 +33,8 @@ export type LayerOptions = {
   readonly beside?: true;
   /** It speaks of the place beside it. What opens elsewhere leaves it open, and Escape belongs to the place in which the focus is. */
   readonly stays?: true;
+  /** Does not take the keyboard away from a field that already has it. */
+  readonly quiet?: true;
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
@@ -383,6 +385,7 @@ export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLEle
 class Stack {
   readonly layers: Layer[] = [];
   readonly claims: ((event: KeyboardEvent) => boolean)[] = [];
+  readonly watchers = new Set<() => void>();
   readonly host: Host;
   readonly win: Win;
   readonly #life: Life;
@@ -446,7 +449,7 @@ class Stack {
       this.#back();
       this.#back = null;
     }
-    if (!this.layers.length && !this.claims.length) {
+    if (!this.layers.length && !this.claims.length && !this.watchers.size) {
       this.#keys?.end();
       this.#keys = null;
       this.#life.end();
@@ -466,10 +469,17 @@ class Stack {
   #take(event: KeyboardEvent): boolean {
     if (composing(event) || event.defaultPrevented) return false;
     for (const claim of [...this.claims].reverse()) if (claim(event)) return true;
-    const top = this.#top("message");
+    const top = this.#top("message", "hint");
     if (!top) return false;
     if (event.key === "Escape") {
       const { activeElement: at, body } = this.win.document;
+      const under = top.stays && (!at || !top.element.contains(at))
+        ? [...this.layers].reverse().find(layer => layer !== top && layer.kind !== "message" && !layer.stays)
+        : undefined;
+      if (under) {
+        under.close("escape");
+        return true;
+      }
       if (top.stays && at && at !== body && !top.element.contains(at)) return false;
       top.close("escape");
       return true;
@@ -599,6 +609,10 @@ class Stack {
     this.#saved.delete(layer);
   }
 
+  notify() {
+    for (const hear of [...this.watchers]) hear();
+  }
+
   #keepFocus(target: Element) {
     const dialog = this.#top("popover", "menu", "hint", "message");
     if (!dialog || target === this.win.document.body || this.host.above(target, dialog.element)) return;
@@ -697,6 +711,7 @@ export class Layer implements Steps {
       applyRoomVars(this.element, win, roomOf(win));
       stack.layers.push(this);
       (this.anchor?.closest(".modal.mod-settings") ?? view.body).append(this.element);
+      stack.notify();
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
       this.life.effect(() => {
@@ -734,7 +749,7 @@ export class Layer implements Steps {
     });
     this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
-    if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
+    if ((this.kind === "popover" || this.kind === "menu") && !options.beside && !options.quiet) this.focus();
   }
 
   /** The dialog beside it, as long as both are open. */
@@ -787,6 +802,7 @@ export class Layer implements Steps {
     const hadFocus = !active || active === view.body || this.element.contains(active);
     stack.forgetScroll(this);
     layers.splice(layers.indexOf(this), 1);
+    stack.notify();
     const { partner } = this;
     if (partner) partner.#pair(null);
     this.#leave(reason === "owner" || reason === "window");
@@ -810,6 +826,7 @@ export class Layer implements Steps {
     const hadFocus = active !== null && this.element.contains(active);
     const at = prev.layers.indexOf(this);
     if (at >= 0) prev.layers.splice(at, 1);
+    prev.notify();
     prev.settle();
     (this.anchor?.closest(".modal.mod-settings") ?? next.document.body).append(this.element);
     prev.forgetScroll(this);
@@ -817,6 +834,7 @@ export class Layer implements Steps {
     const target = stackOf(prev.host, next);
     this.#stack = target;
     target.layers.push(this);
+    target.notify();
     target.settle();
     if (hadFocus) {
       if (active && canFocus(active)) active.focus({ preventScroll: true });
@@ -981,6 +999,19 @@ export function closeDialogs(ground: Ground, reason: Reason = "closed"): void {
   const stack = stacks.get(ground.host)?.get(ground.win.peek());
   if (!stack) return;
   for (const layer of [...stack.layers].reverse()) if (layer.kind === "dialog" && layer.open) layer.close(reason);
+}
+
+/** Calls `onChange` whenever a layer joins or leaves this window. */
+export function watchLayers(ground: Ground, owner: Life, onChange: () => void): End {
+  if (owner.ended) return () => {};
+  return owner.effect(() => {
+    const stack = stackOf(ground.host, ground.win.value);
+    stack.watchers.add(onChange);
+    return () => {
+      stack.watchers.delete(onChange);
+      stack.settle();
+    };
+  });
 }
 
 /** Asks for keys before every layer, for as long as a gesture or an open list needs them. */

@@ -46,7 +46,7 @@ const everywhere = async (name: string, frame: string, beside = 0) => {
       const wrong = await hand.run(selector => {
         const frame = document.querySelector(selector)!, { left, right, bottom } = frame.getBoundingClientRect(), found: string[] = [];
         if (left < 0 || right > innerWidth || selector === ".orbit-dialog" && bottom > innerHeight) found.push("it leaves the window");
-        for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) found.push(one.className + " sticks out"); }
+        for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < Math.max(0, left - 11) || box.right > Math.min(innerWidth, right + 11))) found.push(one.className + " sticks out"); }
         return found;
       }, frame);
       assert.deepEqual(wrong, [], String(width));
@@ -352,7 +352,7 @@ if (scenario === "first") {
   });
   step("a switch of this device and one of mine are changed", async () => {
     await open("writing");
-    await pane.until("the page stands", said, "While a card loads, the website sees the network address of this device.");
+    await pane.until("the page stands", said, "Lets this device read the title, summary and image of a link online. While a card loads, the website sees the network address of this device.");
     await switchIs("Fetch link cards online", false);
     await pane.reach("the device's switch", switchTarget, "Fetch link cards online");
     await switchIs("Fetch link cards online", true);

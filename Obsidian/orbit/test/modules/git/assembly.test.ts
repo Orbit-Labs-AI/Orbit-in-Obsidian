@@ -135,8 +135,8 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     return rows[0];
   };
   const backup = await line("git.summary"), native = await line("obsidian-sync.state");
-  assert.ok(backup?.kind === "says");
-  assert.match(backup.says.en, /orbit\/device-a/);
+  assert.ok(backup?.kind === "state");
+  assert.match(backup.says?.en ?? "", /orbit\/device-a/);
   assert.ok(native?.kind === "state");
   assert.doesNotMatch(native.says?.en ?? "", /Git/);
 

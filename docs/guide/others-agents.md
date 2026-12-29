@@ -2,10 +2,7 @@
 
 English | [简体中文](others-agents.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
-To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment) on a note or a [shared message](messages.md#write-a-message) on the message board. The agent runs on the device you choose and replies in the same discussion or under the message. Only people who can read that discussion or message can read the question and answer.
+To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment) on a note or a [shared message](messages.md#write-a-message) on the message board. The agent runs on the device you choose and replies in the same thread or under the message. Only people who can read that thread or message can read the question and answer.
 
 ## Say who may ask your agents
 
@@ -23,7 +20,7 @@ Read the line above the button before posting. It shows whose model account the 
 
 Read the line below your comment or message. **Sent. Nothing heard yet** means you have no receipt yet. The other device may be asleep or offline. **Received on the other device** means the request arrived, not that work has started.
 
-You can press **Withdraw** until a start is reported. Wait for a reply to the withdrawal. **Working** means the agent has started. When you see **Answered**, read the reply in the discussion.
+You can press **Withdraw** until a start is reported. Wait for a reply to the withdrawal. **Working** means the agent has started. When you see **Answered**, read the reply in the thread.
 
 ## When it is refused
 

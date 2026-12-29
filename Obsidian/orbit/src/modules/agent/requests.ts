@@ -3,7 +3,7 @@ import {
   type AgentChangeRequest, type AskBackInput, type Driver, type DriverData, type Handoff, type Permit, type RecordedRun, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
-import { maxMinutes, type CostRecord } from "../../contracts/crew.ts";
+import { maxMinutes, type CostRecord, type PartWorker } from "../../contracts/crew.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { steps as toolStepsPoint, type Steps } from "../../contracts/tool.ts";
 import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
@@ -67,7 +67,7 @@ export class Runs {
   constructor(context: Context, session: string, finished: (request: RequestKey) => void) {
     this.#context = context;
     this.session = session;
-    this.swarm = new Swarm(context);
+    this.swarm = new Swarm(context, session);
     this.askBacks = new AskBackManager(context);
     this.proposals = new ProposalManager(context);
     this.#finished = finished;
@@ -80,6 +80,7 @@ export class Runs {
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
       ready();
     }));
+    this.#context.work.once("swarm-resume", "now", () => this.swarm.resume(() => this.#crew()));
     this.#context.defer(this.#context.items(toolStepsPoint, items => { this.#stepsItem = items[0]; }));
     this.#context.defer(this.#context.items(runJournal, items => { this.#journal = items.find(one => one.module === "logs")?.code; }));
     this.#context.defer(this.#context.live(requests, {}, rows => this.#follow(rows)));
@@ -152,6 +153,20 @@ export class Runs {
       agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => (!permit || permit.valid()) && (operation.does === "read" || operation === sends) ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
     return { ...run, speaker: run, get: (of, key) => entry.get(run, of, key) };
+  }
+
+  async #participants(ask: Ask, root: Item<DriverData, Driver>, code: Driver): Promise<ReadonlyMap<string, PartWorker> | undefined> {
+    const all = new Map<string, PartWorker>(code.participants?.(ask));
+    for (const item of this.#drivers) {
+      if (item === root) continue;
+      for (const [agent, worker] of (await item.load().catch(() => undefined))?.participants?.(ask) ?? []) if (!all.has(agent)) all.set(agent, worker);
+    }
+    return all.size ? all : undefined;
+  }
+  async #crew(): Promise<ReadonlyMap<string, PartWorker>> {
+    const all = new Map<string, PartWorker>();
+    for (const item of this.#drivers) for (const [agent, worker] of (await item.load().catch(() => undefined))?.workers?.() ?? []) if (!all.has(agent)) all.set(agent, worker);
+    return all;
   }
 
   #only(agent: string): Item<DriverData, Driver> {
@@ -354,9 +369,9 @@ export class Runs {
       const by = { person: this.#context.me, agent: { id: ask.to.agent, model: terms.model, session: run } };
       const at = placeOf(ask, this.#context, permit), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => !permit || permit.valid() ? { yes: true } : { yes: false, code: "rule", says: cannot("rule").says } }));
-      const participants = !permit && ask.asker === this.#context.me && ask.to.person === this.#context.me ? code.participants?.(ask) : undefined;
+      const participants = !permit && ask.asker === this.#context.me && ask.to.person === this.#context.me ? await this.#participants(ask, item, code) : undefined;
       const handoff: Handoff = Object.freeze({
-        ...participants?.size && { crew: this.swarm.open(request, run, outer, signal, participants) },
+        ...participants?.size && { crew: this.swarm.open(request, run, outer, signal, participants, at) },
         request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, item, permit),
         rests: (is: boolean) => this.#rests(live, is),
         change: async (input: AgentChangeRequest) => {

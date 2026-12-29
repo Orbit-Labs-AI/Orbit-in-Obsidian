@@ -1,4 +1,5 @@
 import type { NativePdfRequest } from "../../../contracts/services.ts";
+import type { ExportOmission } from "../note/omissions.ts";
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, MarkdownMemory, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { priorChoices } from "../choices.ts";
 import { MOBILE_PAPER_CHOICES } from "../options.ts";
@@ -28,6 +29,7 @@ export async function printRenderedPageToBytes(
 export interface ExportFileResult {
   readonly path: string;
   readonly size: number;
+  readonly omissions?: readonly ExportOmission[];
 }
 
 export type ExportNoteInput = string | { readonly path: string };
@@ -108,7 +110,7 @@ export class ExportPdfModule {
       this.#check(job);
       const bytes = await job.printToBytes(options);
       this.#check(job);
-      return { bytes, check: job.checkSources };
+      return { bytes, check: job.checkSources, omissions: job.omissions };
     } finally {
       this.activeJobs.delete(job);
       job.destroy();
@@ -146,11 +148,11 @@ export class ExportPdfModule {
     this.#check();
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error(CLOSED);
-    const { bytes, check } = await this.#render(input, overrides, title);
+    const { bytes, check, omissions } = await this.#render(input, overrides, title);
     this.#check();
     check?.();
     await desktop.writeFile(target, bytes);
-    return { path: target, size: bytes.byteLength };
+    return { path: target, size: bytes.byteLength, omissions };
   }
 
   async exportSeparately(
@@ -158,25 +160,26 @@ export class ExportPdfModule {
     settings: PdfSettings,
     folder: string,
     options?: { onProgress?: (index: number, total: number) => void; stopped?: () => boolean },
-  ): Promise<{ count: number; failed: { file: ExportNoteRef; error: unknown }[] }> {
+  ): Promise<{ count: number; failed: { file: ExportNoteRef; error: unknown }[]; omissions: readonly ExportOmission[] }> {
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error("The folder dialog is not available.");
     const destination = await desktop.folder(folder);
-    const failed: { file: ExportNoteRef; error: unknown }[] = [];
+    const failed: { file: ExportNoteRef; error: unknown }[] = [], omissions: ExportOmission[] = [];
     let count = 0;
 
     for (let i = 0; i < files.length && !this.unloaded && !options?.stopped?.(); i++) {
       const file = files[i]!;
       options?.onProgress?.(i + 1, files.length);
       try {
-        await this.exportFile(file, destination.reserve(file.basename, "pdf"), settings);
+        const one = await this.exportFile(file, destination.reserve(file.basename, "pdf"), settings);
+        if (one.omissions) omissions.push(...one.omissions);
         count++;
       } catch (error) {
         console.error("Orbit PDF", error);
         failed.push({ file, error });
       }
     }
-    return { count, failed };
+    return { count, failed, omissions };
   }
 
   async load(): Promise<void> {

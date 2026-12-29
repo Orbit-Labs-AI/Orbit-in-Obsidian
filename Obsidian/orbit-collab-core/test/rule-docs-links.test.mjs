@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { posix as path } from "node:path";
 
-import { checkDocs, inlineCode, markdown, pages, pairOf, read, repoPath } from "./helpers/docs.mjs";
+import { checkDocs, inlineCode, isRetiredPluginDoc, markdown, pages, pairOf, read, repoPath } from "./helpers/docs.mjs";
 
 function anchors(lines) {
   const found = new Set();
@@ -38,7 +38,7 @@ function repositoryLookup() {
   };
 }
 
-function linkSites(files, readPage, { exists = repositoryLookup() } = {}) {
+function linkSites(files, readPage, { exists = repositoryLookup(), archived = () => false } = {}) {
   const sites = [], targets = new Map();
   const documents = new Map(files.map(file => [file, markdown(readPage(file))]));
   for (const [file, lines] of documents) {
@@ -59,8 +59,9 @@ function linkSites(files, readPage, { exists = repositoryLookup() } = {}) {
           sites.push({ file, line, key: `invalid link ${href}` });
           continue;
         }
-        if (/^docs\/archive(?:\/|$)/.test(target)) sites.push({ file, line, key: `link into the archive: ${href}` });
-        else if (/^\.\.(?:\/|$)/.test(target) || !exists(target)) sites.push({ file, line, key: `missing file: ${href}` });
+        if (/^docs\/archive(?:\/|$)/.test(target) && !(archived(file) && target.startsWith("docs/archive/legacy-dev23/"))) {
+          sites.push({ file, line, key: `link into the archive: ${href}` });
+        } else if (/^\.\.(?:\/|$)/.test(target) || !exists(target)) sites.push({ file, line, key: `missing file: ${href}` });
         else if (anchor && target.endsWith(".md")) {
           if (!targets.has(target)) targets.set(target, anchors(documents.get(target) ?? markdown(readPage(target))));
           if (!targets.get(target).has(anchor)) sites.push({ file, line, key: `missing heading: ${href}` });
@@ -90,6 +91,28 @@ describe("links in active pages and changelogs", () => {
     ]);
   });
 
+  it("lets a retired plugin README link to its archived contract, but never an active page into the archive", () => {
+    const sample = {
+      "docs/archive/legacy-dev23/agent-orbit-collab/contract/tasks.md": "# Tasks\n\n## Format",
+      "Obsidian/orbit-board/README.md": [
+        "# Orbit Board", "", "English | [简体中文](README.zh-CN.md)", "",
+        "[Contract](../../docs/archive/legacy-dev23/agent-orbit-collab/contract/tasks.md#format)",
+        "[Gone](../../docs/archive/legacy-dev23/agent-orbit-collab/contract/gone.md)",
+      ].join("\n"),
+      "Obsidian/orbit-board/README.zh-CN.md": "# Orbit Board\n\n[English](README.md) | 简体中文",
+      "README.md": "# Orbit\n\nEnglish | [简体中文](README.zh-CN.md)\n\n[Old](docs/archive/legacy-dev23/agent-orbit-collab/contract/tasks.md)",
+      "README.zh-CN.md": "# Orbit\n\n[English](README.md) | 简体中文",
+    };
+    const sites = linkSites(Object.keys(sample), file => sample[file], {
+      exists: file => file in sample,
+      archived: isRetiredPluginDoc,
+    });
+    assert.deepEqual(sites.map(site => `${site.file}: ${site.key}`), [
+      "Obsidian/orbit-board/README.md: missing file: ../../docs/archive/legacy-dev23/agent-orbit-collab/contract/gone.md",
+      "README.md: link into the archive: docs/archive/legacy-dev23/agent-orbit-collab/contract/tasks.md",
+    ]);
+  });
+
   it("a case-insensitive checkout cannot hide the wrong spelling of a file or its parent folder", () => {
     const page = [
       "[bad](contributing.md)", "[good](CONTRIBUTING.md)", "[parent](Docs/README.md)",
@@ -100,7 +123,7 @@ describe("links in active pages and changelogs", () => {
     ]);
   });
 
-  it("local links resolve to files and headings outside the archive and each pair links both ways", t => {
-    checkDocs(t, "links", linkSites(pages, read));
+  it("local links resolve to files and headings, active pages stay out of the archive, and each pair links both ways", t => {
+    checkDocs(t, "links", linkSites(pages, read, { archived: isRetiredPluginDoc }));
   });
 });
