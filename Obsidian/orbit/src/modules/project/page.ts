@@ -113,7 +113,7 @@ export function page(context: Context, asked: Asked): ItemCode {
         says(item, stay, show) {
           const notes = notesOf(item as ProjectKey, stay);
           if (!notes) { show(null); return () => {}; }
-          const again = () => { notes.read(); }, stop = notes.follow(() => { show(notesSay(notes.all.length)); });
+          const again = () => { notes.read(); }, stop = notes.follow(() => { show(notesSay(notes.all.length), notes.all.length || null); });
           waiting.add(again);
           return () => { waiting.delete(again); stop(); };
         },
