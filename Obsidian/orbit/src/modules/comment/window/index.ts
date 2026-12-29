@@ -1,4 +1,4 @@
-import { moveAnchor, passages, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
+import { moveAnchor, passages, quoteOf, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
   addPassage, below, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
   type BelowCode, type BelowComment, type CommentAct, type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
@@ -20,7 +20,7 @@ import {
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
-import { drawnQuote, passageView, quoteOf } from "./standing.ts";
+import { drawnQuote, passageView } from "./standing.ts";
 import { unaskedIn } from "./unasked.ts";
 import { reasonOf, words } from "./words.ts";
 

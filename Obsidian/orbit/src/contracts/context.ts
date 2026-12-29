@@ -1,4 +1,5 @@
-import { comments, threads } from "./comment.ts";
+import { passages } from "./anchor.ts";
+import { comments, mostPassages, threads } from "./comment.ts";
 import { registeredFiles } from "./document.ts";
 import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./mention.ts";
 import { projects } from "./project.ts";
@@ -121,7 +122,7 @@ export const recordPrivacy = operation({
 });
 
 const discussion = shape({
-  key: key(["comment", "thread"]), on: orNull(text<Key>(400)), anchored: flag(), resolved: flag(),
+  key: key(["comment", "thread"]), on: orNull(text<Key>(400)), anchors: list(key("anchor"), mostPassages), resolved: flag(),
   revision: text(80), current: list(text(80), 2), private: flag(),
   lines: list(shape({ key: key("comment"), text: text(21_000), private: flag() }), 10_000),
 });
@@ -141,7 +142,7 @@ export const contextModule = contract({
     zh: "为笔记、段落、评论或任务中的本地请求组装可引用、可核对版本的上下文包。",
     en: "Builds a citable, revision-checked context packet for a local request from a note, passage, comment or task.",
   },
-  reads: [comments, projects, registeredFiles, tasks, threads],
+  reads: [comments, passages, projects, registeredFiles, tasks, threads],
   operations: { readDiscussion, recordPrivacy },
   points: [privacy, packer],
   gives: [give(packer, { id: "context.pack", feature: "context.pack", data: {} })],
