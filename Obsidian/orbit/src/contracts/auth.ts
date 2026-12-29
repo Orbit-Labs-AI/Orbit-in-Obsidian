@@ -124,7 +124,7 @@ export const removing = dialog({
   id: "auth.remove", feature: "auth.remove-account", name: { zh: "移除账号", en: "Remove the account" }, icon: "trash-2", size: "small", input: forAccount,
 });
 
-export interface Pressed { readonly caller: Speaker; readonly press: Gesture | undefined }
+export interface Pressed { readonly caller: Speaker; readonly press: Gesture | undefined; readonly kept?: (() => void) | undefined }
 export interface Connected extends Standing { readonly account: AccountKey }
 export interface KeyEntry {
   connect(typed: { readonly provider: string; readonly label: string; readonly key: string }, by: Pressed): Promise<Connected>;
