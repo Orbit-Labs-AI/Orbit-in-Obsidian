@@ -104,6 +104,8 @@ npm run test:apps
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：51 种文字写法中所指的词、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
+
 ## 同步与备份
 
 [Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。

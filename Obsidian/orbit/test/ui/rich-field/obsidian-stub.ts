@@ -9,7 +9,7 @@ const STUB_KEY = Symbol.for("orbit.obsidianStubFields");
 
 let installed = false;
 
-const OBSIDIAN_STUB_SOURCE = `
+export const OBSIDIAN_STUB_SOURCE = `
 export class Component {
   _loaded = false;
   _cleanups = [];
@@ -155,6 +155,13 @@ export const Keymap = {
     return Boolean(event && (event.metaKey || event.ctrlKey));
   },
 };
+export class MarkdownRenderChild extends Component {
+  containerEl;
+  constructor(containerEl) {
+    super();
+    this.containerEl = containerEl;
+  }
+}
 export const MarkdownRenderer = {
   async render() {},
 };

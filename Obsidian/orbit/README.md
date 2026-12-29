@@ -104,6 +104,8 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, Reading view and a restart. Add `--recovery` to check that a formula never becomes a single digit, a second pane starts without the first pane’s selection, an unsent draft can be edited and attached to a new passage, and a private note offers no change of passage. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
 
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` checks the marks that modules set in Reading view: 51 kinds of text with the words that are meant, notes embedded in others, changes from elsewhere without one frame that lacks a mark, links, boxes and copying, a passage far below, and how long the window stands still in a note of 1 MB and a list of 100 kB. At phone width it checks that badges fit on the line and that a block has a dotted outline when its exact words are uncertain. `node Obsidian/orbit/test/modules/comment/reading.app.check.ts` does the same as a person with real comments, a rename and a restart, and takes pictures in light and dark.
+
 ## Sync and backup
 
 [Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
