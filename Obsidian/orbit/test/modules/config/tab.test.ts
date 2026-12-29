@@ -8,9 +8,10 @@ import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, Tab
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { config as configContract, keepOwnAppearance } from "../../../src/contracts/config.ts";
 import { workspacePart } from "../../../src/contracts/identity.ts";
+import { instructions } from "../../../src/contracts/alphaino.ts";
 import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
-import { drawWhenOpen, drawPartRow } from "../../../src/modules/config/rows.ts";
+import { drawWhenOpen, drawPartRow, drawSettingRow } from "../../../src/modules/config/rows.ts";
 import { search } from "../../../src/modules/config/search.ts";
 import { firstStart } from "../../../src/modules/config/start.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -477,6 +478,35 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
   } finally {
     stop();
   }
+});
+
+test("a locked list still shows the saved draft unmodified without exposing add or remove controls", { tags: ["config.team-policy"] }, () => {
+  const env = domHost(), [folders] = loadRegisterSettings(["document.excluded-folders"]);
+  const { stay } = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "member" },
+    initial: { [folders!.id]: ["Templates"] },
+    locked: { [folders!.id]: { act: "act:1", at: 1, by: { kind: "person", id: "ada", name: "Ada" }, device: "desk" } },
+  });
+  const draft = "Fieldwork/Notes  to review";
+  env.keep.write(JSON.stringify(["config", folders!.id, stay.me]), { values: { value: draft }, since: { value: "" } });
+  const box = env.dom.document.body;
+  const stop = drawSettingRow(env.host, stay, folders!, folders!.name)(box);
+  try {
+    assert.ok(box.querySelector(".orbit-setting-row-said")?.textContent?.includes(draft));
+    assert.equal(box.querySelectorAll(".orbit-setting-list-editor :is(input, button)").length, 0);
+    assert.deepEqual(stay.setting(folders!), ["Templates"]);
+  } finally { stop(); env.dispose(); }
+});
+
+test("a maintainer cannot offer a private AlphainO instruction as a team lock", { tags: ["config.team-policy"] }, () => {
+  const env = domHost(), { stay } = createStandinStay({ workspace: { kind: "team", name: "Team", role: "maintainer" } });
+  const box = env.dom.document.body;
+  const stop = drawSettingRow(env.host, stay, instructions as never, instructions.name)(box);
+  try {
+    assert.equal(canLockValue(instructions, "Private"), false);
+    assert.equal(box.querySelectorAll(".orbit-setting-row-head button").length, 0);
+    assert.equal(box.querySelector(".orbit-setting-row-name")?.textContent, instructions.name.en);
+  } finally { stop(); env.dispose(); }
 });
 
 test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {

@@ -19,12 +19,9 @@ export function switchOn(all: readonly ModuleState[], one: ModuleState) {
   return { module: start.id, name };
 }
 
-/** What a person can name and do without, in the order of the page. Whatever else can be switched belongs to one of these: the search finds it, and it stands here once it was switched off by itself or has failed. */
-export const NAMED = ["task", "calendar", "project", "decision", "review", "comment", "message", "inbox", "metrics", "activity", "alphaino", "diagram", "card", "genui", "split", "history", "forge", "flow"] as const;
-const rankOf = ({ id }: ModuleState) => { const at = (NAMED as readonly string[]).indexOf(id); return at < 0 ? NAMED.length : at; };
-export const listed = (all: readonly ModuleState[]) => switchable(all)
-  .filter(one => rankOf(one) < NAMED.length || one.state === "failed" || one.state === "off" && first(all, one) === one)
-  .sort((a, b) => rankOf(a) - rankOf(b));
+const ORDER = ["task", "calendar", "project", "decision", "review", "comment", "message", "inbox", "metrics", "activity", "alphaino", "diagram", "card", "genui", "split", "history", "forge", "flow"] as const;
+const rankOf = ({ id }: ModuleState) => { const at = (ORDER as readonly string[]).indexOf(id); return at < 0 ? ORDER.length : at; };
+export const listed = (all: readonly ModuleState[]) => all.filter(one => one.reachable !== false).sort((a, b) => rankOf(a) - rankOf(b));
 
 export function switchOffNotice(one: ModuleState, stopped: readonly ModuleState[]): Words {
   if (!stopped.length) {
@@ -81,7 +78,10 @@ const FeatureRow = component({
         ? [{ icon: "info", text: toWords(start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` }) }]
         : [];
     return h(SettingRow, { name: toWords(one.name), what: toWords(one.what), small: true, notes },
-      h(Switch, { label: toWords(one.name), on, onChange: next => { void turn(next); } }));
+      h(Switch, {
+        label: toWords(one.name), on,
+        ...one.fixed ? { locked: ["内置功能，不能停用。", "This built-in feature cannot be turned off."] as Words } : { onChange: (next: boolean) => { void turn(next); } },
+      }));
   };
 });
 

@@ -94,8 +94,8 @@ export function layerAllowed(of: { readonly for?: string }, layer: "team" | "per
   return of.for === "device" ? layer === "device" : of.for === "team" ? layer === "team" : true;
 }
 
-export function settingLockAllowed(of: { readonly for?: string; readonly locks?: readonly unknown[] }, value: unknown): boolean {
-  if (value === null || value === undefined || of.for === "device") return false;
+export function settingLockAllowed(of: { readonly for?: string; readonly private?: boolean; readonly locks?: readonly unknown[] }, value: unknown): boolean {
+  if (value === null || value === undefined || of.for === "device" || of.private) return false;
   return of.locks === undefined || of.locks.some(allowed => equal(allowed, value));
 }
 

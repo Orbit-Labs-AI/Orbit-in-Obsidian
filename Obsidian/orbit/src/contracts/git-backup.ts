@@ -149,7 +149,7 @@ export const gitRunner = setting({
   what: { en: "Choose which plugin runs automatic Git sync on this device (Orbit or Obsidian Git). Only one runner can operate at a time to prevent lock conflicts; switching back restores the previous plugin's timers.", zh: "选择在这台设备上负责自动执行 Git 同步的插件（Orbit 或 Obsidian Git）。同一时间只能由一个插件执行自动同步，以避免锁冲突；切回原插件时会恢复其原有定时设置。" },
   short: { zh: "由谁运行", en: "Run by" },
   words: [
-    { zh: "Obsidian Git 冲突 交回 第三方插件", en: "obsidian git plugin handover conflict runner" },
+    { zh: "Obsidian Git 运行 冲突 交回 第三方插件", en: "obsidian git plugin handover conflict runner" },
     { zh: "想继续用 Obsidian Git", en: "keep using obsidian git plugin" },
   ],
   says: {

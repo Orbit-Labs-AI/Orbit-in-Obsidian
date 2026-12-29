@@ -124,7 +124,7 @@ test("Features leaves out team-only modules and what depends on them, but not in
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "sync", "features", "notify", "files", "writing", "agents", "github", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "sync", "features", "notify", "files", "writing", "github", "agents", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   assert.ok(rows("files").includes("split.layout"));
   assert.ok(rows("github").includes("part:forge.account"));
@@ -222,12 +222,12 @@ test("the first page says where Orbit is found on a computer, a tablet and a pho
   assert.deepEqual([place(false, "computer"), place(false, "tablet"), place(false, "phone"), place(true, "phone")], [[0, 0], [1, 1], [2, 2], [-1, -1]]);
 });
 
-test("Features names what a person can do without, in its order; what lies beneath stands there only once it was switched off by itself or has failed", () => {
+test("Features orders reachable modules without dropping unranked ones or disabled dependents", () => {
   const one = (id: string, state: ModuleState["state"], needs: readonly string[] = [], more: Partial<ModuleState> = {}): ModuleState => ({ id, name: { zh: id, en: id }, what: { zh: id, en: id }, state, needs, takes: [], ...more });
   const ids = (...all: ModuleState[]) => listed(all).map(({ id }) => id);
-  assert.deepEqual(ids(one("anchor", "running"), one("metrics", "idle"), one("ui", "running", [], { fixed: true }), one("task", "running"), one("board", "idle", ["task"])), ["task", "metrics"]);
+  assert.deepEqual(ids(one("anchor", "running", [], { reachable: false }), one("metrics", "idle"), one("ui", "running", [], { fixed: true }), one("task", "running"), one("board", "idle", ["task"])), ["task", "metrics", "ui", "board"]);
   assert.deepEqual(ids(one("task", "running"), one("board", "off", ["task"]), one("model", "failed")), ["task", "board", "model"]);
-  assert.deepEqual(ids(one("task", "off"), one("board", "off", ["task"])), ["task"], "what only follows says nothing of its own");
+  assert.deepEqual(ids(one("task", "off"), one("board", "off", ["task"])), ["task", "board"], "a reachable feature remains listed when a prerequisite is off");
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
@@ -263,7 +263,7 @@ test("Features lists only modules with a reachable view, command, setting, or si
   assert.equal(listed.includes("feature:empty-mod"), false, "empty module must not be listed");
   assert.equal(listed.includes("feature:anchor"), false, "internal-only Anchor module must not be listed");
   assert.equal(listed.includes("feature:context"), false, "internal-only Context module must not be listed");
-  for (const id of ["board", "inbox", "comment", "diagram", "task", "layout", "model", "alphaino", "obsidian-sync", "agent"]) {
+  for (const id of ["board", "inbox", "comment", "diagram", "task", "layout", "model", "alphaino", "obsidian-sync", "agent", "export", "cite", "notify", "search"]) {
     assert.ok(listed.includes(`feature:${id}`), `reachable module ${id} should be listed in features`);
   }
   const { orbit } = await open("me", "solo");

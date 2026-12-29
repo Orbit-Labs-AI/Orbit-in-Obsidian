@@ -344,7 +344,7 @@ export const SettingRowView = component({
       onChanged?.();
     } } : undefined;
     const notes = [
-      ...lockNote ? [{ icon: "lock", text: lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: () => toggleLock(false) } } }] : [],
+      ...lockNote ? [{ icon: "lock", text: locked ?? lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: () => toggleLock(false) } } }] : [],
       ...pendingRestart ? [{ icon: "refresh-cw", text: restartNote(feature), tone: "warn" as const, ...restart && { act: restart } }] : [],
       ...foreignExplain && !isTyped ? [{ icon: "pencil", text: foreignEditWords(setting, foreignExplain, mod, stay.me) }] : [],
       ...team ? [{ icon: "users", text: team }] : [],

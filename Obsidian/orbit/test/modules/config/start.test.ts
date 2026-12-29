@@ -29,7 +29,7 @@ for (const exit of ["Escape", "Start", "Inbox"]) test(`closing the first page wi
     await firstStart(ui, me, { ...stay, invoke: async choice => { invoked.push(choice); } }, "computer");
     const { document } = env.dom;
     assert.deepEqual(env.errors, []);
-    assert.match(document.body.textContent!, /Start puts on “Orbit”/);
+    assert.equal(document.querySelector('[role="radio"][aria-checked="true"] .orbit-segmented-name')?.textContent, "Orbit");
     if (exit === "Escape") assert.ok(env.pressKey(exit));
     else {
       const button = [...document.querySelectorAll("button")].find(one => one.textContent?.trim() === exit);
