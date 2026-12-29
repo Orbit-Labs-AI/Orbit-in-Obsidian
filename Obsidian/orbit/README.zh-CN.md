@@ -161,6 +161,8 @@ npm run test:apps
 
 ## 同步与备份
 
+撤销修改或选择冲突版本时，Orbit 会核对你目前的权限。例如，如果你已不再是维护者，就不能撤销对团队启动列表的修改。[权限检查的范围](../../docs/guide/lead-rules.zh-CN.md)
+
 [Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
 
 两台设备改了同一段时，打开**同步**，点击“核对 1 处冲突”来[对比两个版本](../../docs/guide/two-versions.zh-CN.md)。

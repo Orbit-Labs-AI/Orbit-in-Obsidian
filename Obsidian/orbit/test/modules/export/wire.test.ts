@@ -146,7 +146,7 @@ describe("the export as a module", () => {
       move: async () => false,
       trash: async () => {},
     };
-    const orbit: Orbit = await world.finish(Orbit.open(mac.host(), mods, {
+    const orbit: Orbit = await world.finish(Orbit.open(mac.host(), mac.modules, {
       ...mac.setup(),
       services: [
         offer(filesService, { for: () => vault }),

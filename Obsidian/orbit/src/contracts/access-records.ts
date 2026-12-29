@@ -2,6 +2,10 @@ import { give, point, type AnyCollection, type FieldOf, type Given, type KeyOf, 
 import type { Actor } from "./access.ts";
 
 type Written<T> = T extends LongText ? string : T;
+export function recordAccess(allowed: boolean): May {
+  return allowed ? { yes: true } : { yes: false, code: "not-allowed", says: { en: "You cannot change this record.", zh: "你无权修改这条记录。" } };
+}
+
 export interface Known<C extends AnyCollection> {
   readonly before: Rec<C>;
   readonly wrote: (field: FieldOf<C>, member?: string) => Stamp | null;
