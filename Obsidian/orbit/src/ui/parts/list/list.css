@@ -211,6 +211,11 @@
       padding-block: 10px;
     }
 
+    /* The last sign of a row ends at the edge of the page, as those above and below the list do. */
+    :is(.orbit-dialog-body, .orbit-page-body) .orbit-list-actions > .orbit-unfolding-action:last-child {
+      margin-inline-end: var(--orbit-hang);
+    }
+
     .orbit-list-under > .orbit-stem-fold {
       inline-size: 44px;
       block-size: 44px;
