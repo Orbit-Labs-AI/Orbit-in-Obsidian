@@ -1,4 +1,4 @@
-import { copyViewLink, layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
+import { checkboxChoices, copyViewLink, layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
 import { Refusal } from "../../../kernel/index.ts"
 import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
@@ -39,7 +39,7 @@ function choiceWords(board: Board, path: string, view: BoardView): Words {
   if (path.startsWith("filters/")) return filterWords(board, path.slice("filters/".length), view.filters?.[path.slice("filters/".length)])
   const field = path as Exclude<ViewField, "filters">, value = view[field], name = CHOICES[field]
   const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? board.guests.value?.find(one => one.data.layout === value)?.data.name ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
-    : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
+    : field === "checkboxes" ? pair(checkboxChoices[value as keyof typeof checkboxChoices]) : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
   return [`${name[0]}：${said[0]}`, `${name[1]}: ${said[1]}`]
 }
 

@@ -1,5 +1,6 @@
-import { taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
+import { checkboxChoices, taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
 import { Advanced, Button, component, derived, fill, h, menu, popover, PropertyList, s, state, Switch, UnfoldingAction, type Line, type Live, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { boxesOf } from "../boxes.ts"
 import { canUse, orderBy } from "../looks.ts"
 import { pair, type Board } from "./board.ts"
 import { Toggle } from "./find.ts"
@@ -14,10 +15,11 @@ const words = {
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
   advanced: ["高级", "Advanced"], offered: ["对现在显示的任务", "For the tasks that are shown"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
-  compact: ["紧凑行距", "Compact rows"],
+  compact: ["紧凑行距", "Compact rows"], boxes: ["笔记中的复选框", "Checkboxes in notes"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
 
+const boxOptions = Object.entries(checkboxChoices).map(([id, name]) => ({ id, label: pair(name) }))
 const inOneSentence = (parts: readonly Words[]): Words => [parts.map(one => one[0]).join("；"), parts.map(one => one[1]).join("; ")]
 const ALL_FIELDS = Object.keys(taskKind.fields) as readonly BoardField[]
 
@@ -45,6 +47,9 @@ const Display = component({
     if (next !== (board.asked.peek().order?.[0]?.field ?? "due")) board.set({ order: orderBy(next, false) })
   })
 
+  const boxes = state(boxesOf(board.view.peek(), board.stay.workspace.kind))
+  ui.life.effect(() => { boxes.value = boxesOf(board.view.value, board.stay.workspace.kind) })
+  ui.life.effect(() => { const next = boxes.value; if (next !== boxesOf(board.view.peek(), board.stay.workspace.kind)) board.set({ checkboxes: next }) })
   const compact = derived(() => board.asked.value.density === "compact")
   const levelsOn = derived(() => board.asked.value.levels !== false)
   const toggleField = (id: BoardField) => {
@@ -94,8 +99,9 @@ const Display = component({
       })),
       ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(fieldToggle) }] : [],
     ]
-    const customized = view.density !== undefined || view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
+    const customized = view.density !== undefined || view.checkboxes !== undefined || view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
+    const listed = layout === "list" || layout === "table"
     const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
     const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : []
     const seldom: readonly Property[] = [
@@ -105,6 +111,7 @@ const Display = component({
     if (!fields) return [
       arranged.length > 0 && h(PropertyList, { label: words.display, properties: arranged }),
       takes("levels") && h(OptionSwitch, { label: words.levels, on: levelsOn, change: next => board.set({ levels: next }) }),
+      listed && h(PropertyList, { label: words.boxes, properties: [{ id: "boxes", name: words.boxes, value: pair(checkboxChoices[boxes.value]), change: { options: boxOptions, value: boxes } }] }),
       !guest && h(OptionSwitch, { label: words.compact, on: compact, change: next => board.set({ density: next ? "compact" : "comfortable" }) }),
       customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]

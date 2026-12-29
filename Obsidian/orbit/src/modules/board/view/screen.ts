@@ -7,6 +7,7 @@ import {
 import type { BoardCache } from "../cache.ts"
 import { placeLines } from "./belongs.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
+import { BoxFold, BoxReading } from "./boxes.ts"
 import { edit, steps } from "./change.ts"
 import { displayLines } from "./display.ts"
 import { Faults } from "./faults.ts"
@@ -75,7 +76,7 @@ const BoardPage = component({
   ],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { board } = ui.props.peek(), { ground, life } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
+  const { board } = ui.props.peek(), { ground, life } = board.surface, rows = new Rows(board), boxes = new BoxReading(board, life), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
   life.effect(() => { layout.value = board.layout.value })
   life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value) })
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
@@ -126,7 +127,7 @@ const BoardPage = component({
       ...some && { find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() },
       more, ...narrowed && { narrowed }, foot: h(Foot, { board }),
-    }, h(Faults, { board }), h(Shown, { board, rows }))
+    }, h(Faults, { board }), h(Shown, { board, rows }), h(BoxFold, { reading: boxes }))
   }
 })
 

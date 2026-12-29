@@ -115,7 +115,9 @@ export interface Naming {
   readonly known: readonly Assignee[]
 }
 
-const fold = (words: string) => words.normalize("NFKC").toLowerCase()
+export const fold = (words: string) => words.normalize("NFKC").toLowerCase()
+/** Whether every word that was typed stands somewhere in this text, which has been folded. */
+export const holdsAll = (folded: string, search: string) => fold(search).split(/\s+/).every(word => folded.includes(word))
 
 export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, notes, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
@@ -174,7 +176,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     match(item, search) {
       let words = hay.get(item)
       if (words === undefined) hay.set(item, words = fold([item.title, ...item.row.tags, item.project ? names.get(item.project) ?? "" : ""].join("\n")))
-      return fold(search).split(/\s+/).every(word => words.includes(word))
+      return holdsAll(words, search)
     },
   }
 }

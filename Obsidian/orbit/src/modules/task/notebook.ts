@@ -128,7 +128,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
         offset = 0;
         pos++;
       }
-      return { rows: page, more: pos < files.length ? files[pos]!.file + "/" + offset : null };
+      return { rows: page, more: pos < files.length ? files[pos]!.file + "/" + offset : null, read: pos, notes: files.length };
     } },
     updateCheckbox: { async run(input, turn) {
       const { file, at, words, ticked } = input;

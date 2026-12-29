@@ -20,7 +20,10 @@ export const listCheckboxes = operation({
   name: { zh: "列出已登记笔记中的复选框", en: "List checkboxes in registered notes" },
   what: { zh: "按需读取一页。即使这一页为空，只要 more 不为空就还有笔记可查。", en: "Read one bounded page. Even on an empty page, a non-null more means there are notes left to read." },
   input: shape({ marked: maybe(flag()), after: maybe(text(300)) }),
-  output: shape({ rows: list(shape({ file, ...checkbox }), 100), more: orNull(text(300)) }),
+  output: shape({
+    rows: list(shape({ file, ...checkbox }), 100), more: orNull(text(300)),
+    read: whole(0, 1_000_000, { zh: "到这一页为止读过几篇笔记", en: "How many notes have been read up to this page" }), notes: whole(0, 1_000_000, { zh: "一共几篇", en: "How many there are" }),
+  }),
   says: (_, language) => language === "zh" ? "列出笔记中的复选框" : "List checkboxes in notes",
 });
 export const checkboxes = operation({

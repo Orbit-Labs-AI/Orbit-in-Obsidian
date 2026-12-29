@@ -91,7 +91,8 @@ export class Board {
   readonly #identity = state<IdentityReads | undefined>(undefined)
   readonly #identityTick = state(0)
   readonly #device: string
-  readonly #call: Send
+  /** Sends what a person does, with the press by which he did it. */
+  readonly send: Send
 
   readonly #moving = new Map<string, Promise<unknown>>()
   #watchStops: (() => void)[] = []
@@ -106,10 +107,10 @@ export class Board {
     this.surface = surface
     this.#device = device
     this.ui = ui
-    this.#call = sends(surface.stay, event => surface.screen.pressed(event))
+    this.send = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
+    const opened = this.opened = new Opened(stay, life, this.send, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
@@ -369,7 +370,7 @@ export class Board {
     this.view.value = placed(view, this.at.peek())
   }
   clearFilters() { this.set({ filters: undefined }) }
-  resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined, checkboxes: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   now(item: Item): ItemNow | null {
@@ -425,7 +426,7 @@ export class Board {
     return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
   copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
-    return this.#call({ by: copyViewLink, input }, event)
+    return this.send({ by: copyViewLink, input }, event)
   }
   /** What is known already, such as from the heading where it is begun, stands on the empty page. */
   async create(known: Readonly<Record<string, unknown>> = {}) {
@@ -490,7 +491,7 @@ export class Board {
   async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
-      const { act } = await this.#call(what, event)
+      const { act } = await this.send(what, event)
       if (!act) return "done"
       this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)
       return "done"
@@ -513,7 +514,7 @@ export class Board {
     try {
       if ("run" in back) await back.run(event)
       else {
-        const { out: { undone, kept } } = await this.#call({ by: undo, input: { act: back.act } }, event)
+        const { out: { undone, kept } } = await this.send({ by: undo, input: { act: back.act } }, event)
         if (kept.length) return say(fill(undone ? words.kept : words.nothingBack, { fields: namesOf(kept.map(path => path.split("/")[2] ?? "")) }), "warn")
       }
       back.after?.()
