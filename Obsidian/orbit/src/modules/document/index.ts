@@ -631,11 +631,12 @@ export default implement(documentModule, context => {
 
       getFile(input, eye) {
         syncIndexFromStore();
+        const owner = eye.by.person === context.me && !eye.by.agent;
         const answerForKey = (key: FileKey): FileAnswer => {
           refreshKeyFromContext(key);
           const row = index.rowOf(key);
           if (row && privacy(row.path) === "unknown") return { is: "unknown", key, path: null };
-          const state = index.about(key, eye, vault);
+          const state = index.about(key, eye, vault, owner ? "owner" : "shared");
           if (state.is === "unknown") return { ...state, path: null };
           if (state.is !== "here") return state;
           const { file, ...here } = state;
@@ -648,7 +649,8 @@ export default implement(documentModule, context => {
         const clean = assertValidPath(input.path);
         if (privacy(clean) === "unknown") return { is: "unknown", key: null, path: clean };
         for (const _ of eye.all(registeredFiles)) break;
-        const found = originalAt(clean) ?? index.keyOf(clean, privacy(clean) === "private");
+        const mine = privacy(clean) === "private";
+        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (owner && mine ? index.keyOf(clean, false) : undefined);
         if (!found) return { is: "unknown", key: null, path: clean };
         const answer = answerForKey(found);
         return answer.is === "unknown" ? { is: "unknown", key: null, path: clean } : answer;
