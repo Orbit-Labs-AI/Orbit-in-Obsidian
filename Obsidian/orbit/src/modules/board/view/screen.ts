@@ -5,7 +5,7 @@ import {
   component, derived, EmptyState, FailedState, fill, find, h, list, LoadingState, Page, PlainField, s, state, type Child, type From, type Line, type Surface, type Words,
 } from "../../../ui/index.ts"
 import type { BoardCache } from "../cache.ts"
-import { KindBoard, kindSwitchLines, type KindInitial } from "../kind.ts"
+import { KindBoard, kindSwitchLines, scopedStay, type KindInitial } from "../kind.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
 import { ChosenBar } from "./chosen.ts"
@@ -71,14 +71,24 @@ const Shown = component({
 
 const BoardPage = component({
   id: "board-page", name: ["看板", "Board"], purpose: ["今天要做什么，全部工作在哪里、归谁、等什么。", "What to do today, and where all the work stands, whose it is and what it waits for."],
-  props: { board: s.own<Board>(), onSelectKind: s.optional(s.own<(of: string) => void>()) }, words, role: "region",
+  props: {
+    surface: s.own<Surface<Screen, Stay>>(),
+    device: s.text(),
+    around: s.own<Around>(),
+    cache: s.optional(s.own<BoardCache>()),
+    keepInput: s.preset(s.flag(), true),
+    onSelectKind: s.optional(s.own<(of: string) => void>()),
+  }, words, role: "region",
   keys: [
     { press: "/", does: ["搜索", "Search"] }, { press: "f", does: ["筛选", "Filter"] }, { press: "n", does: ["新建任务", "New task"] }, { press: "s", does: ["改变这项任务的状态", "Changes the state of the task"] }, { press: "d", does: ["改变截止日期", "Changes the due date"] },
     { press: "a", does: ["修改负责人", "Changes the assignee"] }, { press: "p", does: ["移到项目", "Moves it to a project"] }, { press: "Mod+Z", does: ["撤销刚才的修改", "Undoes the last change"] }, { press: "Escape", does: ["从回收站回到任务", "Returns from trash to tasks"] },
   ],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { board, onSelectKind } = ui.props.peek(), { ground } = board.surface, life = ui.life, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
+  const { surface, device, around, cache, keepInput, onSelectKind } = ui.props.peek(), life = ui.life
+  const stay = scopedStay(surface, life, around)
+  const board = new Board({ ...surface, stay, life }, device, around, cache, keepInput ? undefined : null)
+  const { ground } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
   const otherKinds = state<readonly KindData[]>([])
   life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
   life.effect(() => { layout.value = board.layout.value })
@@ -142,27 +152,32 @@ const BoardPage = component({
   }
 })
 
-export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache) => {
+export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache, now?: () => number) => {
   const rawInput = surface.screen.input as { readonly of?: string; readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined
   const initialOf = rawInput?.of ?? "task"
   const activeKind = state<string>(initialOf)
-  let taskBoard: Board | undefined
-  const getBoard = () => taskBoard ??= new Board(
-    initialOf === "task" ? surface : { ...surface, screen: { ...surface.screen, input: undefined } },
-    device, ui, cache,
-  )
+  const switched = state(false)
   const initialKind: KindInitial | undefined = initialOf !== "task" && (rawInput?.start !== undefined || rawInput?.view !== undefined)
     ? { ...(rawInput.start !== undefined ? { start: rawInput.start } : {}), ...(rawInput.view !== undefined ? { view: rawInput.view } : {}) }
     : undefined
-  const onSelectKind = (next: string) => { activeKind.value = next }
-  return () => activeKind.value === "task"
-    ? h(BoardPage, { key: "kind:task", board: getBoard(), onSelectKind })
-    : h(KindBoard, {
-        key: `kind:${activeKind.value}`,
-        of: activeKind.value,
-        surface,
-        device,
-        ...(activeKind.value === initialOf && initialKind ? { initial: initialKind } : {}),
-        onSelectKind,
-      })
+  const onSelectKind = (next: string) => {
+    if (next === activeKind.peek()) return
+    switched.value = true
+    activeKind.value = next
+  }
+  return () => {
+    const keepInitial = !switched.value && activeKind.value === initialOf
+    return activeKind.value === "task"
+      ? h(BoardPage, { key: "kind:task", surface, device, around: ui, ...(cache ? { cache } : {}), keepInput: keepInitial, onSelectKind })
+      : h(KindBoard, {
+          key: `kind:${activeKind.value}`,
+          of: activeKind.value,
+          surface,
+          device,
+          around: ui,
+          ...(now ? { now } : {}),
+          initial: keepInitial ? (initialKind ?? null) : null,
+          onSelectKind,
+        })
+  }
 }

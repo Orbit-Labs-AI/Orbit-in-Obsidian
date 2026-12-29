@@ -6,6 +6,8 @@ import { detailModule } from "../../../src/contracts/detail.ts"
 import { documentModule } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { approveReview, reviewModule, submitReview } from "../../../src/contracts/review.ts"
+import { projects } from "../../../src/contracts/project.ts"
+import { createTask, tasks } from "../../../src/contracts/task.ts"
 import { files, offer, Refusal, type FileInfo, type Files, type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { KindBoard, kindSwitchLines } from "../../../src/modules/board/kind.ts"
 import { decisionBoardCode } from "../../../src/modules/decision/board-kind.ts"
@@ -255,4 +257,199 @@ test("decision board watch stops turned callbacks on unmount and kind board hono
   dom.dispose?.()
   void KindBoard
   void turned
+})
+
+function mountHarness(orbit: Orbit, world: World, input: unknown, opts: { readonly wrapStay?: (stay: ReturnType<Orbit["stay"]>) => ReturnType<Orbit["stay"]> } = {}) {
+  const dom = createDom({ language: "en" })
+  const win = dom.window as unknown as Win
+  const mutable = win as unknown as Record<string, unknown>
+  if (!win.document.defaultView) Object.defineProperty(win.document, "defaultView", { value: win, configurable: true })
+  if (!mutable["customElements"]) {
+    const reg = new Map<string, unknown>()
+    mutable["customElements"] = { get: (n: string) => reg.get(n), define: (n: string, ctor: unknown) => { reg.set(n, ctor) } }
+  }
+  if (!mutable["HTMLElement"]) mutable["HTMLElement"] = class {}
+  if (!mutable["matchMedia"]) mutable["matchMedia"] = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  if (!mutable["ResizeObserver"]) mutable["ResizeObserver"] = class { observe() {} unobserve() {} disconnect() {} }
+  if (!mutable["IntersectionObserver"]) mutable["IntersectionObserver"] = class { observe() {} unobserve() {} disconnect() {} }
+  const baseClock = fakeClock()
+  const clock = { ...baseClock, now: () => world.now }
+  const keep = fakeKeep(), language = preactSignal<"zh" | "en">("en")
+  const life = new Life({ win: preactSignal(win), clock, report() {} })
+  const host: Host = {
+    get home() { return ground },
+    life, language, clock, keep, icon: () => null,
+    hands: preactSignal({ form: "computer" as const, keyboard: "keys" as const }),
+    keys: () => () => {}, back: () => () => {}, front: () => ({ elements: [], presses: "", bars: [] }), above: () => false, report() {},
+  }
+  const ground = { win: preactSignal(win), clock, report() {}, host, view: life }
+  const makeStay = (sig: AbortSignal) => {
+    const raw = orbit.stay(orbit.me, sig)
+    return opts.wrapStay ? opts.wrapStay(raw) : raw
+  }
+  const ui: Screens = {
+    host, here: ground, again() {}, lines: () => [], note: preactSignal(null),
+    notes: { text: async () => null, picked: () => null, cursor: () => null, show: async () => {} },
+    pressed: () => orbit.press(), stay: makeStay, open: async () => {},
+  }
+  const el = win.document.createElement("div")
+  win.document.body.appendChild(el)
+  const end = new AbortController()
+  const stay = makeStay(end.signal)
+  const titles: string[] = []
+  const screen = { el, signal: end.signal, input, pressed: () => orbit.press(), title(t: string) { titles.push(t) }, close() {} }
+  const mounted = mount(host, screen as never, stay, surface => drawBoard(surface, orbit.store.device, ui))
+  const flush = async () => { for (let i = 0; i < 8; i++) { await world.run(); await new Promise(r => setTimeout(r, 0)) } }
+  const switchTo = async (label: string) => {
+    const titleBtn = el.querySelector<HTMLElement>(".orbit-page-title button")
+    ok(titleBtn, "expected title switcher button")
+    titleBtn.click()
+    await flush()
+    const items = [...win.document.querySelectorAll<HTMLElement>("[role='menuitem']")]
+    const target = items.find(one => (one.textContent ?? "").includes(label))
+    ok(target, "expected menuitem " + label + " in " + JSON.stringify(items.map(one => one.textContent)))
+    target.click()
+    await flush()
+  }
+  const dispose = () => { mounted.end(); end.abort(); life.end(); dom.dispose?.() }
+  return { dom, win, el, titles, flush, switchTo, dispose }
+}
+
+test("mounted kind board matches board.list for saved numeric done, inline Columns default, and deleted start", { tags: ["board.kinds"] }, async () => {
+  const world = new World(9)
+  const device = new Alone(world, [projectMod, taskMod, ...beside, decisionMod, boardMod], "ada")
+  const orbit: Orbit = await device.open()
+  const { me } = orbit
+  await world.finish(orbit.part("decision").start())
+  await world.finish(orbit.part("board").start())
+
+  const present = world.now
+  world.now = present - 60 * 86_400_000
+  const olderId = (await world.finish(me.call(createDecision, { question: "Older settled?", options: [{ words: "Yes" }] }))).out.decisions[0]!
+  const olderInfo = (await world.finish(me.call(getDecision, { decision: olderId }))).out
+  await world.finish(me.call(conclude, { decision: olderId, wording: olderInfo.wording, review: olderInfo.revision, outcome: [olderInfo.options[0]!.id] }, { press: orbit.press() }))
+
+  world.now = present
+  await world.finish(me.call(createDecision, { question: "Open current?", options: [{ words: "A" }, { words: "B" }] }))
+
+  const savedNumeric = (await world.finish(me.call(createView, { name: "Recent plus one", of: "decision", view: { layout: "table", done: 1 } }))).out
+  const deletedSaved = (await world.finish(me.call(createView, { name: "Soon gone", of: "decision", view: { layout: "table" } }))).out
+  const goneRev = me.get(views, deletedSaved.view)!.$.revision
+  await world.finish(me.call(deleteView, { view: deletedSaved.view }, { press: orbit.press(), expect: [goneRev] }))
+
+  const listNumeric = (await world.finish(me.call(listBoard, { of: "decision", start: savedNumeric.view }))).out
+  strictEqual(listNumeric.rows.filter(r => r.kind === "item").length, 2, "board.list saved done:1 returns both decisions")
+
+  const hNumeric = mountHarness(orbit, world, { of: "decision", start: savedNumeric.view })
+  await hNumeric.flush()
+  ok((hNumeric.el.textContent ?? "").includes("Open current?"), "mounted saved done:1 shows open decision")
+  ok((hNumeric.el.textContent ?? "").includes("Older settled?"), "mounted saved done:1 must also show the 60d-old decision")
+  ok(hNumeric.el.querySelector(".orbit-table"), "mounted saved done:1 uses table layout")
+  hNumeric.dispose()
+
+  const listColumns = (await world.finish(me.call(listBoard, { of: "decision", view: { layout: "columns" } }))).out
+  strictEqual(listColumns.rows.filter(r => r.kind === "item").length, 2, "board.list inline Columns returns both decisions")
+
+  const hColumns = mountHarness(orbit, world, { of: "decision", view: { layout: "columns" } })
+  await hColumns.flush()
+  ok((hColumns.el.textContent ?? "").includes("Open current?"), "mounted inline Columns shows open decision")
+  ok((hColumns.el.textContent ?? "").includes("Older settled?"), "mounted inline Columns must also show the 60d-old decision")
+  hColumns.dispose()
+
+  await rejects(
+    world.finish(me.call(listBoard, { of: "decision", start: deletedSaved.view })),
+    (err: unknown) => err instanceof Refusal && err.code === "no-view",
+  )
+
+  const hOverride = mountHarness(orbit, world, { of: "decision", view: { layout: "list", done: "all" } })
+  await hOverride.flush()
+  ok((hOverride.el.textContent ?? "").includes("Open current?"), "mounted done:all shows open decision")
+  ok((hOverride.el.textContent ?? "").includes("Older settled?"), "mounted done:all shows 60d-old decision")
+  hOverride.dispose()
+
+  const hDeleted = mountHarness(orbit, world, { of: "decision", start: deletedSaved.view })
+  await hDeleted.flush()
+  strictEqual((hDeleted.el.textContent ?? "").includes("Open current?"), false, "mounted deleted start must not silently show unfiltered default rows")
+  ok(hDeleted.el.querySelector(".orbit-empty-state"), "mounted deleted start shows missing-view empty state")
+  const showAllBtn = hDeleted.el.querySelector<HTMLElement>(".orbit-empty-state button")
+  ok(showAllBtn, "missing-view empty state offers Show all recovery")
+  showAllBtn.click()
+  await hDeleted.flush()
+  ok((hDeleted.el.textContent ?? "").includes("Open current?"), "clicking Show all recovers to default decisions")
+  hDeleted.dispose()
+})
+
+test("switching off Tasks clears screen search fallback, tears down task/project watches, and restores kind tab titles across cycles", { tags: ["board.kinds"] }, async () => {
+  const world = new World(10)
+  const vault = fakeVault({ "Notes/Plan.md": "# Plan\nBody\n" })
+  const device = new Alone(world, [projectMod, taskMod, docMod, ...beside, decisionMod, reviewMod, boardMod], "ada")
+  const baseSetup = device.setup.bind(device)
+  device.setup = () => {
+    const s = baseSetup()
+    return { ...s, services: [...(s.services ?? []), offer(files, vault)] }
+  }
+  const orbit: Orbit = await device.open()
+  const { me } = orbit
+  await world.finish(orbit.part("document").start())
+  await world.finish(orbit.part("decision").start())
+  await world.finish(orbit.part("review").start())
+  await world.finish(orbit.part("board").start())
+
+  await world.finish(me.call(createTask, { title: "OnlyTasks work" }))
+  await world.finish(me.call(createDecision, { question: "Visible decision?", options: [{ words: "A" }] }))
+  await world.finish(me.call(submitReview, { path: "Notes/Plan.md", note: "Check" }))
+
+  let activeTaskWatches = 0
+  let activeProjectWatches = 0
+  const wrapStay = (raw: ReturnType<Orbit["stay"]>) => ({
+    ...raw,
+    live: ((of: unknown, query: unknown, show: unknown) => {
+      const isTask = of === tasks
+      const isProject = of === projects
+      if (isTask) activeTaskWatches += 1
+      if (isProject) activeProjectWatches += 1
+      let stopped = false
+      const stop = (raw.live as (...a: unknown[]) => () => void)(of, query, show)
+      return () => {
+        if (stopped) return
+        stopped = true
+        if (isTask) activeTaskWatches -= 1
+        if (isProject) activeProjectWatches -= 1
+        stop()
+      }
+    }) as ReturnType<Orbit["stay"]>["live"],
+  }) as ReturnType<Orbit["stay"]>
+
+  const h = mountHarness(orbit, world, { view: { layout: "list", search: "OnlyTasks" } }, { wrapStay })
+  await h.flush()
+  strictEqual(activeTaskWatches, 1, "tasks watch active on Tasks page")
+  strictEqual(activeProjectWatches, 1, "projects watch active on Tasks page")
+  ok((h.el.textContent ?? "").includes("OnlyTasks work"))
+
+  for (let cycle = 0; cycle < 2; cycle += 1) {
+    await h.switchTo("Decisions")
+    strictEqual(activeTaskWatches, 0, "tasks watch must tear down on Decisions (cycle " + cycle + ")")
+    strictEqual(activeProjectWatches, 0, "projects watch must tear down on Decisions (cycle " + cycle + ")")
+    strictEqual(h.titles.at(-1), "Decisions", "tab title must update to Decisions (cycle " + cycle + ")")
+    ok((h.el.textContent ?? "").includes("Visible decision?"), "Decisions must show its row without leaked task search")
+    strictEqual((h.el.textContent ?? "").includes("OnlyTasks"), false, "Decisions must not inherit OnlyTasks search")
+    await world.finish(me.call(createTask, { title: "Background task " + cycle }))
+    await h.flush()
+    strictEqual(h.titles.at(-1), "Decisions", "task update while on Decisions must not overwrite tab title")
+
+    await h.switchTo("Reviews")
+    strictEqual(activeTaskWatches, 0, "tasks watch must stay down on Reviews (cycle " + cycle + ")")
+    strictEqual(activeProjectWatches, 0, "projects watch must stay down on Reviews (cycle " + cycle + ")")
+    strictEqual(h.titles.at(-1), "Reviews", "tab title must update to Reviews (cycle " + cycle + ")")
+    ok((h.el.textContent ?? "").includes("Plan"), "Reviews must show its row without leaked task search")
+    strictEqual((h.el.textContent ?? "").includes("OnlyTasks"), false, "Reviews must not inherit OnlyTasks search")
+
+    await h.switchTo("Tasks")
+    strictEqual(activeTaskWatches, 1, "tasks watch restored on Tasks (cycle " + cycle + ")")
+    strictEqual(activeProjectWatches, 1, "projects watch restored on Tasks (cycle " + cycle + ")")
+  }
+
+  h.dispose()
+  strictEqual(activeTaskWatches, 0, "all task watches cleaned up on unmount")
+  strictEqual(activeProjectWatches, 0, "all project watches cleaned up on unmount")
 })

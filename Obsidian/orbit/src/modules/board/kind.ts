@@ -3,10 +3,10 @@ import { items as itemPages, openItem, openNew, type ItemData } from "../../cont
 import { countWaiting as inboxCountWaiting, openInbox } from "../../contracts/inbox.ts"
 import { Refusal, type Item as Contributed, type Json, type Look, type Screen, type Stay } from "../../kernel/index.ts"
 import { localDay } from "../../shared/day.ts"
-import { asWritten, columns, component, derived, EmptyState, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Line, type Sort, type Surface, type Words } from "../../ui/index.ts"
+import { asWritten, columns, component, derived, EmptyState, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Life, type Line, type Screens, type Sort, type Surface, type Words } from "../../ui/index.ts"
 import { Toggle } from "./view/find.ts"
 import { boardRows, tally } from "./rows/rows.ts"
-import { startOf, type ViewContext } from "./views.ts"
+import { startOf, type Saved, type ViewContext } from "./views.ts"
 
 export interface KindEntry {
   readonly data: KindData
@@ -28,7 +28,28 @@ const words = {
   create: ["新建", "New"],
   missing: ["无法显示这一类条目", "This kind is not available"],
   backTasks: ["回到任务", "Back to tasks"],
+  viewGone: ["找不到这个视图，可能已被删除。", "This view could not be found. It may have been deleted."],
+  showAll: ["查看全部", "Show all"],
 } as const satisfies Record<string, Words>
+
+export function scopedStay(surface: Surface<Screen, Stay>, life: Life, around?: Pick<Screens, "stay">): Stay {
+  if (!around || typeof around.stay !== "function") return surface.stay
+  const end = new AbortController()
+  const parent = surface.stay.signal
+  const signal = parent ? AbortSignal.any([parent, end.signal]) : end.signal
+  try {
+    const child = around.stay(signal)
+    if (child.by?.person !== surface.stay.by?.person || child.by?.agent?.id !== surface.stay.by?.agent?.id) {
+      end.abort()
+      return surface.stay
+    }
+    life.own(() => { end.abort() })
+    return child
+  } catch {
+    end.abort()
+    return surface.stay
+  }
+}
 const SIGNS: Readonly<Record<string, string>> = { list: "list", table: "table", columns: "square-kanban" }
 
 export function askedOfKind(data: KindData, view: BoardView, workspace: "solo" | "team"): BoardView {
@@ -82,6 +103,22 @@ export function rowSourceOfKind(
   }
 }
 
+export function resolveKindView(
+  look: Look,
+  context: ViewContext,
+  data: KindData,
+  requested?: { readonly start?: string | undefined; readonly view?: BoardView | undefined },
+): { readonly start: string; readonly view: BoardView; readonly asked: BoardView; readonly saved?: Saved } | null {
+  const begun = startOf(look, context, requested ?? {}, data.of, data)
+  if (!begun) return null
+  return {
+    start: begun.start,
+    view: begun.view,
+    asked: askedOfKind(data, begun.view, context.workspace),
+    ...(begun.saved ? { saved: begun.saved } : {}),
+  }
+}
+
 export function listKindBoardRows(
   eye: Look,
   context: ViewContext & { readonly say: (name: Name) => string; readonly now: number },
@@ -89,9 +126,9 @@ export function listKindBoardRows(
   input: { readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly limit?: number | undefined; readonly after?: string | undefined },
 ): BoardAnswer {
   const today = localDay(context.now)
-  const baseView = input.start ? startOf(eye, context, { start: input.start, view: input.view }, entry.data.of, entry.data)?.view : input.view
-  if (input.start && !baseView) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
-  const asked = askedOfKind(entry.data, baseView ?? {}, context.workspace)
+  const resolved = resolveKindView(eye, context, entry.data, { start: input.start, view: input.view })
+  if (!resolved) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
+  const asked = resolved.asked
   const items = entry.code.rows(eye, today)
   const source = rowSourceOfKind(entry.data, entry.code, eye, { me: eye.by.person, today, workspace: context.workspace, say: context.say })
   const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, asked)
@@ -166,26 +203,33 @@ export const KindBoard = component({
     of: s.text(),
     surface: s.own<Surface<Screen, Stay>>(),
     device: s.optional(s.text()),
-    initial: s.optional(s.own<KindInitial>()),
+    initial: s.optional(s.own<KindInitial | null>()),
+    around: s.optional(s.own<Pick<Screens, "stay">>()),
+    now: s.optional(s.own<() => number>()),
     onSelectKind: s.optional(s.own<(of: string) => void>()),
   },
   words, role: "region", keys: [], states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { surface, device = "", initial } = ui.props.peek(), { stay } = surface, life = ui.life
+  const { surface, device = "", initial, around, now } = ui.props.peek(), life = ui.life
+  const stay = scopedStay(surface, life, around)
   const screenIn = surface.screen.input as { readonly of?: string; readonly start?: string; readonly view?: BoardView } | undefined
-  const requested: KindInitial | undefined = initial ?? (screenIn && (screenIn.start !== undefined || screenIn.view !== undefined)
-    ? { ...(screenIn.start !== undefined ? { start: screenIn.start } : {}), ...(screenIn.view !== undefined ? { view: screenIn.view } : {}) }
-    : undefined)
+  const screenMatches = screenIn !== undefined && (screenIn.of === undefined || screenIn.of === ui.props.peek().of)
+  const requested: KindInitial | undefined = initial === null
+    ? undefined
+    : initial ?? (screenMatches && (screenIn.start !== undefined || screenIn.view !== undefined)
+      ? { ...(screenIn.start !== undefined ? { start: screenIn.start } : {}), ...(screenIn.view !== undefined ? { view: screenIn.view } : {}) }
+      : undefined)
   const loaded = state<readonly { readonly data: KindData; readonly code: KindCode }[]>([])
   const itemInfo = state<ReadonlyMap<string, ItemData>>(new Map())
   const tick = state(0)
   const baseView = state<BoardView>({})
   const viewTitle = state<string | null>(null)
+  const missingView = state(false)
   const layout = state<string>("list")
   const search = state("")
   const chipOn = state<string | null>(null)
-  const showOlder = state(false)
-  const showArchived = state(false)
+  const doneOverride = state<BoardView["done"] | undefined>(undefined)
+  const archivedOverride = state<boolean | undefined>(undefined)
   const quickTitle = state("")
   const inboxCount = state(0)
   let stopWatch: (() => void) | undefined
@@ -219,21 +263,37 @@ export const KindBoard = component({
     const firstLayout = Object.keys(cur.data.views)[0] ?? "list"
     if (initializedFor !== cur.data.of) {
       initializedFor = cur.data.of
-      const resolved = requested
-        ? startOf(stay, { workspace: stay.workspace.kind, me: stay.me, device }, requested, cur.data.of, cur.data)
-        : null
-      const startView = resolved?.view ?? {}
-      const askedInit = askedOfKind(cur.data, startView, stay.workspace.kind)
-      baseView.value = startView
-      viewTitle.value = resolved?.saved?.name ?? null
-      layout.value = askedInit.layout && askedInit.layout in cur.data.views ? askedInit.layout : firstLayout
-      search.value = askedInit.search ?? ""
-      showOlder.value = askedInit.done === "all"
-      showArchived.value = Boolean(askedInit.showArchived)
+      const resolved = resolveKindView(stay, { workspace: stay.workspace.kind, me: stay.me, device }, cur.data, requested)
+      if (!resolved) {
+        missingView.value = true
+        baseView.value = {}
+        viewTitle.value = null
+        layout.value = firstLayout
+        search.value = ""
+        chipOn.value = null
+        doneOverride.value = undefined
+        archivedOverride.value = undefined
+      } else {
+        missingView.value = false
+        baseView.value = resolved.view
+        viewTitle.value = resolved.saved?.name ?? null
+        layout.value = resolved.asked.layout && resolved.asked.layout in cur.data.views ? resolved.asked.layout : firstLayout
+        search.value = resolved.asked.search ?? ""
+        chipOn.value = null
+        doneOverride.value = undefined
+        archivedOverride.value = undefined
+      }
     } else if (!(layout.peek() in cur.data.views)) {
       layout.value = firstLayout
     }
     stopWatch = cur.code.watch(stay, () => { tick.value += 1 })
+  })
+  life.effect(() => {
+    const entry = active.value
+    const title = missingView.value
+      ? (entry ? pair(entry.data.name) : words.tasks)
+      : viewTitle.value ? asWritten(viewTitle.value) : entry ? pair(entry.data.name) : words.tasks
+    surface.screen.title(title[surface.ground.host.language.value === "zh" ? 0 : 1])
   })
   life.own(() => { stopWatch?.() })
 
@@ -252,21 +312,49 @@ export const KindBoard = component({
     }
     const { data, code } = entry
     const workspace = stay.workspace.kind
-    const today = localDay(Date.now())
+    const today = localDay(now ? now() : surface.ground.clock.now() || Date.now())
+    const turns = () => kindSwitchLines(
+      data.of,
+      allKinds.map(one => ({ data: one.data, openCount: one.code.rows(stay, today).length })),
+      inboxCount.value,
+      switchTo,
+      () => { void stay.call(openInbox, {}) },
+    )
+    if (missingView.value) {
+      const firstLayout = Object.keys(data.views)[0] ?? "list"
+      return h(Page, { title: pair(data.name), turns }, h(EmptyState, {
+        reason: words.viewGone,
+        primary: {
+          label: words.showAll,
+          onPress: () => {
+            missingView.value = false
+            baseView.value = {}
+            viewTitle.value = null
+            layout.value = firstLayout
+            search.value = ""
+            chipOn.value = null
+            doneOverride.value = undefined
+            archivedOverride.value = undefined
+          },
+        },
+      }))
+    }
     const say = (name: Name) => ui.say(pair(name))
     const chip = chipOn.value ? data.chips[chipOn.value] : undefined
-    const { search: _dropSearch, filters: baseFilters, ...baseRest } = baseView.value
+    const { search: _dropSearch, filters: baseFilters, done: baseDone, showArchived: baseArchived, ...baseRest } = baseView.value
     const mergedFilters: Record<string, Filter> = {
       ...(baseFilters ?? {}),
       ...(chip ? chip.filters : {}),
     }
+    const effectiveDone = doneOverride.value !== undefined ? doneOverride.value : baseDone
+    const effectiveArchived = archivedOverride.value !== undefined ? archivedOverride.value : baseArchived
     const view: BoardView = {
       ...baseRest,
       layout: layout.value,
       ...(search.value.trim() ? { search: search.value.trim() } : {}),
       ...(Object.keys(mergedFilters).length ? { filters: mergedFilters } : {}),
-      done: showOlder.value ? "all" : 0,
-      showArchived: showArchived.value,
+      ...(effectiveDone !== undefined ? { done: effectiveDone } : {}),
+      ...(effectiveArchived !== undefined ? { showArchived: effectiveArchived } : {}),
     }
     const asked = askedOfKind(data, view, workspace)
     const rawItems = code.rows(stay, today)
@@ -309,17 +397,10 @@ export const KindBoard = component({
       h(Toggle, { key: id, label: pair(c.name), count: tallies.chips[id] ?? 0, tone: c.tone, on: derived(() => chipOn.value === id), press: () => { chipOn.value = chipOn.peek() === id ? null : id } }))
     const more = (): Line[] => {
       const lines: Line[] = []
-      if (data.states?.done) lines.push({ id: "kind.older", label: words.older, checked: showOlder.value, section: "change", order: 1, onPress: () => { showOlder.value = !showOlder.value } })
-      if (data.states?.archived) lines.push({ id: "kind.archived", label: words.archived, checked: showArchived.value, section: "change", order: 2, onPress: () => { showArchived.value = !showArchived.value } })
+      if (data.states?.done) lines.push({ id: "kind.older", label: words.older, checked: asked.done === "all", section: "change", order: 1, onPress: () => { doneOverride.value = asked.done === "all" ? 0 : "all" } })
+      if (data.states?.archived) lines.push({ id: "kind.archived", label: words.archived, checked: Boolean(asked.showArchived), section: "change", order: 2, onPress: () => { archivedOverride.value = !asked.showArchived } })
       return lines
     }
-    const turns = () => kindSwitchLines(
-      data.of,
-      allKinds.map(one => ({ data: one.data, openCount: one.code.rows(stay, today).length })),
-      inboxCount.value,
-      switchTo,
-      () => { void stay.call(openInbox, {}) },
-    )
     const quickCreate = workspace === "solo" && data.of === "decision" && creates
       ? h(PlainField, {
           key: "quick-choice",
@@ -355,4 +436,4 @@ export const KindBoard = component({
   }
 })
 
-export const drawKindBoard = (surface: Surface<Screen, Stay>, of: string, onSelectKind?: (of: string) => void, device?: string, initial?: KindInitial) => () => h(KindBoard, { of, surface, ...(device ? { device } : {}), ...(initial ? { initial } : {}), ...(onSelectKind ? { onSelectKind } : {}) })
+export const drawKindBoard = (surface: Surface<Screen, Stay>, of: string, onSelectKind?: (of: string) => void, device?: string, initial?: KindInitial | null, now?: () => number) => () => h(KindBoard, { of, surface, ...(device ? { device } : {}), ...(initial !== undefined ? { initial } : {}), ...(now ? { now } : {}), ...(onSelectKind ? { onSelectKind } : {}) })

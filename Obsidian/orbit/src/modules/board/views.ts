@@ -80,10 +80,11 @@ export function startOf(look: Look, context: ViewContext, { start, view, person 
   if (of !== "task") {
     const defStart = of + ":all"
     const id = start ?? defStart
-    const builtView = id === defStart ? (kindData?.views.list ?? LIST) : undefined
-    const saved = builtView ? undefined : savedView(look, context, id, of)
-    if (!builtView && !saved) return null
-    return { start: id, view: { ...(builtView ?? viewOf(saved!)), ...view }, ...saved && { saved } }
+    const saved = id === defStart ? undefined : savedView(look, context, id, of)
+    if (id !== defStart && !saved) return null
+    const extra = view ? Object.fromEntries(Object.entries(view).filter(([, value]) => value !== undefined)) as BoardView : {}
+    void kindData
+    return { start: id, view: saved ? { ...viewOf(saved), ...extra } : extra, ...saved && { saved } }
   }
   const member = context.workspace === "team" ? person : undefined
   const raw = start ?? (member ? "all" : view?.layout === "today" ? "today" : "all")
