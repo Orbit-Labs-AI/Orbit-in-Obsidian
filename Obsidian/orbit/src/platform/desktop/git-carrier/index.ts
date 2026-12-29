@@ -26,6 +26,21 @@ export interface GitCarrierOptions extends NoteHost {
   readonly passed?: (step: Step) => void | Promise<void>;
 }
 
+export async function withoutOldSync({ root, configDir }: GitCarrierOptions) {
+  const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
+    .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
+  if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
+  if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+}
+
+export async function ownWorktree({ root, clock }: GitCarrierOptions, repo: GitRepository, signal: AbortSignal) {
+  const [work, git] = await Promise.all([stat(root), stat(repo.folder)]);
+  if (work.dev !== git.dev) throw new Trouble("volume");
+  const release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
+  if (!release) throw new Trouble("locked");
+  return release;
+}
+
 const pauses = { retry: 30_000, retries: 600_000, hold: 120_000 } as const;
 interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
 
@@ -306,10 +321,7 @@ export class GitCarrier implements Carrier, Transport {
     const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
     let release;
     try {
-      const [work, git] = await Promise.all([stat(root), stat(repo.folder)]);
-      if (work.dev !== git.dev) throw new Trouble("volume");
-      release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
-      if (!release) throw new Trouble("locked");
+      release = await ownWorktree(this.#is, repo, signal);
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
       const settings = await copy.bind(this.#wasOff, signal);
       this.#wasOff = false;
@@ -330,11 +342,8 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async #alone(): Promise<void> {
-    const { root, configDir, obsidianSync } = this.#is;
-    const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
-      .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
-    if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
-    if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+    await withoutOldSync(this.#is);
+    const { obsidianSync } = this.#is;
     if (obsidianSync?.()) throw new Trouble("second");
     if (!this.#guard) throw new Trouble("unguarded");
   }
