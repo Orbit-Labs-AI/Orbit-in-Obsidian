@@ -18,7 +18,7 @@ export const getHelp = operation({
   id: "tool.get-help", feature: "tool.help", does: "read", agent: "may",
   name: { zh: "查询能做什么", en: "Find out what can be done" },
   what: {
-    zh: "不写 about：你在为谁做事、开启的模块和技能。写技能名得到这份技能；写模块名得到它的每个操作各一句；写操作名得到字段、拒绝的原因和示例；写别的词就找最相近的操作。每个操作旁写明你可以直接做、要先经本人同意还是不能做，以及原因；真正调用时会再判断一次。",
+    zh: "不写 about：你在为谁做事、启用的模块和技能。写技能名得到这份技能；写模块名得到它的每个操作各一句；写操作名得到字段、拒绝的原因和示例；写别的词就找最相近的操作。每个操作旁写明你可以直接做、要先经本人同意还是不能做，以及原因；真正调用时会再判断一次。",
     en: "Without `about`: whom you act for, the modules that are on, and the skills. With a skill: its text. With a module: its operations in a sentence each. With an operation: its fields, refusals and an example. With other words: the operations that fit best. Beside each operation stands whether you may do it alone, only after the person’s yes, or not, and why; the call itself is judged again.",
   },
   input: shape({
