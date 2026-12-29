@@ -52,4 +52,6 @@ When a note is edited, Orbit keeps the words you originally commented on and rep
 
 An unchanged passage stays silent. When the text shifts, the thread marks **Passage changed**, **Same words, but the paragraph around them changed**, **These words are gone, their paragraph is still here**, or **Not found again so far**, and names how many places could match when several are alike.
 
+Press what the thread says to read the words as they were above the words of now, with every change marked, so that a removed "not" isn’t missed. Where several places are possible, each stands there with its heading, and **It's this one** takes it. If two people chose different passages, both choices are shown with their names until one is taken. For a passage that wasn’t found, Orbit goes through the earlier versions it can read and says when it was last there, or that there is no history to check. Once another passage was chosen, the thread names who chose it, and **Go back to the original** returns to the first one.
+
 To repoint one passage within the same note, press **Choose the passage again**, select the new words, and press **It's this one**. Other passages in the same thread stay where they were.
