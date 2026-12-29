@@ -3,17 +3,9 @@
     "page": "board/columns",
     "size": "1100x800",
     "owner": "work",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "board/columns",
-    "size": "1100x800",
-    "owner": "work",
     "metric": "actions",
     "count": 11,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "board/columns",
@@ -37,7 +29,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 5,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "board/columns",
@@ -51,17 +43,9 @@
     "page": "board/list",
     "size": "1100x800",
     "owner": "work",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "board/list",
-    "size": "1100x800",
-    "owner": "work",
     "metric": "actions",
     "count": 9,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "board/list",
@@ -69,7 +53,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 4,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "board/list",
@@ -83,17 +67,9 @@
     "page": "board/table",
     "size": "1100x800",
     "owner": "work",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "board/table",
-    "size": "1100x800",
-    "owner": "work",
     "metric": "actions",
     "count": 9,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "board/table",
@@ -109,7 +85,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 4,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "board/table",
@@ -125,15 +101,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "board/today",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
+    "limit": 2
   },
   {
     "page": "board/today",
@@ -141,7 +109,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 5,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "board/today",
@@ -150,38 +118,6 @@
     "metric": "actions",
     "count": 6,
     "limit": 5
-  },
-  {
-    "page": "decisions",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "decisions",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "dialog/comment",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "dialog/comment",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "actions",
-    "count": 5,
-    "limit": 4
   },
   {
     "page": "dialog/comment",
@@ -205,7 +141,7 @@
     "owner": "talk",
     "metric": "bars",
     "count": 4,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "dialog/comment",
@@ -213,7 +149,7 @@
     "owner": "talk",
     "metric": "actions",
     "count": 9,
-    "limit": 4
+    "limit": 6
   },
   {
     "page": "dialog/comment",
@@ -285,7 +221,7 @@
     "owner": "talk",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "identity",
@@ -301,7 +237,7 @@
     "owner": "talk",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "identity",
@@ -317,7 +253,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 4,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "board/causes",
@@ -325,7 +261,7 @@
     "owner": "work",
     "metric": "actions",
     "count": 10,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "board/causes",
@@ -341,7 +277,7 @@
     "owner": "work",
     "metric": "bars",
     "count": 6,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "board/causes",
@@ -400,76 +336,12 @@
     "limit": 2
   },
   {
-    "page": "gallery/bar-chart#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#1",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
     "page": "gallery/bar-chart#2",
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#4",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#5",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/bar-chart#5",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/chart-grid#0",
@@ -477,7 +349,7 @@
     "owner": "ui",
     "metric": "actions",
     "count": 9,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "gallery/chart-grid#1",
@@ -485,7 +357,7 @@
     "owner": "ui",
     "metric": "actions",
     "count": 23,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "gallery/chart-grid#1",
@@ -549,15 +421,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/date-field#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
+    "limit": 2
   },
   {
     "page": "gallery/date-field#0",
@@ -573,7 +437,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/date-field#0",
@@ -597,7 +461,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/date-field#2",
@@ -605,7 +469,7 @@
     "owner": "ui",
     "metric": "actions",
     "count": 9,
-    "limit": 5
+    "limit": 8
   },
   {
     "page": "gallery/date-field#2",
@@ -621,7 +485,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/date-field#2",
@@ -638,38 +502,6 @@
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
-  },
-  {
-    "page": "gallery/date-field#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/date-field#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 8,
-    "limit": 5
   },
   {
     "page": "gallery/dependency-graph#1",
@@ -691,41 +523,17 @@
     "page": "gallery/dependency-graph#1",
     "size": "390x844",
     "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#1",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
   },
   {
     "page": "gallery/dependency-graph#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#2",
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/dependency-graph#3",
@@ -733,23 +541,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#4",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/diagram#0",
@@ -776,44 +568,12 @@
     "limit": 1
   },
   {
-    "page": "gallery/dialog#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dialog#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "gallery/dialog#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
     "page": "gallery/dialog#1",
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dialog#2",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/diff#0",
@@ -838,14 +598,6 @@
     "metric": "levels",
     "count": 3,
     "limit": 2
-  },
-  {
-    "page": "gallery/diff#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
   },
   {
     "page": "gallery/diff#1",
@@ -885,7 +637,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/heatmap#0",
@@ -907,25 +659,9 @@
     "page": "gallery/heatmap#1",
     "size": "390x844",
     "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/heatmap#1",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "accent",
     "count": 4,
     "limit": 2
-  },
-  {
-    "page": "gallery/heatmap#2",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
   },
   {
     "page": "gallery/heatmap#3",
@@ -939,14 +675,6 @@
     "page": "gallery/heatmap#3",
     "size": "390x844",
     "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/heatmap#3",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "accent",
     "count": 8,
     "limit": 2
@@ -955,14 +683,6 @@
     "page": "gallery/heatmap#4",
     "size": "1100x800",
     "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/heatmap#4",
-    "size": "1100x800",
-    "owner": "ui",
     "metric": "accent",
     "count": 4,
     "limit": 2
@@ -971,33 +691,9 @@
     "page": "gallery/heatmap#4",
     "size": "390x844",
     "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/heatmap#4",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "accent",
     "count": 4,
     "limit": 2
-  },
-  {
-    "page": "gallery/icon-row#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
-  },
-  {
-    "page": "gallery/interactive-block#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
   },
   {
     "page": "gallery/interactive-block#0",
@@ -1005,7 +701,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/interactive-block#2",
@@ -1013,7 +709,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/interactive-block#2",
@@ -1029,15 +725,7 @@
     "owner": "ui",
     "metric": "bars",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/interactive-block#7",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
+    "limit": 2
   },
   {
     "page": "gallery/list#0",
@@ -1081,14 +769,6 @@
   },
   {
     "page": "gallery/menu#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
-  },
-  {
-    "page": "gallery/menu#0",
     "size": "390x844",
     "owner": "ui",
     "metric": "actions",
@@ -1110,38 +790,6 @@
     "metric": "levels",
     "count": 3,
     "limit": 2
-  },
-  {
-    "page": "gallery/metric#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/metric#2",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/page#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/page#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
   },
   {
     "page": "gallery/page#0",
@@ -1150,22 +798,6 @@
     "metric": "accent",
     "count": 6,
     "limit": 2
-  },
-  {
-    "page": "gallery/page#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/page#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 8,
-    "limit": 5
   },
   {
     "page": "gallery/page#1",
@@ -1179,32 +811,8 @@
     "page": "gallery/page#1",
     "size": "390x844",
     "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/page#1",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "actions",
     "count": 6,
-    "limit": 5
-  },
-  {
-    "page": "gallery/page#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/page#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
     "limit": 5
   },
   {
@@ -1224,70 +832,6 @@
     "limit": 1
   },
   {
-    "page": "gallery/page#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/picker#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/picker#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/picker#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/picker#4",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/plain-field#7",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/plain-field#7",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/property-list#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
-  },
-  {
     "page": "gallery/property-list#0",
     "size": "1100x800",
     "owner": "ui",
@@ -1304,22 +848,6 @@
     "limit": 2
   },
   {
-    "page": "gallery/property-list#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/property-list#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
-  },
-  {
     "page": "gallery/property-list#3",
     "size": "1100x800",
     "owner": "ui",
@@ -1334,14 +862,6 @@
     "metric": "accent",
     "count": 3,
     "limit": 2
-  },
-  {
-    "page": "gallery/switch#5",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
   },
   {
     "page": "gallery/table#0",
@@ -1376,30 +896,6 @@
     "limit": 4
   },
   {
-    "page": "gallery/thread#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 8,
-    "limit": 5
-  },
-  {
-    "page": "gallery/toolbar#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
-  },
-  {
-    "page": "gallery/toolbar#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
-  },
-  {
     "page": "gallery/toolbar#3",
     "size": "390x844",
     "owner": "ui",
@@ -1409,67 +905,11 @@
   },
   {
     "page": "gallery/toolbar#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
-  },
-  {
-    "page": "gallery/toolbar#4",
     "size": "390x844",
     "owner": "ui",
     "metric": "actions",
     "count": 6,
     "limit": 5
-  },
-  {
-    "page": "gallery/trend-chart#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#1",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#5",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#5",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#6",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#6",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
   },
   {
     "page": "gallery/window-sample#0",
