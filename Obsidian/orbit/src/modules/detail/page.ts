@@ -2,6 +2,7 @@ import { act, cameOf, noRoom, sends, type Act, type Choice, type ItemCode, type 
 import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
+import { draftActKey } from "./drafts.ts";
 import { controlOf } from "./rules.ts";
 
 export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
@@ -12,6 +13,7 @@ export interface Ports {
   tell(note: Note): void;
   report(error: unknown): void;
   wait(ms: number, run: () => void): () => void;
+  random?(): string;
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
@@ -161,16 +163,27 @@ export class Page {
   }
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
-  change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
+  change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item, actKey?: string): Promise<boolean> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
-    return seen ? this.#try(name, write(seen, value), [name], event, { value }) : Promise.resolve(false);
+    return seen ? this.#try(name, write(seen, value), [name], event, { value }, actKey) : Promise.resolve(false);
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
+  async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item, key?: string): Promise<boolean> {
     const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
     this.#clear(name);
-    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#send({ by, input }, event)).out), event, seen); } catch (error) { this.#fail(name, error); return false; }
+    try {
+      const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
+      let out: unknown;
+      if (actKey) {
+        const outcome = await this.#ports.stay.became(by, actKey);
+        if (outcome.is === "done") out = outcome.out;
+        else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
+      } else {
+        ({ out } = await this.#send({ by, input }, event));
+      }
+      return await this.change(name, (made as (out: unknown) => unknown)(out), event, seen, actKey ? `${actKey}:set` : undefined);
+    } catch (error) { this.#fail(name, error); return false; }
   }
 
   async save(name: string, text: string, base: Text): Promise<Saved> {
@@ -180,7 +193,7 @@ export class Page {
         const revision = this.#newest(base.revision);
         const was = revision === base.revision ? base.text : (this.#ownTexts.get(`${name}:${revision}`) ?? base.text);
         return write({ key: this.key, title: this.title, revision, was }, text);
-      }, [name], undefined, { [name]: text });
+      }, [name], undefined, { writtenTexts: { [name]: text } });
       const now = this.text(name);
       return { done: true, ...(now?.text === text && { base: now }) };
     } catch (error) {
@@ -208,22 +221,24 @@ export class Page {
     return Promise.resolve(false);
   }
   drop(): void { this.question.value = null; }
-  async confirm(words: string, event: unknown): Promise<boolean> {
+  async confirm(words: string, event: unknown, actKey?: string): Promise<boolean> {
     const question = this.question.peek();
     if (!question || question.gone || this.#confirming) return false;
     const { step } = question;
     this.#confirming = true;
-    const done = await this.#step(step, step.act({ words, along: step.along?.items ?? [] }), event);
+    const done = await this.#step(step, step.act({ words, along: step.along?.items ?? [] }), event, actKey);
     this.#confirming = false;
     if (done) this.question.value = null; else this.#follow();
     return done;
   }
 
-  async add(part: string, given: { readonly words: string } | { readonly all: readonly Seen[] }, event?: unknown): Promise<boolean> {
+  async add(part: string, given: { readonly words: string; readonly key?: string } | { readonly all: readonly Seen[] }, event?: unknown): Promise<boolean> {
     const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, all: readonly Seen[], rank: string): Act }, item = this.item;
     if (!item) return false;
+    let actKey = "words" in given ? given.key : undefined;
+    if ("words" in given && !actKey) actKey = await draftActKey(this.#ports.stay, this.key, `add:${part}`, given.words, this.#ports.random);
     const rows = (this.rows[part]?.peek() ?? []).map(row => ({ key: row.key, rank: row.rank ?? "" })), rank = rankAfter(rows, `${item.revision.length}${item.key}${rows.length}`);
-    return this.#try(part, "all" in given ? add.chosen(item, given.all, rank) : add.typed(item, given.words, rank), this.#own(part), event);
+    return this.#try(part, "all" in given ? add.chosen(item, given.all, rank) : add.typed(item, given.words, rank), this.#own(part), event, undefined, actKey);
   }
   remove(part: string, row: Row, event?: unknown): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part), event); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
@@ -282,13 +297,14 @@ export class Page {
     this.#end.abort();
   }
 
-  async #step(step: Step, act: Act, event: unknown): Promise<boolean> {
+  async #step(step: Step, act: Act, event: unknown, actKey?: string): Promise<boolean> {
     const doing = `${step.item.key} ${step.id}`;
     if (this.#doing.has(doing)) return false;
     this.#doing.add(doing);
     this.#clear(step.id);
     try {
-      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event);
+      if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
+      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, { actKey });
       if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
@@ -300,17 +316,21 @@ export class Page {
       this.#ports.tell({ key: `${step.item.key}:undo`, title: step.item.title, says: reasonOf(error), tone: "warn", item: step.item.key });
     }
   }
-  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }): Promise<boolean> {
+  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }, actKey?: string): Promise<boolean> {
     if (!this.writable) return false;
     this.#clear(spot);
-    try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
+    try {
+      if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
+      await this.#do(act, writes, event, { actKey });
+      return true;
+    } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, writtenTexts?: Readonly<Record<string, string>>): Promise<Undoing | null> {
+  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> } = {}): Promise<Undoing | null> {
     let committed: ActId | undefined;
     return this.#inTurn(writes, async () => {
       const act = typeof make === "function" ? make() : make;
-      const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event);
+      const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event, actKey ? { key: actKey } : undefined);
       committed = id;
       return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
     }, (before, after) => {
