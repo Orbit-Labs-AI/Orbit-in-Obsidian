@@ -6,22 +6,54 @@ on:
       artifact_name:
         required: true
         type: string
+      shards:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: packaged-app-${{ github.sha }}
-  cancel-in-progress: true
-
 jobs:
-  app:
-    name: Obsidian on ${{ matrix.os }} (shard ${{ matrix.shard }})
+  installer:
+    name: Installer on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        shard: [1, 2, 3, 4, 5]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/orbit-next
+      - name: Verify and unpack the staged Orbit package and official Obsidian
+        shell: bash
+        env:
+          STAGE_ARTIFACT: ${{ inputs.artifact_name }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node Obsidian/orbit/test/e2e/windows-app.mjs
+      - name: Run the installer on synthetic vaults
+        timeout-minutes: 3
+        shell: bash
+        run: node Obsidian/orbit/test/e2e/installer-app.mjs "$RUNNER_TEMP/orbit"
+
+  app:
+    name: Obsidian on ${{ matrix.os }} (shard ${{ matrix.shard.index }}/${{ matrix.shard.of }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -44,16 +76,11 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node Obsidian/orbit/test/e2e/windows-app.mjs
-      - name: Run the installer on synthetic vaults
-        if: matrix.shard == 1
-        timeout-minutes: 4
-        shell: bash
-        run: node Obsidian/orbit/test/e2e/installer-app.mjs "$RUNNER_TEMP/orbit"
       - name: Run packaged app checks
         timeout-minutes: 8
         shell: bash
         env:
-          SHARD: ${{ matrix.shard }}/5
+          SHARD: ${{ matrix.shard.index }}/${{ matrix.shard.of }}
           ORBIT_E2E_VISIBLE: '1'
         run: |
           display=()
@@ -63,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: orbit-app-${{ runner.os }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: orbit-app-${{ runner.os }}-${{ matrix.shard.index }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/orbit-results/
           if-no-files-found: error
           retention-days: 7

@@ -50,8 +50,8 @@
 - `Tests (<group>)` 并行运行 `test_groups` 指定的 Linux 测试组。
 - `Verify` 汇总所有必选任务结果。
 
-每个检查通过的安装包只会推进一次 `ci/package` 分支，用于构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml` 运行 Windows 版 Obsidian 应用检查。
-该工作流的第一个分片还会运行 `Obsidian/orbit/test/e2e/installer-app.mjs`：它用 `Obsidian/installer/package-release.mjs` 为暂存的插件打包，解压 `orbit-installer.zip`，并在 Windows（`install.ps1` 与 `Install-Orbit.cmd`）和 Linux（`install.sh`，包括没有终端的情况）上对合成库运行安装程序。它覆盖：首次安装到路径含空格和中文的空库、同一压缩包再次安装、在旧版本上更新且保留设置和其他插件、仍启用旧插件的库、损坏的压缩包、中途失败后的回滚，以及 `curl` 不可用且发布地址不可达时的安装。
+每个检查通过的安装包只会推进一次 `ci/package` 分支，用于构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml` 在 Windows 与 Ubuntu 上运行 Obsidian 应用检查：按实测时间划分的十个分片，以及两个系统各自独立的安装程序任务。推送 `ci/package-try` 会用同一工作流运行一个选定的分片，并在两个系统上运行安装程序任务。
+安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`：它用 `Obsidian/installer/package-release.mjs` 为暂存的插件打包，解压 `orbit-installer.zip`，并在 Windows（`install.ps1` 与 `Install-Orbit.cmd`）和 Linux（`install.sh`，包括没有终端的情况）上对合成库运行安装程序。它覆盖：首次安装到路径含空格和中文的空库、同一压缩包再次安装、在旧版本上更新且保留设置和其他插件、仍启用旧插件的库、损坏的压缩包、中途失败后的回滚，以及 `curl` 不可用且发布地址不可达时的安装。
 
 对于面向 `next` 的非草稿拉取请求，请先添加 `state: ready`，再添加 `ci: cross-platform` 以触发 `Verify`：`Fast checks`、所选插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）、在 `windows-latest` 上运行的 `windows`，以及在 `macos-latest` 上运行的 `cross-platform`。向主题分支推送普通提交、修改标题或正文、切换草稿状态或添加其他标签都不会触发这些检查；若在 `state: ready` 之前先添加 `ci: cross-platform`，也不会触发检查。改动后如需重新检查，请先移除再重新添加 `ci: cross-platform`。
 

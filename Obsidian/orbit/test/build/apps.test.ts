@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { fixture } from "./fixture.ts";
 import { TooLate } from "../kit/timing.ts";
 
@@ -117,7 +118,7 @@ test("a package run uses those bytes without building and runs just its ordered 
     assert.match(readFileSync(join(root, "results", report.checks[1].tries[0].log), "utf8"), /previous/);
 });
 
-test("hosted shards partition the staged app by discovered part without rebuilding", t => {
+test("hosted shards partition the staged app by measured time without rebuilding", t => {
   const parts = ["1/2", "2/2"].map(shard => {
     const { exit, output, report } = run(t, {
       "supplied/main.js": "production",
@@ -135,6 +136,58 @@ test("an out-of-range app shard cannot silently run all checks", t => {
   const { exit, output } = run(t, { "test/a.app.check.ts": begin }, "", build, 'shard: "2/1"');
   assert.equal(exit, 2, output);
   assert.match(output, /--shard/);
+});
+
+test("measured-time shares keep every discovered case exactly once for five to ten counts", async () => {
+  const { discoverApps, planShares, shareCount, rehearsalShare, windowsCases } =
+    await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const dir = fileURLToPath(new URL("../..", import.meta.url));
+  const cases = discoverApps(dir);
+  const keys = (list: readonly { file: string; part: string | null }[]) =>
+    list.map(one => one.part ? one.file + "#" + one.part : one.file).sort();
+  const all = keys(cases);
+  for (let count = 5; count <= 10; count += 1) {
+    const shares = planShares(cases, count);
+    assert.equal(shares.length, count);
+    assert.deepEqual(keys(shares.flatMap(share => share.cases)), all);
+    assert.ok(shares.every(share => share.cases.length > 0));
+  }
+  assert.equal(shareCount, 10);
+  const shares = planShares(cases, shareCount);
+  for (const share of shares) assert.ok(share.seconds / 40 <= 6, "share " + share.index + " exceeds 6 min");
+  const chosen = new Set(keys(shares[rehearsalShare - 1]!.cases));
+  for (const key of windowsCases) if (all.includes(key)) assert.ok(chosen.has(key), key);
+  assert.equal(windowsCases.filter(key => all.includes(key)).length, windowsCases.length);
+});
+
+test("shares split by measured seconds, not by position in the list", async () => {
+  const { planShares } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const heavy = { file: "test/ui/rich-field/field.app.check.ts", part: "clicks" };
+  const light = Array.from({ length: 8 }, (_, at) => ({ file: "test/light/" + at + ".app.check.ts", part: null }));
+  const shares = planShares([light[0]!, heavy, ...light.slice(1)], 2);
+  assert.equal(shares[0]!.cases[0], heavy);
+  assert.ok(shares[0]!.cases.length < shares[1]!.cases.length);
+  assert.ok(Math.abs(shares[0]!.seconds - shares[1]!.seconds) <= 12.8);
+});
+
+test("workflow picks every share for ci/package and share 4 of 10 for ci/package-try", async () => {
+  const { workflowShards, parseShard } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  assert.deepEqual(workflowShards("ci/package-try"), [{ index: 4, of: 10 }]);
+  assert.deepEqual(workflowShards("ci/package"), Array.from({ length: 10 }, (_, at) => ({ index: at + 1, of: 10 })));
+  assert.throws(() => parseShard("0/10"), /--shard/);
+  assert.throws(() => parseShard("11/10"), /--shard/);
+});
+
+test("a dry run prints the plan of all shares", () => {
+  const result = spawnSync(process.execPath, [new URL("../../scripts/apps.ts", import.meta.url).pathname, "--plan", "10"], {
+    encoding: "utf8", timeout: 30_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const shares = result.stdout.split("\n").filter(line => line.startsWith("share "));
+  assert.equal(shares.length, 10);
+  assert.match(shares[3]!, /^share 4\/10: \d+ cases, \d+\.\d s, mac [\d.]+ min, step [\d.]+ min, job [\d.]+ min, billed \d+ linux \+ \d+ windows$/);
+  assert.match(result.stdout, /test\/modules\/auth\/keychain\.app\.check\.ts/);
 });
 
 test("an empty package selection cannot be green", t => {

@@ -57,13 +57,191 @@ export function discoverApps(dir: string): AppCase[] {
   }
 }
 
-function shardOf(cases: readonly AppCase[], shard: string | undefined) {
-  if (shard === undefined) return cases;
-  const [part, total] = shard.split("/").map(Number) as [number, number];
-  if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || !Number.isSafeInteger(total) || part > total) {
-    throw new Error("--shard takes a one-based index and count, e.g. 1/3");
+export type ShardOf = { index: number; of: number };
+export type Share = { index: number; of: number; cases: AppCase[]; seconds: number };
+
+export const shareCount = 10;
+export const rehearsalShare = 4;
+export const defaultSeconds = 12.8;
+export const windowsCases: readonly string[] = [
+  "test/e2e/crash-reopen.app.check.ts",
+  "test/e2e/git-two.app.check.ts",
+  "test/e2e/install-reopen.app.check.ts",
+  "test/modules/agent/programs.app.check.ts",
+  "test/modules/agent/seen.app.check.ts#restart",
+  "test/modules/auth/keychain.app.check.ts",
+  "test/modules/git/backup.app.check.ts",
+  "test/modules/guard/versions.app.check.ts",
+  "test/modules/identity/folders.app.check.ts",
+  "test/modules/split/obsidian.app.check.ts",
+  "test/modules/sync/sync.app.check.ts",
+];
+
+const measuredSeconds: Record<string, number> = {
+  "test/e2e/crash-reopen.app.check.ts": 4.8,
+  "test/e2e/install-reopen.app.check.ts": 7.8,
+  "test/modules/agent/seen.app.check.ts#decide": 12.4,
+  "test/modules/agent/seen.app.check.ts#given": 6.8,
+  "test/modules/agent/seen.app.check.ts#hidden": 10.8,
+  "test/modules/agent/seen.app.check.ts#restart": 9.2,
+  "test/modules/agent/seen.app.check.ts#task": 7.2,
+  "test/modules/alphaino/page.app.check.ts": 10.2,
+  "test/modules/alphaino/passage.app.check.ts": 6.1,
+  "test/modules/alphaino/shelf.app.check.ts": 10.8,
+  "test/modules/anchor/anchor.app.check.ts": 7.0,
+  "test/modules/auth/keychain.app.check.ts": 4.6,
+  "test/modules/board/trash.app.check.ts#en": 14.6,
+  "test/modules/board/trash.app.check.ts#zh": 16.3,
+  "test/modules/board/views.app.check.ts": 16.1,
+  "test/modules/card/card.app.check.ts": 9.8,
+  "test/modules/card/change.app.check.ts": 5.2,
+  "test/modules/cite/cite.app.check.ts": 12.9,
+  "test/modules/comment/margin.app.check.ts": 15.7,
+  "test/modules/comment/marks.app.check.ts": 19.4,
+  "test/modules/comment/reading.app.check.ts": 11.1,
+  "test/modules/comment/task.app.check.ts": 7.3,
+  "test/modules/config/connected.app.check.ts#again": 9.6,
+  "test/modules/config/connected.app.check.ts#find": 3.6,
+  "test/modules/config/connected.app.check.ts#find-own": 3.3,
+  "test/modules/config/connected.app.check.ts#first": 6.8,
+  "test/modules/config/connected.app.check.ts#kept": 5.4,
+  "test/modules/config/connected.app.check.ts#kept-own": 5.9,
+  "test/modules/config/connected.app.check.ts#looks-en": 7.4,
+  "test/modules/config/connected.app.check.ts#looks-zh": 9.1,
+  "test/modules/config/connected.app.check.ts#off": 3.9,
+  "test/modules/config/connected.app.check.ts#off-own": 4.1,
+  "test/modules/config/connected.app.check.ts#ways-bar": 10.4,
+  "test/modules/config/connected.app.check.ts#ways-ribbon": 7.4,
+  "test/modules/detail/beside.app.check.ts": 6.8,
+  "test/modules/detail/detail.app.check.ts#desk": 14.5,
+  "test/modules/detail/detail.app.check.ts#history": 5.3,
+  "test/modules/detail/detail.app.check.ts#judged": 7.1,
+  "test/modules/detail/detail.app.check.ts#phone": 24.5,
+  "test/modules/detail/detail.app.check.ts#tablet": 23.2,
+  "test/modules/docmodel/docmodel.app.check.ts#desk": 25.6,
+  "test/modules/docmodel/docmodel.app.check.ts#door": 42.9,
+  "test/modules/docmodel/docmodel.app.check.ts#phone": 10.0,
+  "test/modules/document/dialog.app.check.ts": 9.1,
+  "test/modules/editor/editor-notes.app.check.ts": 9.3,
+  "test/modules/editor/reading-marks.app.check.ts": 19.6,
+  "test/modules/embed/embed.app.check.ts": 6.8,
+  "test/modules/export/dialog.app.check.ts": 21.9,
+  "test/modules/genui/figures.app.check.ts": 4.6,
+  "test/modules/genui/form.app.check.ts": 7.0,
+  "test/modules/graph/graph.app.check.ts": 6.6,
+  "test/modules/guard/versions.app.check.ts": 10.7,
+  "test/modules/history/timeline.app.check.ts": 14.0,
+  "test/modules/identity/folders.app.check.ts": 12.3,
+  "test/modules/identity/team.app.check.ts": 7.3,
+  "test/modules/inbox/inbox.app.check.ts": 8.1,
+  "test/modules/lifecycle/marks.app.check.ts": 5.6,
+  "test/modules/lifecycle/menu.app.check.ts": 9.2,
+  "test/modules/lint/lint.app.check.ts": 5.2,
+  "test/modules/mention/buttons.app.check.ts": 4.6,
+  "test/modules/mention/convert.app.check.ts": 5.9,
+  "test/modules/mention/note.app.check.ts": 7.1,
+  "test/modules/message/compose.app.check.ts": 14.6,
+  "test/modules/project/project.app.check.ts": 9.5,
+  "test/modules/search/door.app.check.ts#desktop": 6.8,
+  "test/modules/search/door.app.check.ts#phone": 9.7,
+  "test/modules/search/meaning.app.check.ts": 7.9,
+  "test/modules/split/obsidian.app.check.ts": 5.7,
+  "test/modules/sync/sync.app.check.ts": 8.5,
+  "test/modules/system/build/version.app.check.ts": 44.8,
+  "test/modules/system/care/device.app.check.ts": 6.5,
+  "test/modules/system/guide/guide.app.check.ts": 19.9,
+  "test/modules/system/reader/guide.app.check.ts": 9.0,
+  "test/modules/task/repeat.app.check.ts": 6.9,
+  "test/modules/template/template.app.check.ts": 6.2,
+  "test/modules/transfer/takeover.app.check.ts": 17.1,
+  "test/modules/ui/look.app.check.ts#first": 8.8,
+  "test/modules/ui/look.app.check.ts#looks-en": 16.5,
+  "test/modules/ui/look.app.check.ts#looks-zh": 18.0,
+  "test/modules/ui/look.app.check.ts#own": 4.8,
+  "test/modules/ui/look.app.check.ts#refused": 3.4,
+  "test/modules/ui/look.app.check.ts#start": 9.7,
+  "test/modules/ui/look.app.check.ts#updated": 4.7,
+  "test/ui/rich-field/field.app.check.ts#can": 31.9,
+  "test/ui/rich-field/field.app.check.ts#clicks": 63.4,
+  "test/ui/rich-field/field.app.check.ts#cost": 17.6,
+  "test/ui/rich-field/field.app.check.ts#files": 36.2,
+  "test/ui/rich-field/field.app.check.ts#inplace": 28.5,
+  "test/ui/rich-field/field.app.check.ts#internals": 31.8,
+  "test/ui/rich-field/field.app.check.ts#session": 47.9,
+  "test/ui/rich-field/field.app.check.ts#shapes": 28.2,
+  "test/ui/rich-field/field.app.check.ts#strangers": 8.7,
+  "test/ui/shell/obsidian.app.check.ts#detail": 5.0,
+  "test/ui/shell/obsidian.app.check.ts#links": 2.9,
+  "test/ui/shell/obsidian.app.check.ts#note": 3.0,
+  "test/ui/shell/obsidian.app.check.ts#offered": 4.0,
+  "test/ui/shell/obsidian.app.check.ts#restart": 9.9,
+  "test/ui/shell/obsidian.app.check.ts#states": 3.7,
+  "test/ui/shell/obsidian.app.check.ts#ways": 4.3,
+  "test/ui/shell/places.app.check.ts": 5.0,
+};
+
+function caseKey(one: AppCase) {
+  return one.part ? `${one.file}#${one.part}` : one.file;
+}
+
+export function secondsOf(one: AppCase) {
+  return measuredSeconds[caseKey(one)] ?? defaultSeconds;
+}
+
+export function planShares(cases: readonly AppCase[], count: number): Share[] {
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error("--shard count must be a positive integer");
+  const shares = Array.from({ length: count }, (_, at) => ({ index: at + 1, of: count, cases: [] as AppCase[], seconds: 0 }));
+  const anchored = new Set<AppCase>();
+  const rehearsal = shares[Math.min(rehearsalShare, count) - 1]!;
+  for (const one of cases) {
+    if (!windowsCases.includes(caseKey(one))) continue;
+    anchored.add(one);
+    rehearsal.cases.push(one);
+    rehearsal.seconds += secondsOf(one);
   }
-  return cases.filter((_, index) => index % total === part - 1);
+  const rest = cases.filter(one => !anchored.has(one)).sort((a, b) =>
+    secondsOf(b) - secondsOf(a) || caseKey(a).localeCompare(caseKey(b)));
+  for (const one of rest) {
+    let at = 0;
+    for (let i = 1; i < shares.length; i += 1) if (shares[i]!.seconds < shares[at]!.seconds) at = i;
+    shares[at]!.cases.push(one);
+    shares[at]!.seconds += secondsOf(one);
+  }
+  return shares;
+}
+
+export function parseShard(shard: string): ShardOf {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard);
+  const index = Number(match?.[1]), of = Number(match?.[2]);
+  if (!match || !Number.isSafeInteger(index) || !Number.isSafeInteger(of) || index > of) {
+    throw new Error("--shard takes a one-based index and count, e.g. 1/10");
+  }
+  return { index, of };
+}
+
+function shardOf(cases: readonly AppCase[], shard: string | undefined): readonly AppCase[] {
+  if (shard === undefined) return cases;
+  const { index, of } = parseShard(shard);
+  return planShares(cases, of)[index - 1]!.cases;
+}
+
+export function workflowShards(ref: string): ShardOf[] {
+  const chosen = ref === "ci/package-try" ? [rehearsalShare] : Array.from({ length: shareCount }, (_, at) => at + 1);
+  return chosen.map(index => ({ index, of: shareCount }));
+}
+
+export function planText(cases: readonly AppCase[], count: number): string[] {
+  const shares = planShares(cases, count);
+  const lines = [`${count} shares by measured seconds (default ${defaultSeconds} s, rehearsal share ${Math.min(rehearsalShare, count)})`];
+  for (const share of shares) {
+    const mac = share.seconds / 120;
+    const step = share.seconds / 40;
+    const job = step + 1;
+    const billed = Math.ceil(job);
+    lines.push(`share ${share.index}/${share.of}: ${share.cases.length} cases, ${share.seconds.toFixed(1)} s, mac ${mac.toFixed(2)} min, step ${step.toFixed(2)} min, job ${job.toFixed(2)} min, billed ${billed} linux + ${billed * 2} windows`);
+    lines.push("  " + share.cases.map(caseKey).sort().join(" "));
+  }
+  return lines;
 }
 
 function kill(pid: number, signal: NodeJS.Signals) {
@@ -286,4 +464,22 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     save();
   }
   return run.state === "passed" ? 0 : run.state === "failed" ? 1 : 2;
+}
+
+if (import.meta.main) {
+  try {
+    const [command, argument] = process.argv.slice(2);
+    if (command === "--shards") {
+      process.stdout.write(JSON.stringify(workflowShards(argument ?? "")) + "\n");
+    } else if (command === "--plan") {
+      const count = argument === undefined ? shareCount : Number(argument);
+      const cases = discoverApps(resolve(import.meta.dirname, ".."));
+      for (const line of planText(cases, count)) console.log(line);
+    } else {
+      throw new Error("Usage: apps.ts --plan [count] | --shards <branch>");
+    }
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 2;
+  }
 }
