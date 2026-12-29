@@ -242,7 +242,11 @@ export const sender = (build: Build, to: string) => implement(telemetryModule, c
     alarms: () => client.refresh(true),
     operations: { save: tx => client.save(tx), listMessages: (_, eye) => { eye.get(days, "here"); return client.list(); } },
     gives: {
-      "telemetry.sent": (_, show) => show([{ kind: "act", id: "telemetry.sent", act: { opens: messages, name: telemetryModule.gives[1].name } }]),
+      "telemetry.sent": (_, show) => show([{
+        kind: "row", id: "telemetry.sent", name: telemetryModule.gives[1].name,
+        what: { zh: "逐日列出已发送和等待发送的使用数据，可以查看每一份的完整内容。", en: "Lists the usage data sent and waiting to be sent, day by day, each with its full content." },
+        control: { words: { zh: "查看", en: "Show" }, act: { opens: messages, name: telemetryModule.gives[1].name } },
+      }]),
       "telemetry.messages": async (screen, stay) => (await import("./view.ts")).draw(screen, stay),
     },
   };

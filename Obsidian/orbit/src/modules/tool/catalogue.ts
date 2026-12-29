@@ -6,76 +6,12 @@ import { foldText } from "../../shared/match/fold.ts";
 export interface Entry {
   readonly module: Contract;
   readonly operation: AnyOperation;
-  readonly oldNames: readonly string[];
 }
 
 export type Permission = {
   readonly status: "alone" | "asks" | "no";
   readonly reason?: string;
 };
-
-export function oldNamesOf(operation: AnyOperation): readonly string[] {
-  const out: string[] = [];
-  for (const raw of operation.replaces ?? []) {
-    const slash = raw.lastIndexOf("/");
-    const tail = slash >= 0 ? raw.slice(slash + 1) : raw;
-    if (tail && !out.includes(tail)) out.push(tail);
-  }
-  return out;
-}
-
-type OperationNameHit =
-  | { readonly kind: "found"; readonly operation: AnyOperation }
-  | { readonly kind: "ambiguous" }
-  | { readonly kind: "unknown" };
-
-function putAlias(map: Map<string, AnyOperation | null>, key: string, operation: AnyOperation): void {
-  if (!map.has(key)) map.set(key, operation);
-  else if (map.get(key) !== operation) map.set(key, null);
-}
-
-export class OperationNames {
-  readonly #ids = new Map<string, AnyOperation>();
-  readonly #foldedIds = new Map<string, AnyOperation>();
-  readonly #aliases = new Map<string, AnyOperation | null>();
-  readonly #foldedAliases = new Map<string, AnyOperation | null>();
-
-  constructor(operations: Iterable<AnyOperation>) {
-    for (const operation of operations) {
-      this.#ids.set(operation.id, operation);
-      this.#foldedIds.set(operation.id.toLowerCase(), operation);
-      for (const raw of operation.replaces ?? []) {
-        if (typeof raw !== "string") continue;
-        const full = raw.trim();
-        if (full && (!full.includes("/") || full.includes("/operation/"))) {
-          putAlias(this.#aliases, full, operation);
-          putAlias(this.#foldedAliases, full.toLowerCase(), operation);
-        }
-      }
-      for (const name of oldNamesOf(operation)) {
-        putAlias(this.#aliases, name, operation);
-        putAlias(this.#foldedAliases, name.toLowerCase(), operation);
-      }
-    }
-  }
-
-  find(query: string): OperationNameHit {
-    const key = query.trim();
-    if (!key) return { kind: "unknown" };
-    const byId = this.#ids.get(key);
-    if (byId) return { kind: "found", operation: byId };
-    const byAlias = this.#aliases.get(key);
-    if (byAlias === null) return { kind: "ambiguous" };
-    if (byAlias) return { kind: "found", operation: byAlias };
-    const folded = key.toLowerCase();
-    const byFoldedId = this.#foldedIds.get(folded);
-    if (byFoldedId) return { kind: "found", operation: byFoldedId };
-    const byFoldedAlias = this.#foldedAliases.get(folded);
-    if (byFoldedAlias === null) return { kind: "ambiguous" };
-    if (byFoldedAlias) return { kind: "found", operation: byFoldedAlias };
-    return { kind: "unknown" };
-  }
-}
 
 function whenMatches(when: When | undefined, workspace: "solo" | "team", device: "computer" | "phone", role: When["role"]): boolean {
   if (!when) return true;
@@ -135,7 +71,7 @@ export class Catalogue {
     for (const mod of this.activeModules()) {
       for (const op of Object.values(mod.operations ?? {})) {
         if (!this.isCallable(op)) continue;
-        entries.push({ module: mod, operation: op, oldNames: oldNamesOf(op) });
+        entries.push({ module: mod, operation: op });
       }
     }
     return entries.sort((a, b) => a.operation.id.localeCompare(b.operation.id));
@@ -146,14 +82,13 @@ export class Catalogue {
     if (!normalized) return null;
     for (const entry of this.callableEntries()) {
       if (entry.operation.id.toLowerCase() === normalized) return { entry, hidden: false };
-      if (entry.oldNames.some(old => old.toLowerCase() === normalized)) return { entry, hidden: false };
     }
     for (const mod of this.activeModules()) {
       for (const op of Object.values(mod.operations ?? {})) {
+        if (op.id.toLowerCase() !== normalized) continue;
         if (("silent" in op && op.silent) || this.#sends.has(op.id)) continue;
         if (!whenMatches(op.when, this.#context.workspace.kind, this.deviceKind, this.#context.role())) continue;
-        const hit = op.id.toLowerCase() === normalized || oldNamesOf(op).some(old => old.toLowerCase() === normalized);
-        if (hit && op.agent === "never") return { operation: op, hidden: "person-only" };
+        if (op.agent === "never") return { operation: op, hidden: "person-only" };
       }
     }
     return null;
@@ -175,20 +110,18 @@ export class Catalogue {
     const tokens = folded.split(/\s+/).filter(Boolean);
     const scored: { readonly entry: Entry; readonly score: number }[] = [];
     for (const entry of this.callableEntries()) {
-      const { operation: op, module: mod, oldNames } = entry;
+      const { operation: op, module: mod } = entry;
       const idText = foldText(op.id);
-      const oldText = oldNames.map(foldText);
       const nameText = foldText(`${op.name.en} ${op.name.zh}`);
       const whatText = foldText(`${op.what.en} ${op.what.zh}`);
       const modText = foldText(`${mod.id} ${mod.name?.en ?? ""} ${mod.name?.zh ?? ""}`);
       let score = 0;
-      if (idText === folded || oldText.includes(folded)) score += 100;
-      else if (idText.includes(folded) || oldText.some(o => o.includes(folded))) score += 45;
+      if (idText === folded) score += 100;
+      else if (idText.includes(folded)) score += 45;
       if (nameText.includes(folded)) score += 35;
       if (whatText.includes(folded)) score += 20;
       for (const tok of tokens) {
         if (idText.includes(tok)) score += 16;
-        if (oldText.some(o => o.includes(tok))) score += 14;
         if (nameText.includes(tok)) score += 12;
         if (whatText.includes(tok)) score += 6;
         if (modText.includes(tok)) score += 4;
@@ -274,10 +207,6 @@ export function formatOperationDetail(operation: AnyOperation, permission: Permi
   const lines: string[] = [];
   lines.push(`${operation.id} — ${operation.name[language]} [${permissionTag(permission, language)}]`);
   lines.push(operation.what[language]);
-  const oldNames = oldNamesOf(operation);
-  if (oldNames.length) {
-    lines.push(language === "zh" ? `原名：${oldNames.join("、")}` : `Replaces: ${oldNames.join(", ")}`);
-  }
   const fields = formatFields(operation.input, language);
   if (fields.length) {
     lines.push(language === "zh" ? "输入字段：" : "Fields:");

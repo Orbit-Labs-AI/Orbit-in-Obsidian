@@ -30,7 +30,10 @@ export const send = setting({
   id: "telemetry.send", feature: "telemetry.send", agent: "asks", type: flag(), normal: false, locks: [false], for: "person", level: "main",
   at: "maintenance/usage", order: 10, first: 50,
   name: { zh: "发送使用数据", en: "Send usage data" },
-  what: { zh: "帮助我们找到出错和变慢的地方，关掉后立即停止。", en: "Helps us find what fails and what is slow; switching it off stops it at once." },
+  what: {
+    zh: "向开发者发送使用次数和出错记录，用于查找出错和变慢的地方。从不包含笔记内容、标题、路径和姓名；关闭后立即停止发送。",
+    en: "Sends Orbit's makers how often things are used and what failed, to find what breaks and what is slow. It never contains note text, titles, paths or names; switching it off stops it at once.",
+  },
   says: {
     on: { zh: "Orbit {会向开发者发送}使用次数和出错记录，从不包含笔记内容、标题、路径和姓名。", en: "Orbit {sends its makers} how often things are used and what failed, never text, titles, paths or names." },
     off: { zh: "Orbit {不发送}任何使用数据。", en: "Orbit {sends no} usage data." },

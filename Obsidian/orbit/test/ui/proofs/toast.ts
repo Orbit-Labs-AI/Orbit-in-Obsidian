@@ -772,4 +772,55 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual([await did(screen), await standing(screen)], [["一"], []]);
   } },
+  { name: "a notice never covers an open popover and re-settles immediately when one opens or closes", async run({ screen }) {
+    await screen.size(390, 780, true);
+    await screen.run(stand);
+    await screen.run(() => {
+      const anchor = document.createElement("button");
+      anchor.id = "popover-anchor";
+      anchor.textContent = "Anchor";
+      anchor.style.cssText = "position:fixed;top:16px;left:16px;width:96px;height:44px;";
+      document.body.appendChild(anchor);
+      const ground = orbit.grounds.get("view")!;
+      orbit.toast(ground, { text: ["有一套自己的外观", "Has a look of its own"], action: { label: ["切回", "Switch"], onPress: () => {} } });
+    });
+    await screen.rest(80);
+    const before = await screen.run(() => {
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      const card = stack.querySelector<HTMLElement>(".orbit-toast-card")!;
+      return { corner: stack.dataset.corner, waits: card.hasAttribute("data-waits") };
+    });
+    assert.equal(before.waits, false);
+    assert.equal(before.corner, "below-end");
+    await screen.run(() => {
+      const anchor = document.getElementById("popover-anchor")!;
+      const ground = orbit.grounds.get("view")!;
+      const handle = orbit.popover({
+        title: ["操作引导", "Guide"],
+        stays: true,
+        quiet: true,
+        draw: () => orbit.createElement(orbit.Button, { label: ["下一步", "Next"], tone: "main", onPress: () => {} }),
+      })({ at: anchor, ground, life: ground.host.life });
+      (window as unknown as { __guideCard: typeof handle }).__guideCard = handle;
+    });
+    await screen.rest(120);
+    const during = await screen.run(() => {
+      const pop = document.querySelector<HTMLElement>('.orbit-layer[data-kind="popover"]')!.getBoundingClientRect();
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
+      const waits = card.hasAttribute("data-waits");
+      const toastRect = card.getBoundingClientRect();
+      const overlaps = !waits && toastRect.left < pop.right && pop.left < toastRect.right && toastRect.top < pop.bottom && pop.top < toastRect.bottom;
+      return { waits, overlaps, corner: document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')?.dataset.corner };
+    });
+    assert.equal(during.overlaps, false, "toast must never overlap the open popover sheet: " + JSON.stringify(during));
+    await screen.run(() => {
+      (window as unknown as { __guideCard: { close(): void } | null }).__guideCard?.close();
+    });
+    await screen.rest(120);
+    const after = await screen.run(() => {
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
+      return { waits: card.hasAttribute("data-waits"), corner: document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')?.dataset.corner };
+    });
+    assert.equal(after.waits, false, "closing the popover lets the toast re-settle visibly");
+  } },
 ];

@@ -47,7 +47,7 @@ export const gitPlatforms = {
 export const gitBackup = setting({
   id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: { ...computer, workspace: "solo" },
   at: "sync/method", order: 30,
-  name: { en: "Live backup with Git", zh: "使用 Git 实时备份" },
+  name: { en: "Live backup with Git", zh: "Git 实时备份" },
   what: {
     en: "Automatically backs up changes from this device to a Git repository without pulling remote changes. Available on computers only; suitable alongside Obsidian Sync or for keeping version history.",
     zh: "将这台设备上的修改自动备份至 Git 仓库，不从远端拉取或覆盖本地文件。仅支持电脑端，适合与 Obsidian Sync 配合使用或保留完整版本历史。",

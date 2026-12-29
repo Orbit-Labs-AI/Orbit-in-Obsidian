@@ -76,6 +76,11 @@ export class Hand {
     await this.click(x, y);
     return waited;
   }
+  /** The button at the right of a row of the settings, which the name of the row tells from the others. */
+  pressRow(name: string) {
+    return this.reach("the button of " + name, name => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row, .orbit-setting-state")]
+      .find(row => row.getClientRects().length && row.querySelector<HTMLElement>(".orbit-setting-row-name, .orbit-setting-state-name")?.innerText.trim() === name)?.querySelector("button"), name);
+  }
   async reachBeside<A extends unknown[], B extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, all: A, beside: (...args: B) => unknown, ...args: B) {
     const { x, y, waited, seen } = await this.#point(label, find, all, { test: beside, args });
     await this.click(x, y);

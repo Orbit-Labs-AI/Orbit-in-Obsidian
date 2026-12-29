@@ -45,17 +45,20 @@ const looked = async (session: { readonly look: { readonly value: unknown } }) =
 };
 
 describe("exporting to Word, on a computer and on a phone", () => {
-  it("refuses unshared Word dependencies before reading either a note or an image", { tags: ["export.word"] }, async () => {
-    const files = { "A.md": "![[Local/Diary]]", "B.md": "![[Local/photo.png]]", "Local/Diary.md": "Secret", "Local/photo.png": "private" };
-    const world = await createMockPdfWorld({ files });
+  it("omits unshared Word embeds and pictures with omissions and reads neither their note nor their bytes", { tags: ["export.word"] }, async () => {
+    const files = { "A.md": "Before\n\n![[Local/Diary]]\n\nAfter", "B.md": "Text\n\n![[Local/photo.png]]", "Local/Diary.md": "Secret", "Local/photo.png": "private" };
+    const world = await createMockPdfWorld({ files, word: { assets: { "Local/photo.png": tinyPng() } } });
     try {
       const reads: string[] = [];
       const adapter = { ...world.adapter, shared: (path: string) => !path.startsWith("Local/"),
         readNoteMarkdown: (note: ReturnType<typeof world.note>) => { reads.push(note.path); return world.adapter.readNoteMarkdown(note); } };
-      const word = { ...world.word.adapter, async readBinaryAsset(path: string) { reads.push(path); return null; } };
-      for (const name of ["A.md", "B.md"]) {
-        await assert.rejects(inspectNotesForWord([world.note(name)], adapter, word), { code: "no-note" });
-      }
+      const word = { ...world.word.adapter, async readBinaryAsset(path: string) { reads.push(path); return tinyPng(); } };
+      const a = await inspectNotesForWord([world.note("A.md")], adapter, word);
+      assert.ok(a.omissions.some(o => o.kind === "embed-missing"));
+      assert.ok(JSON.stringify(a.doc).includes("After") && !JSON.stringify(a.doc).includes("Secret"));
+      const b = await inspectNotesForWord([world.note("B.md")], adapter, word);
+      assert.ok(b.omissions.some(o => o.kind === "picture-missing"));
+      assert.ok(!JSON.stringify(b.doc).includes("Local/photo.png"));
       assert.deepEqual(reads, ["A.md", "B.md"]);
     } finally { world.dispose(); }
   });

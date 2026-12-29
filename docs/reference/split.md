@@ -84,7 +84,7 @@ A name with ! in front is hidden, one without it is shown, such as !node_modules
 
 ### Hidden file extensions (`split.hidden-extensions`)
 
-The files stay, and search and links still open them.
+Hides files with these extensions from the file list. The files stay, and search and links still open them.
 
 | Property | Value |
 | --- | --- |
@@ -101,7 +101,7 @@ The files stay, and search and links still open them.
 
 ### File section for hidden items (`split.hidden-section`)
 
-Programs write most of these files, so at first they go to the agents.
+Sets the section for files whose name begins with a dot. Programs write most of them, so they belong to the Agent section by default.
 
 | Property | Value |
 | --- | --- |
@@ -118,7 +118,7 @@ Programs write most of these files, so at first they go to the agents.
 
 ### Keep file section edit history (`split.keep-history`)
 
-The record stays on this device.
+Records each change to file sections so that it can be undone. The record stays on this device.
 
 | Property | Value |
 | --- | --- |
@@ -200,7 +200,7 @@ Older notes may name their section in it; check them before you change it.
 
 ### Show dot-prefixed items (`split.show-hidden`)
 
-Such as the instructions and records in the folder .claude.
+Shows files and folders whose name begins with a dot, such as the instructions and records in the folder .claude.
 
 | Property | Value |
 | --- | --- |

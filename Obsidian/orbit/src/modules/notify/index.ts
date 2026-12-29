@@ -2,7 +2,7 @@ import { reminded } from "../../contracts/calendar.ts";
 import { showing } from "../../contracts/detail.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { groupMinutes, here, limits, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
+import { groupMinutes, here, limits, mobileBanners, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
@@ -166,7 +166,7 @@ export default implement(notifyModule, context => {
     gives: {
       "notify.personal-reports": personalReports,
       "notify.test": tests.lines,
-      "notify.mobile-banners": (_, show) => show([{ kind: "says", id: "notify.mobile", says: banners.missing, places: {} }]),
+      "notify.mobile-banners": (_, show) => show([{ kind: "row", id: "notify.mobile", name: mobileBanners.name, what: banners.missing }]),
     },
   };
 });
