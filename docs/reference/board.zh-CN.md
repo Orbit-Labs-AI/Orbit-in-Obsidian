@@ -17,7 +17,7 @@
 | --- | --- | --- | --- | --- |
 | `board.open` | 打开看板 | — | `board.open` | — |
 | `board.open-about-note` | 这篇笔记的任务 | — | `board.open` | 打开笔记时 |
-| `board.refresh` | 刷新看板 | — | `board.refresh` | — |
+| `board.refresh` | 立即获取 | — | `board.refresh` | — |
 
 ## 操作
 
@@ -419,13 +419,13 @@
 }
 ```
 
-### 刷新看板 (`board.refresh`)
+### 立即获取 (`board.refresh`)
 
-重新读取本地记录和笔记并更新当前看板视图，离线或关闭同步时同样可用。
+先同步一次，再重新读取本机的记录和笔记并更新看板；没有开启同步或离线时，只重新读取本机内容。
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 读取 |
+| 类型 | 外部操作 |
 | 权限 | 本人或 Agent |
 | 所属功能 | `board.refresh` |
 

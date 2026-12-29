@@ -1,4 +1,4 @@
-import { continueMove, copyFiles, keepMove, linkHost, moveFiles, moveHost, moves, undoLast, undoMove, type ChangedLinks, type MoveOutcome, type MoveStep } from "../../../contracts/split-moves.ts";
+import { continueMove, copyFiles, keepMove, linkHost, moveFiles, moveHost, moves, undoLast, undoMove, type ChangedLinks, type LostLink, type MoveOutcome, type MoveStep } from "../../../contracts/split-moves.ts";
 import { places, switchSection, undoLastChange, type FileSection } from "../../../contracts/split.ts";
 import { digest, Refusal, type Files, type FileChange, type Of, type Rec, type Speaker, type Tx, type Values } from "../../../kernel/index.ts";
 import { parentOf } from "../../../shared/paths.ts";
@@ -52,6 +52,16 @@ function mergeChangedLinks(
   for (const entry of prior) push(remap(entry.note), entry.links);
   for (const entry of added) push(entry.note, entry.links);
   return [...byNote.entries()].map(([note, links]) => ({ note, links }));
+}
+
+function uniqueLost(items: readonly LostLink[]): LostLink[] {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    const key = JSON.stringify([item.note, item.raw, item.leads]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function reverse(row: Entry, all: readonly Entry[], files: Files) {
@@ -215,7 +225,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     }
   };
 
-  const close = async (caller: Speaker, move: MoveId, draft: Draft, completed: readonly MoveStep[], rest: readonly MoveStep[], tell: Progress, already: readonly ChangedLinks[] = []) => {
+  const close = async (caller: Speaker, move: MoveId, draft: Draft, completed: readonly MoveStep[], rest: readonly MoveStep[], tell: Progress, already: readonly ChangedLinks[] = [], untouched: readonly LostLink[] = []) => {
     const { files, links } = services(), moved = changes(completed);
     const previous = draft.undoes ? ctx.get(moves, draft.undoes) : undefined;
     const undo = previous?.links ?? [];
@@ -247,9 +257,9 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     } catch (error) { failure = error; }
     const allChanged = [...already, ...result.changed];
     const total = allChanged.reduce((sum, entry) => sum + entry.links.length, 0);
-    await record(move, draft, completed, rest, allChanged, [...result.lost, ...stayed], failure !== undefined);
+    await record(move, draft, completed, rest, allChanged, [...untouched, ...result.lost, ...stayed], failure !== undefined);
     if (failure !== undefined) throw failure;
-    return { ...blank(move), moved, lost: [...result.lost, ...stayed], repaired: total };
+    return { ...blank(move), moved, lost: uniqueLost([...untouched, ...result.lost, ...stayed]), repaired: total };
   };
 
   const record = async (move: MoveId, draft: Draft, completed: readonly MoveStep[], rest: readonly MoveStep[], changed: readonly ChangedLinks[], lost: Draft["lost"], halted = false) => {
@@ -274,14 +284,28 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
       steps.push(info && entry.does === "move" ? { ...entry, proof: await proof(files, info) } : entry);
     }
     await save({ ...draft, state: halted || nextRest.length ? "stopped" : "done", steps, rest: nextRest,
-      links: mergeChangedLinks(draft.links, changed, completed.filter(isRename)), lost: [...draft.lost, ...lost], remembered: [] }, move);
+      links: mergeChangedLinks(draft.links, changed, completed.filter(isRename)), lost: uniqueLost([...draft.lost, ...lost]), remembered: [] }, move);
   };
 
   async function runSteps(caller: Speaker, draft: Draft, tell: Progress, options: { id?: MoveId; copy?: boolean; leave?: boolean; settleStopped?: boolean } = {}) {
     const { files, disk, links } = services();
     if (log().some(row => row.state === "running" && row.move !== options.id)) throw refused("another-waits");
     const paths = await check(caller, draft.rest, files, options.copy);
-    const targets = options.leave || options.copy ? paths : [...new Set([...paths, ...links.linkers(paths)])];
+    const moved = new Set(paths);
+    const untouched: LostLink[] = [];
+    const linkers = options.leave || options.copy ? [] : links.linkers(paths).filter(path => {
+      if (moved.has(path)) return false;
+      try { allowed(engine, caller, path, parentOf(path)); return true; }
+      catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        if (error.code === "rights-unknown" || error.code === "not-ready") throw error;
+        if (!(caller.by.agent && !ctx.look(caller).readPrivate() && !engine.gate.isShared(path))) {
+          untouched.push({ note: path, raw: "", leads: "" });
+        }
+        return false;
+      }
+    });
+    const targets = [...new Set([...paths, ...linkers])];
     await disk.save(targets);
     const remembered = options.copy ? [] : await links.remember(targets);
     const rest: MoveStep[] = [];
@@ -321,7 +345,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
       if (++done % 32 === 0) await ctx.work.breathe(caller);
     }
     const completed = rest.slice(0, done), remaining = rest.slice(done);
-    const answer = move ? await close(caller, move, value, completed, remaining, tell) : { ...blank(null), moved: changes(completed) };
+    const answer = move ? await close(caller, move, value, completed, remaining, tell, [], completed.length ? untouched : []) : { ...blank(null), moved: changes(completed) };
     return { ...answer, left: [...answer.left, ...pending(remaining, why ?? "stopped")] };
   }
   const act = async (input: Of<typeof moveFiles.input>, caller: Speaker, tell: Progress, copy = false) => {

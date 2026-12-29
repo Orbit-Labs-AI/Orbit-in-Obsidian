@@ -469,7 +469,7 @@ class Stack {
   #take(event: KeyboardEvent): boolean {
     if (composing(event) || event.defaultPrevented) return false;
     for (const claim of [...this.claims].reverse()) if (claim(event)) return true;
-    const top = this.#top("message");
+    const top = this.#top("message", "hint");
     if (!top) return false;
     if (event.key === "Escape") {
       const { activeElement: at, body } = this.win.document;

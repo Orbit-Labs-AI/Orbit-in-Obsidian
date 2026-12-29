@@ -1,6 +1,6 @@
 ---
 name: look-after-vault
-description: Put order into a vault: find what is broken or lost, properties, links, files in the wrong place, state of syncing, settings that somebody complains about.
+description: Put order into a vault: find what is broken or lost, properties, links, files in the wrong place, the state of syncing, settings that somebody complains about.
 needs: [document]
 ---
 
@@ -10,44 +10,44 @@ English | [简体中文](look-after-vault.zh-CN.md)
 
 <!-- note: document -->
 
-1. Inspect and report before changing anything. Check whether Orbit scans a note with `document.check` (governed by `document.watched-folders` and `document.excluded-folders`), and verify file keys and state with `document.get-key`. Leave private folders unopened and unnamed.
-2. Group changes into one plan. Before moving, tidying, or editing many files, list every proposed change in one plan and wait for approval in Orbit before writing.
-3. Archive instead of deleting. Prefer archiving over permanent deletion whenever a file is no longer active.
+1. Inspect and report before you change anything. Check whether Orbit reads a note with `document.check` (the settings `document.watched-folders` and `document.excluded-folders` decide it), and check the key and the state of a file with `document.get-key`. Leave private folders unopened and unnamed.
+2. Put every change into one plan. Before you move, tidy or edit many files, list each proposed change in one plan and wait for approval in Orbit before you write.
+3. Archive instead of deleting. When a file is no longer active, archive it rather than delete it for good.
 
 <!-- with: lint -->
 <!-- note: lint -->
 
-Report findings that have no safe automatic repair instead of guessing a rewrite.
+Report a finding that has no safe repair instead of guessing at a rewrite.
 <!-- end -->
 
 <!-- with: property -->
 <!-- note: property -->
 
-Preview batch property changes and get approval before applying them, and list every note that was skipped.
+Preview a batch of property changes and get approval before you apply it, then name every note that was skipped.
 <!-- end -->
 
 <!-- with: lifecycle -->
 <!-- note: lifecycle -->
 
-Prefer `lifecycle.archive` over `lifecycle.delete`. Always inspect `lifecycle.impact` first, check progress with `lifecycle.result`, and pair `lifecycle.list-finds` with `lifecycle.settle` when clearing loose records.
+Prefer `lifecycle.archive` to `lifecycle.delete`. Read `lifecycle.impact` first, follow the outcome with `lifecycle.result`, and clear loose records with `lifecycle.list-finds` followed by `lifecycle.settle`.
 <!-- end -->
 
 <!-- with: sync -->
-Check `sync.status` and `sync.held` before running `sync.now`, and use `sync.open` when the person needs the full sync view.
+Check `sync.status` and `sync.held` before you call `sync.now`, and open the full view with `sync.open` when the person wants to see it.
 <!-- end -->
 
 <!-- with: config -->
 <!-- note: config -->
 
-Use `config.open` to inspect or show the exact setting in question, and leave unrelated settings unchanged.
+Open the setting in question with `config.open`, and leave every other setting as it is.
 <!-- end -->
 
 <!-- with: search -->
 <!-- note: search -->
 
-Search for misplaced or missing notes before recreating or moving them, and skip private folders.
+Search for a misplaced or missing note before you recreate or move one, and skip private folders.
 <!-- end -->
 
 <!-- with: team -->
-Leave shared settings and other members' files alone unless the request names them and approval is granted.
+Leave shared settings and other members' files alone unless the request names them and approval is given.
 <!-- end -->

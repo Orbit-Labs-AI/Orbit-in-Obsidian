@@ -31,8 +31,8 @@ export const send = setting({
   at: "maintenance/usage", order: 10, first: 50,
   name: { zh: "发送使用数据", en: "Send usage data" },
   what: {
-    zh: "向开发者发送使用次数和出错记录，用于查找出错和变慢的地方。从不包含笔记内容、标题、路径和姓名；关闭后立即停止发送。",
-    en: "Sends Orbit's makers how often things are used and what failed, to find what breaks and what is slow. It never contains note text, titles, paths or names; switching it off stops it at once.",
+    zh: "Orbit 会向开发者发送每项操作的使用次数和出错记录，并附上 Orbit 版本、操作系统、工作区是个人还是团队、同步方式和笔记数量的粗略档次；从不包含笔记内容、标题、路径和姓名。默认关闭：在这里打开或关闭开关，关闭后立即停止统计和发送。",
+    en: "Orbit sends its makers how often each operation is used and what failed, with its version, your system, whether the vault is solo or a team, how it is kept in sync and a coarse class for the number of notes; never note text, titles, paths or names. Off by default: turn it on or off here, and switching it off stops counting and sending at once.",
   },
   says: {
     on: { zh: "Orbit {会向开发者发送}使用次数和出错记录，从不包含笔记内容、标题、路径和姓名。", en: "Orbit {sends its makers} how often things are used and what failed, never text, titles, paths or names." },
