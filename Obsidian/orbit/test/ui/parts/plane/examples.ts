@@ -8,7 +8,7 @@ const sample: readonly Card[] = [
 
 export const examples: readonly Example[] = [
   {
-    name: ["自由摆放画布", "Free arrangement plane"],
+    name: ["自由摆放平面", "Free arrangement plane"],
     shows: ["rest"],
     draw: () => {
       const chosen = state<string | null>("a");
