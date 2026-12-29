@@ -71,7 +71,7 @@ test("a deleted task stays deleted; the next conversion gets a different key", {
 });
 
 test("only a successful conversion marks the displayed round read", { tags: ["mention.convert", "inbox.mention-read-when-done"] }, async t => {
-  const app = await vault("Harbour", true, ["anchor", "task", "detail", "editor", "project"]);
+  const app = await vault("Harbour", true, [], ["anchor", "task", "detail", "editor", "project"]);
   t.after(() => app.close());
   const { me } = app.orbit;
   const { out: { file } } = await app.press(ensureFile, { path });

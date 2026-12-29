@@ -16,10 +16,10 @@ const roster: Members = {
 const of = contract({ id: "directory", points: [members], gives: [give(members, { id: "directory.members", feature: members.feature, data: {} })] });
 const directory: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "directory.members": roster } })) }) };
 
-export async function vault(text: string, team = true, more: readonly string[] = []) {
+export async function vault(text: string, team = true, more: readonly Module[] = [], extra: readonly string[] = []) {
   const app = await home({ [path]: text }, {
-    person: "ada", team, more: team ? [directory] : [],
-    only: ["access", "document", "docmodel", "guard", "comment", "mention", "inbox", ...more],
+    person: "ada", team, more: team ? [directory, ...more] : more,
+    only: ["access", "document", "docmodel", "guard", "comment", "mention", "inbox", ...extra],
   });
   if (team) {
     app.orbit.setRole("maintainer");

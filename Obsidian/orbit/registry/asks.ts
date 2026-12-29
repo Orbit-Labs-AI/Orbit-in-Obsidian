@@ -191,7 +191,7 @@ export const stays = [
   { kind: "operation", id: "logs.scrub-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local incidents that refer to an erased record." },
   { kind: "operation", id: "logs.scrub-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently removes local run traces that refer to an erased record." },
   { kind: "operation", id: "logs.record-run", gate: "never", zone: "agent", rule: "internal", why: "Keeps the trace of an agent run in this device's bounded log." },
-  { kind: "operation", id: "mention.ask", gate: "asks", zone: "talk", rule: "rights", why: "Sends note words and context to a chosen agent; waking another person's agent needs their yes." },
+  { kind: "operation", id: "mention.ask", gate: "never", zone: "talk", rule: "rights", why: "Waking a chosen agent requires a real press on the recipients and terms the person saw." },
   { kind: "operation", id: "mention.convert", gate: "asks", zone: "talk", rule: "private-to-shared", why: "An agent turns a mention into a shared task or links it, so the person confirms first." },
   { kind: "operation", id: "mention.delete-sending", gate: "never", zone: "talk", rule: "irreversible", why: "Discards unsent requests on this device without an Undo receipt." },
   { kind: "operation", id: "mention.resend", gate: "asks", zone: "talk", rule: "irreversible", why: "Posts a whole-note comment that notifies the named people in the team; it cannot be taken back." },

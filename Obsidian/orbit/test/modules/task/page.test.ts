@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { cameOf, act, items, listChanges, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
+import { meantKey, noWish, TRIGGER } from "../../../src/contracts/mention.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, submitTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Page, type Note } from "../../../src/modules/detail/page.ts";
@@ -59,6 +60,20 @@ test("opening the acceptance page reads the one report, not the history of 50, 1
     await page.leave();
     await device.close();
   }
+});
+
+test("a saved task remembers a chosen spelling with its target, but pasted text adds no identity", { tags: ["mention.names"] }, async t => {
+  const { me, world, orbit, make, code, device } = await desk("ada", Member);
+  t.after(() => device.close());
+  const key = (await make({ title: "Pier" }))[0]!;
+  const page = new Page({ stay: me, during: signal => orbit.stay(me, signal), pressed: () => orbit.press(), report: error => { throw error; }, tell() {}, wait: () => () => {} }, key, taskItem, code, []);
+  await world.run();
+  const target = { to: "person", person: "bob" } as const;
+  const text = "@Bob and @Eve";
+  const saved = await world.finish(page.save("title", text, page.text("title")!, [{ trigger: TRIGGER, value: JSON.stringify({ target, wish: noWish, ask: false }), text: "@Bob ", from: 0, to: 5 }]));
+  ok("done" in saved);
+  deepStrictEqual(Object.entries(me.get(tasks, key)!.names), [[meantKey("@Bob", target), target]]);
+  await page.leave();
 });
 
 test("the open page pairs Accept with a 280-character report and replaces it with the reason on return", { tags: ["task.history"] }, async () => {

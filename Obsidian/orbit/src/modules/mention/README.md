@@ -14,7 +14,9 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 
 | File | What it does |
 | --- | --- |
-| `list.ts`, `notes.ts` | The list that opens at @: my agents, then notes, headings, paragraphs and sentences. The names of notes are held in memory and follow the vault |
+| `list.ts`, `notes.ts`, `sources.ts` | The @ list and `mention.list-targets` use team names, matching tasks and projects, installed skills and contributions to `mention.source`. The editor can follow a note down to one sentence. |
+| `unclear.ts` | The `mention.unclear` rule shows ambiguous or missing targets and broken links. A repair affects only the marked text. |
+| `note-box.ts`, `ops.ts` | `mention.open` asks about a selection or the paragraph at the cursor. `mention.ask` is for a person in the window only. A request or retry shows the actual offer and waits for **Send request**. `mention.list-sendings` and `mention.delete-sending` list or discard unfinished requests. |
 | `box.ts` | The shared `AskingBox` for chat and comment fields, including retries for an existing turn |
 | `strip.ts` | The line above Send: who is asked, on which model and account, who is only named, and which name was lost |
 | `offers.ts` | The terms that these lines show, read from the `agent` offer, and whether a Send still has the same |
@@ -22,7 +24,7 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 | `ask.ts`, `sendings.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
 | `waiting.ts` | An agent's name in the text of a note: it waits with Ask beside it, and what is below the paragraph |
 | `left.ts` | Which requests of a note are at work or ended without an answer in its place |
-| `question.ts` | The question before another person's agent gets anything |
+| `question.ts` | The question before another person’s agent or an external tool gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
 
 ## Reading a name
@@ -60,6 +62,10 @@ A request that was sent doesn't hang on its name. If the paragraph or the name i
 Hiding a finished request keeps its answer. Undo shows the request again without sending it again. An agent can keep or clear a pending sending on this device. Neither action asks anyone or starts work. Sending still requires the original press and the terms shown for it.
 
 What waits is known only to the window in which it was picked. It is kept while other notes are open, but after a restart the name is plain text. In a team, a note without a lasting key is refused, because Orbit can't tell yet whether it is private.
+
+## Saving an item
+
+For a task or decision, `OrbitText` uses the same recipient line as the composer. **Save and ask** captures the press and the displayed terms. Only a successful save of those words can continue to a request; blur, conflict retries and closing the field cannot. A task stores the chosen spelling and target in the same edit.
 
 ## Asking from another box
 

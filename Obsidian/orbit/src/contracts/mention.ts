@@ -7,6 +7,7 @@ import { comments, createComment, threads } from "./comment.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 import { mentionFailure, updateEntries, waiting as inboxWaiting } from "./inbox.ts";
+import { lintRules, type NoteRule } from "./lint.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
 import { parts } from "./detail.ts";
 import { projects } from "./project.ts";
@@ -396,9 +397,9 @@ export const askAgents = operation({
   id: "mention.ask",
   feature: "mention.ask",
   does: "reach",
-  agent: "asks",
+  agent: "never",
   name: { zh: "向 Agent 发起请求", en: "Ask an agent" },
-  what: { zh: "针对笔记段落、评论、任务或消息向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
+  what: { zh: "仅本人可在窗口中查看请求或重试的内容、接收方和当前运行条件，确认后才发送。", en: "Only the person in the window can review a request or retry. Nothing is sent until they confirm the words, recipients and current terms." },
   input: either(
     shape({
       sending: sendingKey,
@@ -416,8 +417,13 @@ export const askAgents = operation({
     asked: list(key("request"), 20),
     open: list(shape({ request: key("request"), to: toAgent, why: text(80) }), 20),
   }),
-  refuses: { ...refusals, unavailable: { zh: "无法请求该 Agent", en: "This agent can’t be asked" } },
-  says: (_, language) => language === "zh" ? "向 Agent 发起请求" : "Ask an agent",
+  refuses: {
+    ...refusals, terms: stops.terms, changed: stops.changed,
+    "person-only": { zh: "只有本人可以确认请求", en: "Only the person in the window can confirm a request." },
+    no: { zh: "已取消请求", en: "The request was cancelled." },
+    unavailable: { zh: "无法请求该 Agent", en: "This agent can’t be asked" },
+  },
+  says: (_, language) => language === "zh" ? "打开请求预览，核对接收方、内容和运行条件后再发送" : "Open the request preview to check recipients, words and terms before sending",
 });
 
 export const openAskBox = operation({
@@ -433,6 +439,10 @@ export const openAskBox = operation({
     agent: maybe(shape({ person: id, agent: id })),
     answer: maybe(one(["below", "instead", "reply"])),
   }),
+  refuses: {
+    missing: { zh: "请先打开一篇笔记", en: "Open a note first" },
+    off: { zh: "当前没有可用的界面", en: "The interface is not open" },
+  },
 });
 
 export const listTargets = operation({
@@ -670,17 +680,29 @@ export const showPlace = operation({
 });
 export const placeLink = way("link", showPlace, { id: "mention.place" });
 
+const unclearRule: NoteRule = {
+  id: "mention.unclear",
+  level: "hint",
+  name: { zh: "意思不明的提及与链接", en: "Unclear names and Orbit links" },
+  why: {
+    zh: "这些 @ 名字或 Orbit 链接对应不到唯一对象、已被删除、尚未同步或格式损坏。",
+    en: "These @ names or Orbit links match nobody or several targets, point to something deleted or not yet synced, or are broken.",
+  },
+};
+
 export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
   collections: [mentionLinks, noteCalls, putAway, sendings],
   reads: [comments, registeredFiles, projects, tasks, threads, chats, turns],
-  operations: { convertMention, listPlaces, openConvert, openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showPlace, showRequest, storeSending, unlinkMention },
+  operations: { askAgents, convertMention, deleteSending, listPlaces, listSendings, listTargets, openAskBox, openConvert, openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showPlace, showRequest, storeSending, unlinkMention },
   properties: [notifyRewrites, notifyRound, notifySenders],
-  points: [asking, mentionReads],
+  points: [asking, mentionReads, mentionSources],
   signals: [mentionFailure],
   gives: [
+    askBoxDialog,
+    way("menu", openAskBox, { id: "mention.ask-here-menu", at: "editor", group: "open", icon: "at-sign" }),
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
@@ -690,15 +712,19 @@ export const mentionModule = contract({
     give(parts, { id: "mention.on-task", feature: "mention.convert", when: { workspace: "team" }, data: {
       name: { zh: "原文提及", en: "Mentions" }, place: "folded", order: 145, as: "rows", on: ["task"], for: "team",
     } }),
+    command(openAskBox, { needs: "note", icon: "at-sign" }),
     placeLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
     command(resendMentions, { needs: "note", when: { workspace: "team" }, icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
     way("menu", resendMentions, { id: "mention.resend-menu", at: "file", only: ["note"], when: { workspace: "team" }, group: "change", icon: "bell" }),
+    give(mentionSources, { id: "mention.skills", feature: "mention.tool", data: { kinds: ["tool"] } }),
+    give(lintRules, { id: "mention.unclear", feature: "mention.unclear", data: { rules: [unclearRule] } }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
   labels: {
     ask: { zh: "提问", en: "Ask" },
     "ask-now": { zh: "现在请求", en: "Ask now" },
+    "confirm-request": { zh: "确认请求", en: "Confirm request", feature: "mention.question" },
     discard: { zh: "放弃", en: "Discard" },
     "save-and-ask": { zh: "保存并请求", en: "Save and ask" },
     tells: { zh: "通知", en: "Tells", feature: "mention.called" },
@@ -721,29 +747,7 @@ export const mentionModule = contract({
     "unclear-broken": { zh: "无法识别的 Orbit 链接", en: "Broken Orbit link" },
   },
   skill: {
-    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent。查某人在哪些笔记里被提到，用 mention.list。在团队中，可用 mention.convert 把提及转成任务或关联到已有任务，用 mention.unlink 取消关联。两者都不修改笔记。",
-    en: "Writing an @ name only names someone and never starts an agent. Use mention.list to find where someone is named in notes. In a team, use mention.convert to create or attach a task and mention.unlink to detach it. Neither operation changes the note.",
+    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent。用 mention.list-targets 查找可提及的对象，用 mention.list 查看在哪些笔记里提到了某人。在团队中，可用 mention.convert 把提及转成任务或关联到已有任务，用 mention.unlink 取消关联。两者都不修改笔记。",
+    en: "Writing an @ name only names someone and never starts an agent. Use mention.list-targets to find what you can name and mention.list to find where someone is named in notes. In a team, use mention.convert to create or attach a task and mention.unlink to detach it. Neither operation changes the note.",
   },
 });
-
-/**
- * What is still to build, by piece (library/talk/design/mention.md).
- * Each piece moves its own block from here into mentionModule and registers its handlers; the last piece removes this.
- */
-export const toBuild = {
-  sources: {
-    points: [mentionSources],
-    operations: { listTargets },
-  },
-  fields: {
-    operations: { askAgents, deleteSending, listSendings },
-  },
-  "note-box": {
-    operations: { openAskBox },
-    gives: [
-      askBoxDialog,
-      command(openAskBox, { needs: "note", icon: "at-sign" }),
-      way("menu", openAskBox, { id: "mention.ask-here-menu", at: "editor", group: "open", icon: "at-sign" }),
-    ],
-  },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

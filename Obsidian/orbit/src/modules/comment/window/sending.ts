@@ -39,7 +39,7 @@ function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undef
     const result = await writing;
     if (started && "done" in result) {
       const row = stay.get(comments, commentOf(sending.key));
-      if (row) started(row.thread);
+      if (row?.thread) started(row.thread);
     }
     return result;
   };

@@ -117,7 +117,7 @@ test("the picked agent uses the team owner in the note and distinguishes two loc
     await orbit.me.call(listDevices, {});
     await bench.soon(orbit.me.call(updateAgent, { agent: "agent:second", name: "AlphainO" }, { press: orbit.press() }));
     await bench.pass();
-    const labels = (await bench.rowsFor()).map(row => {
+    const labels = (await bench.rowsFor()).filter(row => row.is === "agent").map(row => {
       const el = win.document.createElement("div");
       list.show(row, el);
       return el.querySelector(".suggestion-note")!.textContent!;
