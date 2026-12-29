@@ -1,8 +1,8 @@
 import type { Menu, Plugin } from "obsidian";
-import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type Way } from "../../kernel/index.ts";
+import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
-import { inLanguage, type Language, type Words } from "../words.ts";
-import { absence, gone, pair } from "./absence.ts";
+import { inLanguage, pair, type Language, type Words } from "../words.ts";
+import { absence, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
@@ -57,6 +57,11 @@ export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, abo
     };
   });
 }
+
+const rankOf = ({ what }: Declared) => (what.data as ViewData).rank;
+export const isSide = ({ what }: Declared) => (what.data as ViewData).place === "side";
+/** The views that are places, in their order, those beside the notes last; with `orbit` only those that are there now for this person, by the question that every way is asked. */
+export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views].filter(one => rankOf(one) !== undefined && !(orbit && absence(orbit, one.module, one.what.when))).sort((a, b) => Number(isSide(a)) - Number(isSide(b)) || rankOf(a)! - rankOf(b)!);
 
 /** A menu of Obsidian gets the same lines, in one group of its own. */
 export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Language, press: (line: Line, event: Event) => void) {

@@ -2,7 +2,7 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { comments, postComment, sections } from "../kit/world/contracts/comments.ts";
 import { createTask, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, operation, Orbit, Refusal, shape, signal, switchModule, text, type Module, type When } from "../../src/kernel/index.ts";
+import { collection, contract, implement, key, operation, Orbit, Refusal, shape, signal, switchModule, text, whole, type Module, type When } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
@@ -140,6 +140,45 @@ test("the first condition that does not hold here is said, and none where all ho
   strictEqual(orbit.unmet({ module: { id: "place" } }), "module");
 });
 
+test("what needs somebody else is there for a person alone only while the module is on that brings him somebody", async () => {
+  const { orbit, turn } = await placed(), alone = { alone: { id: "place" } };
+  strictEqual(orbit.unmet(alone), undefined);
+  await turn(false);
+  strictEqual(orbit.unmet(alone), "alone");
+  const team = new World(9), mac = new Device(team, []), ours = await team.finish(Orbit.open(mac.host(), [], { ...mac.setup(), workspace: { kind: "team", name: "Crew" } }));
+  strictEqual(ours.unmet(alone), undefined);
+});
+
+test("a starting module sees declared contributions and module states immediately, and later changes on a frame", { tags: ["runtime.service-registry"] }, async () => {
+  const world = new World(71), seen: string[][] = [], enabled: boolean[] = [];
+  const mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
+    context.items(sections, items => seen.push(items.map(item => item.title)));
+    context.modules(all => enabled.push(all.some(item => item.of.id === "comments" && item.state !== "off")));
+    context.give(sections, { title: "Later", place: 9, count: () => 0 });
+    deepStrictEqual([seen, enabled], [[["Discussion"]], [true]]);
+    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
+  }) }))]);
+  const orbit = await mac.open();
+  await world.finish(orbit.part("notes").start());
+  await world.run();
+  deepStrictEqual(seen.at(-1), ["Discussion", "Later"]);
+  await mac.close();
+});
+
+test("an unopened collection reaches problems even when the caller handles the refusal", { tags: ["store.collection-readiness"] }, async () => {
+  const world = new World(72), mac = new Device(world, modules), orbit = await mac.open();
+  const caught: unknown[] = [];
+  for (let i = 0; i < 100; i++) {
+    try { [...orbit.me.all(notes)]; } catch (error) { caught.push(error); }
+  }
+  strictEqual(caught.length, 100);
+  ok(caught.every(error => error instanceof Refusal && error.code === "failed"));
+  const failures = orbit.problems.filter(problem => problem.where === notes.id);
+  strictEqual(failures.length, 1);
+  strictEqual(failures[0]?.error, caught[0]);
+  await mac.close();
+});
+
 test("contributions and signals end with their part, and a dead part cannot act", { tags: ["runtime.service-registry"] }, async () => {
   const bell = signal<number>("bell"), seen: string[][] = [], heard: number[] = [];
   let late: (() => void) | undefined;
@@ -163,4 +202,29 @@ test("contributions and signals end with their part, and a dead part cannot act"
   deepStrictEqual(heard, [1]);
   end.abort();
   strictEqual(orbit.count()["hears"]! + orbit.count()["watching"]!, 0);
+});
+
+test("a part that starts again while its records still wait to be closed keeps them", { tags: ["runtime.local-readiness"] }, async () => {
+  const title = { zh: "数", en: "Count" }, fields = { title: text(80) };
+  const rows = collection({ id: "box.rows", feature: "box.rows", place: "device", key: { row: key("row") }, fields });
+  const crates = Array.from({ length: 12 }, (_, i) => collection({ id: "crate.rows" + i, feature: "box.rows", place: "device", key: { row: key("row") }, fields }));
+  const count = operation({ id: "box.count", feature: "box.rows", does: "read", agent: "may", name: title, what: title, input: shape({}), output: whole(0, 10) });
+  const box = contract({ id: "box", collections: [rows], operations: { count } }), crate = contract({ id: "crate", collections: crates });
+  let starts = 0;
+  const world = new World(3), mac = new Device(world, [
+    { of: crate, load: async () => ({ default: implement(crate, () => ({})) }) },
+    { of: box, load: async () => {
+      if (!starts) for (const of of crates) others.push(orbit.me.live(of, {}, () => undefined));
+      await world.pause(2);
+      return { default: implement(box, context => {
+        if (!starts++) throw new Refusal("off", "not yet");
+        return { operations: { count: () => [...context.all(rows)].length } };
+      }) };
+    } },
+  ]), orbit = await mac.open(), others: (() => void)[] = [];
+  await world.finish(orbit.part("box").start().then(() => ok(false, "the first start must fail"), error => { reason("off")(error); return orbit.part("box").start(); }));
+  for (const stop of others) stop();
+  await world.finish(orbit.still());
+  strictEqual((await world.finish(orbit.me.call(count, {}))).out, 0);
+  await mac.close();
 });

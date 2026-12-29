@@ -14,6 +14,8 @@ export interface Collection<K extends string = string, N extends string = string
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
+  readonly oldStates?: readonly (keyof F & string)[];
+  readonly oldRights?: { readonly [P in keyof F]?: "remove" | readonly (Of<F[P]> | null)[] };
   readonly quiet?: readonly (keyof F & string)[];
   readonly replaces?: readonly string[];
 }
@@ -24,6 +26,11 @@ export function collection<const K extends string, const N extends string, const
 ): Collection<K, N, F, P> {
   if (Object.keys(spec.key).length !== 1 || (spec.most !== undefined && (!Number.isSafeInteger(spec.most) || spec.most < 1))) throw new TypeError("expected one key and a positive draft limit");
   if (Object.keys(spec.fields).some(name => !name || name.startsWith("$") || name.includes("/") || Object.hasOwn(spec.key, name))) throw new TypeError("a field needs a distinct, unreserved name");
+  for (const field of spec.oldStates ?? []) {
+    if (!spec.oldRights || Object.hasOwn(spec.oldRights, field) || !Object.hasOwn(spec.countsFor ?? {}, field) || !Object.hasOwn(spec.fields, field)) {
+      throw new TypeError("oldStates must be ordinary states, never rights or privileged judgements");
+    }
+  }
   return { ...spec, kind: "record" };
 }
 
@@ -71,11 +78,12 @@ export interface Health {
 export type Fate = "here" | "deleted" | "on-its-way" | "unknown";
 export interface Look {
   readonly by: By;
+  readPrivate(): boolean;
   nameOf(key: string): string;
   get<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deletedOf<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
-  all<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
+  all<C extends AnyCollection>(of: C, scope?: "shared"): Iterable<Rec<C>>;
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>): Fate;
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string): Stamp | null;
 }

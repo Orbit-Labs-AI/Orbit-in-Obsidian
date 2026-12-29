@@ -2,6 +2,7 @@ import {
   checked,
   collection,
   contract,
+  each,
   either,
   files,
   flag,
@@ -21,9 +22,16 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Of } from "../kernel/index.ts";
+import type { FileInfo, Key, Look, Of } from "../kernel/index.ts";
+import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
+
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+  const parts = path.replaceAll("\\", "/").split("/");
+  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
+  return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
+}
 
 export const fileKey = key("file", {
   en: "Lasting file key (file:…)",
@@ -35,10 +43,16 @@ const filePath = text(1_000, {
   zh: "以斜杠分隔的仓库内相对路径",
 });
 
+interface KnownFile {
+  readonly key: FileKey;
+  readonly keys: readonly FileKey[];
+  readonly private?: boolean;
+}
+
 export type FileState =
-  | { readonly is: "here"; readonly key: FileKey; readonly path: string; readonly file: FileInfo; readonly keys: readonly FileKey[] }
-  | { readonly is: "on-its-way"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
-  | { readonly is: "deleted"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
+  | (KnownFile & { readonly is: "here"; readonly path: string; readonly file: FileInfo })
+  | (KnownFile & { readonly is: "on-its-way"; readonly path: string | null })
+  | (KnownFile & { readonly is: "deleted"; readonly path: string | null })
   | { readonly is: "unknown"; readonly key: FileKey };
 
 export interface RegisterChange {
@@ -47,11 +61,12 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
-  keyOf(path: string): FileKey | undefined;
-  about(key: FileKey): FileState;
-  canonical(key: FileKey): FileKey;
-  keysOf(target: FileKey | string): readonly FileKey[];
-  same(a: FileKey, b: FileKey): boolean;
+  privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
+  keyOf(path: string, eye: Look): FileKey | undefined;
+  about(key: FileKey, eye: Look): FileState;
+  canonical(key: FileKey, eye: Look): FileKey;
+  keysOf(target: FileKey | string, eye: Look): readonly FileKey[];
+  same(a: FileKey, b: FileKey, eye: Look): boolean;
   watch(listener: () => void): () => void;
 }
 
@@ -65,10 +80,11 @@ export const registeredFiles = collection({
     path: filePath,
     gone: flag({ en: "Whether the file was deleted from the vault", zh: "文件是否已从仓库删除" }),
     sameAs: maybe(fileKey),
+    sharedKeys: each(fileKey, 100),
     missingAt: maybe(filePath),
     replaces: maybe(fileKey),
   },
-  quiet: ["path", "gone", "missingAt", "sameAs"],
+  quiet: ["path", "gone", "missingAt", "sameAs", "sharedKeys"],
 });
 
 export const fileSnapshot = collection({
@@ -99,6 +115,7 @@ const fileAnswer = either(
   shape({
     is: one(["here"]),
     key: fileKey,
+    private: maybe(flag()),
     path: filePath,
     keys: list(fileKey, 100),
     bytes: whole(0, 1_000_000_000_000),
@@ -107,12 +124,14 @@ const fileAnswer = either(
   shape({
     is: one(["on-its-way"]),
     key: fileKey,
+    private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
   shape({
     is: one(["deleted"]),
     key: fileKey,
+    private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
@@ -141,7 +160,8 @@ export const ensureFile = operation({
     file: fileKey,
     created: flag({ en: "True when a new key was created", zh: "新建编号时为真" }),
   }),
-  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs"] })],
+  refuses: { private: { en: "Orbit cannot safely register this file. Check where the file is stored and who shares it.", zh: "无法安全登记此文件，请检查文件位置和共享范围。" } },
+  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
   says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
   example: { input: { path: "Notes/Plan.md" } },
 });
@@ -175,6 +195,7 @@ export const updateRegister = operation({
     zh: "在一次操作中记录文件改名、文件夹移动、删除、恢复或重复编号合并。",
   },
   input: shape({
+    privateMoves: maybe(list(shape({ file: fileKey, to: orNull(filePath) }), 5_000)),
     moved: maybe(list(shape({ from: filePath, to: filePath }), 5_000)),
     deleted: maybe(list(filePath, 5_000)),
     missing: maybe(list(filePath, 5_000)),
@@ -187,9 +208,10 @@ export const updateRegister = operation({
     restored: whole(0, 5_000),
     merged: whole(0, 5_000),
   }),
-  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs"] })],
-  says: ({ moved, deleted, missing, restored, merged }, language) => {
-    const count = (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
+  with: [ensureFile],
+  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
+  says: ({ moved, deleted, missing, restored, merged, privateMoves }, language) => {
+    const count = (privateMoves?.length ?? 0) + (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
     return language === "zh" ? `更新 ${count} 项文件登记` : `Update ${count} file register entries`;
   },
 });
@@ -234,10 +256,11 @@ export const excludedFolders = setting({
 export const documentModule = contract({
   id: "document",
   fixed: true,
+  guards: "shared",
   name: { en: "File register", zh: "文件登记" },
   what: {
-    en: "Gives every vault file a lasting key that survives renames, folder moves, restarts, and offline devices.",
-    zh: "为仓库中的每个文件提供跨改名、移动、重启与多设备保持不变的持久编号。",
+    en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",
+    zh: "为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。",
   },
   collections: [registeredFiles, fileSnapshot],
   settings: [excludedFolders],

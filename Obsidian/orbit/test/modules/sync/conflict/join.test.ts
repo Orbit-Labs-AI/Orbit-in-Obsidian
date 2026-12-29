@@ -444,7 +444,7 @@ test("unattested copies preserve verified files without unaligned quotes and fai
   let paneText = "Meet Friday. 我的草稿\n";
   const pane: ManagedPane = {
     pane: {} as ManagedPane["pane"], text: () => paneText, base: () => "Meet Wednesday.\n", holds: p => p === trip,
-    isComposing: () => false, apply: next => { paneText = next; return true; },
+    isComposing: () => false, apply: next => { paneText = next; return true; }, withdraw: () => false,
   };
   const adapter: PagesHostAdapter = {
     clock: { now: () => 1, wait: async () => {} } as unknown as PagesHostAdapter["clock"],

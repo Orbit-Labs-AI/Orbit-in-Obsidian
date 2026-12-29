@@ -1,21 +1,21 @@
-import { docmodelModule, getBlocks, intents, keepIntent, noteRegions, patchNote } from "../../contracts/docmodel.ts"
-import type { NoteEdit, NoteText } from "../../contracts/docmodel.ts"
+import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { By, Caller, Item, May, Pane, Point } from "../../kernel/index.ts"
+import type { By, Item, Look, Pane, Point } from "../../kernel/index.ts"
 import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
-import type { MarkdownTree } from "../../shared/markdown/tree.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
 import { Draft } from "./draft.ts"
-import { asWritten, Notes } from "./notes.ts"
-import { unix } from "./patch.ts"
+import { answered, doorFor, mustBeAllowed } from "./door.ts"
+import type { House } from "./door.ts"
+import { Notes } from "./notes.ts"
 import { HERE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage } from "./reading.ts"
-import type { Edit, Guard, Patched } from "./types.ts"
+import type { Edit, Guard } from "./types.ts"
 import { elsewhere, mistake, noNote, onItsWay, refuse, stale } from "./words.ts"
 
 const nameOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "").toLowerCase()
@@ -40,9 +40,9 @@ export default implement(docmodelModule, context => {
   const notes = context.has(pages) ? new Notes({
     pages: context.use(pages), signal: context.signal, guards: () => guards,
     exists: path => vault?.get(path) !== undefined,
-    disk: path => context.use(files).read(path),
-    keyOf: path => register?.keyOf(path) ?? null,
-    soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }) } },
+    disk: path => vault!.read(path),
+    keyOf: path => register?.keyOf(path, context) ?? null,
+    soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }, context.own) } },
     lost: context.say({ en: "It is no longer certain which paragraph this answers. It is not in the note yet.", zh: "已无法确定所回答的是哪一段，这段回答还没有写入笔记。" }),
     mount(box, path, blocks, grown) {
       const ends: (() => void)[] = [], shown = context.use(fields)({ own: end => { ends.push(end); return () => { ends.splice(ends.indexOf(end), 1) } } })
@@ -55,34 +55,42 @@ export default implement(docmodelModule, context => {
         return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], state: row.state }
       },
       /** By the module itself: whoever asked for the write may have ended before it is known what became of it. */
-      async set(key, intent) { await context.work.run({ lane: "now" }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
+      async set(key, intent) { await context.work.run({ lane: "now", from: context.own }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
+      async drop(key) {
+        const row = context.get(intents, key)
+        if (row) await context.work.run({ lane: "now", from: context.own }, turn => turn.call(dropIntent, { key }, { expect: row.$.revision }))
+      },
     },
   }) : undefined
   if (notes) context.defer(() => notes.end())
-  if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }) }))
-  context.hear(filesChanged, ({ moved }) => { for (const { from, to } of moved) notes?.renamed(from, to) })
+  if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own) }))
+  context.hear(filesChanged, async ({ files: changed, moved }) => {
+    for (const { from, to } of moved) notes?.renamed(from, to)
+    for (const { path } of changed) await notes?.saved(path)
+  })
 
-  async function noteAt(asked: string): Promise<string> {
+  async function noteAt(asked: string, eye: Look): Promise<string> {
     register = (await registers())[0]?.code
-    return pathOf(asked)
+    return pathOf(asked, eye)
   }
-  function pathOf(asked: string): string {
+  function pathOf(asked: string, eye: Look): string {
     if (asked.startsWith("file:")) {
-      const state = register?.about(asked as FileKey)
+      const state = register?.about(asked as FileKey, eye)
       if (state?.is === "here") return state.path
       throw state?.is === "on-its-way" ? onItsWay() : noNote(asked, [])
     }
     const path = asked.trim().replace(/^\[\[|\]\]$/g, "").replace(/^\.?\//, "").normalize("NFC"), isNote = /\.md$/i.test(path)
-    if (isNote && vault?.get(path)) return path
-    if (!isNote && vault?.get(path + ".md")) return path + ".md"
+    const visible = (name: string) => !eye.by.agent && eye.by.person === context.me || !!register && register.privacy(name, eye) !== "unknown"
+    if (isNote && visible(path) && vault?.get(path)) return path
+    if (!isNote && visible(path + ".md") && vault?.get(path + ".md")) return path + ".md"
     const near: string[] = [], name = nameOf(path)
-    for (const info of vault?.all() ?? []) if (!info.folder && /\.md$/i.test(info.path) && nameOf(info.path) === name && near.push(info.path) === 5) break
+    for (const info of vault?.all() ?? []) if (!info.folder && /\.md$/i.test(info.path) && nameOf(info.path) === name && visible(info.path) && near.push(info.path) === 5) break
     throw noNote(asked, near)
   }
   /** The part of a place behind the note, which has to be this one. */
   function placeIn(path: string, at: string, index: number): Place {
     const file = read(at as Place)?.file
-    if (file && file !== path && pathOf(file) !== path) throw elsewhere(index)
+    if (file && file !== path && pathOf(file, context) !== path) throw elsewhere(index)
     return at.slice(Math.max(0, at.indexOf("/"))) as Place
   }
   function editsIn(path: string, edits: readonly NoteEdit[]): Edit[] {
@@ -102,55 +110,39 @@ export default implement(docmodelModule, context => {
   async function loadGuards() {
     guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => code(text) }))
   }
-  async function reading(asked: string, by: By) {
-    const path = await noteAt(asked), now = await notes!.now(path, by)
+  async function reading(asked: string, eye: Look) {
+    const path = await noteAt(asked, eye), now = await notes!.now(path, eye.by)
+    if ((eye.by.agent || eye.by.person !== context.me) && register?.privacy(path, eye) === "unknown") throw noNote(asked, [])
     if (!now.ok) throw refuse(now.refused, now.version, "read")
     return { path, version: now.version, tree: now.tree }
   }
-  function answered(path: string, answer: Patched) {
-    if (!answer.ok) throw refuse(answer.refused, answer.version, "write")
-    return asWritten(path, answer)
+  const house: House = {
+    notes, ready: loadGuards,
+    async noteAt(file) { const path = await noteAt(file, context); await loadGuards(); return path },
+    keyFor: ({ by }, module, key) => (key === undefined ? undefined : keyOfWork(by, JSON.stringify([module, key]))),
+    filesFor: turn => context.use(files, turn),
   }
-  /** A module may do here what the one for whom it works may do. */
-  function allow(may: May, { signal }: Caller): Notes {
-    if (!may.yes) throw new Refusal(may.code, may.says)
-    if (signal.aborted) throw refuse([{ edit: 0, why: "stopped" }], null, "write")
-    if (!notes) throw new Refusal("off", pages.missing)
-    return notes
-  }
-  const keyFor = (by: By, module: string, key: string | undefined) => (key === undefined ? undefined : keyOfWork(by, JSON.stringify([module, key])))
-  const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText => ({
-    path, version, text: tree.text,
-    headings: tree.roots.flatMap(root => { if (root.kind !== "heading") return []; const { from, to } = tree.section(root); return [{ level: root.level, title: root.title, from, to }] }),
-  })
+  /** Whoever gives a function to the point is named by the kernel, not by himself. */
+  let holders: readonly Item<Record<never, never>, (notes: ManagedNotes) => void>[] = []
+  context.defer(context.items(managedNotes, (items, caller) => {
+    const before = holders
+    holders = items
+    for (const item of items) if (!before.includes(item)) {
+      const isHeld = () => holders.some(({ module, id }) => module === item.module && id === item.id)
+      context.work.once(`door:${item.id}`, "now", async () => { (item.code ?? await item.load())(doorFor(item.module, house, isHeld)) }, caller)
+    }
+  }))
 
   return {
     gives: {
-      "docmodel.managed": {
-        async read({ file }, caller) {
-          allow(caller.may(getBlocks, { file }), caller)
-          const { path, tree, version } = await reading(file, caller.by)
-          return inFull(path, tree, version)
-        },
-        async write({ file, module, key, undo, make }, caller) {
-          const may = () => allow(caller.may(patchNote, { file, edits: [] }), caller), to = may(), path = await noteAt(file)
-          await loadGuards()
-          return answered(path, await to.write({
-            path, by: caller.by, key: keyFor(caller.by, module, key), module, undo,
-            make(tree, version) { may(); return make(inFull(path, tree, version)).map(({ from, to, insert }) => ({ from, to, insert: unix(insert) })) },
-          }))
-        },
-        async create({ path: asked, module, key, text }, caller) {
-          const may = () => allow(caller.may(patchNote, { file: asked, edits: [] }), caller), to = may(), path = asked.normalize("NFC")
-          if (!/[^/]\.md$/i.test(path)) throw new Refusal("invalid", { en: `The path of a note ends in .md: "${asked}".`, zh: `笔记的路径以 .md 结尾：“${asked}”。` })
-          await loadGuards()
-          return answered(path, await to.create({ path, by: caller.by, key: keyFor(caller.by, module, key), module, text: unix(text), put: (path, text) => { may(); return context.use(files, caller).write(path, null, text) } }))
-        },
+      "docmodel.moment": {
+        of: path => (notes ? context.use(pages).panes(path)[0]?.state.doc : undefined) ?? JSON.stringify(vault?.get(path)),
+        read: doorFor(docmodelModule.id, house, () => true).read,
       },
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const path = await noteAt(file)
+          const path = await noteAt(file, context)
           await loadGuards()
           const begun = await notes.begin({ path, at: isWhole(at) ? HERE as string as Place : placeIn(path, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
@@ -158,12 +150,12 @@ export default implement(docmodelModule, context => {
       },
     },
     operations: {
-      async getOutline({ file }, { by }) {
-        const { path, tree, version } = await reading(file, by)
+      async getOutline({ file }, eye) {
+        const { path, tree, version } = await reading(file, eye)
         return { path, version, characters: tree.text.length, headings: outlineOf(tree) }
       },
-      async getBlocks({ file, at, since, words, budget, after }, { by }) {
-        const { path, ...now } = await reading(file, by), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
+      async getBlocks({ file, at, since, words, budget, after }, eye) {
+        const { path, ...now } = await reading(file, eye), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
         const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(path, at!, 0) : rest!
@@ -180,10 +172,11 @@ export default implement(docmodelModule, context => {
         return { path, version, blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
       },
       patchNote: {
-        async run({ file, since, edits, key, dryRun }, turn) {
-          const path = await noteAt(file), asked = editsIn(path, edits)
+        async run(input, turn) {
+          const { file, since, edits, key, dryRun } = input
+          const path = await noteAt(file, turn), asked = editsIn(path, edits)
           await loadGuards()
-          return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun }))
+          return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) }))
         },
       },
       keepIntent(tx, { key, ...intent }) {
@@ -191,6 +184,7 @@ export default implement(docmodelModule, context => {
         if (tx.get(intents, key)) tx.change(intents, key, row)
         else tx.create(intents, row, { key })
       },
+      dropIntent(tx, { key }) { tx.delete(intents, key) },
     },
   }
 })

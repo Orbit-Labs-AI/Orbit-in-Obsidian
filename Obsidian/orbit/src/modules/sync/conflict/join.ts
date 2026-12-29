@@ -98,8 +98,8 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       if (hooks?.apply && !await hooks.apply(hooks.keepTarget ? null : bytes)) return hold;
       return ready(bytes);
     }
-    let file = register?.keyOf(path) ?? null;
-    const stable = () => allowed() && (!current || current()) && (register?.keyOf(path) ?? null) === file;
+    let file = register?.keyOf(path, context) ?? null;
+    const stable = () => allowed() && (!current || current()) && (register?.keyOf(path, context) ?? null) === file;
     async function complete(side: ConflictVersion, text: string | null, copyNeeded: boolean): Promise<ConflictIssue["first"]> {
       if (!side.bytes) return { by: side.by, sum: null, words: null, copy: null };
       if (!stable()) throw changed();

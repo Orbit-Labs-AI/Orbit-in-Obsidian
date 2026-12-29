@@ -68,6 +68,8 @@ export function createFakeEditorServices() {
   let lastLang: "zh" | "en" = "zh";
   let lastAct: { readonly id: string; readonly name: string } = { id: "", name: "" };
   let activeTriggerIds: string[] = [];
+  let activeNoteMarkIds: string[] = [];
+  let activeNotePanelIds: string[] = [];
   let lastStore: EditorDraftPort | undefined;
   const handles = new Set<ShownHandle>();
   const openFieldHandles = new Set<ShownHandle>();
@@ -82,7 +84,15 @@ export function createFakeEditorServices() {
       const syncTriggers = () => {
         activeTriggerIds = runtime.triggers().map(item => item.id);
       };
+      const syncNoteMarks = () => {
+        activeNoteMarkIds = (runtime.noteMarks?.() ?? []).map(item => item.id);
+      };
+      const syncNotePanels = () => {
+        activeNotePanelIds = (runtime.notePanels?.() ?? []).map(item => item.id);
+      };
       syncTriggers();
+      syncNoteMarks();
+      syncNotePanels();
 
       const track = <T extends ShownHandle>(life: FieldLife, handle: T, isField: boolean, onUnload: () => void): T => {
         let done = false;
@@ -239,8 +249,9 @@ export function createFakeEditorServices() {
       return {
         fields: service,
         syncTriggers,
+        syncNoteMarks,
+        syncNotePanels,
         flush: () => writings.flush(),
-        tidy: now => writings.tidy(now),
         isOpen: key => writings.isOpen(key),
         status: () => ({ mode: "plain", missing: [], openFields: openFieldHandles.size }),
         dispose: () => {
@@ -250,6 +261,8 @@ export function createFakeEditorServices() {
           handles.clear();
           openFieldHandles.clear();
           activeTriggerIds = [];
+          activeNoteMarkIds = [];
+          activeNotePanelIds = [];
         },
       };
     },
@@ -268,6 +281,8 @@ export function createFakeEditorServices() {
     lastLanguage: () => lastLang,
     lastActor: () => lastAct,
     triggerIds: () => [...activeTriggerIds],
+    noteMarkIds: () => [...activeNoteMarkIds],
+    notePanelIds: () => [...activeNotePanelIds],
     store: () => {
       if (!lastStore) throw new Error("The editor host is not mounted");
       return lastStore;

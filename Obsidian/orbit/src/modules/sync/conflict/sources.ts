@@ -73,7 +73,7 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
   function absorbed(from: string, key: FileKey | undefined, path: string, sum: string, index: FileRegister) {
     const seen = done.get(from);
     if (!seen || seen.sum !== sum) return false;
-    return seen.path === path || !!seen.key && !!key && index.same(seen.key, key);
+    return seen.path === path || !!seen.key && !!key && index.same(seen.key, key, context);
   }
   function finish(candidate: Candidate, key: FileKey | undefined, sum: string) {
     done.set(candidate.from, { key: key ?? null, path: candidate.path, sum });
@@ -89,14 +89,14 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
 
   async function assess(candidate: Candidate, caller: Speaker) {
     const { from, path, moved } = candidate, { signal, by } = caller;
-    let key = register()?.keyOf(path);
+    let key = register()?.keyOf(path, context);
     const stillHere = () => {
       const index = register();
-      if (!index || index.keyOf(path) !== key || pending.get(from) !== candidate) return false;
-      const other = index.keyOf(from);
-      if (!moved) return !other || !key || !index.same(other, key);
-      const state = index.about(moved);
-      return !!key && index.same(key, moved) && state.is === "here" && state.path === path && (!other || index.same(other, moved));
+      if (!index || index.keyOf(path, context) !== key || pending.get(from) !== candidate) return false;
+      const other = index.keyOf(from, context);
+      if (!moved) return !other || !key || !index.same(other, key, context);
+      const state = index.about(moved, context);
+      return !!key && index.same(key, moved, context) && state.is === "here" && state.path === path && (!other || index.same(other, moved, context));
     };
     if (!stillHere()) return;
     const allowed = permitted([path, from], signal);

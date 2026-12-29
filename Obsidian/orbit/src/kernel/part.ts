@@ -37,7 +37,7 @@ export class Part implements Home {
   readonly #around: Around;
   readonly of: Contract;
   readonly #load: Module["load"];
-  readonly names: ReadonlySet<string>;
+  readonly #owned: ReadonlyMap<string, Collection<any>>;
   on = false;
   living: Alive | undefined;
   failure: Refusal | undefined;
@@ -50,12 +50,13 @@ export class Part implements Home {
     this.#around = around;
     this.of = module.of;
     this.#load = () => module.load();
-    this.names = new Set(module.of.collections?.map(one => one.id));
+    this.#owned = new Map(module.of.collections?.map(one => [one.id, one]));
   }
 
   get id(): string { return this.of.id; }
   get state(): "off" | "idle" | "starting" | "running" | "failed" { return this.living ? "running" : this.#starting ? "starting" : !this.on ? "off" : this.failure ? "failed" : "idle"; }
-  owns(of: Collection<any>): boolean { return this.names.has(of.id); }
+  owns(of: Collection<any>): boolean { return this.#owned.has(of.id); }
+  ownsDevice(name: string): boolean { return this.#owned.get(name)?.place === "device"; }
   missing(op: Operation): Words | undefined { return this.#around.missing(this.id, op); }
 
   start(): Promise<Alive> {
@@ -98,7 +99,7 @@ export class Part implements Home {
         } else doing.set(operation.id, found);
       }
       for (const name of Object.keys(this.of.follows ?? {})) if (!alive.handlers.follows?.[name]) throw new Error(`${name} is declared, but nothing follows`);
-      if (this.of.guards && !alive.handlers.guard && !alive.handlers.may) throw new Error("this part guards, but has no rule");
+      if (this.of.guards && !alive.handlers.guard && (this.of.guards === "shared" || !alive.handlers.may)) throw new Error("this part guards, but has no rule");
       alive.may = alive.handlers.may;
       alive.guard = alive.handlers.guard;
       await around.began(this.id);

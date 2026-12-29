@@ -665,6 +665,7 @@
   "calendar.dialog",
   "calendar.due",
   "calendar.exact-moment",
+  "calendar.holidays",
   "calendar.open",
   "calendar.reminder-rules",
   "calendar.reminders",

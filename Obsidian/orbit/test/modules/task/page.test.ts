@@ -2,17 +2,18 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Page, type Note } from "../../../src/modules/detail/page.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as Member, taskModules } from "./fixture.ts";
+import { named } from "../identity/named.ts";
 
 type Here = Extract<ItemNow, { readonly fate: "here" }>;
-async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11)) {
-  const device = new Kind(world, [...taskModules], person), orbit: Orbit = await device.open(), { me } = orbit;
+async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11), more: readonly Module[] = []) {
+  const device = new Kind(world, [...taskModules, ...more], person), orbit: Orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("task").start());
   let code: ItemCode | undefined;
   me.items(items, all => { code = all[0]?.code; });
@@ -50,6 +51,29 @@ test("every field of a task that is set on its page is stored by its operation, 
   }
   await on(field("description")(page.here.item, "# Why\n- [ ] draw it"));
   deepStrictEqual(page.here.texts["description"], { text: "# Why\n- [ ] draw it", revision: page.here.item.revision });
+});
+
+test("Repeat on a task page uses its own operation; only a repeating task offers Skip", { tags: ["task.repeat"] }, async () => {
+  const { on, open, make, me } = await desk();
+  const [task] = await make({ title: "File accounts", due: "2027-01-31" });
+  const page = await open(task!);
+  strictEqual(page.step("skip"), undefined);
+  const repeat = { from: "due", rule: { frequency: "monthly", monthDay: -1 } };
+  const save = field("repeat")(page.here.item, repeat);
+  strictEqual(save.by.id, "task.set-repeat");
+  await on(save);
+  deepStrictEqual(page.here.values["repeat"], repeat);
+  await on(answer(page.step("skip")));
+  deepStrictEqual([...me.all(tasks)].map(row => [row.status, row.due]).sort(), [["canceled", "2027-01-31"], ["todo", "2027-02-28"]]);
+});
+
+test("A saved working-day rule warns on the page when a year is missing, and a Monday–Friday rule does not", async () => {
+  const { on, open, make } = await desk();
+  const [task] = await make({ title: "File accounts", due: "2028-01-07", repeat: { from: "due", rule: { frequency: "daily", onNonWorking: "skip" } } });
+  const page = await open(task!);
+  ok(page.here.lines.some(line => line.words.en.includes("2028") && line.words.zh.includes("2028")));
+  await on(field("repeat")(page.here.item, { from: "due", rule: { frequency: "weekly", weekdays: [1, 2, 3, 4, 5] } }));
+  strictEqual(page.here.lines.length, 0);
 });
 
 test("in a team who accepts and who may change it are set and taken back through their own operations", async () => {
@@ -108,7 +132,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
   deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
-  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "start", "subtasks", "tags", "title"]);
+  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
     for (const one of mine.here.steps) ok((taskRights[one.id as "finish"].from as readonly string[]).includes(orbit.me.get(tasks, key!)!.status), one.id);
@@ -121,8 +145,11 @@ test("only what the rights of the owner allow is offered, in every state, and wh
 test("alone nobody is asked to accept, three agents are three, and nobody else is offered", async () => {
   const { open, make, code } = await desk(), agents = ["writer", "critic", "translator"].map(agent => ({ to: "agent" as const, person: "ada", agent }));
   const [key] = await make({ title: "One", status: "in-progress", assignees: agents }), page = await open(key!);
-  deepStrictEqual(code.choices("assignees", key!, page.stay).map(one => one.title).toSorted(), ["critic", "translator", "writer"]);
-  deepStrictEqual((page.here.values["assignees"] as { agent: string }[]).map(one => code.nameOf("assignees", one, page.stay)), ["writer", "critic", "translator"]);
+  const choices = code.choices("assignees", key!, page.stay);
+  deepStrictEqual(choices.map(one => (one.value as { to: string; agent: string }).agent).toSorted(), ["critic", "translator", "writer"]);
+  deepStrictEqual(choices.map(one => one.title), ["Agent", "Agent", "Agent"]);
+  deepStrictEqual((page.here.values["assignees"] as { agent: string }[]).map(one => code.nameOf("assignees", one, page.stay)), ["Agent", "Agent", "Agent"]);
+  strictEqual(code.nameOf("assignees", { to: "agent", person: "ada", agent: "alphaino" }, page.stay), "AlphainO");
   ok(!page.here.steps.some(step => step.id === "submit") && page.here.next === undefined);
   const [own] = await make({ title: "Mine", status: "in-progress" });
   strictEqual((await open(own!)).here.next, "finish");
@@ -305,6 +332,24 @@ test("open work below a finished task stays when that is deleted, because Restor
   deepStrictEqual([me.fate(tasks, root), me.fate(tasks, late)], ["deleted", "here"]);
 });
 
+test("a page that is open names people as soon as it is known who is who, and one that was closed before hears nothing of it", async () => {
+  let starts = 0;
+  const names = named(new Map([["gh-bob", "Bob Chen"]]), "ada", () => ++starts > 1 ? Promise.resolve() : new Promise(() => {}));
+  const { open, orbit, world, me } = await desk("ada", Member, undefined, [names]), end = new AbortController();
+  const [key] = (await world.finish(orbit.as({ person: "gh-bob" }, "window").call(createTask, { title: "Report" }))).out.tasks, { act } = me.get(tasks, key!)!.$.last;
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-bob", agent: { id: "alphaino" } }, via: "agent", op: "task.delete",
+    do: [{ in: tasks.id, id: key!, seen: [act], set: { $gone: true }, for: { $gone: { "*": [act] } } }],
+  }));
+  const who = (now: ItemNow) => (now as unknown as { lines: readonly { with?: Record<string, unknown> }[] }).lines[0]!.with!["person"];
+  const closed = (await open(key!, orbit.stay(me, end.signal))).seen, heard = closed.all.length;
+  end.abort();
+  orbit.retry("identity");
+  const { seen } = await open(key!);
+  deepStrictEqual(seen.all.map(who), ["尚未识别的人的 AlphainO", "Bob Chen的 AlphainO"]);
+  deepStrictEqual([closed.all.length, who(closed.now)], [heard, "尚未识别的人的 AlphainO"]);
+});
+
 test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {
   for (const mode of ["solo", "team"] as const) {
     const { open, orbit, world } = await desk("ada", mode === "team" ? Member : Alone);
@@ -435,4 +480,23 @@ test("in the dialog, Restore brings back a grandchild below a live edited middle
   strictEqual(adaOrbit.me.get(tasks, middle)!.title, "Canceled part");
   await world.finish(page.leave());
   for (const device of devices) await device.close();
+});
+
+test("work-18: getTask output schema describes estimate as working days", () => {
+  const fields = (getTask.output.json["properties"] as Record<string, Record<string, unknown>>)["fields"]!;
+  const oneOf = fields["anyOf"] as Record<string, unknown>[];
+  const props = oneOf.find(one => "properties" in one)!["properties"] as Record<string, Record<string, unknown>>;
+  const estimateDesc = JSON.stringify(props["estimate"]);
+  ok(/working days/i.test(estimateDesc), estimateDesc);
+});
+
+test("work-15: choices on an unwatched Stay reflect tasks and tags created afterwards", async () => {
+  const { orbit, me, make, code } = await desk();
+  const ctrl = new AbortController(), stay = orbit.stay(me, ctrl.signal);
+  deepStrictEqual(code.choices("tags", null, stay), []);
+  deepStrictEqual(code.choices("parent", null, stay), []);
+  await make({ title: "Later task", tags: ["later-tag"] });
+  ok(code.choices("tags", null, stay).some(one => one.title === "later-tag"));
+  ok(code.choices("parent", null, stay).some(one => one.title === "Later task"));
+  ctrl.abort();
 });

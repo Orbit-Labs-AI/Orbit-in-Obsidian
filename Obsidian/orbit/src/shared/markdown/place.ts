@@ -288,9 +288,9 @@ export function find(tree: MarkdownTree, place: Place, isSource = false): Found 
 // ------------------------------------------------------------------ from one version to the next
 
 /** The edits between two versions, one after the other: deleted and then written anew is not the same as rewritten. */
-export class Moves {
-  readonly steps: readonly Step[]
-  constructor(steps: readonly Step[]) { this.steps = steps }
+export class Moves<S extends Shift = Shift> {
+  readonly steps: readonly S[]
+  constructor(steps: readonly S[]) { this.steps = steps }
   at(position: number, side: 1 | -1): number { return this.steps.reduce((at, step) => step.mapPos(at, side), position) }
   /** Where the characters of a span stand afterwards; null when all of them are gone at some moment. */
   span({ from, to }: Span): Span | null {
@@ -298,7 +298,7 @@ export class Moves {
     return { from, to }
   }
   /** Where a passage stands afterwards; null as soon as one step leaves none of its words, whatever it puts there. */
-  words(text: string, { from, to }: Span): Span | null {
+  words(this: Moves<Step>, text: string, { from, to }: Span): Span | null {
     let now: (Span & { readonly text: string }) | null = { from, to, text: text.slice(from, to) }
     for (const step of this.steps) if (!(now = outlast(step, now))) return null
     return now
