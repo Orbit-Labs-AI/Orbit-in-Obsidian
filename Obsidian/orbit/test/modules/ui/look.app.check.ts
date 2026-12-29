@@ -164,6 +164,7 @@ if (scenario === "first") {
     assert.equal(await file("theme.css"), mine);
     await general();
     await says(words.kept);
+    await rest();
     await hand.picture("kept-general");
     await closeSettings();
     await session.relaunch();
@@ -264,6 +265,7 @@ if (scenario === "first") {
     if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); await ready(); }
     await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf().openFile(app.vault.getAbstractFileByPath("Marsh.md")); });
     await pageStands();
+    assert.equal(await focused(), words.go, "also when Obsidian opens a note behind the page");
     for (const night of [false, true]) {
       await dark(night);
       for (const [width, height] of [[1100, 760], [360, 720]] as const) {
