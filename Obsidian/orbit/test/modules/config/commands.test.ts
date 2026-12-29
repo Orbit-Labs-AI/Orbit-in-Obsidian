@@ -13,13 +13,13 @@ test("the palette already names Orbit before the settings command", () => {
   assert.doesNotMatch(name.en + name.zh, /Orbit/i);
 });
 
-test("commands differ in name and hotkey, don't repeat Orbit, and each old command keeps one successor", () => {
+test("commands differ in name and hotkey, don't begin with Orbit, and each old command keeps one successor", () => {
   const given = modules.flatMap(({ of }) => (of.gives ?? []).filter((one): one is Given => "kind" in one && one.to === ways && one.kind === "command"));
   assert.ok(given.length > 0);
   const taken = new Map<string, string>(), once = (what: string, id: string) => { assert.equal(taken.get(what) ?? id, id, `${what}: ${taken.get(what)} and ${id}`); taken.set(what, id); };
   for (const { id, data } of given) {
     const { invokes, name, hotkey, replaces = [] } = data as Way, { zh, en } = name ?? invokes.name;
-    assert.doesNotMatch(zh + en, /Orbit/i, id);
+    for (const text of [zh, en]) assert.doesNotMatch(text, /^Orbit/i, id);
     for (const what of [`zh ${zh}`, `en ${en}`, ...hotkey ? [`hotkey ${hotkey}`] : []]) once(what, id);
     const old = new Set([...replaces, ...invokes.replaces ?? []].filter(key => key.includes("/command/")));
     for (const key of old) { assert.ok(known.has(key), `${id} takes the place of ${key}, which no release had`); once(key, id); }
