@@ -4,6 +4,7 @@ import {
   type PressOutcome, type Reading, type ReadyAct, type Repair, type Shown, type Want,
 } from "../../contracts/component.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
+import { archivedPath } from "../../contracts/document.ts";
 import { Refusal, undo, type Context, type Screen, type Stay, type Stop } from "../../kernel/index.ts";
 import { fill } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
@@ -19,7 +20,7 @@ import { h, mount, state, toast, type Child, type Life, type Words } from "../..
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
 import { drawBlock } from "./draw/index.ts";
 import {
-  archivedPath, blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableBlock, type BlockRegistry, type CodeBlock,
+  blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableBlock, type BlockRegistry, type CodeBlock,
 } from "./world.ts";
 import { drawFailed, drawLoading, drawOffModule, drawWrong } from "./wrong.ts";
 
@@ -63,7 +64,7 @@ function defaultWatchNear(element: HTMLElement, life: Life, tell: (near: boolean
 
 export interface BlockMountOptions {
   readonly text: string;
-  readonly screen: Screen & { readonly stands?: NotePlace; readonly host?: Host };
+  readonly screen: Screen & { readonly host?: Host };
   readonly stay: Stay;
   readonly context: Context;
   readonly registry: BlockRegistry;
@@ -170,18 +171,38 @@ export function mountBlock(options: BlockMountOptions): void {
       screen.el.style.minBlockSize = hold && held ? `${held}px` : "";
     };
 
+    const livePath = (): string | null => stands ? (stands.path || null) : (snap.peek().path ?? uiScreens?.note.peek()?.path ?? null);
+
+    let watchedPath: string | null = null;
+    let stopFileWatch: Stop | null = null;
+    const watchPath = (path: string | null) => {
+      if (path === watchedPath) return;
+      stopFileWatch?.();
+      stopFileWatch = null;
+      watchedPath = path;
+      if (path) {
+        stopFileWatch = registry.onFileChange(path, () => {
+          watchPath(livePath());
+          if (near.peek()) void refreshSnap(false);
+        });
+      }
+    };
+    life.own(() => { stopFileWatch?.(); stopFileWatch = null; });
+
     const checkArchivedNow = (): boolean => {
       if (stands) return stands.archived();
-      const p = snap.peek().path;
+      const p = livePath();
       return p ? archivedPath(p) : false;
     };
 
     const refreshSnap = async (initial = false) => {
       if (life.ended) return;
+      const path = livePath();
+      watchPath(path);
       const archived = checkArchivedNow();
       if (stands) {
         const around = stands.around();
-        const next = buildSnap(stands.path, around?.text ?? null, around ? { from: around.from, to: around.to } : null, archived, body);
+        const next = buildSnap(path, around?.text ?? null, around ? { from: around.from, to: around.to } : null, archived, body);
         const sig = relevantSignature(next, body, lastWantTable, lastWantHeadings);
         if (initial || sig !== lastSig) {
           lastSig = sig;
@@ -189,7 +210,6 @@ export function mountBlock(options: BlockMountOptions): void {
         }
         return;
       }
-      const path = snap.peek().path ?? uiScreens?.note.peek()?.path ?? null;
       const raw = path && uiScreens ? await uiScreens.notes.text(path).catch(() => null) : null;
       if (life.ended) return;
       const next = buildSnap(path, raw, null, archived, body);
@@ -207,11 +227,7 @@ export function mountBlock(options: BlockMountOptions): void {
 
     life.own(registry.onChange(() => { tick.value += 1; }));
     life.own(stay.rights(() => { tick.value += 1; }));
-    if (initialPath) {
-      life.own(registry.onFileChange(initialPath, () => {
-        if (near.peek()) void refreshSnap(false);
-      }));
-    }
+    watchPath(initialPath);
 
     life.own(watchNear(screen.el, life, isNear => {
       near.value = isNear;
@@ -258,7 +274,7 @@ export function mountBlock(options: BlockMountOptions): void {
       });
     };
 
-    const sayToast = (says: string, undoAct?: () => Promise<unknown>) => {
+    const sayToast = (says: string, undoAct?: (event: unknown) => Promise<unknown>) => {
       const words: Words = [says, says];
       toast(ground, {
         key: `component:${heightKey}:${says}`,
@@ -266,7 +282,7 @@ export function mountBlock(options: BlockMountOptions): void {
         ...(undoAct ? {
           action: {
             label: ["撤销", "Undo"],
-            onPress: () => void undoAct().then(res => {
+            onPress: from => void undoAct(from.event).then(res => {
               if (res && typeof res === "object" && "says" in res && typeof (res as { says: unknown }).says === "string") {
                 const s = (res as { says: string }).says;
                 toast(ground, { key: `component:undo:${s}`, text: [s, s] });
@@ -279,8 +295,8 @@ export function mountBlock(options: BlockMountOptions): void {
 
     const onRepair = async (repair: Repair, _event: Event) => {
       const current = snap.peek();
-      const path = current.path;
-      if (!path || current.archived) return;
+      const path = livePath();
+      if (!path || checkArchivedNow()) return;
       const nextBody = repaired(body, [repair]);
       try {
         const { out: doc } = await stay.call(getBlocks, { file: path });
@@ -340,10 +356,11 @@ export function mountBlock(options: BlockMountOptions): void {
       }
 
       const archivedNow = checkArchivedNow();
+      const currentPath = livePath() ?? currentSnap.path;
       const workspace = registry.workspace();
       const extraNames = new Map<string, string>();
       const here: Here = registry.here({
-        note: currentSnap.path,
+        note: currentPath,
         archived: archivedNow,
         language: lang,
         extraNameOf: key => extraNames.get(key),
@@ -522,7 +539,7 @@ export function mountBlock(options: BlockMountOptions): void {
                 if (checkArchivedNow() !== archivedNow) return false;
                 if (!stands) return on.text === body;
                 const around = stands.around();
-                if (!around) return false;
+                if (!around) return on.text === body;
                 const freshTree = parse(new FileText(around.text).text);
                 const freshBlock = locateBlockInTree(freshTree, on.text, { from: around.from, to: around.to });
                 return freshBlock !== null && blockBody(freshTree, freshBlock) === on.text;
@@ -547,7 +564,7 @@ export function mountBlock(options: BlockMountOptions): void {
               done: true,
               says: resolvedAct.says || op.name[lang],
               ...(actId ? {
-                undo: async (): Promise<PressOutcome> => {
+                undo: async (_event?: unknown): Promise<PressOutcome> => {
                   try {
                     await stay.call(undo, { act: actId });
                     return { done: true, says: say(here, "Undone.", "已撤销。") };

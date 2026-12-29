@@ -18,8 +18,9 @@ import type { Host } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { Questions, type AskResult } from "../../../src/modules/component/ask.ts";
 import { mountBlock, type WatchNear } from "../../../src/modules/component/block.ts";
+import { archivedPath } from "../../../src/contracts/document.ts";
 import {
-  archivedPath, blockBody, BlockRegistry, calledTable, headingsOf, locateBlockInTree, orbitBlocksOf, tableBlock, tableTarget,
+  blockBody, BlockRegistry, calledTable, headingsOf, locateBlockInTree, orbitBlocksOf, tableBlock, tableTarget,
 } from "../../../src/modules/component/world.ts";
 import { fakeClock, fakeKeep } from "../../ui/fakes.ts";
 import { desk } from "../docmodel/desk.ts";
@@ -236,12 +237,13 @@ const todayKindData: KindData = {
 const finishOp = operation({
   id: "demo.finish",
   feature: "demo.live",
-  does: "write",
+  does: "reach",
   agent: "never",
   inNotes: true,
   name: words("Finish", "完成"),
   what: words("Marks a demo item done.", "标记测试条目完成。"),
   input: shape({ id: text(40) }),
+  says: ({ id }, lang) => lang === "zh" ? `完成 ${id}` : `Finish ${id}`,
 });
 
 function createHarnessModules() {
@@ -336,7 +338,7 @@ function createHarnessModules() {
           return {
             operations: {
               sampleRead: () => { askCount += 1; return { n: String(askCount) }; },
-              finishOp: () => {},
+              finishOp: { async run() {} },
             },
             gives: {
               "demo.live": liveCode,
@@ -402,7 +404,6 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
     const liveScreen: Screen & { readonly host: Host } = {
       el: liveEl,
       signal: liveStop.signal,
-      density: "inline",
       input: undefined,
       host: env.host,
       title() {},
@@ -457,7 +458,6 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
     const echoScreen: Screen & { readonly stands: NotePlace; readonly host: Host } = {
       el: echoEl,
       signal: echoStop.signal,
-      density: "inline",
       input: undefined,
       stands,
       host: env.host,
@@ -481,14 +481,14 @@ test("mountBlock gates asks offscreen, holds last height, ignores prose edits on
     assert.match(echoEl.textContent ?? "", /Table value: 14/);
 
     noteText = noteText + "a".repeat(68) + "\n";
-    harness.emitFiles({ files: [{ path: "Field.md", kind: "changed" }], moved: [], origin: "local" });
+    harness.emitFiles({ files: [{ path: "Field.md", is: "changed", origin: { is: "typed" } }], moved: [] });
     await one.world.run();
     await flushMicrotasks();
     env.flushFrames();
     assert.equal(echoDraws, 1, "typing 68 letters elsewhere causes 0 redraws");
 
     noteText = noteText.replace("| Dunlin | 14 |", "| Dunlin | 29 |");
-    harness.emitFiles({ files: [{ path: "Field.md", kind: "changed" }], moved: [], origin: "local" });
+    harness.emitFiles({ files: [{ path: "Field.md", is: "changed", origin: { is: "typed" } }], moved: [] });
     await one.world.run();
     await flushMicrotasks();
     env.flushFrames();
@@ -532,7 +532,6 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
     const screen: Screen & { readonly stands: NotePlace; readonly host: Host } = {
       el,
       signal: stop.signal,
-      density: "inline",
       input: undefined,
       stands,
       host: env.host,
@@ -575,7 +574,7 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
     for (const [targetEl, src] of [[boomEl, "boom: Crash"], [badWantEl, "badwant: Crash"], [okEl, "dayview: Still ok"]] as const) {
       mountBlock({
         text: src,
-        screen: { el: targetEl, signal: stop.signal, density: "inline", input: undefined, host: env.host, title() {}, close() {}, pressed: () => undefined },
+        screen: { el: targetEl, signal: stop.signal, input: undefined, host: env.host, title() {}, close() {}, pressed: () => undefined },
         stay: one.orbit.stay(one.orbit.me, stop.signal),
         context: harness.context,
         registry,
@@ -590,6 +589,47 @@ test("mountBlock refuses presses as stale when archived() flips after draw, and 
     assert.match(boomEl.textContent ?? "", /could not be drawn|没能画出来/i);
     assert.match(badWantEl.textContent ?? "", /could not be drawn|没能画出来/i);
     assert.match(okEl.textContent ?? "", /Day 2026-12-29/, "sibling block survives throws");
+
+    let canvasStandsResult: boolean | null = null;
+    const canvasEl = env.dom.document.createElement("div");
+    env.dom.document.body.append(canvasEl);
+    const canvasStop = new AbortController();
+    mountBlock({
+      text: "live: Canvas card",
+      screen: {
+        el: canvasEl,
+        signal: canvasStop.signal,
+        input: undefined,
+        stands: {
+          path: "Board.canvas",
+          around: () => null,
+          archived: () => false,
+          pressed: () => ({ by: one.orbit.me, press: one.orbit.press() } as NotePress),
+        },
+        host: env.host,
+        title() {},
+        close() {},
+        pressed: () => one.orbit.press(),
+      },
+      stay: one.orbit.stay(one.orbit.me, canvasStop.signal),
+      context: harness.context,
+      registry,
+      questions,
+      pressAct: async (act, _pressed, _draft, hands) => {
+        canvasStandsResult = await hands.stands(act.on);
+        return { done: true, says: "Canvas ok" };
+      },
+      watchNear: (_el, _life, tell) => { tell(true); return () => {}; },
+    });
+    await flushMicrotasks();
+    await one.world.run();
+    env.flushFrames();
+    await flushMicrotasks();
+    env.flushFrames();
+    canvasEl.querySelector<HTMLButtonElement>(".orbit-component-tick")!.click();
+    await flushMicrotasks();
+    assert.equal(canvasStandsResult, true, "canvas card (around() === null) checks block text instead of rejecting as stale");
+    canvasStop.abort();
 
     stop.abort();
   } finally {
@@ -621,8 +661,8 @@ test("component.orbit shares one midnight alarm across mounted blocks, refreshes
     const elB = env.dom.document.createElement("div");
     env.dom.document.body.append(elA, elB);
 
-    drawFence("dayview: First", { el: elA, signal: stopA.signal, density: "inline", input: undefined, host: env.host, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stopA.signal));
-    drawFence("dayview: Second", { el: elB, signal: stopB.signal, density: "inline", input: undefined, host: env.host, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stopB.signal));
+    drawFence("dayview: First", { el: elA, signal: stopA.signal, input: undefined, host: env.host, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stopA.signal));
+    drawFence("dayview: Second", { el: elB, signal: stopB.signal, input: undefined, host: env.host, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stopB.signal));
     await one.world.run(one.world.now + 100);
     await flushMicrotasks();
     env.flushFrames();

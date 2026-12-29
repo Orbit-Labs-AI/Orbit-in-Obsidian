@@ -31,8 +31,9 @@ describe("component frame drawing in Chrome", () => {
     await screen.run(async () => {
       const orbit = (window as any).orbit;
       orbit.clear();
-      const { drawBlock } = await import("/src/modules/component/draw/index.ts");
-      const log: { runs: string[]; goes: string[]; undos: number } = { runs: [], goes: [], undos: 0 };
+      const load = (p: string): Promise<any> => import(p);
+      const { drawBlock } = await load("/src/modules/component/draw/index.ts");
+      const log: { runs: string[]; goes: string[]; undos: number; undoHadEvent: boolean } = { runs: [], goes: [], undos: 0, undoHadEvent: false };
       const shown = {
         title: "本周任务",
         says: "共 2 条任务",
@@ -83,7 +84,7 @@ describe("component frame drawing in Chrome", () => {
           return {
             done: true,
             says: "已完成“核对东滩数据”",
-            undo: async () => { log.undos += 1; return { done: true, says: "已撤销" }; },
+            undo: async (event: unknown) => { log.undos += 1; log.undoHadEvent = Boolean(event); return { done: true, says: "已撤销" }; },
           };
         },
         go(act: any) { log.goes.push(`${act.does}:${JSON.stringify(act.with)}`); },
@@ -97,11 +98,11 @@ describe("component frame drawing in Chrome", () => {
           frame,
           findings: [],
           placeKey: "Notes/A.md:list",
-          onOutcome(says: string, undoAct?: () => Promise<unknown>) {
+          onOutcome(says: string, undoAct?: (event: unknown) => Promise<unknown>) {
             orbit.toast(ground, {
               key: `demo:${says}`,
               text: [says, says],
-              ...(undoAct ? { action: { label: ["撤销", "Undo"], onPress: () => void undoAct() } } : {}),
+              ...(undoAct ? { action: { label: ["撤销", "Undo"], onPress: (from: any) => void undoAct(from.event) } } : {}),
             });
           },
         });
@@ -156,6 +157,7 @@ describe("component frame drawing in Chrome", () => {
     await screen.click(undoPt);
     await screen.rest(50);
     assert.equal(await screen.run(() => (window as any).__listLog.undos), 1);
+    assert.equal(await screen.run(() => (window as any).__listLog.undoHadEvent), true, "toast Undo forwards click event to PressOutcome.undo");
 
     const rowPt = await screen.run(() => {
       const line = [...document.querySelectorAll<HTMLElement>("#list-demo .orbit-list-line")].find(el => el.textContent?.includes("核对东滩数据"))!;
@@ -194,9 +196,10 @@ describe("component frame drawing in Chrome", () => {
     await screen.run(async () => {
       const orbit = (window as any).orbit;
       orbit.clear();
-      const { drawWrong } = await import("/src/modules/component/wrong.ts");
-      const { drawBlock } = await import("/src/modules/component/draw/index.ts");
-      const { repaired } = await import("/src/shared/block/write.ts");
+      const load = (p: string): Promise<any> => import(p);
+      const { drawWrong } = await load("/src/modules/component/wrong.ts");
+      const { drawBlock } = await load("/src/modules/component/draw/index.ts");
+      const { repaired } = await load("/src/shared/block/write.ts");
 
       const source = orbit.state("items: 候鸟检查\nprojct: 候鸟手册");
       const here = { note: "Notes/A.md", archived: false, workspace: "alone", me: "ada", myAgents: [], today: "2026-12-29", language: "zh", nameOf: (k: string) => k };
@@ -312,7 +315,8 @@ describe("component frame drawing in Chrome", () => {
     await screen.run(async () => {
       const orbit = (window as any).orbit;
       orbit.clear();
-      const { drawOffModule } = await import("/src/modules/component/wrong.ts");
+      const load = (p: string): Promise<any> => import(p);
+      const { drawOffModule } = await load("/src/modules/component/wrong.ts");
       const calls: { id: string; input: unknown; hasPress: boolean }[] = [];
       const stay = {
         may: () => ({ yes: true }),
@@ -356,7 +360,7 @@ describe("component frame drawing in Chrome", () => {
     assert.equal(calls[0].id, "runtime.switch-module");
     assert.deepEqual(calls[0].input, { module: "demo-optional", on: true, for: "device" });
     assert.equal(calls[0].hasPress, true);
-    assert.equal(calls[1].id, "config.open-settings");
+    assert.equal(calls[1].id, "config.open");
     assert.deepEqual(calls[1].input, { setting: "demo-optional" });
   });
 

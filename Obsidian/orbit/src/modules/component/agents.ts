@@ -3,6 +3,7 @@ import {
   type checkBlocks, type Finding, type getBlock, type listKinds,
 } from "../../contracts/component.ts";
 import type { ManagedNotes, NoteText } from "../../contracts/docmodel.ts";
+import { archivedPath } from "../../contracts/document.ts";
 import { Refusal, type Context, type Eye, type Of } from "../../kernel/index.ts";
 import { inputLines } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
@@ -12,7 +13,7 @@ import { still } from "../../shared/block/still.ts";
 import { find as findName, words } from "../../shared/block/words.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find as findPlace, type Place } from "../../shared/markdown/place.ts";
-import { archivedPath, blockBody, headingsOf, isOrbitCode, orbitBlocksOf, placeFor, type BlockRegistry } from "./world.ts";
+import { blockBody, headingsOf, isOrbitCode, orbitBlocksOf, placeFor, type BlockRegistry } from "./world.ts";
 
 type CheckInput = Of<typeof checkBlocks.input>;
 type CheckOutput = Of<typeof checkBlocks.output>;

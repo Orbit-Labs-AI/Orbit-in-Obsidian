@@ -51,7 +51,7 @@ function checkSvg(doc: Document): SVGSVGElement {
 
 let tickCounter = 0;
 
-function drawSign(row: ListRow, frame: BlockFrame, onOutcome?: (says: string, undo?: () => Promise<unknown>) => void): Child {
+function drawSign(row: ListRow, frame: BlockFrame, onOutcome?: (says: string, undo?: (event: unknown) => Promise<unknown>) => void): Child {
   if (row.context) return null;
   if (!row.tick && !row.state) return null;
   const done = row.state === "done";
@@ -133,7 +133,7 @@ export function drawList(
   part: ListPart,
   frame: BlockFrame,
   placeKey: string,
-  onOutcome?: (says: string, undo?: () => Promise<unknown>) => void,
+  onOutcome?: (says: string, undo?: (event: unknown) => Promise<unknown>) => void,
 ): Child {
   const { entries, groups } = flattenRows(part);
   const facts: readonly Fact<RowEntry>[] = part.facts.map((name, index) => ({

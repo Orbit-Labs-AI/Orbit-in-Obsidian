@@ -21,11 +21,6 @@ export interface OffKind {
 
 export type CodeBlock = Extract<Block, { readonly kind: "code" }>;
 
-export function archivedPath(path: string): boolean {
-  const parts = path.replaceAll("\\", "/").split("/");
-  return parts.slice(0, -1).some(part => /^(?:archives?|archived|归档)$/i.test(part));
-}
-
 export function isOrbitCode(block: Block): block is CodeBlock {
   return block.kind === "code" && block.fence !== null && block.info.trim().split(/\s+/)[0]!.toLowerCase() === "orbit";
 }

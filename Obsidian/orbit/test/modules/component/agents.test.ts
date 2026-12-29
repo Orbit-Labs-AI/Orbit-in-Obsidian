@@ -301,8 +301,9 @@ test("component.check and component.get handle twin blocks and reject prototype 
   assert.equal(checked.out.blocks.length, 2);
   assert.notEqual(checked.out.blocks[0]!.at, checked.out.blocks[1]!.at);
 
-  const first = await one.world.finish(one.orbit.me.call(getBlock, { file: "Twins.md", at: checked.out.blocks[0]!.at!, since: checked.out.since }));
-  const second = await one.world.finish(one.orbit.me.call(getBlock, { file: "Twins.md", at: checked.out.blocks[1]!.at!, since: checked.out.since }));
+  const sinceOpt = checked.out.since ? { since: checked.out.since } : {};
+  const first = await one.world.finish(one.orbit.me.call(getBlock, { file: "Twins.md", at: checked.out.blocks[0]!.at!, ...sinceOpt }));
+  const second = await one.world.finish(one.orbit.me.call(getBlock, { file: "Twins.md", at: checked.out.blocks[1]!.at!, ...sinceOpt }));
   assert.match(first.out.says, /Twins|表|table/);
   assert.notEqual(first.out.says, second.out.says, "two twin forms below two tables name different tables");
 

@@ -7,7 +7,7 @@ import { drawList } from "./list.ts";
 
 export interface DrawOptions {
   readonly placeKey: string;
-  readonly onOutcome?: (says: string, undo?: () => Promise<unknown>) => void;
+  readonly onOutcome?: (says: string, undo?: (event: unknown) => Promise<unknown>) => void;
 }
 
 export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, options: DrawOptions): Child {
@@ -34,7 +34,7 @@ export interface BlockViewProps {
   readonly findings: readonly Finding[];
   readonly placeKey: string;
   readonly onRepair?: (repair: Repair, event: Event) => Promise<void>;
-  readonly onOutcome?: (says: string, undo?: () => Promise<unknown>) => void;
+  readonly onOutcome?: (says: string, undo?: (event: unknown) => Promise<unknown>) => void;
 }
 
 export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome }: BlockViewProps): Child {
