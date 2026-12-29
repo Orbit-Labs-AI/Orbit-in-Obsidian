@@ -64,17 +64,29 @@ const says = (verb: Name) => ({ project, ...more }: { readonly project: string }
   [`${verb[language]}${language === "zh" ? "：" : ": "}${nameOf(project)}`, ...Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${(projectFields as Record<string, Name>)[name]?.[language] ?? name}: ${JSON.stringify(value)}`)].join(language === "zh" ? "；" : "; ");
 const taken: Name = { zh: "已有这个名称的项目", en: "A project has this name already" };
 
+/** Why no project can have a folder. The rule is `whyNoProject` in src/shared/home.ts. */
+export const noFolder = {
+  all: { zh: "团队空间里，项目不能占用整个仓库", en: "In a team a project can't have the whole vault" }, hidden: { zh: "隐藏文件夹不能归入项目", en: "A hidden folder can't belong to a project" },
+  kept: { zh: "归档和 Orbit 自己的文件夹不能归入项目", en: "The archive and the folders of Orbit can't belong to a project" }, private: { zh: "私有文件夹不能归入团队的项目", en: "A private folder can't belong to a project of the team" },
+} as const satisfies Record<string, Name>;
+const folderRefusals = {
+  ...noFolder,
+  "no-folder": { zh: "没有这个文件夹", en: "There is no such folder" },
+  "folder-taken": { zh: "这个文件夹已属于另一个项目", en: "This folder belongs to another project" },
+  "too-many": { zh: "一个项目最多 50 个文件夹", en: "A project has 50 folders at most" },
+} as const;
+
 export const createProject = operation({
   ...authority("create"), feature: "project.record", does: "write",
   name: { zh: "创建项目", en: "Create a project" },
   what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights." },
   input: shape({
-    name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files),
+    name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files), folders: maybe(list(folder, projectLimits.folders)),
     again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),
   }),
   output: written,
   writes: [writes(projects, { create: true })],
-  refuses: { "name-taken": taken, "former-name": { zh: "有项目以前叫这个名称", en: "A project had this name before" } },
+  refuses: { ...folderRefusals, "name-taken": taken, "former-name": { zh: "有项目以前叫这个名称", en: "A project had this name before" } },
   says: ({ name, ...more }, language, nameOf) => says({ zh: "新建项目", en: "Make the project" })({ project: name, ...more }, language, nameOf),
   example: { input: { name: "Spring guide" } },
 });
@@ -117,7 +129,7 @@ export const restoreProject = operation({
 
 const row = shape({ key: key("project"), name: projects.fields.name, note: orNull(file), archived: flag() });
 export const listProjects = operation({
-  id: "project.list", feature: "project.of-file", does: "read", agent: "may",
+  id: "project.list", feature: "project.record", does: "read", agent: "may",
   name: { zh: "查询项目", en: "List projects" },
   what: { zh: "列出项目，或一个编号、名称指的是哪个项目。", en: "Lists projects, or the one that a key or a name means." },
   input: shape({
@@ -159,34 +171,22 @@ export const getHome = operation({
   example: { input: { path: "Guides/Harbour/Tides.md" }, output: { home: null, folder: null, rivals: [], also: [] } },
 });
 
-/** Why no project can have a folder. The rule is `whyNoProject` in src/shared/home.ts. */
-export const noFolder = {
-  all: { zh: "团队空间里，项目不能占用整个仓库", en: "In a team a project can't have the whole vault" }, hidden: { zh: "隐藏文件夹不能归入项目", en: "A hidden folder can't belong to a project" },
-  kept: { zh: "归档和 Orbit 自己的文件夹不能归入项目", en: "The archive and the folders of Orbit can't belong to a project" }, private: { zh: "私有文件夹不能归入团队的项目", en: "A private folder can't belong to a project of the team" },
-} as const satisfies Record<string, Name>;
-const change = <T>(of: import("../kernel/index.ts").Type<T>) => maybe(named(orNull(of), projectLimits.repositories, perRepository, { zh: "按仓库填写；null 表示清除", en: "By repository; null clears it" }));
 export const connectProject = operation({
   ...authority("connect"), feature: "project.binding", does: "write",
-  name: { zh: "设置项目的文件夹与发布位置", en: "Set folders and publishing of a project" },
-  what: { zh: "决定哪些笔记属于项目，以及发布到仓库的哪个分支和文件夹。只写要改的；团队中只有维护者可以修改。文件夹和笔记本身不变。", en: "Decides which notes belong to a project, and to which branch and folder of a repository they are published. Name only what changes. In a team only maintainers change it. Folders and notes stay as they are." },
+  name: { zh: "设置项目文件夹", en: "Set project folders" },
+  what: { zh: "决定哪些文件夹中的笔记属于项目。团队中只有维护者可以设置。移出文件夹不会删除文件夹或笔记。", en: "Decides which folders belong to the project. In a team only maintainers can change them. Removing a folder leaves it and its notes in place." },
   input: shape({
     project: which, folders: maybe(shape({ add: maybe(list(folder, projectLimits.folders)), remove: maybe(list(folder, projectLimits.folders)) })),
-    branches: change(text(250)), targets: change(folder),
   }),
   output: written,
-  writes: [writes(projects, { fields: ["folders", "branches", "targets"] })],
-  refuses: {
-    ...noFolder, "no-folder": { zh: "没有这个文件夹", en: "There is no such folder" }, "folder-taken": { zh: "这个文件夹已属于另一个项目", en: "This folder belongs to another project" },
-    "no-repository": { zh: "先把仓库加到项目里", en: "Add the repository to the project first" }, "too-many": { zh: "一个项目最多 50 个文件夹", en: "A project has 50 folders at most" },
-  },
-  says({ project, folders, branches, targets }, language, nameOf) {
+  writes: [writes(projects, { fields: ["folders"] })],
+  refuses: folderRefusals,
+  says({ project, folders }, language, nameOf) {
     const isZh = language === "zh", all = (paths: readonly string[]) => paths.map(path => isZh ? path ? `“${path}”` : "整个仓库" : path ? `"${path}"` : "the whole vault").join(isZh ? "、" : ", ");
     const { add = [], remove = [] } = folders ?? {}, name = nameOf(project);
     return [
       ...add.length ? [isZh ? `把文件夹${all(add)}归入项目“${name}”` : `Add ${all(add)} to the project "${name}"`] : [],
       ...remove.length ? [isZh ? `把文件夹${all(remove)}移出项目“${name}”，文件夹和笔记不变` : `Take ${all(remove)} out of the project "${name}"; folders and notes stay`] : [],
-      ...Object.entries(branches ?? {}).map(([repository, branch]) => isZh ? `${repository} 发布到${branch ? `分支“${branch}”` : "默认分支"}` : `Publish to ${branch ? `the branch "${branch}"` : "the default branch"} of ${repository}`),
-      ...Object.entries(targets ?? {}).map(([repository, folder]) => isZh ? `${repository} 发布到${folder ? `文件夹“${folder}”` : "默认文件夹"}` : `Publish to ${folder ? `the folder "${folder}"` : "the usual folder"} of ${repository}`),
     ].join(isZh ? "；" : "; ") || (isZh ? `项目“${name}”没有变化` : `Nothing changes in the project "${name}"`);
   },
   replaces: ["team/orbit-projects/operation/projects.set", "personal/orbit-projects/operation/projects.set"],
