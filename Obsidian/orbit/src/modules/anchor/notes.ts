@@ -5,7 +5,7 @@ import {
 import { fileRegister, registerChanged, type FileRegister, type FileState } from "../../contracts/document.ts";
 import { files, filesChanged, type Context, type Files, type Point } from "../../kernel/index.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
-import { follow, Moves, type Spot as MdSpot } from "../../shared/markdown/place.ts";
+import { follow, Moves, type Spot as MdSpot, type Step } from "../../shared/markdown/place.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import {
@@ -312,7 +312,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
 
   const see = (file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string } => {
     const canon = canonical(file), seenBefore = lastSeen.get(canon);
-    const moves = edits && edits.length > 0 && seenBefore ? new Moves(edits) : null;
+    const moves = edits && edits.length > 0 && seenBefore ? new Moves(edits as readonly Step[]) : null;
     const next = parseSnapshot(canon, rawText, seenBefore);
     lastSeen.set(canon, next);
 
