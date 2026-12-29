@@ -46,6 +46,10 @@ function hash(text: string): Uint8Array {
 }
 
 export const sha256 = (text: string): string => Array.from(hash(text), byte => byte.toString(16).padStart(2, "0")).join("");
+export function uuidOf(text: string): string {
+  const h = sha256(text);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 /** The same in 43 letters that may stand in an address. */
 export function sha256Url(text: string): string {
   const bytes = hash(text), at = (i: number): number => bytes[i] ?? 0;

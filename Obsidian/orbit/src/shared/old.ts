@@ -1,7 +1,4 @@
-import { sha256 } from "../kernel/index.ts";
 import { isDay } from "./day.ts";
-
-export { sha256 };
 
 export interface Remark {
   readonly is: "damaged" | "value" | "version" | "words" | "link" | "decided" | "guess" | "later";
@@ -73,9 +70,4 @@ export function fit<V extends object>(fields: Readonly<Record<string, unknown>>,
     tell(field, short.ok ? "shortened" : "left", words(value));
     return [field, short.ok ? short.value : type.maybe ? null : type.empty];
   })) as V;
-}
-
-export function uuidOf(text: string): string {
-  const h = sha256(text);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
