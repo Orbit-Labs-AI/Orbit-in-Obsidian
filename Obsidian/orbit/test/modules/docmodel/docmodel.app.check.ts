@@ -367,8 +367,12 @@ const door: typeof steps = [
     for (const told of [await keeper.patch("own", { file: shared, edits: insert(secret) }), await keeper.write("own", { file: shared, now: secret }), await keeper.create("own", "Told.md", secret + "\n", "told")]) assert.equal(told.refused, "private", told.says);
     await assert.rejects(keeper.begin("own", { file: shared, at: "", where: "end", key: "told" }));
     assert.deepEqual([await file(shared), await stat(join(session.vault, "Told.md")).catch(() => "none")], [KEPT + "\nBefore it has read.\n", "none"]);
-    assert.equal((await keeper.patch("own", { file: diary, edits: insert(secret) })).refused, "forbidden", "the guard keeps Orbit out of private folders, whoever asks");
+    const denied = await keeper.patch("ao", { file: diary, edits: insert("Shared edit") });
+    assert.equal(denied.refused, "no-note", denied.says);
     assert.equal(await file(diary), DIARY);
+    const kept = await keeper.patch("own", { file: diary, edits: insert("Private reminder.") });
+    assert.equal(kept.out?.saved, true, kept.says);
+    assert.equal(await file(diary), DIARY + "\nPrivate reminder.\n");
   }],
   ["two agents write into one note and into another at once while a person types: every word is there once, and the same calls again write nothing", async () => {
     const [first, second] = ["Kept Both.md", "Kept Pair.md"] as const, bo = (file: string) => ({ file, edits: [{ do: "insert" as const, text: "By Bo." }], key: "at once" });
