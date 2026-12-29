@@ -9,6 +9,7 @@ export interface RegisterSetting {
   readonly feature: string;
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
+  readonly agent?: "may" | "asks";
   readonly type: {
     readonly kind: "flag" | "whole" | "text" | "one" | "list";
     readonly min?: number;
@@ -489,6 +490,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (!["team", "person", "device"].includes(s.for)) fail(`${ctx}: invalid for "${s.for}"`);
     if (NEVER_TEAM_LOCKED.has(s.id) && s.for === "team") fail(`${ctx}: personal/device choice must never be for:"team"`);
     if (!["main", "advanced"].includes(s.level)) fail(`${ctx}: invalid level "${s.level}"`);
+    if (s.agent !== "may" && s.agent !== "asks") fail(`${ctx}: invalid agent "${String(s.agent)}"`);
 
     checkValueMatchesType(s.normal, s.type, ctx);
 

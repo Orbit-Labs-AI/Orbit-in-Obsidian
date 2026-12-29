@@ -36,6 +36,14 @@ function camelToKebab(name: string): string {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 }
 
+function dictionary(body: string): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const m of body.matchAll(/(?:^|,)\s*(?:"([^"]+)"|(\w+))\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
+    values.set(m[1] ?? m[2]!, m[3]!);
+  }
+  return values;
+}
+
 export function extractLabelsFromSource(code: string, module: string): LabelPair[] {
   const out: LabelPair[] = [];
   const add = (zh: string, en: string) => {
@@ -53,7 +61,18 @@ export function extractLabelsFromSource(code: string, module: string): LabelPair
   for (const m of code.matchAll(/\["([^"\r\n]+)",\s*"([^"\r\n]*\p{Script=Han}[^"\r\n]*)"\]/gu)) {
     if (!/\p{Script=Han}/u.test(m[1]!)) add(m[2]!, m[1]!);
   }
-  for (const m of code.matchAll(/(?:"([^"\r\n]+)"|\b([A-Z][a-z]+)):\s*"([^"\r\n]*\p{Script=Han}[^"\r\n]*)"/gu)) {
+  const split = /"?(zh|en)"?\s*:\s*\{([^{}]*)\}\s*,\s*"?(zh|en)"?\s*:\s*\{([^{}]*)\}/g;
+  const rest = code.replace(split, (match, first, left, second, right) => {
+    if (first === second) return match;
+    const zh = dictionary(first === "zh" ? left : right);
+    const en = dictionary(first === "en" ? left : right);
+    for (const [key, value] of zh) {
+      const label = en.get(key);
+      if (label) add(value, label);
+    }
+    return "";
+  });
+  for (const m of rest.matchAll(/(?:"([^"\r\n]+)"|\b([A-Z][a-z]+)):\s*"([^"\r\n]*\p{Script=Han}[^"\r\n]*)"/gu)) {
     const en = m[1] ?? m[2] ?? "";
     if (en && en !== "zh" && en !== "zhMeans" && en !== "zhDuty") add(m[3]!, en);
   }
