@@ -4,7 +4,7 @@ import { addDays, localDay } from "../../shared/day.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { actsSource } from "./acts.ts";
-import { commitsSource } from "./commits.ts";
+import { Commits } from "./commits.ts";
 import { gathered, read, spotOf, weigh, whoOf, type Source } from "./merge.ts";
 import { noteDown, NoteLog, notesSource } from "./notes.ts";
 import { page } from "./page.ts";
@@ -24,7 +24,7 @@ const morning = (now: number, days: number): string => new Date(`${addDays(local
 
 export default implement(activityModule, context => {
   const things = new Things(context);
-  let sources: readonly Source[] = [], turns = 0;
+  let sources: readonly Source[] = [], turns = 0, log: NoteLog | undefined;
   context.items(happened, all => { sources = all; });
 
   const fitting = (eye: Eye, { period, who, what, where, search, concerns, own }: { readonly [K in "period" | "who" | "what" | "where" | "search" | "concerns" | "own"]?: unknown }) => {
@@ -38,13 +38,15 @@ export default implement(activityModule, context => {
   };
 
   return {
+    /** Also called when the computer wakes; a second log would count every change twice. */
     alarms: () => {
-      const log = new NoteLog(context);
-      context.work.once("activity.closed", "idle", () => log.catchUp());
+      if (log) return;
+      const mine = log = new NoteLog(context, things);
+      context.work.once("activity.closed", "idle", () => mine.catchUp());
     },
     operations: {
       noteChanged(tx, input) { noteDown(tx, input, tx.now); },
-      async listActivity({ record, since, before, limit = limits.page, each, soon, ...filters }, eye) {
+      async listActivity({ record, since, before, limit = limits.page, each, soon, git, ...filters }, eye) {
         await things.ready();
         const arrived = eye.by.agent ? "" : (await eye.past({ most: 1, acts: [] })).arrived;
         const kept = eye.get(here, thisDevice), days = DAYS[filters.period ?? "all"], until = [since, days === undefined ? undefined : morning(context.now(), days)].filter(one => one !== undefined && one !== null).sort().at(-1) ?? null;
@@ -54,7 +56,7 @@ export default implement(activityModule, context => {
         try {
           const found = await read(sources, eye, {
             before: before ? spotOf(before) : null, limit, late, fits: fitting(eye, filters), slow: context.say(words.late),
-            ask: { until, record: record ?? null, visit: kept?.arrived && kept.visited ? { arrived: kept.arrived, at: kept.visited } : null },
+            ask: { until, record: record ?? null, git: git ?? Boolean(eye.by.agent), visit: kept?.arrived && kept.visited ? { arrived: kept.arrived, at: kept.visited } : null },
             met: one => { if (one.by) who.set(whoOf(one), one.by); what.set(one.event, one.says); },
             spent: () => context.now() - began >= READING[pace],
             why: error => error instanceof Refusal ? context.say(error.says) : String(error),
@@ -76,6 +78,6 @@ export default implement(activityModule, context => {
         return { shown: "offered" };
       },
     },
-    gives: { "activity.acts": actsSource(things, context.device), "activity.commits": commitsSource(context), "activity.notes": notesSource(context), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
+    gives: { "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
   };
 });

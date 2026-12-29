@@ -1,6 +1,7 @@
-import { limits, type Happened } from "../../contracts/activity.ts";
+import { limits, noteChanges, type Happened } from "../../contracts/activity.ts";
 import { comments, openThread, threads, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { act, items, openItem, type Act, type ItemData } from "../../contracts/detail.ts";
+import { canRegisterPath, excludedFolders, fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { About, AnyCollection, By, Context, Event, Eye, Key, Look, Stay } from "../../kernel/index.ts";
 
@@ -15,6 +16,11 @@ export const prefixOf = (of: AnyCollection): string => Object.values(of.key ?? {
 export const short = (words: string): string => { const all = [...words.replace(/\s+/g, " ").trim()]; return all.length > limits.title ? `${all.slice(0, limits.title - 1).join("")}…` : all.join(""); };
 export const noteTitle = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 export const folder = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+export const isNote = (path: string): boolean => /\.md$/i.test(path);
+/** The line of a note, whoever tells of it. */
+export const noteLine = (path: string, is: keyof typeof noteChanges, more: Pick<Happened, "line" | "at" | "by" | "from" | "concerns" | "fresh" | "private"> & Partial<Happened>): Happened => ({
+  event: `document.${is}`, says: noteChanges[is], item: null, part: null, path, title: short(noteTitle(path)), under: short(folder(path)) || null, place: folder(path), times: 1, first: null, ...more,
+});
 const holds = (value: unknown, id: string): boolean => value === id || typeof value === "object" && value !== null && Object.entries(value).some(([key, one]) => key === id || holds(one, id));
 
 /** The items that modules have declared, with the comments on them: what is called what, where it belongs and whom it concerns. */
@@ -22,6 +28,7 @@ export class Things {
   readonly #context: Context;
   #kinds: ReadonlyMap<string, ItemData> = new Map();
   #identity: { readonly code: IdentityReads | undefined; load(): Promise<IdentityReads> } | undefined;
+  #register: { readonly code: FileRegister | undefined; load(): Promise<FileRegister> } | undefined;
   #mine: ReadonlySet<string>;
   events: ReadonlyMap<string, Event<any>> = new Map();
 
@@ -30,12 +37,13 @@ export class Things {
     this.#mine = new Set([context.me]);
     context.items(items, all => { this.#kinds = new Map(all.map(one => [one.data.kind, one.data])); });
     context.items(identityReads, all => { this.#identity = all[0]; });
+    context.items(fileRegister, all => { this.#register = all[0]; });
     context.modules(all => { this.events = new Map(all.flatMap(({ of }) => (of.events ?? []).map(one => [one.id, one]))); });
   }
 
-  /** Whose IDs are the person's own is known before the first line is made. */
+  /** Whose IDs are the person's own and which notes are private is known before the first line is made. */
   async ready(): Promise<this> {
-    const identity = this.#identity && (this.#identity.code ?? await this.#identity.load());
+    const [identity] = await Promise.all([this.#identity && (this.#identity.code ?? this.#identity.load()), this.#register && (this.#register.code ?? this.#register.load())]);
     this.#mine = new Set([this.#context.me, ...identity?.mine() ?? []]);
     return this;
   }
@@ -43,6 +51,15 @@ export class Things {
   /** What has a name of its own is told of, and the comments on it. The rest are records behind the scenes, such as the tabs of another device. */
   tells({ of }: Event<any>): boolean { return of === comments || of === threads || of.shownAs !== undefined; }
   isMine(person: string): boolean { return this.#mine.has(person); }
+  /** Files that Orbit keeps for itself and folders that somebody has left out are told of nowhere. */
+  tellsOf(path: string): boolean { return canRegisterPath(path) && !this.#context.setting(excludedFolders).some(name => path.startsWith(`${name}/`)); }
+  /** How far a note may be told of: as the register says, or by its folder alone while there is none. */
+  scope(path: string, look: Look): ReturnType<typeof pagePrivacy> { return this.#register?.code?.privacy(path, look) ?? pagePrivacy(this.#context.workspace, path); }
+  /** Where the file lies, or lay last, that somebody asks for by its key. */
+  pathOf(key: string, look: Look): string | null {
+    const file = kindOf(key) === "file" ? this.#register?.code?.about(key as FileKey, look) : undefined;
+    return file && file.is !== "unknown" ? file.path : null;
+  }
   /** Alone there is nobody else: what another ID has done here was done on another device of the same person. */
   by({ person, agent }: By): NonNullable<Happened["by"]> { return { person: this.#context.workspace.kind === "solo" || this.isMine(person) ? this.#context.me : person, agent: agent?.id ?? null }; }
 

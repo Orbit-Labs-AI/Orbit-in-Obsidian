@@ -23,7 +23,7 @@ const words = {
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
   many: ["“{title}”等 {n} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["仅自己可见", "Only you can see it"], untitled: ["没有标题", "Untitled"],
   by: ["来源", "By"], at: ["时间", "Time"], today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
-  none: ["还没有动态", "Nothing has happened yet"], first: ["新建一项任务，或写一条评论，这里就会出现第一行。", "Create a task or write a comment, and the first line appears here."],
+  none: ["还没有动态", "Nothing has happened yet"], first: ["修改一篇笔记、新建一项任务或写一条评论，这里就会出现第一行。", "Edit a note, create a task or write a comment, and the first line appears here."],
   noneNew: ["上次查看之后没有新变化", "Nothing new since your last visit"], noFit: ["没有符合的动态", "Nothing fits"], all: ["显示全部动态", "Show everything"],
   reading: ["正在往前读取…", "Reading further back…"], further: ["再往前找", "Search further back"], late: ["{name}还在读取，其余已经列出。", "{name} is still being read; everything else is here."],
   missing: ["{name}没能读取，其余都在这里：{why}", "{name} could not be read, everything else is here: {why}"], failed: ["没能读取动态：{why}", "Activity could not be read: {why}"], undone: ["没有完成：{why}", "That did not work: {why}"],
@@ -60,9 +60,9 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
 
     const chosen = derived((): Filters => { const { search: _, ...others } = filters.value, typed = search.value.trim(); return typed ? { ...others, search: typed } : others; });
     const asked = derived(() => asksFor(chosen.value, team));
-    const question = () => ({ ...asked.peek(), each: true, limit: STEP });
+    const question = () => ({ ...asked.peek(), each: true, git: true, limit: STEP });
     const ask = async (more: { readonly before?: string; readonly soon?: boolean }) => (await stay.call(listActivity, { ...question(), ...more })).out;
-    const result = surface.answer<Answer>(listActivity, () => { turn.value; sources.value; return { ...asked.value, each: true, soon: true, limit: STEP }; });
+    const result = surface.answer<Answer>(listActivity, () => { turn.value; sources.value; return { ...asked.value, each: true, git: true, soon: true, limit: STEP }; });
     const begin = () => new Reel(before => ask({ before, soon: true }), () => { redraw(); }, () => new Promise<void>(done => { life.after(REST, done); }));
     let reel = begin(), waiting: Reel | null = null, fills = 0;
     life.effect(() => { asked.value; reel.end(); reel = begin(); fills = 0; });

@@ -52,6 +52,8 @@ export interface Ask {
   readonly record: Key | null;
   /** The last visit of this person on this device. */
   readonly visit: { readonly arrived: string; readonly at: string } | null;
+  /** Somebody looks, so that the commits of Git may be read. Without it no program starts. */
+  readonly git: boolean;
   readonly most: number;
 }
 export interface Found {
@@ -75,10 +77,10 @@ export const happened = point<{ readonly name: Name; readonly tells?: Setting<bo
 
 // What this device keeps
 
-/** One record: what was here when the person last looked, and from when and up to when changes of notes are noted. */
+/** One record: what was here when the person last looked. */
 export const here = collection({
   id: "activity.here", feature: "activity.visit", name: { zh: "上次查看动态", en: "The last visit to Activity" }, place: "device",
-  key: { here: key("here") }, fields: { arrived: maybe(text(limits.arrived)), visited: maybe(moment()), began: maybe(moment()), noted: maybe(moment()) },
+  key: { here: key("here") }, fields: { arrived: maybe(text(limits.arrived)), visited: maybe(moment()) },
 });
 export const thisDevice = "here:activity" satisfies Key<"here">;
 
@@ -86,12 +88,15 @@ export const noteChanges = {
   created: { zh: "新建了笔记", en: "Created" }, changed: { zh: "修改了笔记", en: "Edited" }, moved: { zh: "移动或改名", en: "Moved or renamed" }, deleted: { zh: "删除了笔记", en: "Deleted" },
   attached: { zh: "添加了附件", en: "Added a file" },
 } as const satisfies Record<string, Name>;
-/** Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and hand: `here Projects/Delta.md`, `here/alphaino Projects/Delta.md`. */
+/**
+ * Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and hand: `here Projects/Delta.md`, `here/alphaino Projects/Delta.md`.
+ * `began` stands only where the whole record begins, `noted` on the day up to which everything is noted. Both stand here because one change can write only one collection of a device.
+ */
 export const noteDays = collection({
   id: "activity.notes", feature: "activity.personal-log", name: { zh: "笔记修改日志", en: "Changes of notes" }, place: "device", most: limits.days,
   key: { day: key("day") },
   fields: {
-    date: maybe(day()),
+    date: maybe(day()), began: maybe(moment()), noted: maybe(moment()),
     notes: named(shape({
       is: one(noteChanges), first: moment(), last: moment(), times: whole(1, 1_000_000), arrived: moment(),
       was: maybe(text(limits.path, { zh: "原来的路径", en: "Its path before" })), by: maybe(shape({ person, agent })),
@@ -102,12 +107,13 @@ export const noteDays = collection({
 export const noteChanged = operation({
   id: "activity.note-changes", feature: "activity.personal-log", does: "write", silent: true, agent: "never",
   name: { zh: "记下笔记的修改", en: "Note which notes have changed" },
-  what: { zh: "在这台设备上按天记下哪些笔记改过、改动从哪里来；不记内容，保留 120 天。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and nothing for longer than 120 days." },
+  what: { zh: "在这台设备上按天记下哪些笔记改过、改动从哪里来；不记内容，只保留最近 120 个使用日。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and only the last 120 days on which Obsidian was open." },
   input: shape({
     changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
     noted: moment({ zh: "到什么时候为止都已记下", en: "Everything up to this moment is noted" }),
+    began: maybe(moment({ zh: "带来更早的日志时：它从什么时候开始", en: "When a record from before is brought over: where it begins" })),
   }),
-  writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["began", "noted"] })],
+  writes: [writes(noteDays, { create: true, fields: ["date", "began", "noted", "notes"] })],
 });
 export const markSeen = operation({
   id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "may",
@@ -148,6 +154,7 @@ export const listActivity = operation({
     before: maybe(text(400, { zh: "上一次答案的 next，接着往前读", en: "`next` of the last answer, to read on from there" })), limit: maybe(whole(1, limits.most, { zh: "最多几条，不写是 50", en: "How many at most, 50 without it" })),
     each: maybe(flag({ zh: "同一条目的连续几次也逐条列出，不合并", en: "Every single one, also where several in a row would make one line" })),
     soon: maybe(flag({ zh: "不等慢的来源，它们列在 missing 里", en: "Don't wait for slow sources; they are named in `missing`" })),
+    git: maybe(flag({ zh: "也读 Git 的提交，会启动程序；有人在看时才用。Agent 不写时为 true，其他情况为 false", en: "Read the commits of Git too, which starts a program: only while somebody looks. Without it true for an agent, false for everybody else" })),
   }),
   output: shape({
     lines: list(listed, limits.most), next: orNull(text(400)),

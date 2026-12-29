@@ -1,89 +1,149 @@
-import { noteChanges, noteDays, type Found, type Happened, type HappenedSource } from "../../contracts/activity.ts";
-import { canRegisterPath, excludedFolders, fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
-import { vaultHistory, type VaultCommit } from "../../contracts/services.ts";
-import type { Context } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
-import { inOrder } from "./merge.ts";
-import { folder, noteTitle, short } from "./things.ts";
+import type { Ask, Found, Happened, HappenedSource, noteChanges } from "../../contracts/activity.ts";
+import { personOfLogin } from "../../contracts/identity.ts";
+import { vaultHistory, type VaultCommit, type VaultHistory } from "../../contracts/services.ts";
+import { digest, type Context, type Eye } from "../../kernel/index.ts";
+import { inOrder, type Spot } from "./merge.ts";
+import { elsewhere, inDays, ofNotes, span } from "./notes.ts";
+import { isNote, noteLine, type Things } from "./things.ts";
 
-type Line = Pick<Happened, "at" | "line"> & { readonly is: keyof typeof noteChanges; readonly path: string; readonly author: string; readonly texts: readonly [before: string, after: string] | null };
+type Author = VaultCommit["author"];
+/** One note in one commit. `path` is where it lies today, `lay` where it lay then. */
+interface Line extends Spot { readonly is: keyof typeof noteChanges; readonly path: string; readonly lay: string; readonly moved: boolean; readonly who: Who; readonly texts: readonly [before: string, after: string] | null }
+interface Who { readonly person: string; readonly own: boolean }
 
+/** So many commits at a time, and so often before the other sources get their turn. */
+const CHUNK = 100, CHUNKS = 5;
 /** Nobody has read on for so long: the program that gives the commits ends. */
 const REST = 30_000, ALARM = "activity.commits";
-const text = new TextDecoder();
-const body = (bytes: Uint8Array | null): string => bytes ? text.decode(bytes).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").trim() : "";
+/** Work that comes in may have been written up to so long before. */
+const WAY = 7 * 86_400_000;
+/** The first place of a moment: every line of that moment stands behind it. */
+const above = (at: string): Spot => ({ at, line: "\uffff" });
+const decoder = new TextDecoder();
+const body = (bytes: Uint8Array | null): string => bytes ? decoder.decode(bytes).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").trim() : "";
 
-/** The commits of one head, read as far as somebody has asked. */
+/** The commits below one head, read as far down as somebody has asked. */
 class Reading {
   readonly head: string;
-  readonly #commits: AsyncIterator<VaultCommit>;
-  readonly #stop = new AbortController();
-  readonly #tells: (path: string) => boolean;
   readonly lines: Line[] = [];
-  /** Down to this moment everything is known. A commit may carry a later one than those that follow upon it; it then stands here, so that none is lost between two pages. */
+  /** Down to this moment everything is known. A commit may carry a later one than those that build upon it; it then stands here, so that none is lost between two pages. */
   low: string | null = null;
   done = false;
+  failed: { readonly error: unknown } | null = null;
+  readonly #git: VaultHistory;
+  readonly #tells: (path: string) => boolean;
+  readonly #whose: (author: Author, self: Author | null) => Who;
+  readonly #stop = new AbortController();
+  /** Where the notes of older commits lie today. */
+  readonly #names = new Map<string, string>();
+  #commits: AsyncIterator<VaultCommit> | undefined;
+  #self: Author | null = null;
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(head: string, commits: (signal: AbortSignal) => AsyncIterable<VaultCommit>, tells: (path: string) => boolean) { this.head = head; this.#commits = commits(this.#stop.signal)[Symbol.asyncIterator](); this.#tells = tells; }
+  constructor(head: string, git: VaultHistory, tells: (path: string) => boolean, whose: (author: Author, self: Author | null) => Who) { this.head = head; this.#git = git; this.#tells = tells; this.#whose = whose; }
 
-  /** One after the other: two readers of one page would take the commits away from each other. */
-  async until(enough: () => boolean): Promise<void> {
-    const mine = this.#turn.then(async () => {
-      while (!this.done && !enough()) {
-        const { value, done } = await this.#commits.next();
-        if (done) { this.done = true; break; }
-        this.#add(value);
-      }
+  /** One after the other: two questions at once would take the commits away from each other. */
+  until(enough: () => boolean): Promise<void> {
+    const turn = this.#turn.then(async () => {
+      if (this.failed) throw this.failed.error;
+      try {
+        while (!this.done && !enough()) {
+          if (!this.#commits) { this.#self = await this.#git.self(this.#stop.signal); this.#commits = this.#git.commits(this.head, null, this.#stop.signal)[Symbol.asyncIterator](); }
+          for (let n = 0; n < CHUNK && !this.done; n++) {
+            const next = await this.#commits.next();
+            if (next.done) this.done = true; else this.#add(next.value);
+          }
+        }
+      } catch (error) { this.failed = { error }; throw error; }
     });
-    this.#turn = mine.catch(() => { this.done = true; });
-    await mine;
+    this.#turn = turn.catch(() => undefined);
+    return turn;
   }
   #add({ id, at: when, author, changes }: VaultCommit): void {
-    const wrote = new Date(when).toISOString(), at = this.low !== null && wrote > this.low ? this.low : wrote;
+    const wrote = new Date(when).toISOString(), at = this.low !== null && wrote > this.low ? this.low : wrote, who = this.#whose(author, this.#self);
     this.low = at;
-    for (const { path, was, before, after } of changes) if (this.#tells(path)) this.lines.push({
-      at, line: `git/${id}/${path}`.slice(0, 300), path, author: author.name,
-      is: after === null ? "deleted" : before === null ? "created" : before === after ? "moved" : "changed", texts: before && after && before !== after ? [before, after] : null,
-    });
+    const today = changes.map(({ path }) => this.#names.get(path) ?? path);
+    for (const [n, { path, was, before, after }] of changes.entries()) {
+      const now = today[n]!;
+      if (isNote(path) && this.#tells(now)) this.lines.push({
+        at, line: `git/${id}/${digest(path)}`, path: now, lay: path, who, moved: was !== null, texts: before && after && before !== after ? [before, after] : null,
+        is: after === null ? "deleted" : before === null ? "created" : before === after ? "moved" : "changed",
+      });
+    }
+    // What lay here before this commit was another note, unless it only changed.
+    for (const { path, was, before } of changes) if (was !== null || before === null) this.#names.delete(path);
+    for (const [n, { was }] of changes.entries()) if (was !== null) this.#names.set(was, today[n]!);
   }
-  end(): void { this.done = true; this.#stop.abort(); void this.#commits.return?.(); }
+  end(): void { this.done = true; this.#stop.abort(); void this.#commits?.return?.(); }
 }
 
-/** What Git knows of the notes: in a team what others did, and for everybody what is older than the record of this device. No program starts before somebody looks. */
-export const commitsSource = (context: Context): HappenedSource => {
-  let register: { readonly code: FileRegister | undefined; load(): Promise<FileRegister> } | undefined, reading: Reading | null = null;
-  const end = () => { reading?.end(); reading = null; };
-  context.items(fileRegister, all => { register = all[0]; });
-  context.defer(() => { context.work.forget(ALARM); end(); });
-  const tells = (path: string) => /\.md$/i.test(path) && canRegisterPath(path) && !context.setting(excludedFolders).some(name => path.startsWith(`${name}/`));
-  const nothing: Found = { lines: [], end: true, since: null };
-  return {
-    async read(look, { before, until, record, visit, most }): Promise<Found> {
-      if (record || !context.has(vaultHistory)) return nothing;
-      const git = context.use(vaultHistory), head = await git.head(look.signal);
-      if (head === null) return nothing;
-      if (reading?.head !== head) { end(); reading = new Reading(head, signal => git.commits(head, null, signal), tells); }
-      const mine = reading, team = context.workspace.kind === "team", known = register && (register.code ?? await register.load());
-      const days = [...look.all(noteDays)], began = days.map(one => one.date ?? "").filter(Boolean).sort()[0], own = new Set(days.flatMap(({ date, notes }) => Object.keys(notes).filter(key => key.startsWith("here")).map(key => `${date} ${key.slice(key.indexOf(" ") + 1)}`)));
-      const wanted = (one: Line) => (!before || inOrder(before, one) < 0) && (!until || one.at >= until) && (!began || localDay(one.at) < began || team && !own.has(`${localDay(one.at)} ${one.path}`))
-        && (!look.by.agent || (known ? known.privacy(one.path, look) : pagePrivacy(context.workspace, one.path)) === "shared");
-      const ready = () => mine.lines.filter(one => wanted(one) && (mine.done || one.at > mine.low!));
-      context.work.after(REST, ALARM, async () => { end(); });
-      await mine.until(() => mine.low !== null && (until !== null && mine.low < until || ready().length >= most));
-      const found = ready().sort(inOrder), some = found.slice(0, most), whole = mine.done || until !== null && mine.low !== null && mine.low < until;
-      const pairs = some.flatMap(one => one.texts ?? []), texts: string[] = [];
-      if (pairs.length) for await (const one of git.contents(pairs, look.signal)) texts.push(body(one));
-      const same = new Set<Line>();
-      for (const one of some) if (one.texts) { const [was, now] = texts.splice(0, 2); if (was === now) same.add(one); }
-      const last = some.at(-1), reached = some.length < found.length || !mine.low ? last : { at: mine.low, line: "\uffff" };
-      return {
-        lines: some.filter(one => !same.has(one)).map(({ at, line, is, path, author }) => ({
-          line, at, by: team ? { person: author.slice(0, 80), agent: null } : null, from: team ? "others" : "away", event: `document.${is}`, says: noteChanges[is], item: null, part: null,
-          path, title: short(noteTitle(path)), under: short(folder(path)) || null, place: folder(path), times: 1, first: null, concerns: false, fresh: team && Boolean(visit && at > visit.at), private: (known ? known.privacy(path, look) : pagePrivacy(context.workspace, path)) === "private",
-        })),
-        end: whole && some.length === found.length, since: null, ...reached && !(whole && some.length === found.length) && { reached: { at: reached.at, line: reached.line } },
-      };
-    },
+/**
+ * What Git knows of the notes: in a team what the others did, and for everybody what is older than the record of this device. It is read while somebody looks, only as far as he reads, and never by what runs by itself.
+ * In a team it also tells of what came in from elsewhere and no commit explains, such as an edit that a phone has sent by Obsidian Sync.
+ */
+export class Commits implements HappenedSource {
+  readonly #context: Context;
+  readonly #things: Things;
+  #reading: Reading | null = null;
+
+  constructor(context: Context, things: Things) {
+    this.#context = context;
+    this.#things = things;
+    context.defer(() => { context.work.forget(ALARM); this.#end(); });
+  }
+
+  #end(): void { this.#reading?.end(); this.#reading = null; }
+  /** His own by the address under which Git writes here or by the one that GitHub gave him; others by the login in that address, or by the name as it is written. */
+  readonly #whose = ({ name, email }: Author, self: Author | null): Who => {
+    const login = /^(?:\d+\+)?([^@+]+)@users\.noreply\.github\.com$/i.exec(email.trim())?.[1], person = login && personOfLogin(login);
+    if (self && email.toLowerCase() === self.email.toLowerCase() || person && this.#things.isMine(person)) return { person: this.#context.me, own: true };
+    return { person: person ?? ([...(name.trim() || email.trim() || "?")].slice(0, 80).join("")), own: false };
   };
-};
+
+  async read(look: Eye, ask: Ask): Promise<Found> {
+    const { before, until, visit, most } = ask, none: Found = { lines: [], end: true, since: null }, context = this.#context, things = this.#things;
+    const team = context.workspace.kind === "team", { began } = span(look), only = ask.record && things.pathOf(ask.record, look);
+    if (!ask.git || !context.has(vaultHistory) || ask.record && !only) return none;
+    // Alone everything since then stands in the record of this device, so Git is asked by nobody but who reads further back.
+    if (!team && began && (!before || before.at > began)) return { ...none, end: until !== null && until >= began, reached: above(began) };
+    const git = context.use(vaultHistory), head = await git.head(look.signal), days = team ? inDays(things, look, ask, elsewhere, only) : none;
+    if (head === null) { this.#end(); return { ...days, since: began }; }
+    if (this.#reading?.head !== head || this.#reading.failed) { this.#end(); this.#reading = new Reading(head, git, path => things.tellsOf(path), this.#whose); }
+    const reading = this.#reading!;
+    context.work.after(REST, ALARM, async () => { this.#end(); });
+
+    const wanted = (one: Line) => (!before || inOrder(before, one) < 0) && (!until || one.at >= until) && (reading.done || one.at > reading.low!) && (!only || one.path === only)
+      && (team && !one.who.own || !began || one.at < began) && (!look.by.agent || things.scope(one.path, look) === "shared" && things.scope(one.lay, look) === "shared");
+    const passed = (at: string) => reading.low !== null && reading.low < at;
+    let left = CHUNKS;
+    await reading.until(() => until !== null && passed(until) || reading.lines.filter(wanted).length >= most || (!before || passed(before.at)) && left-- <= 0);
+    const found = reading.lines.filter(wanted), ends = [...reading.done || until !== null && passed(until) ? [] : [above(reading.low!)], ...days.reached ? [days.reached] : []].sort(inOrder);
+    let edge = ends[0] ?? null;
+    const known = (one: Spot) => !edge || inOrder(one, edge) < 0 || one.at === edge.at && one.line === edge.line, came = days.lines.filter(known);
+    if (came.length) { const deepest = new Date(Math.min(...came.map(one => Date.parse(one.first ?? one.at))) - WAY).toISOString(); await reading.until(() => passed(deepest)); }
+    const others = Map.groupBy(reading.lines.filter(one => !one.who.own), one => one.path), notes = ofNotes(look);
+    const within = (at: string, first: string, last: string) => at <= last && Date.parse(at) >= Date.parse(first) - WAY;
+    const explained = (one: Happened) => others.get(one.path!)?.some(({ at }) => within(at, one.first ?? one.at, one.at)) ?? false;
+    const all = [...found.filter(known), ...came.filter(one => !explained(one))].sort(inOrder), some = all.slice(0, most);
+    if (some.length < all.length) edge = some.at(-1)!;
+
+    const same = await this.#unchanged(git, look, some.filter((one): one is Line => "who" in one));
+    const lines = some.flatMap((one): Happened[] => {
+      if (!("who" in one)) return [one];
+      if (same.has(one) && !one.moved) return [];
+      const { at, line, path, who } = one, arrival = notes.came.get(path)?.find(({ first, last }) => within(at, first, last));
+      return [noteLine(path, same.has(one) ? "moved" : one.is, {
+        at, line, by: team || who.own ? { person: who.person, agent: null } : null, from: team && !who.own ? "others" : "away", private: things.scope(path, look) === "private",
+        concerns: !who.own && team && notes.made.has(path), fresh: Boolean(team && !who.own && visit && (arrival?.arrived ?? at) > visit.at),
+      })];
+    });
+    return { lines, end: !edge, since: null, ...edge && { reached: { at: edge.at, line: edge.line } } };
+  }
+
+  /** Those in which only the properties differ. All texts of a page are asked for at once. */
+  async #unchanged(git: VaultHistory, look: Eye, lines: readonly Line[]): Promise<ReadonlySet<Line>> {
+    const changed = lines.filter(one => one.texts), ids = changed.flatMap(one => one.texts!), texts: string[] = [];
+    if (ids.length) for await (const one of git.contents(ids, look.signal)) texts.push(body(one));
+    return new Set(changed.filter((_, n) => texts[2 * n] === texts[2 * n + 1]));
+  }
+}
