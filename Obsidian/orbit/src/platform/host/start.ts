@@ -531,7 +531,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       services: [...supplied, ...services,
         ...(options.pages?.conflicts ? [offerService(conflictFiles, options.pages.conflicts)] : [])],
     });
-    opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    const stopIdentityReads = opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    if (lifetime.signal.aborted) stopIdentityReads();
+    else lifetime.signal.addEventListener("abort", stopIdentityReads, { once: true });
     attachRole(opened, AbortSignal.any([signal, lifetime.signal]));
     await opened.settled;
     carrying = git?.start({
