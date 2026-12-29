@@ -220,6 +220,14 @@
     gap: 8px;
     margin-top: 8px;
   }
+  :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
+  :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
+    opacity: 1 !important;
+    background: var(--orbit-near, var(--background-modifier-hover)) !important;
+    color: var(--orbit-soft, var(--text-muted)) !important;
+    box-shadow: inset 0 0 0 1px var(--orbit-line, var(--background-modifier-border)) !important;
+    cursor: default !important;
+  }
   .orbit-writing-bar {
     display: flex;
     align-items: center;
