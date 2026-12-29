@@ -1,5 +1,6 @@
 import { facts, reactions, type Facts, type Reaction } from "../../contracts/forge-act.ts";
-import type { Item } from "../../contracts/forge.ts";
+import type { Reply } from "./once.ts";
+import type { Item, Problem } from "../../contracts/forge.ts";
 import { Failure } from "./line.ts";
 
 type RecordOf = Record<string, unknown>;
@@ -21,10 +22,40 @@ export const query = `query($ids:[ID!]!) {
   } }
 }`;
 
+export const fields = (raw: unknown): RecordOf =>
+  raw !== null && typeof raw === "object" ? raw as RecordOf : {};
+
+export const isObj = (raw: unknown): raw is RecordOf =>
+  raw !== null && typeof raw === "object" && !Array.isArray(raw);
+
 export const object = (raw: unknown): RecordOf => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Failure();
-  return raw as RecordOf;
+  if (!isObj(raw)) throw new Failure();
+  return raw;
 };
+
+export const textOf = (value: unknown): string => typeof value === "string" ? value : "";
+
+export const encodeRef = (ref: string) => ref.split("/").map(encodeURIComponent).join("/");
+
+export function repositoryAccess(info: RecordOf) {
+  const perms = fields(info.permissions);
+  const writes = perms.push === true || perms.maintain === true || perms.admin === true;
+  return { writes, branch: textOf(info.default_branch).slice(0, 255) || null };
+}
+
+export const positiveInt = (value: unknown): number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : 0;
+
+export const sameLogin = (a: unknown, b: string): boolean => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+
+export const toProblem = (reply: Reply): { readonly problem: Problem; readonly until?: number } => {
+  if (reply.is !== "refused") return { problem: "failed" };
+  const { why, until } = reply;
+  const problem = why === "account" ? "signed-out" :
+    why === "offline" || why === "limited" || why === "denied" || why === "missing" || why === "gone" ? why : "failed";
+  return { problem, ...(until ? { until } : {}) };
+};
+
 export const string = (raw: unknown, max = 65536): string => {
   if (typeof raw !== "string" || raw.length > max) throw new Failure();
   return raw;
@@ -40,7 +71,7 @@ const people = (raw: unknown) => {
   if (rows.length !== totalCount) throw new Failure();
   return rows;
 };
-const involves = (viewer: string, names: string[]) => !!viewer && names.some(name => name.toLowerCase() === viewer.toLowerCase());
+const involves = (viewer: string, names: string[]) => !!viewer && names.some(name => sameLogin(name, viewer));
 
 export function basic(raw: RecordOf, author: string, viewer: string): Facts {
   const assignees = entries(raw.assignees).map(person => string(person.login, 100));
