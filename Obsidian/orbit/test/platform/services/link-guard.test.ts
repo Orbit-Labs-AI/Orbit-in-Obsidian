@@ -13,8 +13,15 @@ import {
 import { bare } from "../../../src/platform/pages/text.ts";
 import { MemoryPages } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { frontMatterInfo } from "../../../../orbit-testkit/obsidian/notes.mjs";
-import { parseYaml, stringifyYaml } from "../../../../orbit-testkit/obsidian/yaml.mjs";
+const notesHelperUrl = new URL("../../../../orbit-testkit/obsidian/notes.mjs", import.meta.url).href;
+const yamlHelperUrl = new URL("../../../../orbit-testkit/obsidian/yaml.mjs", import.meta.url).href;
+const { frontMatterInfo } = await import(notesHelperUrl) as {
+  frontMatterInfo(text: string): { exists: boolean; frontmatter: string; from: number; to: number; contentStart: number };
+};
+const { parseYaml, stringifyYaml } = await import(yamlHelperUrl) as {
+  parseYaml(yaml: string): unknown;
+  stringifyYaml(value: unknown): string;
+};
 
 const PLAN = "[Plan](Docs/Plan.md)";
 const MOVED = "[Plan](../Docs/2026/Plan.md)";
@@ -454,7 +461,7 @@ function openHarness(files: Record<string, string>) {
   const origProcess = h.app.vault.process.bind(h.app.vault);
   (h.app.vault as unknown as { process: typeof origProcess }).process = async (file, fn) => {
     const next = await origProcess(file, fn);
-    memPages.setDiskQuietly(file.path, next);
+    memPages.seed(file.path, next);
     return next;
   };
   return { world, memPages, h };

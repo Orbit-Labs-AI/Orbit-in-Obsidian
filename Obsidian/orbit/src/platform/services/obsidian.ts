@@ -1,6 +1,7 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
-import { editorInfoField, getFrontMatterInfo, getLanguage, MarkdownView, Notice, parseYaml, Platform, stringifyYaml, type App, type FileSystemAdapter } from "obsidian";
+import * as obsidian from "obsidian";
+import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
@@ -215,10 +216,11 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
+  const obsApi = obsidian as Partial<typeof obsidian>;
   const linkGuardHost: LinkGuardHost = {
-    parseYaml,
-    stringifyYaml,
-    getFrontMatterInfo,
+    parseYaml: typeof obsApi.parseYaml === "function" ? obsApi.parseYaml : undefined,
+    stringifyYaml: typeof obsApi.stringifyYaml === "function" ? obsApi.stringifyYaml : undefined,
+    getFrontMatterInfo: typeof obsApi.getFrontMatterInfo === "function" ? obsApi.getFrontMatterInfo : undefined,
     notice: (message, timeoutMs) => { new Notice(message, timeoutMs); },
     language: () => getLanguage(),
   };
