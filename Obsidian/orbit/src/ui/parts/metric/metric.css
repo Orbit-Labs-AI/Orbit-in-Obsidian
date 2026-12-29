@@ -35,6 +35,7 @@
 
   .orbit-metric[data-other] > .orbit-metric-value {
     display: block;
+    color: var(--orbit-ink);
     font-size: var(--orbit-part);
     line-height: calc(var(--orbit-title) * 1.25);
   }

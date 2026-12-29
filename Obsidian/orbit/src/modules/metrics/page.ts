@@ -186,12 +186,11 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       const problem = Boolean(error) && (error instanceof Refusal ? pair(error.says) : words.failed), unread = !error && coverage?.history === "failed";
       const says = coverage?.says.filter(one => one.zh !== histories.failed.zh) ?? [];
       const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
-      const phone = ground.host.hands.value.form === "phone", span = spans.find(one => one.id === days.value)?.label;
       const coverageText: Words | undefined = says.length > 0 ? [says.map(one => one.zh).join(""), says.map(one => one.en).join(" ")] : undefined;
       return h(Page, {
-        title: words.title, beside: phone ? span : coverageText, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
+        title: words.title, beside: coverageText, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
         news: problem && h(AlertBar, { tone: "crit", text: problem, exits: [{ label: words.again, onPress: retry }] }),
-        foot: unread && h(ActionRow, { label: words.history }, sentence(pair(histories.failed), {}, "side"), h(Button, { label: words.again, onPress: retry })),
+        foot: unread && h(ActionRow, { label: words.history, end: h(Button, { label: words.again, onPress: retry }) }, sentence(pair(histories.failed), {}, "side")),
       },
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value
