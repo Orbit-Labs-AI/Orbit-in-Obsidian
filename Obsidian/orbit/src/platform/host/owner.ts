@@ -64,7 +64,7 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId
     try {
       if (!await registration.current()) throw new Error("This vault has moved");
       opening.throwIfAborted();
-      if (movedTo) tell({ en: "Your drafts and device moved to another copy of this vault. This copy has a new device.", zh: "草稿和设备身份已移至这个仓库的另一份副本。此副本使用新的设备身份。" });
+      if (movedTo) tell({ en: "Your drafts and device moved to another copy of this vault. This copy has a new device.", zh: "草稿和设备身份已移至这个仓库的另一份副本。这份副本使用新的设备身份。" });
     } catch (error) { await release(); throw error; }
     return {
       registration, checkDevice: !movedTo && !registration.offer && !!devices.length, local: local(db, image, fail), area: name => local(db!, image + "/" + name, fail),
