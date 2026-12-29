@@ -194,7 +194,7 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
   };
   /** At the end of a question there is no room for a reason: it is told like every other act that is done or not done at once. */
   const takeBack = (request: RequestKey) => async ({ event }: From): Promise<void> => {
-    try { await undoAt(answering, request, stay, retire(request))(screen.pressed(event)); } catch (error) {
+    try { await undoAt(answering, request, stay, retire(request))(screen.pressed(event) as Gesture | undefined); } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       return void toast(ground, { key: `undo ${request}`, text: [error.says.zh, error.says.en], tone: "warn" });
     }

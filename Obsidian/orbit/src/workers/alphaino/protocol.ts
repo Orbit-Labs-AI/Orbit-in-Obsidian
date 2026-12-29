@@ -24,22 +24,19 @@ export function operationOf(value: unknown): Operation {
   return { operation: value.operation, input: value.input };
 }
 
-export function isToolSpec(value: unknown): value is Wire.ToolSpec {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const { name, description, parameters } = value as { name?: unknown; description?: unknown; parameters?: unknown };
-  return typeof name === "string" && name.trim().length > 0 && name.length <= 80 && !/[\0\uD800-\uDFFF]/u.test(name)
-    && typeof description === "string" && description.length <= 4_000 && !/[\0\uD800-\uDFFF]/u.test(description)
-    && !!parameters && typeof parameters === "object" && !Array.isArray(parameters) && isJsonValue(parameters);
+const bad = /[\0\uD800-\uDFFF]/u;
+const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+export function isToolSpec(v: unknown): v is Wire.ToolSpec {
+  if (!obj(v)) return false;
+  const { name, description, parameters } = v;
+  return typeof name === "string" && !!name.trim() && name.length <= 80 && !bad.test(name)
+    && typeof description === "string" && description.length <= 4_000 && !bad.test(description)
+    && obj(parameters) && isJsonValue(parameters);
+}
+export function validTools(t: unknown): t is readonly Wire.ToolSpec[] {
+  return Array.isArray(t) && t.length <= 20 && t.every(isToolSpec) && new Set(t.map(x => x.name)).size === t.length;
 }
 
-export function validTools(tools: unknown): tools is readonly Wire.ToolSpec[] {
-  if (!Array.isArray(tools) || tools.length > 20 || !tools.every(isToolSpec)) return false;
-  return new Set(tools.map(tool => tool.name)).size === tools.length;
-}
-
-export function sameTools(a: readonly Wire.ToolSpec[] | undefined, b: readonly Wire.ToolSpec[] | undefined): boolean {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-}
 
 export function isStreamReply(reply: Reply): reply is WorkerStreamReply {
   return reply.kind === "status" || reply.kind === "bytes" || reply.kind === "end" || reply.kind === "no";

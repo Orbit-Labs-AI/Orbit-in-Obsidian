@@ -38,7 +38,7 @@ test("the button names what will happen, also for an answer that is not finished
   assert.deepEqual(says({ how: "below", was: null, now: "" }), ["加到笔记末尾", "Add at the end of the note"]);
   assert.deepEqual(says({ how: "below", was: null, now: "Nine pay." }), ["插入段落下方", "Insert below the paragraph"]);
   assert.deepEqual(says({ whole: false }), ["用未完成的回答替换原文", "Replace the passage with partial answer"]);
-  assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }), ["核对后用未完成的回答替换", "Review partial replacement"]);
+  assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }), ["核对后用未完成的回答替换", "Compare and replace with partial answer"]);
   assert.deepEqual(says({ whole: false, now: "Ten pay.", seen: "2" }, "2"), ["用未完成的回答替换现在的文字", "Replace what stands there with partial answer"]);
   assert.deepEqual(pressOf({ ...kept, was: "", now: "" }), { does: "place", seen: "1", label: ["替换原文", "Replace the passage"] });
   assert.equal(pressOf({ ...kept, was: "Nine pay.", now: "" })?.does, "review");

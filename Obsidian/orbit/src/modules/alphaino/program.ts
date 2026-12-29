@@ -252,7 +252,7 @@ export class Program implements Driver {
         case "read": {
           const parsed = toolDefs.read.input.check(call.input, "input");
           const op = this.#operations.get(parsed.operation);
-          if (!op || op.does !== "read" || op.silent || op.agent === "never") {
+          if (!op || op.does !== "read" || op.agent === "never") {
             return { text: JSON.stringify({ error: "not-allowed", message: "Operation is not a readable agent operation." }), isError: true };
           }
           const { out } = await handoff.as.call(op, parsed.input, { signal });

@@ -26,7 +26,7 @@ interface Pending {
 }
 
 const objectOf = (args: unknown): JsonObject =>
-  args !== null && typeof args === "object" && !Array.isArray(args) && isJsonValue(args) ? args : {};
+  isJsonValue(args) && args !== null && typeof args === "object" && !Array.isArray(args) ? args : {};
 
 export class Exchange {
   readonly send: Send;

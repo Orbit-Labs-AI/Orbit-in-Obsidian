@@ -260,7 +260,7 @@ export const settleRequest = operation({
 export interface AgentStepChange {
   readonly operation: string;
   readonly input: Json;
-  readonly expect?: readonly string[] | undefined;
+  readonly expect?: readonly string[];
 }
 export interface AgentChangeRequest {
   readonly key: string;
@@ -294,8 +294,8 @@ export const askBacks = collection({
   place: "device",
   key: { askBack: key("ask-back") },
   fields: {
-    request: key("request"),
-    run: key("run"),
+    request: text<RequestKey>(80),
+    run: text<RunKey>(80),
     question: text(2_000),
     defaultAnswer: text(2_000),
     options: list(text(400), 10),
@@ -372,7 +372,7 @@ export const proposals = collection({
   place: "device",
   key: { proposal: key("proposal") },
   fields: {
-    request: key("request"),
+    request: text<RequestKey>(80),
     run: maybe(key("run")),
     agent: text(40),
     why: maybe(text(1_000)),
@@ -576,10 +576,10 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, askBacks, proposals, swarmParts, programs, requests],
+  collections: [answers, askBacks, swarmParts, programs, proposals, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  settings: [atOnce, dailyRemote, maxMinutes, tryAgain, programPaths],
+  settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
     answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },
@@ -588,7 +588,6 @@ export const agentModule = contract({
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
-    give(belowAnswer, { id: "agent.proposals-below", feature: "agent.proposals", data: { order: 6 } }),
     give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
@@ -599,6 +598,7 @@ export const agentModule = contract({
     give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi", sends: askProgram } }),
     programsSettingsPart,
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
+    give(belowAnswer, { id: "agent.proposals-below", feature: "agent.proposals", data: { order: 6 } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
     swarmDialog,

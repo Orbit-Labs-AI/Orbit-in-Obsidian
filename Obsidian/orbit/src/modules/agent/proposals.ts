@@ -4,7 +4,7 @@ import {
 } from "../../contracts/agent.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import {
-  agentEntry, digest, Refusal, undo, type AnyOperation, type Context, type Draw, type Gesture, type Key, type Of, type Speaker, type Stay, type Tx,
+  agentEntry, digest, Refusal, undo, type AnyOperation, type Context, type Draw, type Gesture, type Key, type Of, type Revision, type Speaker, type Stay, type Tx,
 } from "../../kernel/index.ts";
 import {
   ActionRow, Button, fill, h, mount, sentence, state, StateMark, toast,
@@ -61,7 +61,7 @@ export class ProposalManager {
     const prepared: ProposedStep[] = [];
     for (const step of input.steps) {
       const op = this.#operations.get(step.operation);
-      if (!op || op.does === "read" || op.silent) {
+      if (!op || op.does === "read" || ("silent" in op && op.silent)) {
         throw new Refusal("not-a-change", { zh: "这个操作不能作为建议修改", en: "This operation cannot be proposed as a change" });
       }
       if (op.agent === "never") {
@@ -72,7 +72,7 @@ export class ProposalManager {
       try {
         const preview = await runInfo.outer.call(op, checked, {
           dry: true,
-          ...(step.expect && { expect: step.expect }),
+          ...(step.expect ? { expect: step.expect.map(v => v as Revision) } : {}),
           signal: runInfo.signal,
         });
         if (runInfo.permit && (preview.plan?.private || entry.drew(runInfo.outer))) {
@@ -85,7 +85,7 @@ export class ProposalManager {
           throw new Refusal("not-allowed", { zh: "建议修改不能引用私密来源", en: "A proposed change cannot expose private sources" });
         }
         if (error.code !== "person-only" && error.code !== "not-allowed") throw error;
-        const nameOf = (k: Key) => k;
+        const nameOf = (k: string) => k;
         if (op.says) {
           const zh = op.says(checked, "zh", nameOf);
           const en = op.says(checked, "en", nameOf);
@@ -171,12 +171,12 @@ export class ProposalManager {
           try {
             for (const [index, step] of row.steps.entries()) {
               const op = this.#operations.get(step.operation);
-              if (!op || op.does === "read" || op.silent || op.agent === "never") {
+              if (!op || op.does === "read" || ("silent" in op && op.silent) || op.agent === "never") {
                 throw new Refusal("not-allowed", { zh: "当前无法执行这项建议修改", en: "This proposed change cannot be applied now" });
               }
               const res = await speaker.call(op, step.input, {
                 key: `${proposal}/${index + 1}`,
-                ...(step.expect && { expect: [...step.expect] }),
+                ...(step.expect ? { expect: step.expect.map(v => v as Revision) } : {}),
                 signal: speaker.signal,
               });
               if (res.act) acts.push(res.act);
@@ -208,7 +208,7 @@ export function drawProposals(around: () => { readonly host: Host }): Draw {
 
 function proposalsView({ screen, stay, live, ground }: Surface<KernelScreen, Stay>): () => Child {
   const { request } = screen.input as AnswerShown;
-  const rows = live<ProposalRow>(proposals, () => ({ where: row => row.request === request && row.state !== "dismissed" }));
+  const rows = live<ProposalRow>(proposals, () => ({ where: (row: ProposalRow) => row.request === request && row.state !== "dismissed" }));
   const trouble = state<Words | null>(null);
   const busy = state<string | null>(null);
 
