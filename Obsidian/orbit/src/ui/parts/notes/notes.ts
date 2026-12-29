@@ -1,5 +1,6 @@
 import { createElement } from "preact";
 import { canRegisterPath } from "../../../contracts/document.ts";
+import { archiveFolder, inArchive } from "../../../contracts/lifecycle.ts";
 import { uiWords, type NoteChoice, type NotesSpec } from "../../../contracts/ui.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { createMatchIndex, type MatchIndex } from "../../../shared/match/index.ts";
@@ -15,7 +16,7 @@ type Row = { readonly option: PickerOption; readonly file: NoteChoice };
 type Page = { readonly rows: Row[]; index?: MatchIndex<Row> };
 
 function allowed(path: string, spec: NotesSpec, linked: ReadonlySet<string>) {
-  return /\.md$/i.test(path) && canRegisterPath(path) && !linked.has(path) && !spec.archived?.(path);
+  return /\.md$/i.test(path) && canRegisterPath(path) && !linked.has(path) && !(spec.archived?.(path) ?? inArchive(path, archiveFolder.normal));
 }
 
 function row(file: NoteChoice): Row {
