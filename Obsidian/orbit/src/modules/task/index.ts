@@ -36,7 +36,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.passages-dialog": options.drawPassages ?? (() => {}),
         "task.old": oldTasks(context),
         "task.progress": progressTasks(work),
-        "task.reference": taskReferences(context),
+        "task.reference": taskReferences(context, work),
         "task.waiting": waitingTasks(work, item),
       },
       operations: { ...reads(work), ...writes(work), importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
