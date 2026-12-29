@@ -15,7 +15,7 @@
 
 ## 平台兼容声明（`platforms`）
 
-`features.ts` 中的每条功能记录包含 `platforms` 字段，取值为 `"all"` 或覆盖 `mac`、`windows`、`linux`、`tablet`、`phone` 与 `mobile`（代表 `tablet` 与 `phone` 两者，且不能与其中任一并列）的例外对象。仅记录例外平台，未列出的平台表示按设计正常工作。每条例外须以 `"another way: "` 或 `"no: "` 开头并附一句英文说明；将全部五个平台标为 `"no"` 会被拒绝。尚未填写 `platforms` 的条目当前按模块计数，但同一模块只要有一条填写了 `platforms`，其余未填条目即被拒绝；在 `--release` 下全局拒绝未填条目。与 `what` 一样，`platforms` 仅面向开发者，会在构建 `main.js` 时剥离。
+`features.ts` 中的每条功能记录包含 `platforms` 字段，取值为 `"all"` 或覆盖 `mac`、`windows`、`linux`、`tablet`、`phone` 与 `mobile`（代表 `tablet` 与 `phone` 两者，且不能与其中任一并列）的例外对象。仅记录例外平台，未列出的平台表示按设计正常工作。每条例外须以 `"another way: "` 或 `"no: "` 开头并附一句英文说明；将全部五个平台标为 `"no"` 会被拒绝。尚未填写 `platforms` 的条目当前按模块计数，但同一模块只要有一条填写了 `platforms`，其余未填条目即被拒绝；在 `--release` 下全局拒绝未填条目。与 `what` 一样，`platforms` 只供开发者使用：`src/` 里没有代码引用 `features.ts`，两者都不会进入 `main.js`。
 
 ## 导入下一个已完成的模块清单
 
