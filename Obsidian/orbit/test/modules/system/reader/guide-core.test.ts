@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import type { PagesBook } from "../../../../scripts/docs/types.ts";
 import { guideUnpackCounts, loadGuideBody, loadGuideMeta, packedGuideOwners, setGuidePackForTest } from "../../../../src/ui/guide-pack.ts";
@@ -78,7 +79,7 @@ for (const usage of [true, false]) {
     const read = (name: string) => readFileSync(resolve(dir, name), "utf8").replaceAll("\r\n", "\n");
     const book = JSON.parse(read("pages.json")) as PagesBook;
     const written = book.pages.map(page => page.id).filter(id => existsSync(resolve(dir, id + ".md")));
-    assert.ok(written.length >= 6 && written.length < book.pages.length);
+    assert.ok(written.length >= 6 && written.length <= book.pages.length);
     const expected: GuideMeta = {
       groups: book.groups,
       top: book.top,
@@ -107,6 +108,46 @@ for (const usage of [true, false]) {
     assert.ok(packed.body === packBytes(JSON.stringify(body)), "body uses the shared byte codec");
   });
 }
+
+test("system.guide-reader: a partly written guide packs only its written pages and drawings", {
+  tags: ["system.guide-reader"],
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "orbit-guide-"));
+  try {
+    const dir = join(root, "docs", "guide");
+    mkdirSync(dir, { recursive: true });
+    const book: PagesBook = {
+      groups: [{ id: "begin", for: "everybody", en: "Begin", zh: "开始" }],
+      top: { everybody: ["first"], team: [], maintainer: [] },
+      pages: [
+        {
+          id: "first", group: "begin", en: "First page", zh: "第一页",
+          question: { en: "First?", zh: "第一？" }, lines: 4, old: [],
+          sections: [{ id: "write", en: "Write", zh: "写", for: "everybody", from: ["first.write"], owns: ["first.open"] }],
+        },
+        {
+          id: "missing", group: "begin", en: "Missing page", zh: "缺少的页面",
+          question: { en: "Missing?", zh: "缺少？" }, lines: 3, old: [],
+          sections: [],
+        },
+      ],
+      plain: [],
+    };
+    writeFileSync(join(dir, "pages.json"), JSON.stringify(book));
+    writeFileSync(join(dir, "first.md"), "# First\n\n![drawing](first.svg)\r\n");
+    writeFileSync(join(dir, "first.zh-CN.md"), "# 第一页\n\n![图](first.svg)\r\n");
+    writeFileSync(join(dir, "first.svg"), "<svg/>\r\n");
+    writeFileSync(join(dir, "missing.svg"), "<svg>unused</svg>\n");
+    const { meta, body, owners } = await loadRepoGuide(packGuide(root));
+    assert.deepEqual(meta.written, ["first"]);
+    assert.deepEqual(Object.keys(body.pages), ["first"]);
+    assert.deepEqual(body.pages.first, { en: "# First\n\n![drawing](first.svg)\n", zh: "# 第一页\n\n![图](first.svg)\n" });
+    assert.deepEqual(body.drawings, { "first.svg": "<svg/>\n" });
+    assert.deepEqual(owners, guideOwners(meta));
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
 
 test("system.guide-reader: missing guide round-trips empty metadata, body and synchronous owners", {
   tags: ["system.guide-reader"],
