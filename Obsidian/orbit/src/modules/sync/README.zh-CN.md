@@ -12,6 +12,7 @@
 - [`ways-out.ts`](ways-out.ts) 为每个 `StopCause` 写明由谁处理、怎样处理、用哪个按钮。文字写给不了解 Git 的人。缺少条目时无法通过类型检查。
 - [`said.ts`](said.ts) 把状态变成文字，并说明每个留下的文件该由谁处理：人、Orbit，或者一条规则。
 - `sync.changed` 表示应重新读取 `sync.status` 和 `sync.held`。短时间内的多次变化只通知一次。
+- `sync.status.ownCommits` 为 `null`，或列出本地提交编号 `head`、不能共享的原因 `reason` 和是否已经选择保留分支 `kept`。把该 `head` 传给 `sync.keep-branch` 可停止询问，传给 `sync.follow-again` 可另存分支并重新跟随，不改动文件。选择过期时返回 `accepted: false`。
 - `sync.choose` 只对显示过的版本生效。返回 `accepted: false` 表示文件又变了，需要再看一次。
 
-手机和平板没有 Git。`sync.status`、`sync.open` 和同步页在那里仍可使用；`sync.now`、`sync.held` 和 `sync.choose` 会拒绝，并说明可以改用 Obsidian Sync。
+手机和平板没有 Git。`sync.status`、`sync.open` 和同步页在那里仍可使用；`sync.now`、`sync.held`、`sync.choose`、`sync.keep-branch` 和 `sync.follow-again` 会拒绝，并说明可以改用 Obsidian Sync。

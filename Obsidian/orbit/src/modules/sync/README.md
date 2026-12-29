@@ -12,6 +12,7 @@ The status bar shows whether changes are out, waiting or stopped, and how many t
 - [`ways-out.ts`](ways-out.ts) says for every `StopCause` who gets it going, how, and with which button. Its words are for people who don't know Git. A missing entry fails the type check.
 - [`said.ts`](said.ts) puts the state into words and says whose turn it is with each held file: a person's, Orbit's or a rule's.
 - `sync.changed` means that `sync.status` and `sync.held` should be read again. A burst of changes is told once.
+- `sync.status.ownCommits` is `null` or gives the local `head`, the `reason` sharing stopped, and whether the person `kept` that branch. Pass that `head` to `sync.keep-branch` to stop asking or `sync.follow-again` to save the branch and resume following without editing files. A stale choice returns `accepted: false`.
 - `sync.choose` applies only to the versions that were shown. `accepted: false` means that the file has changed again and needs another look.
 
-Phones and tablets have no Git. `sync.status`, `sync.open` and the page still work there. `sync.now`, `sync.held` and `sync.choose` refuse and point to Obsidian Sync.
+Phones and tablets have no Git. `sync.status`, `sync.open` and the page still work there. `sync.now`, `sync.held`, `sync.choose`, `sync.keep-branch` and `sync.follow-again` refuse and point to Obsidian Sync.
