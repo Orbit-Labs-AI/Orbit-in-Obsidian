@@ -131,6 +131,17 @@ export class GitHub {
     } catch (error) { return { problem: error instanceof Failure ? error.problem : "failed" }; }
   }
 
+  find(repo: string, number: number): Item | undefined {
+    const prefix = repo.toLowerCase() + "#";
+    let newest = -1, found: Item | undefined;
+    for (const [key, { answer }] of this.#copies) {
+      if (key !== prefix + number && key !== prefix + 0 || answer.checked < newest) continue;
+      const item = answer.items.find(row => row.number === number);
+      if (item) { found = item; newest = answer.checked; }
+    }
+    return found;
+  }
+
   read(repo: string, number = 0, mode: Mode = "open"): Promise<Reading> {
     if (this.#closed || this.#ctx.signal.aborted) return Promise.resolve(empty("signed-out"));
     if (!repository(repo) || !Number.isSafeInteger(number) || number < 0) return Promise.resolve(empty("failed"));
@@ -183,7 +194,7 @@ export class GitHub {
       throw new Failure(this.#net.online ? "failed" : "offline");
     });
     signal.throwIfAborted();
-    const { status, headers: h } = answer, now = this.#ctx.now();
+    const { status, headers: h } = answer, now = Math.ceil(this.#ctx.now());
     const exhausted = h["x-ratelimit-remaining"] === "0", retry = h["retry-after"];
     const until = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "");
     const reset = Number(h["x-ratelimit-reset"]) * 1000;
@@ -278,7 +289,7 @@ export class GitHub {
     const conversation = [...comments, ...reviews].flatMap(page => page.rows.map(row => row.value))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const partial = !!(problem || items.at(-1)?.next || comments.at(-1)?.next || reviews.at(-1)?.next);
-    const answer: Reading = { source: "live", checked: this.#ctx.now(), partial, items: values, conversation,
+    const answer: Reading = { source: "live", checked: Math.floor(this.#ctx.now()), partial, items: values, conversation,
       ...(problem && { problem }), ...this.#wait() };
     return { answer, items, comments, reviews, size: JSON.stringify(answer).length };
   }

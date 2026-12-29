@@ -36,7 +36,7 @@ export class FakeGitHub {
     transport: async (request, signal, follow) => {
       const url = new URL(request.url), path = url.pathname;
       const headers = new Headers(request.headers), validator = headers.get("if-none-match") ?? "";
-      const user = headers.get("authorization") === "Bearer first" ? "alice" : headers.get("authorization") === "Bearer second" ? "bob" : "";
+      const user = headers.get("authorization") === "Bearer synthetic-first-entry" ? "alice" : headers.get("authorization") === "Bearer synthetic-second-entry" ? "bob" : "";
       this.requests.push({ path: path + url.search, validator, user, follow });
       if (url.origin !== "https://api.github.com" || !user) return response(401);
       let value: unknown;

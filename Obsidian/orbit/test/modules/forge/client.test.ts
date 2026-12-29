@@ -11,7 +11,7 @@ function start() {
   const scheduler = new Work(new Device(world, []).clock, (_, error) => { throw error; });
   const work = scheduler.jobs("forge:", stop.signal, () => signal => ({ signal } as Speaker), async () => assert.fail());
   let refused = 0;
-  const client = new GitHub({ signal: stop.signal, work, now: () => world.now }, fake.controller.service, "first", () => { refused++; });
+  const client = new GitHub({ signal: stop.signal, work, now: () => world.now }, fake.controller.service, "synthetic-first-entry", () => { refused++; });
   return { world, fake, client, stop, scheduler, refused: () => refused };
 }
 
@@ -49,7 +49,7 @@ test("a whole pull request read, its checks, conversation and reviews are shared
   assert.equal(fake.requests.length, 4);
   assert.ok(reads.every(read => read.items[0]?.checks === "success" && read.items[0]?.state === "merged" && read.conversation.length === 2));
   assert.ok(fake.requests.every(req => !req.follow && req.user === "alice"));
-  assert.ok(!JSON.stringify(fake.requests).includes("first"));
+  assert.ok(!JSON.stringify(fake.requests).includes("synthetic-first-entry"));
 });
 
 test("GraphQL errors and missing states are not success, open, or zero checks", async () => {
