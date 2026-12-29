@@ -10,7 +10,7 @@ import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { stubIdentityModule } from "./team-fixtures.ts";
 import { Device } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
