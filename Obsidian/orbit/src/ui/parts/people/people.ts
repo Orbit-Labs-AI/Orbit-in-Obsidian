@@ -48,7 +48,7 @@ export function choices<Value>(spec: PeopleSpec<Value>, workspace: Workspace) {
 export const People = component({
   id: "people",
   name: ["选择成员", "Choose people"],
-  purpose: ["按姓名、登录名或曾用名选择，一次保存全部更改。", "Find a person by name, login or former name and save the choices together."],
+  purpose: ["按姓名、登录名或曾用名选择，一次保存全部修改。", "Find a person by name, login or former name and save the choices together."],
   props: { open: s.own<() => ReturnType<typeof choices>>(), close: s.own<CloseSlip>() },
   words: {}, role: "group",
   keys: [{ press: "Enter", does: ["选择当前项", "Chooses the current row"] }, { press: "Escape", does: ["取消", "Cancels the changes"] }],

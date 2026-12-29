@@ -25,7 +25,7 @@ If Orbit opens before Sync finishes, it asks whether anyone else uses this vault
 
 ## Private API boundary
 
-[The reader](borrowed.ts) checks these internal members of Obsidian 1.16.2 at use time. The [installed-app test](../../../test/platform/obsidian-sync/installed-app.test.ts) records all 15 groups observed in that version, including the 6 that Orbit no longer calls.
+[The reader](borrowed.ts) checks these internal members of Obsidian 1.16.2 at use time. The [installed-app test](../../../test/platform/obsidian-sync/installed-app.test.ts) checks the interfaces observed in that version, including those Orbit no longer calls.
 
 | Source | What Orbit reads or calls |
 | --- | --- |

@@ -7,7 +7,7 @@ Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and 
 | Property | Value |
 | --- | --- |
 | Module | `diagram` |
-| Needs | `component` |
+| Needs | [`component`](component.md) |
 | Availability | Can be switched off |
 | Platforms | 15 all, 4 different ([details](platforms.md)) |
 

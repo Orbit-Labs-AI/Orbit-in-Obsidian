@@ -30,7 +30,7 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "This account is currently unavailable.",
   },
   "stale-account-selection": {
-    zh: "该账号状态已变更，请重新确认选择。",
+    zh: "该账号状态已变化，请重新确认选择。",
     en: "This account changed since it was selected. Reconfirm your choice.",
   },
   "provider-not-found": {

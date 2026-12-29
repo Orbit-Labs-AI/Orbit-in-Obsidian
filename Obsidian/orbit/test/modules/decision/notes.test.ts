@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createDecision, decisionModule, decisions, getDecision, decisionPlaces, placeDecision, quickDecision, undoPlacement } from "../../../src/contracts/decision.ts";
+import { createDecision, decisionModule, decisions, getDecision, decisionPlaces, keepPlacements, placeDecision, quickDecision, undoPlacement } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
@@ -9,10 +9,10 @@ import { desk, DELTA, Desk } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Clock } from "./fixture.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
-import { offer, updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { syncModule, transport, type Transport } from "../../../src/contracts/sync.ts";
-import { locations } from "../../../src/modules/decision/placement.ts";
+import { blockText, locations } from "../../../src/modules/decision/placement.ts";
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
@@ -223,4 +223,39 @@ test("a Team quick conversion opens the vote in one reversible act and leaves no
   await start();
   assert.equal([...one.orbit.me.all(decisions)].length, 0);
   await one.close();
+});
+
+test("quick conversion preflights the 500-card index limit and rolls back note text if indexing fails after writing", { tags: ["decision.quick", "decision.places"] }, async () => {
+  const fullCards = Array.from({ length: 500 }, (_, n) => blockText(`decision:d${String(n).padStart(4, "0")}`, `Card ${n}`)).join("\n\n");
+  const fullNote = `${fullCards}\n\nWhich paper?\n- Smooth\n- Rough\n`;
+  assert.equal(locations(fullNote).length, 500);
+  const { one, read, me, text } = await setup(fullNote);
+  const since = (await read()).version;
+  await assert.rejects(one.finish(me.call(quickDecision, {
+    path: DELTA, at: fullNote.indexOf("- Smooth"), end: fullNote.length, since,
+  })), { code: "too-many" });
+  assert.equal([...me.all(decisions)].length, 0);
+  assert.equal(text(), fullNote);
+  await one.close();
+
+  const blockIndex = contract({ id: "access", name: { en: "Access", zh: "权限" }, what: { en: "Blocks indexing", zh: "阻止索引" }, guards: true });
+  const guard: Module = {
+    of: blockIndex,
+    load: async () => ({ default: implement(blockIndex, () => ({ guard: {
+      sees: () => true,
+      may: ({ operation }) => operation === keepPlacements ? { yes: false, code: "failed", says: { en: "Index unavailable", zh: "索引不可用" } } : { yes: true },
+    } })) }),
+  };
+  const second = await desk({ [DELTA]: before }, true, [...modules, guard]);
+  await second.world.finish(second.orbit.part("document").start());
+  await second.world.finish(second.orbit.part("decision").start());
+  await second.world.run();
+  const secondSince = (await second.read({ file: DELTA })).version;
+  const norm = before.replaceAll("\r\n", "\n");
+  await assert.rejects(second.finish(second.orbit.me.call(quickDecision, {
+    path: DELTA, at: norm.indexOf("- Smooth"), end: norm.indexOf("\n\n"), since: secondSince,
+  })), { code: "failed" });
+  assert.equal([...second.orbit.me.all(decisions)].length, 0);
+  assert.equal(second.pages.files.get(DELTA), before);
+  await second.close();
 });

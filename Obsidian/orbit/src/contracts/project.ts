@@ -1,4 +1,5 @@
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, point, shape, text, way, writes } from "../kernel/index.ts";
+import { nameSources as componentNames } from "./component.ts";
 import { reference } from "./reference.ts";
 import type { FieldOf, Json, Key, Language, Look, Name, Of, Rec, Revision, Watch } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew, parts } from "./detail.ts";
@@ -224,7 +225,7 @@ export const makeProject = operation({
 export const listSuggestions = operation({
   id: "project.list-suggestions", feature: "project.suggest", does: "read", agent: "may", uses: [files],
   name: { zh: "查看推荐的文件夹与仓库", en: "List suggested folders and repositories" },
-  what: { zh: "列出名称相配、还没有归属的文件夹：配还没有文件夹的项目，或配团队工作区文件里的仓库。由人决定是否采用。", en: "Lists folders that belong to nothing yet and whose name fits a project without a folder, or a repository of the workspace file. A person decides whether to take one." },
+  what: { zh: "列出名称相配、还没有归属的文件夹：配还没有文件夹的项目，或配团队工作空间文件里的仓库。由人决定是否采用。", en: "Lists folders that belong to nothing yet and whose name fits a project without a folder, or a repository of the workspace file. A person decides whether to take one." },
   input: shape({ project: maybe(which) }),
   output: shape({ suggestions: list(shape({ project: orNull(key("project")), folder, repository: orNull(perRepository), name: projects.fields.name }), 200) }),
 });
@@ -290,6 +291,10 @@ export const fitsProject = (action: "open" | "make") => (about: Json | undefined
   return fits;
 };
 
+export const projectBlockNames = give(componentNames, {
+  id: "project.block-names", feature: "component.kinds", data: { space: "project" },
+});
+
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   needs: [detailModule], collections: [projects],
@@ -299,6 +304,7 @@ export const projectModule = contract({
   },
   events: [created, deleted, restored, updated],
   gives: [
+    projectBlockNames,
     command(openNew, { id: "project.create", name: { zh: "新建项目", en: "New project" }, input: { by: createProject.id }, icon: "folder-plus" }),
     give(items, { id: "project.item", feature: "project.page", data: projectItem }),
     way("menu", makeProject, { id: "project.make-here", at: "file", only: ["folder"], group: "change", icon: "folder-plus", fits: fitsProject("make") }),

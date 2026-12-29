@@ -1,4 +1,4 @@
-import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
+import { clausesOf, placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
 import { repeat } from "../../contracts/repeat.ts";
 import type { Key, Name, Type } from "../../kernel/index.ts";
 import { samePerson, type Stamped } from "../../shared/author.ts";
@@ -49,6 +49,24 @@ export function controlOf(type: Type<any>): Control {
   if (type.json["type"] === "string" && !type.json["enum"]) return "line";
   if (type.of) return controlOf(type.of);
   throw new TypeError("no control changes a value of this type");
+}
+
+export interface RowClause { readonly field: string; readonly text: string }
+export interface FactRow { readonly controls: readonly RowClause[]; readonly quiet: string | null }
+
+const capEn = (text: string): string => text ? text[0]!.toUpperCase() + text.slice(1) : text;
+
+export function rowOf(words: Name, language: "zh" | "en", changes: ReadonlySet<string>): FactRow {
+  const { state: hasState, rest } = clausesOf(words[language], language);
+  const controls: RowClause[] = hasState ? [{ field: "state", text: "{state}" }] : [];
+  const quietParts: string[] = [];
+  for (const clause of rest) {
+    const editable = placesOf(clause).filter(place => changes.has(place));
+    if (editable.length === 1) controls.push({ field: editable[0]!, text: language === "en" ? capEn(clause) : clause });
+    else quietParts.push(clause);
+  }
+  const sep = language === "zh" ? "，" : ", ";
+  return { controls, quiet: quietParts.length ? (language === "en" ? capEn(quietParts.join(sep)) : quietParts.join(sep)) : null };
 }
 
 /** The one sentence of facts: what the kind says, and each further fact as one more clause before the stop. */

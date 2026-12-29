@@ -102,6 +102,17 @@ test("selectWindowsArchive picks x64 app payload over arm64 from NSIS listing", 
   assert.equal(selectWindowsArchive("no archives here", "x64"), null);
 });
 
+test("hosted installers pin each x64 desktop release and reject unsupported machines", async () => {
+  const { desktopInstaller } = await import("./windows-app.mjs");
+  assert.deepEqual(desktopInstaller("win32", "x64"), { url: OBSIDIAN_WINDOWS_URL, sha256: OBSIDIAN_WINDOWS_SHA256 });
+  assert.deepEqual(desktopInstaller("linux", "x64"), {
+    url: "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian_1.16.2_amd64.deb",
+    sha256: "e9423adc37eda5fd60abb335a4c3b5e008c204ec90dfb59b7ab68dc557bcaeaf",
+  });
+  assert.throws(() => desktopInstaller("linux", "arm64"), /unsupported/i);
+  assert.throws(() => desktopInstaller("darwin", "x64"), /unsupported/i);
+});
+
 test("windows-app workflow uses read-only permissions, pinned GitHub actions, and bounded runtime", async () => {
   const workflow = await readFile(new URL("../../../../.github/workflows/windows-app.yml", import.meta.url), "utf8");
   const actions = [...workflow.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]!);
@@ -109,7 +120,17 @@ test("windows-app workflow uses read-only permissions, pinned GitHub actions, an
   for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/);
   assert.doesNotMatch(workflow, /pull_request_target/);
   assert.match(workflow, /^permissions:\n  contents: read$/m);
-  assert.match(workflow, /runs-on: windows-latest/);
+  assert.match(workflow, /runs-on: \$\{\{ matrix\.os \}\}/);
+  assert.match(workflow, /os: \[windows-latest, ubuntu-latest\]/);
+  assert.match(workflow, /fail-fast: false/);
+  assert.match(workflow, /shard: \[1, 2, 3, 4, 5\]/);
+  assert.match(workflow, /SHARD: \$\{\{ matrix\.shard \}\}\/5/);
+  assert.match(workflow, /xvfb-run -a/);
+  assert.match(workflow, /npm run test:apps -- --shard "\$SHARD" --package-dir "\$RUNNER_TEMP\/orbit" --json/);
+  assert.doesNotMatch(workflow, /npm run build|continue-on-error/);
+  assert.match(workflow, /if: always\(\)/);
+  assert.match(workflow, /name: orbit-app-\$\{\{ runner\.os \}\}-\$\{\{ matrix\.shard \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /if-no-files-found: error/);
   assert.match(workflow, /timeout-minutes: 10/);
   assert.match(workflow, /fetch-depth: 0/);
   assert.match(workflow, /persist-credentials: false/);

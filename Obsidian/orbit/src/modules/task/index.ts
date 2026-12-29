@@ -1,6 +1,7 @@
 import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { oldTaskWriter, taskModule } from "../../contracts/task.ts";
 import { implement, type Draw } from "../../kernel/index.ts";
+import { taskKindCode, taskTagNamesSource } from "./blocks.ts";
 import { countedTasks } from "./counted.ts";
 import { datedTasks } from "./dated.ts";
 import { notes } from "./notes.ts";
@@ -28,6 +29,8 @@ export function createTaskModule(options: TaskOptions = {}) {
     const work = new Work(context, options), sources = sourcesOf(work), notebook = notes(work), item = page(work, sources);
     return {
       gives: {
+        "task.block": taskKindCode,
+        "task.block-tags": taskTagNamesSource(context),
         "task.counted": countedTasks,
         "task.dated": datedTasks(work),
         "task.item": item,

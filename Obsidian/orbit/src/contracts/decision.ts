@@ -1,11 +1,13 @@
 import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
+import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
 import { decisionDrafts, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft } from "./decision-drafts.ts";
 import { decisionHistory } from "./decision-history.ts";
 export { DECISION_DRAFT_UNDO_MS, decisionDrafts, discardDecisionDraft, draftSources, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft, type DecisionDraftKey } from "./decision-drafts.ts";
 export { decisionHistory, decisionHistoryKinds, decisionHistoryStates } from "./decision-history.ts";
+export { correctionBetween, plain, sameWordings, standing, wordingOf } from "./decision-wording.ts";
 import { act, detailModule, itemKind, items, openNew, parts } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
@@ -89,164 +91,6 @@ export const decisionFields = {
   priority: { zh: "优先级", en: "Priority" }, related: { zh: "相关", en: "Related" }, follows: { zh: "源自决策", en: "Follows from" }, replaces: { zh: "取代", en: "Replaces" }, archived: { zh: "已归档", en: "Archived" },
 } as const satisfies Record<string, Name>;
 
-type Wording = Pick<Decision, "question" | "options" | "same"> & Partial<Pick<Decision, "several" | "own">>;
-export const plain = (words: string): string => words.normalize("NFC").trim().replace(/\s+/gu, " ");
-/** The wording that an answer belongs to: the question and its options, whatever their order. */
-type NormalizedWording = { readonly question: string; readonly options: readonly (readonly [string, string])[] };
-const normalizeWording = ({ question, options }: Pick<Wording, "question" | "options">): NormalizedWording => ({
-  question: plain(question),
-  options: options.map(({ id, words }) => [id, plain(words)] as const).sort(([a], [b]) => a < b ? -1 : 1),
-});
-const hashWording = (state: NormalizedWording, several?: boolean, own?: boolean): string =>
-  digest(JSON.stringify([state.question, state.options, ...several ? ["several"] : [], ...own ? ["own"] : []]));
-export const wordingOf = ({ question, options, several, own }: Omit<Wording, "same">): string =>
-  hashWording(normalizeWording({ question, options }), several, own);
-export function correctionBetween(before: Pick<Wording, "question" | "options">, after: Pick<Wording, "question" | "options">, from: string, to: string): Correction {
-  const question = plain(before.question) !== plain(after.question) ? { was: before.question, now: after.question } : undefined;
-  const prior = new Map(before.options.map(one => [one.id, one.words]));
-  const options = after.options.flatMap(({ id, words }) => {
-    const was = prior.get(id);
-    return was !== undefined && plain(was) !== plain(words) ? [{ id, was, now: words }] : [];
-  });
-  return { from, to, ...question && { question }, ...options.length && { options } };
-}
-const addEdge = (map: Map<string, Set<string>>, from: string, to: string) => {
-  if (from === to) return;
-  let set = map.get(from);
-  if (!set) map.set(from, set = new Set());
-  set.add(to);
-};
-const reachable = (start: string, edges?: ReadonlyMap<string, ReadonlySet<string>>): string[] => {
-  const seen = new Set([start]);
-  if (edges) for (const value of seen) for (const next of edges.get(value) ?? []) seen.add(next);
-  return [...seen];
-};
-const rootsOf = (start: string, back?: ReadonlyMap<string, ReadonlySet<string>>): string[] => {
-  const seen = reachable(start, back);
-  const roots = seen.filter(value => !(back?.get(value)?.size));
-  return roots.length ? roots : seen;
-};
-const combineWordings = (questions: readonly string[], options: readonly (readonly [string, readonly string[]])[], cap: number): NormalizedWording[] => {
-  let states: NormalizedWording[] = questions.slice(0, cap).map(question => ({ question, options: [] }));
-  for (const [id, values] of options) {
-    const next: NormalizedWording[] = [];
-    for (const state of states) {
-      for (const words of values) {
-        next.push({ question: state.question, options: [...state.options, [id, words]] });
-        if (next.length >= cap) break;
-      }
-      if (next.length >= cap) break;
-    }
-    states = next;
-  }
-  return states;
-};
-/** Every wording that means the same as the one that stands, by the corrections that people marked as such. */
-export function sameWordings(row: Wording): ReadonlySet<string> {
-  const initial = normalizeWording(row), current = hashWording(initial, row.several, row.own);
-  const found = new Set([current]);
-  if (!row.same.length) return found;
-  const incident = new Map<string, number[]>();
-  const link = (hash: string, index: number) => {
-    let list = incident.get(hash);
-    if (!list) incident.set(hash, list = []);
-    list.push(index);
-  };
-  for (let i = 0; i < row.same.length; i++) {
-    const { from, to } = row.same[i]!;
-    link(from, i);
-    link(to, i);
-  }
-  const visited = new Uint8Array(row.same.length);
-  const components: {
-    hashes: Set<string>;
-    edges: Correction[];
-    qBack: Map<string, Set<string>>;
-    oBack: Map<string, Map<string, Set<string>>>;
-  }[] = [];
-  for (let i = 0; i < row.same.length; i++) {
-    if (visited[i]) continue;
-    const hashes = new Set<string>(), edges: Correction[] = [];
-    const qBack = new Map<string, Set<string>>(), oBack = new Map<string, Map<string, Set<string>>>();
-    const queue = [i];
-    visited[i] = 1;
-    while (queue.length) {
-      const edge = row.same[queue.pop()!]!;
-      edges.push(edge);
-      hashes.add(edge.from);
-      hashes.add(edge.to);
-      if (edge.question) addEdge(qBack, plain(edge.question.now), plain(edge.question.was));
-      for (const opt of edge.options ?? []) {
-        let map = oBack.get(opt.id);
-        if (!map) oBack.set(opt.id, map = new Map());
-        addEdge(map, plain(opt.now), plain(opt.was));
-      }
-      for (const hash of [edge.from, edge.to]) {
-        for (const next of incident.get(hash) ?? []) if (!visited[next]) { visited[next] = 1; queue.push(next); }
-      }
-    }
-    components.push({ hashes, edges, qBack, oBack });
-  }
-  const rewind = (state: NormalizedWording, qBack: ReadonlyMap<string, ReadonlySet<string>>, oBack: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>) =>
-    combineWordings(rootsOf(state.question, qBack), state.options.map(([id, words]) => [id, rootsOf(words, oBack.get(id))] as const), 64);
-  const matched = new Set<number>();
-  const known = new Map<string, NormalizedWording>([[current, initial]]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (let i = 0; i < components.length; i++) {
-      if (matched.has(i)) continue;
-      const comp = components[i]!;
-      let hits = false;
-      for (const hash of found) if (comp.hashes.has(hash)) { hits = true; break; }
-      const discovered: [string, NormalizedWording][] = [];
-      for (const state of known.values()) {
-        for (const cand of rewind(state, comp.qBack, comp.oBack)) {
-          const hash = hashWording(cand, row.several, row.own);
-          if (comp.hashes.has(hash)) {
-            hits = true;
-            discovered.push([hash, cand]);
-          }
-        }
-      }
-      if (!hits) continue;
-      matched.add(i);
-      grew = true;
-      for (const hash of comp.hashes) found.add(hash);
-      for (const [hash, state] of discovered) if (!known.has(hash)) known.set(hash, state);
-    }
-  }
-  if (matched.size) {
-    const qAdj = new Map<string, Set<string>>(), oAdj = new Map<string, Map<string, Set<string>>>();
-    for (const i of matched) {
-      for (const edge of components[i]!.edges) {
-        if (edge.question) {
-          const was = plain(edge.question.was), now = plain(edge.question.now);
-          addEdge(qAdj, was, now);
-          addEdge(qAdj, now, was);
-        }
-        for (const opt of edge.options ?? []) {
-          let map = oAdj.get(opt.id);
-          if (!map) oAdj.set(opt.id, map = new Map());
-          const was = plain(opt.was), now = plain(opt.now);
-          addEdge(map, was, now);
-          addEdge(map, now, was);
-        }
-      }
-    }
-    const qVals = reachable(initial.question, qAdj);
-    const oVals = initial.options.map(([id, words]) => [id, reachable(words, oAdj.get(id))] as const);
-    let total = qVals.length;
-    for (const [, values] of oVals) total *= values.length;
-    if (total > 1 && total <= 512) {
-      for (const combo of combineWordings(qVals, oVals, 512)) found.add(hashWording(combo, row.several, row.own));
-    }
-  }
-  return found;
-}
-/** The outcome, as long as it answers the wording that stands. */
-export const standing = (row: Wording & Pick<Decision, "outcome">): Outcome | null =>
-  row.outcome && sameWordings(row).has(row.outcome.wording) && row.outcome.options.every(id => row.options.some(one => one.id === id)) ? row.outcome : null;
 
 export const decisionStates = {
   applied: { zh: "已落实", en: "Carried out" }, draft: { zh: "草稿", en: "Draft" }, counting: { zh: "计票中", en: "Counting" }, tie: { zh: "平票", en: "Tie" },
@@ -572,23 +416,23 @@ export const applied = event({ id: "decision.applied", feature: "decision.apply"
 export const voteCast = event({ id: "decision.vote-cast", feature: "decision.vote", name: { zh: "有人投票", en: "Vote cast" }, of: decisions, is: "changed", fields: ["ballots"] });
 export const started = event({ id: "decision.started", feature: "decision.start-end", name: { zh: "投票开始", en: "Vote started" }, of: decisions, is: "changed", fields: ["asked"] });
 export const turned = signal<{ readonly decision: DecisionKey; readonly state: DecisionState }>({ id: "decision.turned", feature: "decision.state", name: { zh: "到时间，状态变了", en: "Its time came and the state changed" } });
-const on = itemKind("decision");
+const on = itemKind("decision"), relationsTab = { id: "relations", name: { zh: "关联", en: "Relations" }, order: 200 } as const;
 export const decisionItem = on.item({
   name: { zh: "决策", en: "Decision" }, icon: "scale", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
     question: on.field(f.question, { name: decisionFields.question, in: "title", write: ({ key, revision }, question) => act(updateDecision, { decision: key, set: { question: question ?? "" } }, [revision]) }),
-    closes: on.field(maybe(day()), { name: decisionFields.closes, in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),
+    closes: on.field(maybe(day()), { name: decisionFields.closes, icon: "calendar", in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),
     owner: on.field(maybe(person), { name: { zh: "发起人", en: "Owner" }, in: "sentence", for: "team" }),
     decider: on.field(maybe(person), { name: { zh: "作决定的人", en: "Who decides" }, in: "sentence", for: "team" }),
     preparedBy: on.field(maybe(text(300)), { name: { zh: "拟定人", en: "Prepared by" }, in: "sentence" }),
     hour: on.field(maybe(text(5)), { name: { zh: "截止时刻", en: "Hour of the deadline" }, in: "sentence", for: "team" }),
     voted: on.field(maybe(whole(0, 1_000)), { name: { zh: "投票人数", en: "How many voted" }, in: "sentence", for: "team", unit: { one: { zh: "人", en: "person" }, many: { zh: "人", en: "people" } } }),
     closed: on.field(maybe(day()), { name: { zh: "哪天结束", en: "The day it ended" }, in: "sentence" }),
-    again: on.field(f.again, { name: decisionFields.again, in: "facts", write: ({ key, revision }, again) => act(updateDecision, { decision: key, set: { again: again ?? null } }, [revision]) }),
+    again: on.field(f.again, { name: decisionFields.again, icon: "repeat", in: "facts", write: ({ key, revision }, again) => act(updateDecision, { decision: key, set: { again: again ?? null } }, [revision]) }),
     related: on.field(f.related, { name: decisionFields.related, in: "facts" }),
     sourceNote: on.field(sourceNote, { name: { zh: "来源笔记", en: "Source note" }, in: "facts" }),
     voters: on.field(f.voters, { name: { zh: "投票人", en: "Voters" }, in: "facts", for: "team" }),
-    priority: on.field(f.priority, { name: decisionFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
+    priority: on.field(f.priority, { name: decisionFields.priority, icon: "flag", in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
     options: on.field(f.options, { name: decisionFields.options, in: "rows" }),
     reason: on.field(f.reason, { name: decisionFields.reason, in: "text", shown: "set", write: ({ key, revision }, reason) => act(updateDecision, { decision: key, set: { reason: String(reason ?? "") } }, [revision]) }),
     background: on.field(f.background, { name: decisionFields.background, in: "text", shown: "set", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
@@ -602,7 +446,7 @@ export const decisionItem = on.item({
     { for: "team", has: ["decider", "closed"], words: { zh: "{state}，{decider}在{closed}作出决定。", en: "{state} by {decider} on {closed}." } },
     { for: "team", has: ["decider"], words: { zh: "{state}，由{decider}决定。", en: "{state}: {decider} decides." } },
     { for: "team", has: ["voted", "closed"], words: { zh: "{state}，{voted}投票，{closed}截止。", en: "{state}, {voted} voted until {closed}." } },
-    { for: "team", has: ["owner", "closes", "hour"], words: { zh: "{state}，{owner}发起，{closes} {hour} 截止。", en: "{state}, asked by {owner}, open until {closes}, {hour}." } },
+    { for: "team", has: ["owner", "closes", "hour"], words: { zh: "{state}，{owner}发起，{closes} {hour} 截止。", en: "{state}, asked by {owner}, open until {hour} on {closes}." } },
     { for: "team", has: ["owner", "closes"], words: { zh: "{state}，{owner}发起，{closes}截止。", en: "{state}, asked by {owner}, open until {closes}." } },
     { for: "team", has: ["owner"], words: { zh: "{state}，{owner}发起，{closes}。", en: "{state}, asked by {owner}, {closes}." } },
     { for: "team", has: ["counting"], words: { zh: "{state}，约两分钟后有结果。", en: "{state}, with the result in about two minutes." } },
@@ -616,10 +460,10 @@ export const decisionItem = on.item({
     options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" }, edit: { zh: "编辑选项和优缺点", en: "Edit options and points" } }),
     reason: on.part({ name: decisionFields.reason, place: "centre", order: 150, as: "text", empty: { zh: "为什么这样决定，以后回头看时用得着", en: "Why it was decided so, for the day you look at it again" } }),
     background: on.part({ name: decisionFields.background, place: "centre", order: 50, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
-    votes: on.part({ name: { zh: "投票情况", en: "The vote" }, place: "folded", order: 50, as: "own", for: "team" }),
-    objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 60, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
+    votes: on.part({ name: { zh: "投票", en: "Votes" }, place: "folded", order: 140, as: "own", for: "team" }),
+    objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 150, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
-      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
+      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, tab: relationsTab, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
         chosen: ({ key, revision }, all) => act(updateTask, { tasks: all.map(one => one.key), set: { prerequisites: { add: [key] } } }, [revision, ...all.map(one => one.revision)]),
@@ -627,16 +471,16 @@ export const decisionItem = on.item({
     }),
     places: on.part({ name: { zh: "所在笔记", en: "Source notes" }, place: "folded", order: 205, as: "rows" }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: decisionFields.related, place: "folded", order: 210, as: "rows",
+      name: decisionFields.related, place: "folded", order: 210, tab: relationsTab, as: "rows",
       add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { related: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    follows: on.part<"decision">({ name: decisionFields.follows, place: "folded", order: 215, as: "rows",
+    follows: on.part<"decision">({ name: decisionFields.follows, place: "folded", order: 215, tab: relationsTab, as: "rows",
       add: { name: { zh: "添加前一条决策", en: "Add an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { follows: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, as: "rows",
+    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, tab: relationsTab, as: "rows",
       add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { replaces: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    history: on.part({ name: { zh: "历史记录", en: "History" }, place: "folded", order: 230, as: "own" }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "own" }),
   },
   creates: {
     by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], asks: { zh: "要决定什么？", en: "What has to be decided?" }, missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
@@ -652,6 +496,36 @@ export const openDecisions = operation({
 });
 
 export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
+
+export const decisionBoardKind: KindData = {
+  of: "decision",
+  name: { zh: "决策", en: "Decisions" },
+  icon: "scale",
+  fields: {
+    state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 130 },
+    votes: { name: { zh: "投票", en: "Votes" }, for: "team", can: ["column"], width: 96 },
+    closes: { name: decisionFields.closes, none: { zh: "无截止时间", en: "No deadline" }, can: ["column", "order", "filter"], width: 136 },
+    outcome: { name: decisionFields.outcome, none: { zh: "未定", en: "Undecided" }, can: ["column"], width: 180 },
+    priority: { name: decisionFields.priority, can: ["column", "group", "order", "filter"], width: 84 },
+    owner: { name: { zh: "发起人", en: "Owner" }, for: "team", can: ["column", "group", "filter"], width: 124 },
+    again: { name: decisionFields.again, can: ["column", "order", "filter"], width: 120, rare: true },
+    waitingMe: { name: { zh: "待我处理", en: "Needs me" }, for: "team", can: ["filter"] },
+    due: { name: { zh: "该再看一次", en: "Look again" }, can: ["filter"] },
+    older: { name: { zh: "较早结束", en: "Older closed" }, can: ["filter"] },
+    archived: { name: decisionFields.archived, can: ["filter"] },
+  },
+  chips: {
+    open: { name: { zh: "待决定", en: "Open" }, filters: { state: ["open", "draft", "counting", "tie", "unanswered", "incomplete"] } },
+    mine: { name: { zh: "待我处理", en: "Needs me" }, for: "team", tone: "warn", filters: { waitingMe: [true] } },
+    due: { name: { zh: "该再看一次", en: "Look again" }, filters: { due: [true] } },
+  },
+  views: {
+    list: { layout: "list", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome"], done: 0 },
+    table: { layout: "table", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome", "priority", "owner"], done: 0 },
+    columns: { layout: "columns", group: "state", order: [{ field: "closes" }], fields: ["votes", "closes", "outcome"], done: "all" },
+  },
+  states: { done: { older: [true] }, archived: { archived: [true] } },
+};
 
 export const decisionBlockKind = give(kinds, {
   id: "decision.block", feature: "component.decision-block", order: 60,
@@ -681,11 +555,11 @@ const metrics: readonly Metric[] = [
   { id: "decision.open", name: { zh: "待决定的问题", en: "Open decisions" }, unit: units.decisions, now: true, how: { zh: "现在还没有结果的问题，归档的和已被取代的不算。", en: "Questions without an outcome now, except archived and replaced ones." } },
 ];
 
-const path = text(1_100, { zh: "笔记在库中的路径", en: "Path of the note in the vault" });
+const path = text(1_100, { zh: "笔记在仓库中的路径", en: "Path of the note in the vault" });
 const since = text(40, { zh: "读取笔记时的版本", en: "Note version that was read" });
 const at = whole(0, 100_000_000, { zh: "正文的位置，按换行符计数", en: "Offset in the note with LF line endings" });
 const location = { path: maybe(path), since: maybe(since), at: maybe(at) };
-const receipt = text(200, { zh: "这次插入的撤销凭据", en: "Receipt for undoing this insertion" });
+const receipt = text(200, { zh: "这次插入的撤销密钥", en: "Receipt for undoing this insertion" });
 const placedNote = { decision, block: text(8_192), path: orNull(path), version: orNull(since), receipt: orNull(receipt) };
 const place = shape({ file: fileKey, path: orNull(path), state: one(["here", "archived", "deleted", "pending"]), at: list(at, 500) });
 
@@ -759,6 +633,7 @@ export const decisionModule = contract({
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,
+    give(boardKinds, { id: "decision.board", feature: "board.kinds", data: decisionBoardKind }),
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),

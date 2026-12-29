@@ -31,19 +31,26 @@ export function notes(work: Work) {
       await caller.call(writePage, {});
     });
   };
+  let watching = false;
+  const watch = () => {
+    if (watching || !context.isOn(docmodelModule) || !context.has(files)) return;
+    watching = true;
+    context.live(tasks, { where: row => !row.$.private }, rows => {
+      if (hasTasks || rows.length) changed();
+      hasTasks = rows.length > 0;
+    });
+    context.hear(registerChanged, () => { if (hasTasks) changed(); });
+    context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); });
+  };
   function receive(next: ManagedNotes) {
     provider = next;
     first.resolve(next);
+    watch();
     if (hasTasks) changed();
   }
-  context.live(tasks, { where: row => !row.$.private }, rows => {
-    if (hasTasks || rows.length) changed();
-    hasTasks = rows.length > 0;
-  });
-  context.hear(registerChanged, () => { if (hasTasks) changed(); });
-  context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); });
   const declared = Promise.withResolvers<number>();
   context.modules(parts => {
+    watch();
     declared.resolve(parts.flatMap(({ of }) => of.gives ?? []).filter(gift =>
       gift.to === beside && "data" in gift && typeof gift.data === "object" && gift.data !== null && "readable" in gift.data && gift.data.readable === true).length);
   });
@@ -61,7 +68,7 @@ export function notes(work: Work) {
   work.onBeside();
   async function publish<Input>(turn: Turn, request: ManagedWork<Input>, retry = true): Promise<void> {
     const [notes, expected, sources] = await Promise.all([open(), declared.promise, work.discussions()]);
-    if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
+    if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Threads are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
     const compose = () => readable({
       rows: work.rows(turn, "shared"), today: work.today, eye: turn, say: words => context.say(words),
       ...(context.workspace.kind === "solo" && { solo: context.me }),

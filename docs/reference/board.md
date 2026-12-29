@@ -16,6 +16,7 @@ Tasks as Today, list, table and columns.
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `board.open` | Open the board | — | `board.open` | — |
+| `board.refresh` | Refresh board | — | `board.refresh` | — |
 
 ## Operations
 
@@ -42,6 +43,39 @@ Returns a link to this view and puts it in the clipboard for a person; how it lo
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `link` | `string (<= 100000)` | Yes | The link to the view |
+
+### Create personal board note (`board.create-member-note`)
+
+Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; Team space; uses `files` |
+| Feature | `board.visit-view` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `person` | `string (<= 80)` | Yes | Member identity |
+| `name` | `string (<= 120)` | No | Display name |
+| `folder` | `string (<= 400)` | No | Target folder |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1000)` | Yes | — |
+| `link` | `string (<= 100000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | Specify a member |
+| `not-written` | Could not write the member board note; check the folder and try again |
+| `team-only` | Member board notes are only available in a team workspace |
 
 ### Save a view (`board.create-view`)
 
@@ -332,6 +366,27 @@ Opens the board, with a view or filters if you like, for this visit only.
 }
 ```
 
+### Refresh board (`board.refresh`)
+
+Rereads local records and notes and updates the current board view, even offline or with sync off.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `board.refresh` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `refreshed` | `boolean` | Yes | — |
+| `at` | `number (>= 0)` | Yes | — |
+
 ### Remember how the board looks (`board.update-look`)
 
 Remembers on this device which view was open and what isn't saved yet.
@@ -398,4 +453,4 @@ Renames it, or keeps how it looks now. Only what changes; clear and drop take th
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `board.list` | Read the board | `board.list` | The groups, items and counts of a view, exactly as a person sees them. |
-| `board.visit-view` | A visit to a view | `board.copy-link` | Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved. |
+| `board.visit-view` | A visit to a view | `board.copy-link`, `board.create-member-note` | Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved. Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files. |

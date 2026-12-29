@@ -262,9 +262,22 @@ test("private-to-common write audit keeps ranks, repeating successors, shared fi
   strictEqual(me.get(tasks, privSibling)!.parent, null);
 
   const sharedLogBeforeMove = device.disk.names("log/").map(p => device.disk.peek(p)).join("");
-  await world.finish(me.call(moveTask, { tasks: [privSibling], parent: shared2 }));
-  strictEqual(me.get(tasks, privSibling)!.parent, shared2);
-  strictEqual(device.disk.names("log/").map(p => device.disk.peek(p)).join(""), sharedLogBeforeMove, "moving private task under shared parent writes nothing to shared log");
+  const privLogBeforeMove = device.local.names("private/log/").map(p => device.local.peek(p)).join("");
+  await rejects(world.finish(me.call(moveTask, { tasks: [privSibling], parent: shared2 })), { code: "hidden" });
+  strictEqual(me.get(tasks, privSibling)!.parent, null);
+  strictEqual(device.disk.names("log/").map(p => device.disk.peek(p)).join(""), sharedLogBeforeMove, "refused private-to-shared move writes nothing to shared log");
+  strictEqual(device.local.names("private/log/").map(p => device.local.peek(p)).join(""), privLogBeforeMove, "refused private-to-shared move writes nothing to private log");
+
+  const [privHome] = (await world.finish(me.call(createTask, { title: "Private home", private: true }))).out.tasks as [TaskKey];
+  const [privNext] = (await world.finish(me.call(createTask, { title: "Private destination", private: true }))).out.tasks as [TaskKey];
+  const [privWithPrereq] = (await world.finish(me.call(createTask, { title: "Private with shared prereq", private: true, parent: privHome, prerequisites: [shared1] }))).out.tasks as [TaskKey];
+  const privLogBeforeBadChildMove = device.local.names("private/log/").map(p => device.local.peek(p)).join("");
+  await rejects(world.finish(me.call(moveTask, { tasks: [privWithPrereq], parent: shared2 })), { code: "hidden" });
+  strictEqual(me.get(tasks, privWithPrereq)!.parent, privHome);
+  strictEqual(device.local.names("private/log/").map(p => device.local.peek(p)).join(""), privLogBeforeBadChildMove, "private child with shared prerequisite cannot move under shared parent");
+  await world.finish(me.call(moveTask, { tasks: [privWithPrereq], parent: privNext }));
+  strictEqual(me.get(tasks, privWithPrereq)!.parent, privNext);
+  deepStrictEqual(me.get(tasks, privWithPrereq)!.prerequisites, [shared1]);
 
   const sharedDisk = device.disk.names("log/").map(p => device.disk.peek(p)).join("");
   for (const secret of [privSibling, privRepeat, nextRep, privChild, privRel, "Weekly private", "Private sibling", "Secret beta"]) {

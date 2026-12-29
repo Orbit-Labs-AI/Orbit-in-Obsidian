@@ -13,7 +13,7 @@ import { boardRows } from "../../../src/modules/board/rows/rows.ts"
 import { toggleChosenSet } from "../../../src/ui/parts/columns/bands.ts"
 import { state } from "../../../src/ui/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module, project } from "../task/fixture.ts"
+import { anchor, Device as Member, module, project } from "../task/fixture.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const beside: readonly Module[] = [
@@ -23,7 +23,7 @@ const beside: readonly Module[] = [
 
 async function desk(Kind: typeof Alone = Alone) {
   const world = new World(5)
-  const device = new Kind(world, [project, module, ...beside, boardMod], "ada")
+  const device = new Kind(world, [project, anchor, module, ...beside, boardMod], "ada")
   const orbit: Orbit = await device.open()
   const { me } = orbit
   await world.finish(orbit.part("board").start())

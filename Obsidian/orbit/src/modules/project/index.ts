@@ -60,9 +60,16 @@ export default implement(projectModule, context => {
   }
 
   return { gives: {
-    "project.menu": menu.fits, "project.item": page(context, asked),
+    "project.block-names": (_stay, show) => context.live(projects, {}, rows => {
+      show(rows.filter(row => !row.archived).map(row => ({
+        id: row.key,
+        words: { zh: row.name, en: row.name },
+        ...(row.formerNames.length ? { also: row.formerNames } : {}),
+      })));
+    }),
+    "project.item": page(context, asked), "project.menu": menu.fits,
+    "project.old": oldProjects(context), "project.reference": projectReferences(context),
     "project.repositories": repositoriesPart, "project.suggestions": suggestionsPart,
-    "project.reference": projectReferences(context), "project.old": oldProjects(context),
   }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     connectProject(tx, { project, folders: patch, branches, targets }) {

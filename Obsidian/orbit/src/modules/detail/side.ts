@@ -1,7 +1,7 @@
 import { place, sideView, type Place } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Json, Screen as ViewScreen, Stay } from "../../kernel/index.ts";
-import { asWritten, component, EmptyState, fill, h, mount, Native, Page as Frame, s, state, type Child, type Life, type Screens, type Tool, type Words } from "../../ui/index.ts";
+import { asWritten, component, EmptyState, fill, h, mount, Native, Page as Frame, s, state, type Child, type Life, type Screens, type Tool, type ToolbarAction, type Words } from "../../ui/index.ts";
 import type { Shown } from "./desk.ts";
 import type { Pair, Seat } from "./pair.ts";
 import { Screen, type Around } from "./screen.ts";
@@ -72,10 +72,10 @@ export class Side extends Screen implements Seat {
       ...(top?.view.tools() ?? []).map(one => ({ id: one.id, icon: one.icon ?? "circle", label: one.label, blocked: one.blocked, onPress: one.onPress })),
       { id: "release", icon: "picture-in-picture-2", label: words.release, onPress: () => this.#release() },
     ];
-    return h(Frame, { title: top ? asWritten(top.shown.title) : said(sideView.name), tools: actions },
-      top?.view.heading(),
+    const tools: readonly Tool[] = actions.map(one => ({ id: one.id, icon: one.icon ?? "ellipsis", label: one.label, ...(one.blocked && { blocked: one.blocked }), onPress: one.onPress }));
+    return h(Frame, { title: top ? asWritten(top.shown.title) : said(sideView.name), tools },
       ...leaves.map(leaf => h(Native, { key: leaf.shown.key, mount: (element: HTMLElement, life: Life) => {
-        const draw = () => leaf.view.body(), drawn = mount(this.ui.host, element, () => h(Held, { draw }));
+        const draw = () => [leaf.view.heading(), leaf.view.body()], drawn = mount(this.ui.host, element, () => h(Held, { draw }));
         element.classList.add("orbit-dialog-text");
         life.own(() => { drawn.end(); });
         life.effect(() => { element.hidden = element.inert = this.#leaves.value.at(-1) !== leaf; });

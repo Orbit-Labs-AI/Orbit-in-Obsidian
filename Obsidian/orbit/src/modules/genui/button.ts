@@ -10,7 +10,7 @@ export const doesValue: ValueType<unknown> = {
     const id = bare(raw);
     return /^[a-z][a-z-]{0,40}\.[a-z][a-z-]{0,60}$/.test(id)
       ? { value: id }
-      : { wrong: words(`“${id.slice(0, 40)}” is no operation. Write its exact name, such as task.create.`, `“${id.slice(0, 40)}” 不是操作。要写准确的名称，例如 task.create。`) };
+      : { wrong: words(`“${id.slice(0, 40)}” is not a valid operation. Enter its exact name, such as task.create.`, `“${id.slice(0, 40)}” 不是有效的操作。请填写准确的名称，例如 task.create。`) };
   },
   write: String,
 };

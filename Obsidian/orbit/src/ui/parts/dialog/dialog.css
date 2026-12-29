@@ -206,7 +206,7 @@
   }
 
   /* What one can do now stays in sight below a long text. */
-  .orbit-dialog-text > .orbit-action-row {
+  :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-action-row {
     position: sticky;
     /* It stands at the edge itself: below it, in the room that the page leaves there, nothing may show through. */
     inset-block-end: calc(-1 * var(--orbit-foot));
@@ -215,7 +215,11 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-dialog-text > .orbit-disclosure {
+  .orbit-dialog[data-page] :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-action-row > .orbit-button[data-tone="main"] {
+    flex: 1 1 auto;
+  }
+
+  :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-disclosure {
     margin-block-start: -6px;
   }
 
