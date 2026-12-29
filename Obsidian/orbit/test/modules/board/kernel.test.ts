@@ -10,7 +10,6 @@ import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { actionsOf, stateWord, StepSlip } from "../../../src/modules/board/view/change.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
-import { RestoreSlip } from "../../../src/modules/board/view/trash.ts"
 import { dayWords, dueOf, lineOf } from "../../../src/modules/board/view/words.ts"
 import { Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { addDays, localDay } from "../../../src/shared/day.ts"
@@ -322,28 +321,82 @@ function boardSurface(orbit: Orbit) {
   }
 }
 
-test("after a rename while Delete is open, the message beside Undo names the title that was confirmed", async () => {
-  const { world, meet, ada, bob, key } = await apart()
-  const { board, ground, shelf, close } = boardSurface(ada.orbit)
+const click = { type: "click" } as Event
+test("a step is about what the menu showed: a task that somebody has renamed since stays as it is, the line says so, and the next press names it as it is now", async () => {
+  const { world, meet, ada, bob, key } = await apart(), { board, shelf, close } = boardSurface(ada.orbit), said = () => shelf.notes.peek().at(-1)!.spec.text[1]
   await world.run()
-  const item = board.tasks.peek()!.byKey.get(key)!, click = { type: "click" }
-  const slip = new (StepSlip as unknown as new (props: object, ground: object) => { render(): unknown[]; componentWillUnmount(): void })({ board, item, close() {}, first: "delete" }, ground)
-  await world.run()
-  const buttons = () => (slip.render().flat() as { props?: { exits?: { label: readonly string[]; onPress: (from: object) => unknown }[]; label?: readonly string[]; onPress?: (from: object) => unknown } }[])
-    .filter(one => one?.props).flatMap(one => one.props!.exits ?? [one.props!]).filter(one => one.label && one.onPress)
-  const press = (name: string) => world.finish(Promise.resolve(buttons().find(one => one.label![1] === name)!.onPress!({ event: click })))
+  const shown = () => { const item = board.tasks.peek()!.byKey.get(key)!; return [item, board.stepsOf(item).find(one => one.id === "delete")!] as const }, before = shown()
   await world.finish(bob.orbit.me.call(updateTask, { tasks: [key], set: { title: "Changed by Bob" } }))
   await meet()
-  strictEqual(buttons().some(one => one.label![1] === "Delete"), false)
-  await press("I have seen it")
-  await press("Delete")
-  strictEqual(shelf.notes.peek().at(-1)!.spec.text[1], "Changed by Bob is in the trash")
-  slip.componentWillUnmount()
+  strictEqual(await world.finish(board.take(...before, click)), "changed")
+  deepStrictEqual([ada.orbit.me.fate(tasks, key), said()], ["here", "Print the book has just been changed, so nothing was done; look at it again"])
+  strictEqual(await world.finish(board.take(...shown(), click)), "done")
+  deepStrictEqual([ada.orbit.me.fate(tasks, key), said()], ["deleted", "Changed by Bob: Moved to the trash"])
   close()
   for (const one of [ada, bob]) await one.device.close()
 })
 
-test("in the trash list, Restore brings back a grandchild below a live middle, and asks and reports by name when the live middle blocks it", async () => {
+test("what goes along with a step goes at once and is counted in its line; what this person may not read stays, unnamed and uncounted, also when it was hidden only now", async () => {
+  const world = new World(7), hidden = new Set<string>(), of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (_by, _of, key) => !hidden.has(key), may: () => ({ yes: true }) } })) }) }
+  const device = new Member(world, [project, module, ...beside, board, guard], "ada"), orbit = await device.open(), hide = (...keys: string[]) => { hidden.clear(); for (const key of keys) hidden.add(key); orbit.rightsChanged() }
+  await world.finish(orbit.part("board").start())
+  const { board: shown, shelf, close } = boardSurface(orbit), said = () => shelf.notes.peek().at(-1)!.spec.text
+  const make = async (title: string, parent?: TaskKey) => (await world.finish(orbit.me.call(createTask, { title, ...parent && { parent } }))).out.tasks[0]!
+  const report = await make("Report"), open = await make("Open line", report), secret = await make("Secret line", report), other = await make("Another plan")
+  const step = (key: TaskKey, id: string) => { const item = shown.tasks.peek()!.byKey.get(key)!; return [item, shown.stepsOf(item).find(one => one.id === id)!] as const }
+  hide(secret)
+  await world.run()
+  strictEqual(await world.finish(shown.take(...step(report, "delete"), click)), "done")
+  deepStrictEqual(said(), ["“Report”：已移到回收站，连同 1 个子任务", "Report: Moved to the trash, with 1 subtask"])
+  hide()
+  deepStrictEqual([report, open, secret].map(key => orbit.me.fate(tasks, key)), ["deleted", "deleted", "here"])
+  await world.finish(shown.undo(click))
+  deepStrictEqual([report, open].map(key => orbit.me.fate(tasks, key)), ["here", "here"])
+  await world.run()
+  const late = step(other, "archive")
+  hide(other)
+  strictEqual(await world.finish(shown.take(...late, click)), "refused")
+  ok(!said().some(one => one.includes("Another plan")) && said()[1].includes("you may not be able to see it"), said()[1])
+  close()
+  await device.close()
+})
+
+test("only a step that is nothing without its reason asks for it, keeps what was written when somebody else was faster, and is taken after a look; every other one goes with one press", async () => {
+  const { world, meet, ada, bob, key } = await apart(), { board, ground, close } = boardSurface(ada.orbit), status = () => ada.orbit.me.get(tasks, key)!.status
+  type Node = { props?: { label?: readonly string[]; value?: { value: string }; blocked?: readonly string[]; onPress?: (from: object) => unknown; actions?: readonly { id: string; onPress: (from: object) => unknown }[]; exits?: readonly { label: readonly string[]; onPress: (from: object) => unknown }[] } }
+  const slipOn = async () => {
+    await world.run()
+    let left = false
+    const slip = new (StepSlip as unknown as new (props: object, ground: object) => { render(): unknown; componentWillUnmount(): void })({ board, item: board.tasks.peek()!.byKey.get(key)!, close() { left = true } }, ground)
+    await world.run()
+    const nodes = () => ([slip.render()].flat(3) as Node[]).filter(one => one?.props), button = (name: string) => nodes().find(one => one.props!.label?.[1] === name && one.props!.onPress)!.props!
+    return { nodes, button, left: () => left, end: () => { slip.componentWillUnmount() }, step: (id: string) => world.finish(Promise.resolve(nodes().find(one => one.props!.actions)!.props!.actions!.find(one => one.id === id)!.onPress({ event: click }))) }
+  }
+  await world.finish(bob.orbit.me.call(submitTask, { tasks: [key] }))
+  await meet()
+  const back = await slipOn()
+  await back.step("send-back")
+  deepStrictEqual([status(), back.left(), back.button("Send back").blocked?.[1]], ["in-review", false, "What is missing"])
+  back.nodes().find(one => one.props!.value)!.props!.value!.value = "Page 3"
+  strictEqual(back.button("Send back").blocked, undefined)
+  await world.finish(bob.orbit.me.call(updateTask, { tasks: [key], set: { title: "Changed by Bob" } }))
+  await meet()
+  strictEqual(back.button("Send back").blocked?.[1], "It has just been changed elsewhere. Look at it before you decide.")
+  back.nodes().find(one => one.props!.exits?.length)!.props!.exits![0]!.onPress({ event: click })
+  deepStrictEqual([back.button("Send back").blocked, back.nodes().find(one => one.props!.value)!.props!.value!.value], [undefined, "Page 3"])
+  await world.finish(Promise.resolve(back.button("Send back").onPress!({ event: click })))
+  deepStrictEqual([status(), back.left()], ["in-progress", true])
+  back.end()
+  const cancel = await slipOn()
+  await cancel.step("cancel")
+  deepStrictEqual([status(), cancel.left()], ["canceled", true])
+  cancel.end()
+  close()
+  for (const one of [ada, bob]) await one.device.close()
+})
+
+test("in the trash list, Restore brings back a grandchild below a live middle at once, and names in its line what the live middle keeps back", async () => {
   const { world, meet, ada, bob, key: root } = await apart()
   const make = async (title: string, parent: TaskKey) => (await world.finish(ada.orbit.me.call(createTask, { title, parent }))).out.tasks[0] as TaskKey
   const middle = await make("Middle", root), sibling = await make("Sibling", root)
@@ -359,15 +412,10 @@ test("in the trash list, Restore brings back a grandchild below a live middle, a
   const top = (await world.finish(ada.orbit.me.call(listDeleted, {}))).out.tasks.find((one: InTrash) => one.key === root) as InTrash
   deepStrictEqual([top.along.map(one => one.key), top.stays], [[sibling], [{ key: leaf, title: "Alice leaf" }]])
   board.inTrash.value = (await world.finish(ada.orbit.me.call(listDeleted, {}))).out
-  const slip = new (RestoreSlip as unknown as new (props: object, ground: object) => { render(): unknown[]; componentWillUnmount(): void })({ board, row: top, close() {} }, ground)
-  const nodes = slip.render().flat() as { props?: { text?: readonly string[]; label?: readonly string[]; onPress?: (from: object) => unknown } }[]
-  ok(nodes.some(one => one?.props?.text?.[1] === "“Alice leaf” can’t come back with it and stays in the trash."))
-  const restoreBtn = nodes.find(one => one?.props?.label?.[1] === "Restore all 2")!
-  await world.finish(Promise.resolve(restoreBtn.props!.onPress!({ event: { type: "click" } })))
+  strictEqual(await world.finish(board.restore(top, click)), "done")
   await meet()
   deepStrictEqual([root, middle, sibling, leaf].map(one => ada.orbit.me.fate(tasks, one)), ["here", "here", "here", "deleted"])
   strictEqual(shelf.notes.peek().at(-1)!.spec.text[1], "Print the book is back, with 1 of its subtasks; “Alice leaf” stayed in the trash")
-  slip.componentWillUnmount()
   close()
   for (const one of [ada, bob]) await one.device.close()
 })
