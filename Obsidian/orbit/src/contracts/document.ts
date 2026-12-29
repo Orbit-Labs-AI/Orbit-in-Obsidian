@@ -251,7 +251,7 @@ const folderList = checked(folders.json, (raw, path) => {
   return [...new Set(names)];
 }, folderHint);
 export const excludedFolders = setting({
-  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 20,
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
@@ -265,7 +265,7 @@ export const excludedFolders = setting({
 });
 
 export const watchedFolders = setting({
-  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 10,
+  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 10,
   type: folderList, normal: [],
   name: { zh: "扫描的文件夹", en: "Scanned folders" },
   what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },
