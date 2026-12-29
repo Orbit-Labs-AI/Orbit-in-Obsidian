@@ -73,6 +73,7 @@ export class Board {
   readonly counts: Live<Tally>
   /** On a phone the acts of a row open with the row, and the rest waits under More. */
   readonly phone: Live<boolean>
+  readonly slim: Live<boolean>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
@@ -111,6 +112,15 @@ export class Board {
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.phone = derived(() => host.hands.value.form === "phone")
+    const narrow = state(false)
+    if (typeof life.size === "function" && screen.el && typeof (screen.el as Element).nodeType === "number") {
+      life.size(screen.el, ({ width }) => {
+        if (width <= 0) return
+        const size = parseFloat(ground.win.peek().getComputedStyle(screen.el).fontSize) || 14
+        narrow.value = Math.floor(width / size * 10) / 10 < 34
+      })
+    }
+    this.slim = derived(() => this.phone.value || narrow.value)
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
     this.name = derived(() => {
