@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> An agent wrote this guide. It awaits human review.
-
 The agent that lives in Orbit. It takes one request that a person has confirmed, reads what the question is about, has the chosen model answer it and hands the text to the answer writer. It can read and answer, nothing else.
 
 ## Who does what
