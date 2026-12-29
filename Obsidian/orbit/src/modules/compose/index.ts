@@ -1,5 +1,4 @@
 import { composeDialog, composeModule, openCompose, editThrough, joinNotes, listWorks, moveBlocks, resumeWork, showElsewhere, splitNote, takeOut, undoWork, works, type WorkKey } from "../../contracts/compose.ts";
-import { startsWithOrbit } from "../../contracts/config.ts";
 import { getBlocks, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Of } from "../../kernel/index.ts";
@@ -21,7 +20,6 @@ export default implement(composeModule, async context => {
     else ready.reject(new Refusal("off", fileRegister.name!));
   });
   const journal = new Journal(context, door.promise, await ready.promise.finally(stop));
-  if (context.has(screens)) drag(journal, context.use(screens));
   function report(work: WorkKey) {
     if (!context.has(screens)) return;
     const row = context.own.get(works, work);
@@ -40,16 +38,22 @@ export default implement(composeModule, async context => {
       action: { label: ["撤销", "Undo"], onPress: () => ui.stay(context.signal).call(undoWork, { work }) } });
   }
   function reported<T extends { work: WorkKey }>(answer: T) { report(answer.work); return answer; }
+  const ui = context.has(screens) ? context.use(screens) : undefined;
   let started = false;
-  context.defer(context.items(startsWithOrbit, (_, caller) => {
-    if (started) return;
+  const start = (session?: AbortSignal) => {
+    if (started || context.signal.aborted || session?.aborted) return;
     started = true;
+    if (ui) drag(journal, ui);
     context.work.once("recover moves", "idle", async job => {
+      if (session?.aborted) return;
       for (const { work, state } of context.own.all(works)) {
+        if (session?.aborted) return;
         if (state === "begun" || state === "undoing") await job.call(resumeWork, { work });
       }
-    }, caller);
-  }));
+    });
+  };
+  if (ui?.whenAttached) context.defer(ui.whenAttached(start));
+  else start();
   return {
     operations: {
       openCompose: async input => {

@@ -1,5 +1,4 @@
 import { localRights } from "../../contracts/access.ts";
-import { startsWithOrbit } from "../../contracts/config.ts";
 import { patchNote, type ManagedWork, type ManagedWrite, type NoteText } from "../../contracts/docmodel.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import {
@@ -8,6 +7,7 @@ import {
 import { digest, Refusal, type Caller, type Day, type Key, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
+import { screens } from "../../ui/index.ts";
 import { agentLabel, login, person } from "./names.ts";
 import { handoverHistory, ownerNames } from "./owner.ts";
 import type { Desk, NoteAt, PeoplePart, SetValues } from "./parts.ts";
@@ -128,11 +128,15 @@ export const people: PeoplePart = desk => {
     }
   }
   if (context.workspace.kind === "team") {
+    const ui = context.has(screens) ? context.use(screens) : undefined;
     let started = false;
-    context.defer(context.items(startsWithOrbit, (_, from) => {
-      if (!started) context.work.once("handovers", "idle", resume, from);
+    const start = (session?: AbortSignal) => {
+      if (started || context.signal.aborted || session?.aborted) return;
       started = true;
-    }));
+      context.work.once("handovers", "idle", caller => session?.aborted ? undefined : resume(caller));
+    };
+    if (ui?.whenAttached) context.defer(ui.whenAttached(start));
+    else start();
   }
   return {
     reads, getProperties,
