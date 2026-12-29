@@ -540,7 +540,7 @@ export function createDesk(context: Context): LintDesk {
 
   const repair: Desk["repair"] = async (checked, repairs, caller) => {
     if (!repairs.length) {
-      throw new Refusal("invalid", { zh: "没有可执行的修改。", en: "No repair was chosen." });
+      throw new Refusal("invalid", { zh: "没有选择要执行的修复。", en: "No repair was chosen." });
     }
     const changes: Change[] = [];
     for (const one of repairs) {
@@ -565,7 +565,7 @@ export function createDesk(context: Context): LintDesk {
       changes.push(...one.changes);
     }
     if (!changes.length) {
-      throw new Refusal("invalid", { zh: "没有可写入的修改。", en: "No text edits to apply." });
+      throw new Refusal("invalid", { zh: "没有可应用的文本修改。", en: "No text edits to apply." });
     }
     let snap = snapshots.get(checked);
     if (!snap) {
@@ -574,11 +574,11 @@ export function createDesk(context: Context): LintDesk {
       snap = { text, tree: parse(text) };
     }
     if (!areSafeChanges(snap.text, changes)) {
-      throw new Refusal("overlap", { zh: "两处修改有重叠，请逐条修改。", en: "Two repairs overlap; apply them one at a time." });
+      throw new Refusal("overlap", { zh: "两处修复有重叠，请逐条应用。", en: "Two repairs overlap; apply them one at a time." });
     }
     const edits = asEdits(snap.tree, changes);
     if (!edits?.length) {
-      throw new Refusal("invalid", { zh: "这组修改无法合并写入，请逐条修改。", en: "These repairs cannot be applied together; apply them one at a time." });
+      throw new Refusal("invalid", { zh: "这组修复无法合并应用，请逐条应用。", en: "These repairs cannot be applied together; apply them one at a time." });
     }
     const { out } = await caller.call(patchNote, {
       file: checked.path,

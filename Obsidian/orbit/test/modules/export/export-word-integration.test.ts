@@ -206,7 +206,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       const { session } = await world.open(["Report.md"], { format: "docx" });
       await looked(session);
       const told = session.look.value!.found.omissions.map(({ message }) => message.zh).join("\n");
-      for (const words of ["已移除笔记属性", "已移除笔记注释", "已将指向库内其他笔记的链接转为纯文字"]) assert.ok(told.includes(words), words);
+      for (const words of ["已移除笔记属性", "已移除笔记注释", "已将指向仓库内其他笔记的链接转为纯文字"]) assert.ok(told.includes(words), words);
       assert.equal(world.word.written.size, 0);
       assert.equal(await session.save(), true);
       assert.deepEqual(validateDocxPackage(world.word.written.get("/exports/FromDialog.docx")!).errors, []);

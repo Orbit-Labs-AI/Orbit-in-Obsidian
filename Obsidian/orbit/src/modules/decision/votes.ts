@@ -13,7 +13,7 @@ type Shown = Of<typeof pollShown>;
 /** Why a ballot doesn’t count, in words. */
 const notCounted = {
   agent: ["不是本人投的", "it wasn’t cast by the person"], eligibility: ["不在投票人之列", "not among the voters"], deadline: ["截止以后才投", "cast after the deadline"], conflict: ["同时有两张不同的选票", "two different votes at once"],
-  "wording-changed": ["问题后来变了", "the question has changed since"], "option-removed": ["这个选项已经移除", "the option was removed"], "other-disabled": ["现在不能自己写答案", "answers in one’s own words aren’t allowed any more"],
+  "wording-changed": ["问题后来变了", "the question has changed since"], "option-removed": ["这个选项已经移除", "the option was removed"], "other-disabled": ["现在不能自己写答案", "answers in one’s own words are no longer allowed"],
   mode: ["现在只能选一个", "only one answer is allowed now"], invalid: ["无法识别", "it can’t be read"],
 } satisfies Record<string, Words>;
 const list = (all: readonly Name[]): Name => ({ zh: all.map(({ zh }) => zh).join("、"), en: all.map(({ en }) => en).join(", ") });

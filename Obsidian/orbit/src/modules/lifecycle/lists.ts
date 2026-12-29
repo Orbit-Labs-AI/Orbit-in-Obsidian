@@ -1,3 +1,4 @@
+import { resolvedMembers } from "./members.ts";
 import type { FileRegister } from "../../contracts/document.ts";
 import {
   archiveFolder,
@@ -561,11 +562,12 @@ export function collectMoveHistory(
   for (const row of orderedMoves) {
     const outcome = context.get(outcomes, row.ticket);
     const state = outcome?.state ?? "pending";
+    const members = resolvedMembers(row, outcome);
     if (state === "changed" || state === "blocked") continue;
     if (row.action === "archive" && state === "applied") {
       const dest = outcome?.destination || row.destination;
       if (dest && dest !== row.path) edges.push({ from: row.path, to: dest });
-      for (const item of row.along) {
+      for (const item of members) {
         if (!item.to || outcome?.left.includes(item.path)) continue;
         if (outcome?.back?.includes(item.path)) {
           edges.push({ from: item.to, to: item.path });
@@ -579,7 +581,7 @@ export function collectMoveHistory(
     } else if (row.action === "archive" && state === "returned") {
       const dest = outcome?.destination || row.destination;
       if (dest && dest !== row.path) edges.push({ from: dest, to: row.path });
-      for (const item of row.along) {
+      for (const item of members) {
         if (item.to && !outcome?.left.includes(item.path)) {
           edges.push({ from: item.to, to: item.path });
         }
@@ -588,7 +590,7 @@ export function collectMoveHistory(
       if (!row.folder && !outcome?.left.includes(row.path)) {
         removed.add(pathKey(row.path));
       }
-      for (const item of row.along) {
+      for (const item of members) {
         if (!outcome?.left.includes(item.path)) {
           removed.add(pathKey(item.path));
         }
