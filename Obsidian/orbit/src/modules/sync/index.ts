@@ -35,8 +35,8 @@ export default implement(syncModule, async context => {
   const actions = await controls(context, tell, carrier);
   const presence = editingPresence(context, () => guard);
   const look = (now: Transport) => {
-    const { phase, waiting, says } = now.state;
-    return { phase, waiting, says, held: [...now.held()].filter(([, why]) => !meant(why)).length };
+    const { phase, waiting, says, apart } = now.state;
+    return { phase, waiting, says, ...apart && { apart }, held: [...now.held()].filter(([, why]) => !meant(why)).length };
   };
   let rights: AccessReads | undefined;
   const review = comparisons(context, tell, () => guard ?? undefined);
@@ -139,7 +139,7 @@ export default implement(syncModule, async context => {
           says: control.teamGit ?? (stopped ? null : state.says),
           since: control.paused?.since ?? state.since as Moment | null, cause: stopped || control.teamGit ? null : state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
-          ownCommits: state.ownCommits ?? null,
+          ownCommits: state.ownCommits ?? null, ...state.apart && { apart: true },
           held: held.filter(([, why]) => !meant(why)).length, conflicts: total, asks: total + decisions + Number(!!control.damaged || !!control.teamGit) + (control.holds?.filter(row => row.interrupted).length ?? 0) + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
         };
       },
