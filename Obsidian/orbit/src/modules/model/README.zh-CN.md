@@ -44,6 +44,8 @@ await answer.close();
 
 在电脑上，本人可以添加自己的模型服务（`model.servers`、`model.create-server`、`model.update-server`、`model.delete-server`、`model.check-server`），如 Ollama、LM Studio、vLLM 或 llama.cpp。本机或私有网络地址可以使用 `http`，互联网地址必须使用 `https`（[address.ts](address.ts)）。不需要密钥的服务使用自己的无密钥账号（`method: "none"`）；需要密钥的服务在 `auth` 中将密钥绑定到该服务地址。自己的模型服务通过 `auth.other-ways` 进入 `auth.list-ways`。由于 Orbit 不知道它们的价格，每月费用上限不覆盖它们，同意说明也会写明这一点。
 
+`model.check-server` 需要本人直接点按，只查询 `/models`。预览和 Agent 调用都不能连接该服务。只有模型模块能通过 `model.record-server-check` 保存结果，服务变更后会丢弃过期结果。读取密钥前，Orbit 会核对调用者、设备和服务记录的归属。每次发送前，宿主都会通过 `model.status` 查询当前授权，核对模型、账号、用途和完整目标地址。变更服务或密钥后，即使恢复原地址，旧授权也会失效。撤回授权会停止正在传输的内容。取消检查会保留上次检查结果。无密钥的服务不会放行其他网络请求。
+
 搜索模型（`work: "vectors"` 和 `work: "ranking"`）只从本人的模型服务中选择（[search-models.ts](search-models.ts)），在选定并按账号、模型和用途同意前保持关闭，并经由同一发送入口和用量记账发送（[once.ts](once.ts)）。`model.vectors`（[vectors.ts](vectors.ts)）提供 `search.vectors`（`/embeddings`，量化为 `int8`，并按模型说明加上查询与段落前缀），`model.ranker`（[rank.ts](rank.ts)）提供 `search.rankers`（`/rerank` 以及面向 Jev 等决策模型的 `/systemone`）。两者都在文字发出前最后一刻再次核对同意和调用方的 `leaves()` 检查。
 
 ## “Agent”设置页
