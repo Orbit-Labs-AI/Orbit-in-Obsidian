@@ -1,5 +1,7 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { offer as offerService, Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
+import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
@@ -218,7 +220,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    const hasCustomPrivateFiles = setup.services?.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
+    const services = hasCustomPrivateFiles
+      ? setup.services!
+      : [...(setup.services ?? []).filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
+    orbit = await Orbit.open(kernel(host), modules, { ...setup, services, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
     await orbit.settled;
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {

@@ -103,6 +103,11 @@ export function hasPrivateFile(type: Type<any>): boolean {
 }
 export function collectPrivateFiles(type: Type<any>, value: unknown, out: Set<string>): void {
   if (value === null || value === undefined) return;
+  if (type.maybe && type.of) { collectPrivateFiles(type.of, value, out); return; }
+  if (type.of && !type.privateFile && !type.either && !type.fields && !type.merges && type.json.type !== "array") {
+    collectPrivateFiles(type.of, value, out);
+    return;
+  }
   if (type.privateFile) {
     if (typeof value === "string" && PRIVATE_FILE.test(value)) out.add(value);
     return;
@@ -111,6 +116,7 @@ export function collectPrivateFiles(type: Type<any>, value: unknown, out: Set<st
     for (const branch of type.either) {
       if (branch.check(value).ok) { collectPrivateFiles(branch, value, out); return; }
     }
+    for (const branch of type.either) collectPrivateFiles(branch, value, out);
     return;
   }
   if (type.fields) {
@@ -174,8 +180,8 @@ export const named = <T, K extends string = string>(of: Type<T>, max: number, na
     plain(x) && Object.keys(x).length <= max ? Object.fromEntries(Object.keys(x).sort().map(name => [names?.check(name, p) ?? name, of.check(x[name], `${p}.${name}`)])) as Record<K, T> : wrong(p, "names with values"), says),
   merges: "names", member: of, of, ...(names && { names }) });
 export const byPerson = <T>(of: Type<T>, says?: Name): ByPerson<T> => ({ ...named(of, 1_000_000, undefined, says), merges: "persons" });
-export const set = (of: Type<string>): Type<readonly string[]> => checked({ type: "array", items: of.json, uniqueItems: true },
-  (x, p) => Array.isArray(x) ? [...new Set(x.map((item, i) => of.check(item, `${p}[${i}]`)))].sort() : wrong(p, "a list"));
+export const set = (of: Type<string>): Type<readonly string[]> => ({ ...checked({ type: "array", items: of.json, uniqueItems: true },
+  (x, p) => Array.isArray(x) ? [...new Set(x.map((item, i) => of.check(item, `${p}[${i}]`)))].sort() : wrong(p, "a list")), of });
 export const shape = <const F extends Fields>(fields: F, says?: Name): Solid<Shape<F>> & { readonly fields: F } => {
   const names = Object.keys(fields), needed = names.filter(name => !fields[name]!.optional);
   const empty = Object.fromEntries(needed.map(name => [name, (fields[name] as Solid<any>).empty])) as Shape<F>;

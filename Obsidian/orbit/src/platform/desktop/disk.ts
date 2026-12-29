@@ -117,7 +117,7 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
         confirm?.();
         await rename(tmp, file);
       } catch (error) {
-        await rm(tmp, { force: true });
+        await rm(tmp, { force: true }).catch(() => {});
         throw error;
       }
       await flush(dir);

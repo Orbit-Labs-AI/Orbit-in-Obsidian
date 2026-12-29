@@ -109,7 +109,7 @@ export function phone(
         throw error;
       }
     } catch (error) {
-      if (await adapter.stat(tmp)) await adapter.remove(tmp);
+      try { if (await adapter.stat(tmp)) await adapter.remove(tmp); } catch {}
       throw error;
     }
     if (replace) await adapter.remove(old);

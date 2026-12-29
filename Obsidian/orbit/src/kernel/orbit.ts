@@ -229,6 +229,7 @@ export class Orbit {
       this.#gate.add(part, module.of);
       this.#follows.add(part);
     }
+    this.store.watchPrivateFiles([...collections.values()], id => this.#holds.has(id));
     const seen = new Map<Part, number>(), checking = new Set<Part>();
     const visit = (part: Part): number => {
       if (seen.has(part)) return seen.get(part)!;
@@ -735,10 +736,20 @@ export class Orbit {
           },
         })) as T;
         const provider = this.#services.get(service) as Provider<T>;
+        const active = (turn: Caller): Caller => {
+          if (from) return turn;
+          const current = this.#handling.get(signal);
+          if (current) return current;
+          const live = this.#turns.get(signal);
+          return live?.size === 1 ? live.values().next().value! : turn;
+        };
         const readPrivate = (turn: Caller, life: AbortSignal) =>
           this.#gate.look(turn.by, life, from ? this.#gate.moduleReads(() => [turn]).observe : reads.observe).readPrivate;
-        const given = (turn: Caller, life: AbortSignal): T => provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
-          ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life, readPrivate: readPrivate(turn, life) })) : provider as T;
+        const given = (turn: Caller, life: AbortSignal): T => {
+          const who = active(turn);
+          return provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
+            ? provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate: readPrivate(who, life) })) : provider as T;
+        };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
           const turn = from ? source(from) : caller, life = both(turn);

@@ -10,3 +10,4 @@ export { createObsidianProcesses, type ProcessesController, type ProcessStats } 
 export { createClipboard, createObsidianClipboard, detectImageMime, type WebClipboardLike } from "./clipboard.ts";
 export { createBrowserSaveAs, createObsidianSaveAs, sanitizeSaveName } from "./save-as.ts";
 export { createObsidianPrinting, type PrintingController } from "./printing.ts";
+export { createPrivateFiles, isDefaultPrivateFiles } from "./private-files.ts";
