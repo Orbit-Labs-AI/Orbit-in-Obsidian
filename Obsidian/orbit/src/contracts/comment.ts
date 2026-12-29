@@ -123,7 +123,7 @@ export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined
   const hidden = row && hiddenBy(row, visible);
   const last = visible.at(-1)?.comment ?? null;
   const deletion = row && !hidden
-    ? Object.keys(row.covered).map(device => look.wrote(threads, row.thread, "covered", device))
+    ? Object.entries(row.covered).filter(([, ids]) => ids.length).map(([device]) => look.wrote(threads, row.thread, "covered", device))
       .filter((one): one is Stamp => !!one).sort(compareStamp).at(-1)
     : null;
   return {
@@ -282,7 +282,7 @@ export const setSelection = operation({
   input: shape({ selection: maybe(key("selection")), file: key("file"), reads: list(evidence, mostPassages) }),
   output: shape({ selection: key("selection") }),
   writes: [writes(selections, { create: true, fields: ["file", "reads"] })],
-  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"] },
+  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"], private: commentRefusals.private },
 });
 
 export const forgetSelection = operation({

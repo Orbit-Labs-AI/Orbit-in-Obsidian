@@ -1,15 +1,16 @@
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
-  type CommentPassages, type Said,
+  type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
+import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
-import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity, type DeleteRefusal } from "./rules.ts";
-import { destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
+import { allowDelete, destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -65,30 +66,37 @@ const resolveWindow = (given: CommentOptions["window"]): CommentWindow | undefin
 export function createCommentModule(options: CommentOptions = {}) {
   const same = options.same ?? ((one: Key, other: Key) => one === other);
 
-  const readChosen = async (chosen: Chosen, eye: Eye): Promise<{ readonly on: FileKey; readonly reads: readonly Evidence[] }> => {
-    const anchors = await options.anchors?.();
-    if (!anchors) throw new Refusal("off", anchorsOff);
-    if ("selection" in chosen) {
-      const found = chosenIn(eye.get(selections, chosen.selection), eye.by);
-      if (!found) throw new Refusal("no-passage", commentRefusals["no-passage"]);
-      return { on: found.file, reads: found.reads };
-    }
-    const found = await Promise.all(chosen.passages.map(({ at, since, span }) => anchors.read(at, since, span)));
-    const [first] = found;
-    if (!first) throw new Refusal("no-passage", commentRefusals["no-passage"]);
-    if (found.some(({ file }) => !same(file, first.file))) throw new Refusal("other-note", commentRefusals["other-note"]);
-    return { on: first.file, reads: found.map(({ read }) => read) };
-  };
-  const point = (tx: Tx, { on, reads }: About): readonly AnchorKey[] => reads.map(read => tx.do(createAnchor, { file: on as FileKey, read }).anchor);
-
-  const allowDelete = (problem: DeleteRefusal | null) => {
-    if (problem) throw new Refusal(problem, commentRefusals[problem]);
-  };
-
-  const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy);
-
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
+    const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
+    const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
+      const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
+      const first = targets[0];
+      if (!first) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+      if (targets.some(place => place.private)) throw new Refusal("private", commentRefusals.privatePassage);
+      if (targets.some(place => !same(place.on, first.on)) || row && !same(row.on, first.on)) throw new Refusal("other-note", commentRefusals["other-note"]);
+      return first;
+    };
+
+    const filesOf = (file: FileKey, reads: readonly Evidence[]) =>
+      [file, ...reads.flatMap(read => read.around ? [fileOfPlace(read.place), fileOfPlace(read.around)] : [fileOfPlace(read.place)])];
+
+    const readChosen = async (chosen: Chosen, eye: Eye, row?: Thread): Promise<About> => {
+      const anchors = await options.anchors?.();
+      if (!anchors) throw new Refusal("off", anchorsOff);
+      if ("selection" in chosen) {
+        const found = chosenIn(eye.get(selections, chosen.selection), eye.by);
+        if (!found) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+        const place = await checkPassages(filesOf(found.file, found.reads), eye, row);
+        return { ...place, reads: found.reads };
+      }
+      const place = await checkPassages(chosen.passages.map(entry => fileOfPlace(entry.at)), eye, row);
+      const found = await Promise.all(chosen.passages.map(({ at, since, span }) => anchors.read(at, since, span)));
+      if (found.some(({ file }) => !same(file, place.on))) throw new Refusal("other-note", commentRefusals["other-note"]);
+      return { ...place, reads: found.map(({ read }) => read) };
+    };
+    const point = (tx: Tx, { on, reads }: About): readonly AnchorKey[] => reads.map(read => tx.do(createAnchor, { file: on as FileKey, read }).anchor);
+
     const changeComment = (restoring: boolean) => ({
       checkUndo,
       async look({ comment }: Of<typeof deleteComment.input>, eye: Eye): Promise<Destination | null> {
@@ -125,10 +133,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         async look({ on, text: body }: Of<typeof createComment.input>, eye: Eye): Promise<About> {
           if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
           if ("item" in on && !isDurableKey(on.item)) throw new Refusal("invalid", invalidTarget);
-          const about = "item" in on ? { on: on.item, reads: [] } : await readChosen(on, eye);
-          const place = await check(about.on, eye);
-          if (place.private && about.reads.length) throw new Refusal("private", commentRefusals.privatePassage);
-          return { ...place, reads: about.reads };
+          return "item" in on ? { ...await check(on.item, eye), reads: [] } : readChosen(on, eye);
         },
         do(tx, { text: body, names = [], comment: wanted }, about: About) {
           const scope = { private: verify(about, about.on).private };
@@ -242,11 +247,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       addPassage: {
         checkUndo,
         async look({ thread, on }: Of<typeof addPassage.input>, eye: Eye): Promise<About> {
-          const about = await readChosen(on, eye), row = eye.get(threads, thread);
-          if (row && !same(row.on, about.on)) throw new Refusal("other-note", commentRefusals["other-note"]);
-          const place = await check(about.on, eye, row);
-          if (place.private) throw new Refusal("private", commentRefusals.privatePassage);
-          return { ...place, reads: about.reads };
+          return readChosen(on, eye, eye.get(threads, thread));
         },
         do(tx, { thread }, about: About) {
           const row = visibleThread(tx, thread);
@@ -259,15 +260,21 @@ export function createCommentModule(options: CommentOptions = {}) {
           return { anchors };
         },
       },
-      setSelection(tx, { selection, file, reads }) {
-        if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
-        const row = selection ? tx.get(selections, selection) : undefined;
-        const mine = row ? chosenIn(row, tx.by) : !selection || draftSelections(tx, tx.by.person).has(selection);
-        if (!reads.length || !mine) throw new Refusal("no-passage", commentRefusals["no-passage"]);
-        if (row?.file && !same(row.file, file)) throw new Refusal("other-note", commentRefusals["other-note"]);
-        if (!row) return { selection: tx.create(selections, { file, reads }, selection ? { key: selection } : {}) };
-        tx.change(selections, row.selection, { reads });
-        return { selection: row.selection };
+      setSelection: {
+        look({ file, reads }: Of<typeof setSelection.input>, eye: Eye) {
+          if (eye.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
+          return checkPassages(filesOf(file, reads), eye);
+        },
+        do(tx, { selection, file, reads }, place: Destination) {
+          verify(place, file);
+          const row = selection ? tx.get(selections, selection) : undefined;
+          const mine = row ? chosenIn(row, tx.by) : !selection || draftSelections(tx, tx.by.person).has(selection);
+          if (!reads.length || !mine) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+          if (row?.file && !same(row.file, file)) throw new Refusal("other-note", commentRefusals["other-note"]);
+          if (!row) return { selection: tx.create(selections, { file, reads }, selection ? { key: selection } : {}) };
+          tx.change(selections, row.selection, { reads });
+          return { selection: row.selection };
+        },
       },
       forgetSelection(tx, { selection }) {
         if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
@@ -293,7 +300,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
-      "comment.waiting": waitingThreads(context, options.nameOf),
+      "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": (screen, stay) => {
         if (!options.draw) throw new Refusal("off", windowUnavailable);
         return options.draw(screen, stay);
