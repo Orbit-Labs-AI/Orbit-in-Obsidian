@@ -1,4 +1,4 @@
-import { projects } from "../../contracts/project.ts";
+import { projects, type ProjectKey } from "../../contracts/project.ts";
 import {
   getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
   type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
@@ -176,7 +176,15 @@ export function reads(work: Work): Reads {
     deletedPlaces(_, eye) {
       let all = 0;
       for (const _row of eye.deletedOf(tasks)) all++;
-      return { all, places: work.index(eye).gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({ key, title, parent, project, beforeMove })) };
+      const index = work.index(eye);
+      const seesTask = (key: TaskKey | null) => key && (index.rows.has(key) || !!work.deleted(eye, key)) ? key : null;
+      const seesProject = (key: ProjectKey | null) => key && eye.get(projects, key) ? key : null;
+      return {
+        all,
+        places: index.gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({
+          key, title, parent: seesTask(parent), project: seesProject(project), beforeMove: seesProject(beforeMove),
+        })),
+      };
     },
     listDeleted({ limit = 100, after }, eye) {
       const trash = new Trash(work, eye), solo = context.workspace.kind === "solo";
@@ -186,10 +194,11 @@ export function reads(work: Work): Reads {
       for (; at < families.length && (!at || found.length + families[at]!.rows.length <= limit); at++) found.push(...families[at]!.rows);
       return {
         tasks: found.map(row => {
-          const { key, title, status, $: { revision, last } } = row, by = authorOf(last), at = writtenAt(last);
+          const { key, title, status, $: { revision, last } } = row, by = authorOf(last), at = writtenAt(last), { along, stays } = trash.plan(row);
           return {
             key, title, status, revision, at, by: !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
-            along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
+            along: along.map(({ key, $: { revision } }) => ({ key, revision })),
+            stays: stays.slice(0, limits.atOnce).map(({ key, title }) => ({ key, title })),
           };
         }),
         more: at < families.length ? families[at - 1]!.place : null,

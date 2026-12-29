@@ -1,12 +1,12 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { archiveTask, createTask, deletedPlaces, deleteTask, getTask, listDeleted, restoreTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, getTask, listDeleted, restoreTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { undo, type Refusal } from "../../../src/kernel/index.ts";
 import { only, people, two } from "./fixture.ts";
 
 type Person = Awaited<ReturnType<typeof two>>["alice"];
 const saw = (one: Person, ...keys: TaskKey[]) => ({ expect: keys.map(key => one.get(key).$.revision) });
-const trash = async (one: Person, input = {}) => (await one.me(listDeleted, input)).out as { tasks: { key: TaskKey; title: string; parent: TaskKey | null; revision: string; by: unknown; may: boolean; along: { key: TaskKey; revision: string }[] }[]; more: string | null };
+const trash = async (one: Person, input = {}) => (await one.me(listDeleted, input)).out as { tasks: { key: TaskKey; title: string; parent: TaskKey | null; revision: string; by: unknown; may: boolean; along: { key: TaskKey; revision: string }[]; stays?: { key: TaskKey; title: string }[] }[]; more: string | null };
 const places = async (one: Person) => (await one.me(deletedPlaces, {})).out as { all: number; places: { key: TaskKey; title: string }[] };
 
 test("the trash lists what was deleted on either device, the latest first, with who did it, and goes on where it stopped", async () => {
@@ -130,4 +130,46 @@ test("below an archived parent the refusal to restore an open subtask says that 
     strictEqual((error.says as { en: string }).en, "The parent “Print the book” is archived. Take it out of the archive first, or ask someone with access to restore this subtask.");
     return true;
   });
+});
+
+test("when another device edited a middle subtask offline so it stays live, Restore of the top task still brings back what lay below it without touching the middle", async () => {
+  const { alice, bob, key: root, meet } = await two();
+  const { out: { tasks: [middle] } } = await alice.me(createTask, { title: "Middle", parent: root });
+  await meet();
+  const { out: { tasks: [leaf] } } = await alice.me(createTask, { title: "Alice leaf", parent: middle });
+  await meet();
+  await alice.me(deleteTask, { tasks: [root, middle, leaf] }, saw(alice, root, middle, leaf));
+  await bob.me(updateTask, { tasks: [middle], set: { title: "Revised middle" } });
+  await meet();
+  const rows = (await trash(alice)).tasks;
+  const top = rows.find(one => one.key === root)!, below = rows.find(one => one.key === leaf)!;
+  deepStrictEqual([below.parent, top.along.map(one => one.key), top.stays], [root, [leaf], []]);
+  await alice.me(restoreTask, { tasks: [root, ...top.along.map(one => one.key)] }, { expect: [top.revision, ...top.along.map(one => one.revision)] });
+  await meet();
+  for (const one of [alice, bob]) {
+    deepStrictEqual([root, middle, leaf].map(key => one.orbit.me.fate(tasks, key)), ["here", "here", "here"]);
+    strictEqual(one.get(middle).title, "Revised middle");
+    ok(one.open(middle).some(open => open.is === "deleted-unseen"));
+  }
+});
+
+test("when a middle task became closed or archived offline, Restore checks the real live parent, brings back other subtasks and names what stays in the trash", async () => {
+  for (const kind of ["canceled", "archived"] as const) {
+    const { alice, bob, key: root, meet } = await two();
+    const { out: { tasks: [middle] } } = await alice.me(createTask, { title: "Middle", parent: root });
+    const { out: { tasks: [sibling] } } = await alice.me(createTask, { title: "Sibling", parent: root });
+    await meet();
+    const { out: { tasks: [leaf] } } = await alice.me(createTask, { title: "Alice leaf", parent: middle });
+    await meet();
+    await alice.me(deleteTask, { tasks: [root, middle, leaf, sibling] }, saw(alice, root, middle, leaf, sibling));
+    if (kind === "canceled") await bob.me(cancelTask, { tasks: [middle] }, saw(bob, middle));
+    else await bob.me(archiveTask, { tasks: [middle] }, saw(bob, middle));
+    await meet();
+    const top = (await trash(alice)).tasks.find(one => one.key === root)!;
+    deepStrictEqual(top.along.map(one => one.key), [sibling]);
+    deepStrictEqual(top.stays, [{ key: leaf, title: "Alice leaf" }]);
+    await alice.me(restoreTask, { tasks: [root, ...top.along.map(one => one.key)] }, { expect: [top.revision, ...top.along.map(one => one.revision)] });
+    await meet();
+    deepStrictEqual([root, middle, sibling, leaf].map(key => alice.orbit.me.fate(tasks, key)), ["here", "here", "here", "deleted"]);
+  }
 });
