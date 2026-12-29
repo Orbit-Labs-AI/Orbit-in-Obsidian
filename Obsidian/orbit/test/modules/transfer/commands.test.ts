@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { Way } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import {
-  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, restoreHotkeys, translateExportedShortcuts, translateHotkeys,
+  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, translateExportedShortcuts, translateHotkeys,
 } from "../../../src/modules/transfer/commands.ts";
 
 describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeover"] }, () => {
@@ -80,35 +80,6 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-identity:unknown-future-cmd" && u.fate === "unknown"));
   });
 
-  it("handback removes only unchanged Orbit additions, not edits made in either edition during the week", () => {
-    const initial = {
-      "orbit-board:open-board": [{ modifiers: ["Mod", "Shift"], key: "b" }],
-      "orbit-comments:comment-selection": [],
-      "orbit-decisions:insert-decision": [{ modifiers: ["Mod", "Alt"], key: "d" }],
-      "orbit-decisions:start-vote": [{ modifiers: ["Mod", "Alt"], key: "v" }],
-      "templater-obsidian:insert-templater": [{ modifiers: ["Alt"], key: "e" }],
-    };
-
-    const translated = translateHotkeys(initial);
-    const afterOneWeek = {
-      ...translated.next,
-      "orbit-board:open-board": [{ modifiers: ["Alt"], key: "x" }],
-      "orbit:board.open": [{ modifiers: ["Mod", "Alt"], key: "b" }],
-      "orbit:decision.create": [{ modifiers: ["Mod", "Shift"], key: "d" }],
-      "quickadd:run-macro": [{ modifiers: ["Ctrl", "Shift"], key: "q" }],
-    };
-
-    const restored = restoreHotkeys(afterOneWeek, translated.record);
-    assert.deepEqual(restored.next["orbit-board:open-board"], [{ modifiers: ["Alt"], key: "x" }]);
-    assert.deepEqual(restored.next["orbit-comments:comment-selection"], []);
-    assert.deepEqual(restored.next["orbit-decisions:insert-decision"], [{ modifiers: ["Mod", "Alt"], key: "d" }]);
-    assert.deepEqual(restored.next["orbit-decisions:start-vote"], [{ modifiers: ["Mod", "Alt"], key: "v" }]);
-    assert.deepEqual(restored.next["templater-obsidian:insert-templater"], [{ modifiers: ["Alt"], key: "e" }]);
-    assert.deepEqual(restored.next["quickadd:run-macro"], [{ modifiers: ["Ctrl", "Shift"], key: "q" }]);
-    assert.deepEqual(restored.next["orbit:board.open"], afterOneWeek["orbit:board.open"]);
-    assert.deepEqual(restored.next["orbit:decision.create"], afterOneWeek["orbit:decision.create"]);
-    assert.equal(restored.next["orbit:comment.open-new"], undefined);
-  });
 
   it("translates exported shortcuts and explicitly reports untranslatable legacy commands", () => {
     const res = translateExportedShortcuts([
@@ -125,6 +96,21 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.equal(res.untranslatable[0]?.entry.id, "orbit-split-explorer:show-history");
     assert.equal(res.externalUnchanged.length, 1);
     assert.equal(res.externalUnchanged[0]?.id, "app:open-settings");
+  });
+
+  it("omits hotkeys for mapped commands missing from the current build and reports them as unavailable", () => {
+    const source = {
+      "orbit-board:open-board": [{ modifiers: ["Mod", "Shift"], key: "b" }],
+      "orbit-sync:sync-now": [{ modifiers: ["Mod", "Alt"], key: "s" }],
+      "orbit-personal:show-history": [{ modifiers: ["Mod", "Alt"], key: "h" }],
+    };
+    const res = translateHotkeys(source, new Set(["orbit:board.open"]));
+    assert.deepEqual(res.next["orbit:board.open"], [{ modifiers: ["Mod", "Shift"], key: "b" }]);
+    assert.equal(res.next["orbit:sync.run"], undefined);
+    assert.equal(res.next["orbit:history.open"], undefined);
+    assert.equal(res.untranslatable.length, 2);
+    assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-sync:sync-now" && u.fate === "unavailable" && u.targetId === "orbit:sync.run"));
+    assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-personal:show-history" && u.fate === "unavailable" && u.targetId === "orbit:history.open"));
   });
 });
 

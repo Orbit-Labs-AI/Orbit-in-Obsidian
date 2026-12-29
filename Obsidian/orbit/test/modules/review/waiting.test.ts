@@ -22,13 +22,11 @@ import { beginningOf } from "../../../src/shared/due.ts";
 import { watchPoint } from "../../../src/shared/points.ts";
 import { VaultFiles } from "../document/harness.ts";
 import { only } from "../task/fixture.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 class ClockWorld extends World {
-  closing = false;
-  override run(until = this.now + (this.closing ? 5_000 : 50)): Promise<void> { return super.run(until); }
+  override run(until = this.now + 50): Promise<void> { return super.run(until); }
 }
 
 const bridgeContract = contract({
@@ -255,10 +253,7 @@ async function harness(t: TestContext, options: {
     stops.push(stopReg);
     const peer: Peer = { device, vault, orbit, me, agent: orbit.as({ person, agent: { id: "alphaino" } }, "agent"), stay };
     peers.push(peer);
-    if (kind === "team") {
-      await world.finish(orbit.part("guard").start());
-      await world.finish(me.call(updateSettings, { for: "team", set: { "guard.private-folder": "Private" } }, { press: orbit.press() }));
-    }
+    if (kind === "team") await world.finish(orbit.part("guard").start());
     await world.finish(orbit.part(bridgeContract.id).start());
     await world.finish(orbit.part(documentModule.id).start());
     await world.finish(orbit.part(inboxModule.id).start());
@@ -276,8 +271,9 @@ async function harness(t: TestContext, options: {
 
   t.after(async () => {
     for (const stop of stops) stop();
-    world.closing = true;
-    for (const p of peers) await p.device.close();
+    const closing = Promise.all(peers.map(p => p.orbit.close()));
+    await world.run(Infinity);
+    await closing;
   });
 
   const meet = async () => {
