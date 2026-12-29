@@ -6,6 +6,7 @@ import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { blobId } from "../git/index.ts";
+import type { MoveJournal, MoveStep } from "../../pages/carried-moves.ts";
 import { most, neverMoves } from "./left-out.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 
@@ -19,7 +20,8 @@ const clone = (from: string, to: string) => copyFile(from, to, constants.COPYFIL
 export function fileIssue(error: unknown): HeldWhy {
   const code = (error as NodeJS.ErrnoException).code;
   if (["EBUSY", "EPERM", "EACCES", "ENOENT", "EMFILE", "ENFILE", "EAGAIN"].includes(code ?? "")) return "busy";
-  if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")) return "full";
+  if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")
+    || (error as { name?: unknown } | null)?.name === "QuotaExceededError") return "full";
   if (code === "EEXIST") return "uncertain";
   if (["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP"].includes(code ?? "")) return "name";
   throw error;
@@ -46,6 +48,7 @@ export class Folder {
   policy = "";
   readonly #frozen = new Map<string, Buffer>();
   #staged = false;
+  #movePending = false;
 
   constructor(root: string, format: string, gitDir: string, common: string, excludes?: string) {
     this.#root = root;
@@ -56,11 +59,59 @@ export class Folder {
       excludes ? resolve(root, excludes.replace(/^~(?=[/\\])/, homedir())) : join(git, "ignore")];
   }
 
-  get pending() { return this.#staged; }
+  get pending() { return this.#staged || this.#movePending; }
+
+  get #moveFile() { return join(this.#landing, "move.json"); }
+
+  readonly moveJournal: MoveJournal = {
+    begin: async (temporary, steps) => {
+      await mkdir(this.#landing, { recursive: true });
+      this.#movePending = true;
+      const part = join(this.#landing, "move-" + randomUUID() + ".tmp");
+      const handle = await open(part, "wx");
+      try {
+        await handle.writeFile(JSON.stringify({ temporary, steps }));
+        await handle.sync();
+      } finally { await handle.close(); }
+      await rename(part, this.#moveFile);
+      await flush(this.#landing);
+    },
+    end: async () => {
+      await rm(this.#moveFile, { force: true });
+      await flush(this.#landing).catch(() => {});
+      this.#movePending = false;
+    },
+  };
+
+  #entries(dir: string, cache?: Map<string, Promise<Set<string> | null>>): Promise<Set<string> | null> {
+    const cached = cache?.get(dir);
+    if (cached) return cached;
+    const promise = readdir(dir).then(
+      list => new Set(process.platform === "darwin" ? list.map(name => name.normalize("NFC")) : list),
+      error => {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        throw error;
+      },
+    );
+    cache?.set(dir, promise);
+    return promise;
+  }
+
+  async #exactPath(path: string, cache?: Map<string, Promise<Set<string> | null>>): Promise<boolean> {
+    let dir = this.#root;
+    for (const part of path.split("/")) {
+      const entries = await this.#entries(dir, cache);
+      if (!entries?.has(part)) return false;
+      dir = join(dir, part);
+    }
+    return true;
+  }
 
   async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void, shared?: ReadonlyMap<string, string>): Promise<string[]> {
     const all = paths === "all", found = all ? await this.#walk(signal) : new Set(paths);
     const pending = new Map<string, Seen | null>(), queue = found.values();
+    const dirCache = all ? undefined : new Map<string, Promise<Set<string> | null>>();
     this.#frozen.clear();
     let room = 64 * 1024 * 1024;
     const workers = await Promise.allSettled(Array.from({ length: 16 }, async () => {
@@ -70,7 +121,13 @@ export class Folder {
         if (neverMoves(path)) continue;
         if (!all) this.blocked.delete(path);
         let read;
-        try { read = all || await this.eligible(path) ? await this.#read(join(this.#root, path), path, old) : null; }
+        try {
+          read = all
+            ? await this.#read(join(this.#root, path), path, old)
+            : await this.#exactPath(path, dirCache) && await this.eligible(path)
+              ? await this.#read(join(this.#root, path), path, old)
+              : null;
+        }
         catch (error) { this.blocked.set(path, fileIssue(error)); failed?.(path); continue; }
         if (read?.bytes && read.seen.oid !== shared?.get(path) && read.bytes.length <= room) {
           room -= read.bytes.length;
@@ -110,7 +167,7 @@ export class Folder {
 
   async unchanged(path: string) {
     if (!await this.eligible(path)) return false;
-    const now = await stat(join(this.#root, path)), seen = this.files.get(path);
+    const now = await this.#exactPath(path) ? await stat(join(this.#root, path)) : null, seen = this.files.get(path);
     return now ? seen?.stamp === stamp(now) : !seen;
   }
 
@@ -118,7 +175,7 @@ export class Folder {
     const bytes = this.#frozen.get(path);
     if (bytes) return bytes;
     if (!this.files.has(path)) return null;
-    if (!await this.eligible(path)) throw busy();
+    if (!await this.#exactPath(path) || !await this.eligible(path)) throw busy();
     const read = await this.#read(join(this.#root, path), path);
     if (!read?.bytes || read.seen.oid !== this.files.get(path)?.oid) throw busy();
     return read.bytes;
@@ -259,10 +316,63 @@ export class Folder {
     return true;
   }
 
+  async #recoverMove(doubtful: Set<string>) {
+    const raw = await readFile(this.#moveFile, "utf8").catch(absent);
+    if (raw === null) { this.#movePending = false; return; }
+    this.#movePending = true;
+    let intent: { temporary?: unknown; steps?: unknown };
+    try { intent = JSON.parse(raw); } catch { await rm(this.#moveFile, { force: true }); this.#movePending = false; return; }
+    if (typeof intent.temporary !== "string" || !Array.isArray(intent.steps)) {
+      await rm(this.#moveFile, { force: true });
+      this.#movePending = false;
+      return;
+    }
+    const steps = intent.steps.filter((s): s is MoveStep =>
+      !!s && typeof (s as MoveStep).from === "string" && typeof (s as MoveStep).to === "string");
+    if (!await this.#exactPath(intent.temporary)) {
+      await rm(this.#moveFile, { force: true });
+      await flush(this.#landing).catch(() => {});
+      this.#movePending = false;
+      return;
+    }
+    const dirs = new Set<string>();
+    let blocked = false;
+    for (let i = steps.length - 2; i >= 0; i--) {
+      const { from, to } = steps[i]!;
+      if (!await this.#exactPath(to)) continue;
+      if (await stat(join(this.#root, from))) {
+        blocked = true;
+        doubtful.add(from);
+        continue;
+      }
+      try {
+        await rename(join(this.#root, to), join(this.#root, from));
+        dirs.add(dirname(join(this.#root, from)));
+        dirs.add(dirname(join(this.#root, to)));
+      } catch (error) {
+        blocked = true;
+        this.blocked.set(from, fileIssue(error));
+        doubtful.add(from);
+      }
+    }
+    for (const dir of dirs) await flush(dir).catch(() => {});
+    if (!blocked && !await this.#exactPath(intent.temporary)) {
+      await rm(this.#moveFile, { force: true });
+      await flush(this.#landing).catch(() => {});
+      this.#movePending = false;
+    } else {
+      for (const { from, to } of steps) {
+        if (from !== intent.temporary) doubtful.add(from);
+        if (to !== intent.temporary) doubtful.add(to);
+      }
+    }
+  }
+
   async recover() {
     const landed: string[] = [], doubtful = new Set<string>();
     const stage = await stat(this.#landing);
     if (!stage?.isDirectory()) return { landed, doubtful };
+    await this.#recoverMove(doubtful);
     this.#staged = true;
     for (const id of await readdir(this.#landing)) {
       const dir = join(this.#landing, id), prior = join(dir, "prior");

@@ -1,8 +1,9 @@
 import { isUtf8 } from "node:buffer";
-import { moveGroups } from "../../pages/carried-moves.ts";
+import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
-import { GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
+import { merge } from "../../../shared/merge/index.ts";
+import { blobId, GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { differences, noteRenames, type Rename } from "./renames.ts";
@@ -12,7 +13,7 @@ import type { WorkingCopy } from "./working-copy.ts";
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
 export interface NoteHost {
   readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null, install: (ready?: () => boolean) => Promise<void>, guard: Guard) => Promise<boolean>;
-  readonly carriedMoves?: (pairs: readonly Rename[], verify: () => Promise<void>) => Promise<ReadonlyMap<string, HeldWhy | null>>;
+  readonly carriedMoves?: (pairs: readonly Rename[], verify: () => Promise<void>, journal?: MoveJournal) => Promise<ReadonlyMap<string, HeldWhy | null>>;
 }
 
 interface Parts {
@@ -40,6 +41,17 @@ const empty = (bytes: Buffer) => !bytes.length || bytes.subarray(-16).every(byte
 const away = (error: unknown): never => {
   throw error instanceof GitError && error.kind === "not-repository" ? new GitError("offline") : error;
 };
+const foldPath = (path: string) => path.normalize("NFC").toLowerCase();
+function sharesCaseRename(from: string, to: string): boolean {
+  if (foldPath(from) === foldPath(to)) return true;
+  const fParts = from.split("/"), tParts = to.split("/");
+  const limit = Math.min(fParts.length, tParts.length) - 1;
+  for (let i = 0; i < limit; i++) {
+    if (fParts[i] !== tParts[i] && foldPath(fParts[i]!) === foldPath(tParts[i]!)) return true;
+    if (fParts[i] !== tParts[i]) break;
+  }
+  return false;
+}
 
 export class Exchange {
   readonly held = new Map<string, HeldWhy>();
@@ -297,18 +309,26 @@ export class Exchange {
           this.#apart.set(to, seen);
           this.#dirty = true;
         }
-        if (from.toLowerCase() === to.toLowerCase() && !folder.files.has(to) && !this.#there.has(from) && folder.files.get(from)?.oid === seen) folding.add(from);
+        if (sharesCaseRename(from, to) && !folder.files.has(to) && !this.#there.has(from) && folder.files.get(from)?.oid === seen) folding.add(from);
       }
     }
     this.#settle();
+    const outgoingGone = new Set<string>();
+    for (const path of this.#there.keys()) {
+      if (!folder.files.has(path) && this.#way(path) === "out") outgoingGone.add(path);
+    }
     const names = new Map<string, string | null>();
-    if (this.#open.size) for (const paths of [folder.files.keys(), this.#there.keys()]) for (const path of paths) {
-      if (folding.has(path)) continue;
-      for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
-        const key = path.slice(0, end).normalize("NFC").toLowerCase(), spelling = path.slice(0, end + 1);
-        const other = names.get(key);
-        if (other === spelling) break;
-        names.set(key, other === undefined ? spelling : null);
+    if (this.#open.size) {
+      for (const [paths, skip] of [[folder.files.keys(), folding], [this.#there.keys(), outgoingGone]] as const) {
+        for (const path of paths) {
+          if (folding.has(path) || skip.has(path)) continue;
+          for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+            const key = foldPath(path.slice(0, end)), spelling = path.slice(0, end + 1);
+            const other = names.get(key);
+            if (other === spelling) break;
+            names.set(key, other === undefined ? spelling : null);
+          }
+        }
       }
     }
     for (const path of this.#open) {
@@ -348,6 +368,25 @@ export class Exchange {
       return false;
     }
     if (await this.#judge("going", this.#list("out").concat(this.#list("clash")), signal)) await this.#judge("coming", this.#list("in"), signal);
+    const stuckOld = [...outgoingGone].filter(path => this.held.has(path) || this.#way(path) !== "out");
+    if (stuckOld.length) {
+      const stuckKeys = new Map<string, string>();
+      for (const path of stuckOld) {
+        for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+          stuckKeys.set(foldPath(path.slice(0, end)), path.slice(0, end + 1));
+        }
+      }
+      for (const path of this.#open) {
+        if (stuckOld.includes(path)) continue;
+        for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+          const expected = stuckKeys.get(foldPath(path.slice(0, end)));
+          if (expected !== undefined && expected !== path.slice(0, end + 1)) {
+            this.held.set(path, "name");
+            break;
+          }
+        }
+      }
+    }
     await this.#clashes(signal);
     return true;
   }
@@ -593,7 +632,7 @@ export class Exchange {
       }
     }
     if (pairs.length) {
-      const moved = await carriedMoves(pairs, verify);
+      const moved = await carriedMoves(pairs, verify, folder.moveJournal);
       const paths = new Set<string>();
       for (const { from, to, seen } of pairs) {
         const why = moved.get(from);
@@ -607,7 +646,7 @@ export class Exchange {
         this.#dirty = true;
         this.#touched.delete(from);
         this.#touched.delete(to);
-        if (from.toLowerCase() === to.toLowerCase()) folder.files.delete(from);
+        if (foldPath(from) === foldPath(to)) folder.files.delete(from);
         else paths.add(from);
         paths.add(to);
       }
@@ -696,18 +735,96 @@ export class Exchange {
   }
 
   async #clashes(signal: AbortSignal) {
-    const { repo, folder, port } = this.#is;
+    const { repo, copy, folder, port, waits, note, guard, passed } = this.#is;
+    const mergedPaths: { path: string }[] = [];
+    const verify = async () => {
+      await copy.verify(signal);
+      this.#authorized();
+    };
+    const decode = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("utf8");
     for (const path of await this.#objects(this.#list("clash"), signal)) {
-      const ours = await folder.frozen(path), base = this.#apart.get(path);
+      let ours: Buffer | null;
+      try { ours = await folder.frozen(path); }
+      catch (error) { this.held.set(path, fileIssue(error)); continue; }
+      const baseOid = this.#apart.get(path);
       if (!ours) throw new GitError("damaged");
       const found: Uint8Array[] = [];
-      for await (const object of repo.objects([this.#there.get(path)!, ...base ? [base] : []].map(oid => ({ oid })), { signal })) {
+      for await (const object of repo.objects([this.#there.get(path)!, ...baseOid ? [baseOid] : []].map(oid => ({ oid })), { signal })) {
         if (!object) throw new GitError("damaged");
         found.push(object.bytes);
       }
       this.#authorized();
+      const theirs = found[0]!, base = found[1] ?? null;
+      const kind = /\.(?:md|markdown)$/i.test(path) ? "note" : /\.canvas$/i.test(path) ? "canvas" : null;
+      if (kind && (await this.#converted(path, theirs, signal) || await this.#converted(path, ours, signal))) {
+        this.held.set(path, "type-off");
+        continue;
+      }
+      if (kind && isUtf8(ours) && isUtf8(theirs) && (!base || isUtf8(base))) {
+        const result = merge(kind, { base: base ? decode(base) : null, ours: decode(ours), theirs: decode(theirs) });
+        if (result.clashes.length === 0) {
+          const later = waits(path);
+          if (later) { this.held.set(path, later); continue; }
+          if ((await folder.inUse([path])).size) { this.held.set(path, "busy"); continue; }
+          const incoming: Moving = { path, gone: false, ignored: this.ignored(path), tracked: true, version: this.#there.get(path)! };
+          const judged = await guard.coming([incoming], signal);
+          this.#authorized();
+          const refused = judged.get(path);
+          if (refused && refused !== "restore") { this.held.set(path, refused); continue; }
+          if (this.#touched.has(path)) continue;
+          const mergedBytes = Buffer.from(result.text, "utf8");
+          const mergedOid = blobId(repo.objectFormat, mergedBytes);
+          if (Buffer.compare(mergedBytes, ours) === 0) {
+            this.#apart.delete(path);
+            this.#dirty = true;
+            mergedPaths.push({ path });
+            continue;
+          }
+          const seen = folder.files.get(path)?.oid ?? null;
+          try {
+            await copy.verify(signal);
+            this.#authorized();
+            const install = async (ready?: () => boolean) => {
+              await folder.put(path, seen, mergedBytes, async () => {
+                await passed("written");
+                await verify();
+              }, ready);
+            };
+            if (note && isNote(path)) {
+              if (!await note(path, seen, mergedBytes, install, guard)) { this.held.set(path, "open"); continue; }
+            } else {
+              if (seen) await guard.beforeWrite(path, ours, "carrier");
+              await install();
+            }
+            await passed("landed");
+            const { doubtful } = await folder.recover();
+            this.#uncertain(doubtful);
+            await folder.look([path], signal, failedPath => this.held.set(failedPath, "busy"), this.#there);
+            this.#uncertain(await folder.finish());
+            if (!this.held.has(path) && folder.files.get(path)?.oid === mergedOid) {
+              this.#touched.delete(path);
+              this.#apart.delete(path);
+              this.#dirty = true;
+              mergedPaths.push({ path });
+            }
+          } catch (error) {
+            if (folder.pending) {
+              const { doubtful } = await folder.recover();
+              this.#uncertain(doubtful);
+              this.#uncertain(await folder.finish());
+            }
+            this.held.set(path, fileIssue(error));
+          }
+          continue;
+        }
+      }
       this.held.set(path, "clash");
-      port.clashed?.(path, found[1] ?? null, ours, found[0]!);
+      port.clashed?.(path, base, ours, theirs);
+    }
+    if (mergedPaths.length) {
+      this.#settle();
+      await this.#save(signal);
+      port.brought(mergedPaths, true);
     }
   }
 

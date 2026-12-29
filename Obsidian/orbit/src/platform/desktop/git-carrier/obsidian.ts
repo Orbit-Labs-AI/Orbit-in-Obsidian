@@ -37,21 +37,40 @@ export function incomingNotes(pages: Pick<PagesRuntime, "note"> | undefined, blo
   };
 }
 
+interface OpenView {
+  readonly file?: { readonly path?: string } | null;
+  readonly getViewType?: () => string;
+  readonly save?: unknown;
+  readonly setViewData?: unknown;
+  readonly requestSave?: unknown;
+}
+
+export function isBlockingView(view: unknown, path: string): boolean {
+  const candidate = view as OpenView | null | undefined;
+  if (candidate?.file?.path !== path) return false;
+  const type = candidate.getViewType?.();
+  const editable = typeof candidate.save === "function"
+    || typeof candidate.setViewData === "function"
+    || typeof candidate.requestSave === "function"
+    || type === "canvas";
+  if (!editable) return false;
+  return !/\.md$/i.test(path) || type !== "markdown";
+}
+
 export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): GitCarrier {
   const { vault, workspace } = app;
   function blocked(path: string): boolean {
     let found = false;
     workspace.iterateAllLeaves(({ view }) => {
-      if ((view as { file?: { path?: string } | null }).file?.path !== path) return;
-      found ||= !/\.md$/i.test(path) || view.getViewType() !== "markdown";
+      found ||= isBlockingView(view, path);
     });
     return found;
   }
   const carrier = new GitCarrier({
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
     ...incomingNotes(pages, blocked),
-    ...(pages && { carriedMoves: (pairs, verify) => pages.carriedMoves(
-      pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue,
+    ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
+      pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,
     ) }),
   });
   const attend = (win: Window) => {

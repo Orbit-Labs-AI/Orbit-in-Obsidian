@@ -6,6 +6,7 @@ import {
   type ReviewDecision, type ReviewKey,
 } from "../../../src/contracts/review.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
+import { startsWithOrbit } from "../../../src/contracts/config.ts";
 import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { countWaiting, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import {
@@ -129,6 +130,11 @@ test("agent submits, person sends back with reason, agent revises, person approv
   const revised = (await a.agentCall(reviseReview, { path: "Notes/Plan.md", note: "Timeline clarified" })).out;
   assert.equal(revised.state, "revised");
   assert.equal(revised.round, 2);
+  const again = (await a.call(checkReview, { path: "Notes/Plan.md", withText: true })).out;
+  assert.equal(again.answeredText, "---\ntitle: Plan\n---\n# Plan\nFirst draft.\n", "he compares with the text for which he asked for changes");
+  assert.equal(again.approvedVersion, null);
+  assert.deepEqual([again.people, again.turn, again.askedBy], [[], [], { person: a.me.me, agent: "alphaino" }]);
+  assert.deepEqual(again.can, ["submit", "approve", "send-back", "withdraw"]);
 
   await assert.rejects(a.call(approveReview, { path: "Notes/Plan.md", version: submitted.version }), only("changed"));
   const approved = (await a.call(approveReview, { path: "Notes/Plan.md", version: revised.version })).out;
@@ -138,31 +144,63 @@ test("agent submits, person sends back with reason, agent revises, person approv
   const checkedOk = (await a.call(checkReview, { path: "Notes/Plan.md", withText: true })).out;
   assert.equal(checkedOk.approved, true);
   assert.equal(checkedOk.state, "approved");
-  assert.equal(checkedOk.approvedText, "---\ntitle: Plan\n---\n# Plan\nClarified timeline.\n");
-  assert.equal(checkedOk.currentText, checkedOk.approvedText);
+  assert.equal(checkedOk.answeredText, "---\ntitle: Plan\n---\n# Plan\nClarified timeline.\n");
+  assert.equal(checkedOk.currentText, checkedOk.answeredText);
 
+  a.vault.seed("Notes/Plan.md", "\uFEFF---\r\ntitle: Plan\r\n---\r\n# Plan\r\nClarified timeline.\r\n", 2500);
+  assert.equal((await a.call(checkReview, { path: "Notes/Plan.md" })).out.approved, true, "Git on Windows writes other line ends, and nobody has changed the note");
   a.vault.seed("Notes/Plan.md", "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian!\n", 3000);
   const checkedChanged = (await a.call(checkReview, { path: "Notes/Plan.md", withText: true })).out;
   assert.equal(checkedChanged.approved, false);
   assert.equal(checkedChanged.state, "changed");
   assert.equal(checkedChanged.waiting, true);
-  assert.equal(checkedChanged.approvedText, "---\ntitle: Plan\n---\n# Plan\nClarified timeline.\n");
+  assert.equal(checkedChanged.answeredText, "---\ntitle: Plan\n---\n# Plan\nClarified timeline.\n");
   assert.equal(checkedChanged.currentText, "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian!\n");
 
   const reApproved = (await a.call(approveReview, { path: "Notes/Plan.md", version: checkedChanged.currentVersion! })).out;
   assert.equal(reApproved.state, "approved");
-  assert.equal(reApproved.round, 3);
+  assert.equal(reApproved.round, 2, "an answer begins no round");
 
   const reopened = (await a.call(reopenReview, { path: "Notes/Plan.md" })).out;
   assert.equal(reopened.state, "waiting");
-  assert.equal(reopened.round, 4);
+  assert.equal(reopened.round, 3);
   await assert.rejects(a.call(reopenReview, { path: "Notes/Plan.md" }), only("not-approved"));
 
   await a.device.close();
   const b = await open({ device: a.device, vault: a.vault });
   const afterRestart = (await b.call(checkReview, { path: "Notes/Plan.md" })).out;
   assert.equal(afterRestart.state, "waiting");
-  assert.equal(afterRestart.round, 4);
+  assert.equal(afterRestart.round, 3);
+});
+
+test("the line stands above a note as soon as Orbit has started, before anybody asks for a review", { tags: ["review.line"] }, async () => {
+  const world = new World(52), device = new Device(world, modules, "me"), orbit = await device.open();
+  orbit.me.items(startsWithOrbit, () => {});
+  await world.run();
+  assert.equal(orbit.part("review").state, "running");
+});
+
+test("whoever takes back his first answer or his request can give it again, for the same text, on every device", { tags: ["review.approve", "review.request", "review.what-changed", "review.two-devices"] }, async () => {
+  const { a, open, meet, world } = await desk(), path = "Notes/Spec.md", checked = async (one: typeof a) => (await one.call(checkReview, { path, withText: true })).out;
+  for (const [op, input, state] of [[approveReview, { path }, "approved"], [sendBackReview, { path, reason: "Name the source" }, "sent-back"], [submitReview, { path }, "waiting"]] as const) {
+    const first = await a.call(op as typeof approveReview, input);
+    await a.call(undo, { act: first.act! });
+    assert.equal((await checked(a)).exists, false, "nothing of it is left");
+    const again = await a.call(op as typeof approveReview, input);
+    assert.equal(again.out.state, state);
+    await a.call(undo, { act: again.act! });
+  }
+  const kept = await a.call(approveReview, { path });
+  assert.equal((await checked(a)).state, "approved", "what was taken back stays taken back, and what came after it counts");
+  assert.equal((await checked(a)).others.length, 0);
+  const b = await open();
+  b.vault.seed(path, "# Spec\nOriginal spec.\n", 1000);
+  await meet(b);
+  await world.run();
+  assert.deepEqual([(await checked(b)).review, (await checked(b)).state], [kept.out.review, "approved"]);
+  a.vault.edit(path, "# Spec\nAnother spec.\n");
+  await world.run();
+  assert.equal((await checked(a)).answeredText, "# Spec\nOriginal spec.\n", "its text is there to compare with");
 });
 
 test("final decisions require a person with a press; agents cannot approve, send back, reopen, undo or clear an approval", {
@@ -188,7 +226,6 @@ test("final decisions require a person with a press; agents cannot approve, send
   assert.equal(resubmitted.round, 2);
 
   assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
-  assert.equal(mayChangeReview("snapshot", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
   assert.equal(mayChangeReview("requests", { person: a.me.me, agent: { id: "alphaino" } }).yes, true);
 });
 
@@ -261,7 +298,7 @@ test("two devices deciding at once: newer version holds, other is shown, none is
     assert.equal(res.approved, true);
     assert.equal(res.approvedVersion, versionOf(v2Text));
     assert.equal(res.reason, "Looks good in v2");
-    assert.equal(res.approvedText, v2Text);
+    assert.equal(res.answeredText, v2Text);
     assert.equal(res.others.length, 1);
     assert.equal(res.others[0]!.version, submitted.version);
   }
@@ -373,7 +410,7 @@ test("two devices: newer approval holds over older send-back while keeping the s
     const res = (await dev.call(checkReview, { review: submitted.review, withText: true })).out;
     assert.equal(res.state, "approved");
     assert.equal(res.approved, true);
-    assert.equal(res.approvedText, v2);
+    assert.equal(res.answeredText, v2);
     assert.equal(res.others.length, 1);
     assert.equal(res.others[0]!.kind, "send-back");
     assert.equal(res.others[0]!.reason, "Typo in v1");

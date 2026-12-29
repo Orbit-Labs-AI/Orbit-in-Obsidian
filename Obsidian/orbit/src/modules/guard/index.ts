@@ -147,22 +147,32 @@ function sameBatch(old: Review, files: ReadonlyMap<string, Loss>): boolean {
 
 export default implement(guardModule, context => {
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
-  const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[] }>();
-  let next = 0, rules = policy(context), generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
+  let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), rules = policy(context);
+  let announced = rules, next = 0, generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const current = () => {
+    const team = context.newest(settings), local = context.newest(deviceSettings);
+    if (team !== teamStamp || local !== localStamp) {
+      rules = policy(context);
+      teamStamp = team;
+      localStamp = local;
+    }
+    return rules;
+  };
   const changed = () => {
     generation++;
     reviews.clear();
     context.emit(policyChanged, null);
   };
   const refresh = () => {
-    const updated = policy(context);
-    if (JSON.stringify(updated) === JSON.stringify(rules)) return;
-    rules = updated;
+    const updated = current();
+    if (JSON.stringify(updated) === JSON.stringify(announced)) return;
+    announced = updated;
     changed();
   };
   for (const table of [settings, deviceSettings]) context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh);
   changed();
-  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...rules, ignored });
+  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored });
 
   function reviewLosses(direction: Direction, since: string, { missing, earlier, pendingMoves }: Losses, hold: Hold) {
     const now = context.now(), recentFiles = recent[direction], old = reviews.get(direction);
@@ -208,7 +218,7 @@ export default implement(guardModule, context => {
     context.signal.throwIfAborted();
     const before = generation, last = lists.get(direction), old = reviews.get(direction);
     const since = new Date(context.now()).toISOString();
-    const held = new Map<string, GuardReason>();
+    const held = new Map<string, GuardReason>(), counts = new Map<GuardReason, number>();
     const index = new Map<string, HeldFile>(), rows: HeldFile[] = [], added: HeldFile[] = [];
     const hold = (path: string, why: GuardReason, device: string | null = null) => {
       const prior = last?.index.get(path), setup = why === "unknown" && rules.team && rules.folder === null;
@@ -220,6 +230,7 @@ export default implement(guardModule, context => {
       index.set(path, item);
       rows.push(item);
       held.set(path, item.why);
+      counts.set(why, (counts.get(why) ?? 0) + 1);
       if (prior?.why !== why && why !== "private" && why !== "excluded" && why !== "restore") added.push(item);
     };
     const covered = logs && await preserved(context, logs, signal);
@@ -242,7 +253,7 @@ export default implement(guardModule, context => {
 
     const losses = moves.matchMoves(covered, reverse, rules.limit, hold);
     reviewLosses(direction, since, losses, hold);
-    lists.set(direction, { index, rows });
+    lists.set(direction, { index, rows, counts });
     if (added.length) context.emit(filesHeld, added);
     return held;
   };
@@ -263,7 +274,12 @@ export default implement(guardModule, context => {
         if (!review?.applied) return;
         reviews.delete(direction);
         if (list && review.decided === "restore") {
-          for (const path of review.files.keys()) list.index.delete(path);
+          for (const path of review.files.keys()) {
+            const held = list.index.get(path);
+            if (!held) continue;
+            list.index.delete(path);
+            list.counts.set(held.why, list.counts.get(held.why)! - 1);
+          }
           list.rows = [...list.index.values()];
         }
       },
@@ -273,14 +289,19 @@ export default implement(guardModule, context => {
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
       showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),
       restoreKept: { run: ({ id }, turn) => context.use(keptVersions, turn).restore(id, turn.signal) },
-      guardStatus({ offset = 0 }) {
+      guardStatus({ offset = 0 }, eye) {
+        const counts = new Map<GuardReason, number>();
+        for (const list of lists.values()) for (const [why, count] of list.counts) {
+          if (count) counts.set(why, (counts.get(why) ?? 0) + count);
+        }
         return {
+          counts: [...counts].map(([why, count]) => ({ why, count })),
           limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
-          held: [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
+          held: eye.by.agent ? [] : [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
           git: { zh: "Git 同步和备份收发前都会检查私有文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
-          waiting: [...reviews.values()].map(({ batch, direction, since, order, why, decided, earlier }) => ({
+          waiting: eye.by.agent ? [] : [...reviews.values()].map(({ batch, direction, since, order, why, decided, earlier }) => ({
             batch, direction, since, count: order.length, earlier, says: earlier ? rollback : guardReasons[why], decided,
             files: order.slice(offset, offset + 100).map(({ path, device, record, kind }) => ({ path, device, record, ...(kind !== "gone" && { earlier: true }) })),
           })),
