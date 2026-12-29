@@ -1,11 +1,21 @@
 import type { Change } from "./act.ts";
-import { writeWhole, type Disk, type Host } from "./host.ts";
+import { decoded, writeWhole, type Disk, type Host } from "./host.ts";
 import type { Health } from "./record.ts";
 import { PRIVATE_FILE, Refusal } from "./schema.ts";
 
 export const personal = new WeakSet<Change>();
-export const MAX_PRIVATE_FILE_BYTES = 20_000_000, SYNC_STANDARD_BYTES = 5_000_000, PRIVATE_FILE_RETENTION_MS = 30 * 86_400_000;
-const REFRESH_MS = 25 * 86_400_000, FILE_PATH = /^private\/files\/([0-9a-f]{64})\.bin$/, OWNED = "private/owned/";
+const DAY = 86_400_000;
+export const MAX_PRIVATE_FILE_BYTES = 20_000_000, SYNC_STANDARD_BYTES = 5_000_000, PRIVATE_FILE_RETENTION_MS = 30 * DAY;
+const FILE_PATH = /^private\/files\/([0-9a-f]{64})\.bin$/, OWNED = "private/owned/";
+interface StoredFile { readonly disk: Disk; readonly rel: string; readonly name: string }
+interface Age { readonly since: number; readonly checked?: number }
+export interface FileRemoval { readonly at: number; readonly trash: boolean }
+interface Sweep {
+  readonly keep: ReadonlySet<string>;
+  readonly dropped: ReadonlyMap<string, FileRemoval>;
+  readonly foreign: boolean;
+  readonly current: () => boolean;
+}
 
 const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)), b => b.toString(16).padStart(2, "0")).join("");
@@ -56,8 +66,7 @@ export class PrivateFolder {
   readonly owner: string | undefined;
   #told = false;
   readonly #damaged = new Map<string, "local" | "disk">();
-  readonly #recent = new Map<string, number>();
-  readonly #writing = new Set<string>();
+  readonly #busy = new Map<string, Promise<void>>();
 
   constructor(host: Host, owner: string | undefined) { this.#host = host; this.owner = owner; }
 
@@ -105,33 +114,40 @@ export class PrivateFolder {
     if (this.carried) this.#host.carrier?.nudge();
   }
 
+  #retentionPath(disk: Disk, name: string): string {
+    return "private/retention/" + (disk === this.#host.local ? "local/" : "vault/") + name;
+  }
+
+  async #exclusive<T>(name: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.#busy.get(name), { promise, resolve } = Promise.withResolvers<void>();
+    this.#busy.set(name, promise);
+    if (previous) await previous;
+    try { return await run(); }
+    finally {
+      if (this.#busy.get(name) === promise) this.#busy.delete(name);
+      resolve();
+    }
+  }
+
   async putBytes(bytes: Uint8Array): Promise<string> {
     if (!(bytes instanceof Uint8Array)) throw new Refusal("invalid", { en: "Expected file bytes.", zh: "需要文件字节数据。" });
     if (bytes.byteLength > MAX_PRIVATE_FILE_BYTES) throw new Refusal("too-large", { en: "This file is larger than 20 MB and cannot be attached.", zh: "此文件超过 20 MB，无法附加。" }, { bytes: bytes.byteLength, max: MAX_PRIVATE_FILE_BYTES });
     const copy = new Uint8Array(bytes), name = await sha256Hex(copy), rel = "private/files/" + name + ".bin", dest = await this.destination();
-    if (!dest.writeBytes) throw new Refusal("off", { en: "This device can’t keep private files yet.", zh: "这台设备暂时不能保存私密文件。" });
-    this.#writing.add(name);
-    try {
+    const write = dest.writeBytes?.bind(dest);
+    if (!write || !dest.readBytes) throw new Refusal("off", { en: "This device can’t keep private files yet.", zh: "这台设备暂时不能保存私密文件。" });
+    return this.#exclusive(name, async () => {
       const now = this.#host.clock.now();
-      const existing = dest.readBytes ? await dest.readBytes(rel).catch(() => undefined) : undefined;
-      const valid = !!existing && await sha256Hex(existing) === name;
-      const info = valid && dest.stat ? await dest.stat(rel).catch(() => undefined) : undefined;
-      const needWrite = !valid || (!!info && info.changed > 0 && now - info.changed > REFRESH_MS);
-      let wroteNew = false;
-      if (needWrite) {
-        try { await dest.writeBytes(rel, copy, now); wroteNew = !valid; }
-        catch (error) { throw writeFailure(error); }
-      }
-      if (this.owner !== undefined && dest !== this.#host.local) {
-        try { await writeWhole(this.#host.local, OWNED + name, this.owner); }
-        catch (error) { if (wroteNew) await dest.remove(rel).catch(() => {}); throw writeFailure(error); }
-      }
+      try {
+        const existing = await dest.readBytes!(rel);
+        if (!existing || await sha256Hex(existing) !== name) await write(rel, copy, now);
+        await writeWhole(this.#host.local, this.#retentionPath(dest, name), JSON.stringify({ since: now }));
+        if (this.owner !== undefined && dest !== this.#host.local) await writeWhole(this.#host.local, OWNED + name, this.owner);
+      } catch (error) { throw writeFailure(error); }
       this.#damaged.delete(rel);
-      this.#recent.set(name, now);
       if (copy.byteLength > SYNC_STANDARD_BYTES && this.reach === "my-devices" && this.#host.carrier?.kind !== "git") this.#host.privacy?.tell?.(syncLimit);
       if (this.carried) this.#host.carrier?.nudge();
       return name;
-    } finally { this.#writing.delete(name); }
+    });
   }
 
   async #readChecked(disk: Disk, rel: string, name: string, source: "local" | "disk"): Promise<Uint8Array | undefined> {
@@ -152,7 +168,7 @@ export class PrivateFolder {
     if (here || !this.#host.disk.readBytes) return here;
     if (this.owner !== undefined) {
       if (this.#host.disk.stat && !await this.#host.disk.stat(rel).catch(() => ({ bytes: 1, changed: 0 }))) return undefined;
-      if (!this.#recent.has(name) && await this.#host.local.read(OWNED + name) === undefined && !await ownedOnDisk?.(name)) return undefined;
+      if (await this.#host.local.read(OWNED + name) === undefined && !await ownedOnDisk?.(name)) return undefined;
     }
     return this.#readChecked(this.#host.disk, rel, name, "disk");
   }
@@ -183,45 +199,65 @@ export class PrivateFolder {
     return out;
   }
 
-  async hasExpiredFiles(now: number): Promise<boolean> {
-    const cutoff = now - PRIVATE_FILE_RETENTION_MS;
+  async candidates(): Promise<StoredFile[]> {
+    const files: StoredFile[] = [];
+    const nearExpiry = this.#host.clock.now() - PRIVATE_FILE_RETENTION_MS + DAY;
     for (const disk of [this.#host.local, this.#host.disk]) if (disk.stat) {
       for (const rel of await disk.list("private/files")) {
-        if (!FILE_PATH.test(rel)) continue;
-        const info = await disk.stat(rel).catch(() => undefined);
-        if (info && info.changed > 0 && info.changed <= cutoff) return true;
+        const name = FILE_PATH.exec(rel)?.[1];
+        if (!name) continue;
+        const age: Age | null = decoded(await this.#host.local.read(this.#retentionPath(disk, name)));
+        if (age && age.since > nearExpiry) continue;
+        files.push({ disk, rel, name });
       }
     }
-    return false;
+    return files;
   }
 
-  async sweepFiles(keep: ReadonlySet<string>, ownedExpired: ReadonlySet<string>, now: number, foreignPrivateLogs = false): Promise<number> {
-    const cutoff = now - PRIVATE_FILE_RETENTION_MS;
-    let removed = 0;
-    const free = (name: string) => !keep.has(name) && !this.#writing.has(name) && !((this.#recent.get(name) ?? -Infinity) > cutoff);
-    const remove = async (disk: Disk, rel: string) => {
-      try { await disk.remove(rel); } catch (error) { if (!disk.stat || await disk.stat(rel).catch(() => undefined)) throw error; }
-    };
-    for (const [disk, shared] of [[this.#host.local, false], [this.#host.disk, true]] as const) if (disk.stat) {
-      for (const rel of await disk.list("private/files")) {
-        const name = FILE_PATH.exec(rel)?.[1];
-        if (!name || !free(name)) continue;
-        const info = await disk.stat(rel).catch(() => undefined);
-        if (!info || info.changed <= 0 || info.changed > cutoff) continue;
-        if (shared && this.owner !== undefined) {
-          const marker = await this.#host.local.read(OWNED + name) !== undefined;
-          if (!marker && !ownedExpired.has(name)) continue;
-          if (!free(name)) continue;
-          if (marker) await this.#host.local.remove(OWNED + name).catch(() => {});
-          if (foreignPrivateLogs) { this.#recent.delete(name); continue; }
+  async sweepFiles(files: readonly StoredFile[], { keep, dropped, foreign, current }: Sweep): Promise<void> {
+    const { local } = this.#host, now = this.#host.clock.now(), cutoff = now - PRIVATE_FILE_RETENTION_MS;
+    for (const { disk, rel, name } of files) {
+      if (!current()) return;
+      await this.#exclusive(name, async () => {
+        if (!current()) return;
+        const path = this.#retentionPath(disk, name);
+        const raw = await local.read(path);
+        if (keep.has(name)) {
+          if (raw !== undefined) await local.remove(path);
+          return;
         }
-        if (!free(name)) continue;
-        await remove(disk, rel);
-        this.#damaged.delete(rel);
-        this.#recent.delete(name);
-        removed++;
-      }
+        const drop = dropped.get(name), onTeamDisk = disk !== local && this.owner !== undefined;
+        const owned = onTeamDisk && await local.read(OWNED + name) !== undefined;
+        if (onTeamDisk && !owned && !drop) return;
+        const info = await disk.stat!(rel);
+        if (!info || !Number.isFinite(info.changed)) return;
+        const age: Age | null = decoded(raw);
+        if (raw !== undefined && (!age || !Number.isFinite(age.since))) return;
+        if (!age && !drop) {
+          await writeWhole(local, path, JSON.stringify({ since: now }));
+          return;
+        }
+        const since = Math.max(info.changed, age?.since ?? 0, drop?.at ?? 0);
+        const preserveOtherOwner = onTeamDisk && foreign;
+        if (drop?.trash && !preserveOtherOwner) {
+          const due = since + PRIVATE_FILE_RETENTION_MS;
+          if (now < due - DAY) return;
+          const checked = age?.checked;
+          if (checked === undefined || !Number.isFinite(checked) || checked < due - DAY || checked > now || checked <= cutoff) {
+            await writeWhole(local, path, JSON.stringify({ since, checked: now }));
+            return;
+          }
+          if (checked >= due && now - checked < DAY) return;
+        }
+        if (since > cutoff || !current()) return;
+        if (!preserveOtherOwner) {
+          try { await disk.remove(rel); }
+          catch (error) { if (await disk.stat!(rel)) throw error; }
+          this.#damaged.delete(rel);
+        }
+        if (owned) await local.remove(OWNED + name);
+        if (raw !== undefined) await local.remove(path);
+      });
     }
-    return removed;
   }
 }

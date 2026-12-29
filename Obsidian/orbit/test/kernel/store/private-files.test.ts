@@ -735,7 +735,7 @@ test("a damaged private file counts as missing, is named in health(), and heals 
   await app.orbit.close();
 });
 
-test("re-attaching a >25-day-old file refreshes its timestamp and missing private parent acts block sweeping", async () => {
+test("re-attaching renews local retention without rewriting the file and missing private parents block sweeping", async () => {
   const disk = new Disk();
   const local = new Disk();
   const clock = new Time();
@@ -743,11 +743,13 @@ test("re-attaching a >25-day-old file refreshes its timestamp and missing privat
   const app = await openApp({ disk, local, clock });
   const bytes = encode("re-attached-old-image");
   const name = await app.chatFiles.put(bytes);
+  const written = disk.binaries.get(pathOf(name))!.changed;
   await app.orbit.close();
 
   clock.advance(28 * DAY);
   const reattach = await openApp({ disk, local, clock });
   assert.equal(await reattach.chatFiles.put(bytes), name);
+  assert.equal(disk.binaries.get(pathOf(name))!.changed, written);
   await reattach.orbit.close();
 
   clock.advance(5 * DAY);
@@ -947,5 +949,20 @@ test("An old file arriving without its log gets one local grace period across re
     await b.orbit.still();
     await b.orbit.close();
     assert.equal(second.disk.binaries.has(pathOf(file)), kept);
+  }
+});
+
+test("One late boot stages expired trash; another idle a day later confirms expiry", async () => {
+  const env = synced(), a = await openApp(env);
+  const file = await a.chatFiles.put(encode("old draft"));
+  const { out: id } = await a.me.call(createChat, { title: "Draft", secret: true, file });
+  await del(a.me, id);
+  await a.orbit.close();
+  for (const [days, kept] of [[31, true], [0, true], [1, false]] as const) {
+    env.clock.advance(days * DAY);
+    const b = await openApp(env);
+    await b.orbit.still();
+    await b.orbit.close();
+    assert.equal(env.disk.binaries.has(pathOf(file)), kept);
   }
 });

@@ -243,7 +243,6 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
   failRename = false;
   assert.deepEqual(await svc.get(name), new Uint8Array([10, 20, 30, 40]));
 
-
   await t.test("Refreshing a still-referenced attachment on a phone never risks the readable copy", async () => {
     const bytes = new Uint8Array([3, 4, 5]);
     const file = await svc.put(bytes);

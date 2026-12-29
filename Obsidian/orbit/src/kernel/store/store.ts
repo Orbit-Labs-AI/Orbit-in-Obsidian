@@ -3,7 +3,7 @@ import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, KeyOf, Look } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
-import { personal, PRIVATE_FILE_RETENTION_MS, refers, separate } from "./private.ts";
+import { personal, PRIVATE_FILE_RETENTION_MS, refers, separate, type FileRemoval } from "./private.ts";
 import { collectPrivateFiles, hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
 import { GONE, ORDER, Table, type DeviceAnswer, type Row } from "./table.ts";
@@ -232,6 +232,8 @@ export class Store {
   readonly #obsolete = new Set<string>();
   readonly #lives = new Map<string, Set<Live>>();
   readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string>; publish: (act?: Act) => void }>();
+  #privateRevision = 0;
+  readonly #schemas = new Map<string, AnyCollection>();
   readonly #privateFileCols = new Map<string, { readonly of: AnyCollection; readonly fields: ReadonlyMap<string, Type<any>> }>();
   #isHeld: (id: string) => boolean = () => false;
   #more: () => unknown = () => undefined;
@@ -249,7 +251,9 @@ export class Store {
   watchPrivateFiles(cols: readonly AnyCollection[], isHeld: (id: string) => boolean): void {
     this.#isHeld = isHeld;
     this.#privateFileCols.clear();
+    this.#schemas.clear();
     for (const of of cols) {
+      this.#schemas.set(of.id, of);
       const fields = new Map(Object.entries(of.fields as Fields).filter(([, t]) => hasPrivateFile(t)));
       if (fields.size) this.#privateFileCols.set(of.id, { of, fields });
     }
@@ -257,17 +261,19 @@ export class Store {
   putPrivateFile(bytes: Uint8Array): Promise<string> { return this.log.privacy.putBytes(bytes); }
   getPrivateFile(name: string): Promise<Uint8Array | undefined> { return this.log.privacy.getBytes(name, hash => this.#ownsPrivateFileOnDisk(hash)); }
 
-  #rowKeepsFiles(table: Table, row: Row, now: number): boolean {
-    if (table.fate(row.id) !== "deleted" || row.holes?.size) return true;
+  #trashedAt(table: Table, row: Row): number | undefined {
+    if (table.fate(row.id) !== "deleted" || row.holes?.size) return;
     const times = (row.heads.get(GONE) ?? []).map(h => h.stamp.at ? Date.parse(h.stamp.at) : NaN);
-    return !times.length || times.some(t => !Number.isFinite(t)) || now - Math.max(...times) < PRIVATE_FILE_RETENTION_MS;
+    return times.length && times.every(Number.isFinite) ? Math.max(...times) : undefined;
   }
 
   async #ownsPrivateFileOnDisk(name: string): Promise<boolean> {
     const now = this.#host.clock.now(), loaded: AnyCollection[] = [];
     const has = (table: Table | undefined, fields: ReadonlyMap<string, Type<any>>) => {
       if (!table) return false;
-      for (const row of table.rows.values()) if (this.#rowKeepsFiles(table, row, now)) {
+      for (const row of table.rows.values()) {
+        const at = this.#trashedAt(table, row);
+        if (at !== undefined && now - at >= PRIVATE_FILE_RETENTION_MS) continue;
         const found = new Set<string>();
         collectRowPrivateFiles(table, row, fields, found);
         if (found.has(name)) return true;
@@ -390,7 +396,7 @@ export class Store {
   #receive(line: Act, history: boolean, mine = this.privateAct(line.act)): void {
     const order = this.#order;
     if (order.seen.has(line.act) || order.blocked.has(line.act)) return;
-    if (mine) order.notePrivate(line);
+    if (mine) { order.notePrivate(line); this.#privateRevision++; }
     let deletedPrivateFile = false;
     for (const { act, past, twin } of order.take(line, history, this.#mark)) {
       if (this.privateAct(act.act)) this.#personalN = Math.max(this.#personalN, act.n);
@@ -402,7 +408,7 @@ export class Store {
       this.#during?.push(act);
       const stamp = stampOf(act);
       for (const change of act.do) {
-        if (this.ready && change.set[GONE] === true && this.#privateFileCols.has(change.in)) deletedPrivateFile = true;
+        if (this.ready && this.#dropsFiles(change)) deletedPrivateFile = true;
         const table = this.#tables.get(change.in);
         if (table && table.of.place !== "device") { table.fold(stamp, change, twin); this.#touch(change.in, change.id, act); }
         const tail = this.#images.get(change.in)?.since;
@@ -478,7 +484,7 @@ export class Store {
       this.#tables.set(name, next);
       this.#attach(name, next, act);
     }, signal);
-    if (act.do.some(c => c.set[GONE] === true && this.#privateFileCols.has(c.in))) this.#schedulePrivateFileSweep();
+    if (act.do.some(c => this.#dropsFiles(c))) this.#schedulePrivateFileSweep();
     return act;
   }
 
@@ -840,6 +846,11 @@ export class Store {
     return { aside: [...aside, ...damaged], missing: absent, unwritten, held: [...this.log.held(), ...heldFiles] };
   }
 
+  #dropsFiles(change: Act["do"][number]): boolean {
+    const fields = this.#privateFileCols.get(change.in)?.fields;
+    return !!fields && (change.set[GONE] === true || Object.keys(change.over ?? {}).some(path => fields.has(path.split("/", 1)[0]!)));
+  }
+
   #schedulePrivateFileSweep(): void {
     if (this.#privateFileCols.size && !this.#stop.aborted) void this.#work.once("kernel:private-files", "idle", () => this.#sweepPrivateFiles());
   }
@@ -854,30 +865,76 @@ export class Store {
     return false;
   }
 
+  async #inspectPrivateHistory(drop: (name: string, at: number) => void): Promise<boolean> {
+    const checked = new Seen(), schemas = new Map<string, Table>();
+    const values = new Map<string, Set<string>>(), edits = new Map<string, number>();
+    const paths = [...this.log.files.keys()].filter(path => path.startsWith("private/log/"));
+    for await (const [, acts] of this.log.look(paths)) {
+      for (const act of acts) {
+        if (!this.privateAct(act.act) || !this.#order.seen.has(act.act)) return false;
+        checked.add(...splitId(act.act));
+        for (const change of act.do) {
+          const of = this.#schemas.get(change.in);
+          if (!of) return false;
+          let table = this.#tables.get(change.in) ?? schemas.get(change.in);
+          if (!table) schemas.set(change.in, table = new Table(of, this.#order));
+          const fields = this.#privateFileCols.get(change.in)?.fields;
+          for (const [path, value] of Object.entries(change.set)) {
+            if (!table.accepts(path, value)) return false;
+            if (!fields?.has(path.split("/", 1)[0]!)) continue;
+            const cell = (act: string) => JSON.stringify([this.#order.name(act), change.in, change.id, path]);
+            const names = new Set<string>();
+            collectFieldPath(fields, path, value, names);
+            if (names.size) values.set(cell(act.act), names);
+            for (const id of change.over?.[path] ?? []) {
+              const key = cell(id), at = Date.parse(act.at);
+              if (!Number.isFinite(at)) return false;
+              edits.set(key, Math.max(edits.get(key) ?? 0, at));
+            }
+          }
+        }
+      }
+      await this.#work.breathe();
+      if (this.#stop.aborted) return false;
+    }
+    if (!this.#order.personal.within(checked)) return false;
+    for (const [key, at] of edits) for (const name of values.get(key) ?? []) drop(name, at);
+    return true;
+  }
+
   async #sweepPrivateFiles(): Promise<void> {
     if (!this.#privateFileCols.size || this.#stop.aborted) return;
     await this.log.settle();
-    const now = this.#host.clock.now();
-    if (this.#hasUnloadedPrivateWork() || !await this.log.privacy.hasExpiredFiles(now)) return;
+    if (this.#hasUnloadedPrivateWork()) return;
+    const files = await this.log.privacy.candidates();
+    if (!files.length) return;
     const loaded: AnyCollection[] = [];
     try {
-      for (const { of } of this.#privateFileCols.values()) {
-        if (!this.has(of)) { await this.load(of); loaded.push(of); }
-        if (!this.has(of) || this.#retry.has(of.id)) return;
-      }
-      if (this.#hasUnloadedPrivateWork()) return;
-      const keep = new Set<string>(), ownedExpired = new Set<string>();
+      const revision = this.#privateRevision;
+      const current = () => revision === this.#privateRevision && !this.#stop.aborted && !this.#pendingIds.size && !this.#late;
+      const keep = new Set<string>(), dropped = new Map<string, FileRemoval>();
+      const drop = (name: string, at: number, trash = false) => {
+        const previous = dropped.get(name);
+        dropped.set(name, { at: Math.max(previous?.at ?? 0, at), trash: trash || !!previous?.trash });
+      };
+      if (!await this.#inspectPrivateHistory(drop)) return;
       for (const { of, fields } of this.#privateFileCols.values()) {
+        if (!this.has(of)) { await this.load(of); loaded.push(of); }
         const table = this.#tables.get(of.id);
-        if (!table) return;
+        if (!table || this.#retry.has(of.id)) return;
         for (const row of table.rows.values()) {
-          const refs = new Set<string>();
-          collectRowPrivateFiles(table, row, fields, refs);
-          const target = this.#rowKeepsFiles(table, row, now) ? keep : ownedExpired;
-          for (const name of refs) target.add(name);
+          const at = this.#trashedAt(table, row);
+          if (at === undefined) collectRowPrivateFiles(table, row, fields, keep);
+          else {
+            const refs = new Set<string>();
+            collectRowPrivateFiles(table, row, fields, refs);
+            for (const name of refs) drop(name, at, true);
+          }
         }
       }
-      await this.log.privacy.sweepFiles(keep, ownedExpired, now, [...this.log.unread.values()].some(why => why.startsWith("not-allowed:")));
+      if (!current() || this.#hasUnloadedPrivateWork()) return;
+      const foreign = [...this.log.unread.values()].some(why => why.startsWith("not-allowed:"));
+      await this.log.privacy.sweepFiles(files, { keep, dropped, foreign, current });
     } finally { for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id)); }
   }
 
