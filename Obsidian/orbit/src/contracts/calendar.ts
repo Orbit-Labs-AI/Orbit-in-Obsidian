@@ -129,14 +129,14 @@ export const announce = operation({
 });
 
 export const remind = setting({
-  id: "calendar.reminders", feature: "calendar.reminders", type: flag(), normal: true, for: "person", level: "main", at: "notify/kinds", order: 10,
+  id: "calendar.reminders", feature: "calendar.reminders", type: flag(), normal: true, for: "person", level: "main", agent: "may", at: "notify/kinds", order: 10,
   name: { zh: "任务到期", en: "A task is due" }, what: { zh: "从截止前三天起每天提醒一次，直到处理完。", en: "Reminds once a day from three days before, until it is dealt with." },
   says: { on: { zh: "任务到期时，{通知我}。", en: "When a task is due, {tell me}." }, off: { zh: "任务到期时，{不通知我}。", en: "When a task is due, {don't tell me}." } },
   words: [{ zh: "提醒 截止日期 到期 待办 闹钟", en: "reminders due date deadline overdue alerts" }, { zh: "任务快到期了没有提醒我", en: "no reminder for overdue tasks" }],
   replaces: [{ key: "team/orbit-identity/setting/remindersEnabled" }, { key: "personal/orbit-personal/setting/remindersEnabled" }],
 });
 export const reminderCount = setting({
-  id: "calendar.reminder-count", feature: "calendar.dialog", for: "person", level: "advanced", at: "notify/tuning", order: 30, normal: true,
+  id: "calendar.reminder-count", feature: "calendar.dialog", for: "person", level: "advanced", agent: "may", at: "notify/tuning", order: 30, normal: true,
   type: flag(), name: { zh: "状态栏中的提醒数量", en: "Reminder count in the status bar" }, what: { zh: "在电脑的状态栏显示今天未读的提醒数量，点击即可打开收件箱。", en: "Shows the number of unread reminders in the desktop status bar, where you can select it to open the Inbox." },
   says: { on: { zh: "在状态栏{显示提醒数量}。", en: "{Show the reminder count} in the status bar." }, off: { zh: "在状态栏{隐藏提醒数量}。", en: "{Hide the reminder count} in the status bar." } },
   words: [{ zh: "提醒数量 状态栏 我的提醒", en: "number of reminders status bar my reminders" }],
@@ -171,7 +171,7 @@ export const openCalendar = operation({
 export const calendarMain = view({ id: "calendar.main", feature: "calendar.page", name: { zh: "日历", en: "Calendar" }, icon: "calendar-days", place: "main", rank: 20, input: openCalendar.input });
 
 export const holidays = setting({
-  id: "calendar.holidays", feature: "calendar.holidays", type: flag(), normal: true, for: "person", level: "advanced", at: "general/window", order: 40,
+  id: "calendar.holidays", feature: "calendar.holidays", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "general/window", order: 40,
   name: { zh: "法定节假日", en: "Chinese holidays" }, what: { zh: "在日历里标出放假和调休上班的日子。", en: "Marks days off and the weekends that are worked instead." },
   says: { on: { zh: "日历{标出法定节假日和调休}。", en: "The calendar {marks Chinese holidays and the days worked instead}." }, off: { zh: "日历{不标出法定节假日}。", en: "The calendar {doesn't mark Chinese holidays}." } },
   words: [{ zh: "节假日 放假 调休 补班 休 班", en: "public holidays days off adjusted workdays China" }],
