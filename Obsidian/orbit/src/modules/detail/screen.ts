@@ -1,7 +1,6 @@
 import { sideView } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
-import type { Draw, Stay } from "../../kernel/index.ts";
-import { asWritten, Button, confirm, fill, h, inlay, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, Button, confirm, fill, h, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Page, Saved } from "./page.ts";
@@ -103,10 +102,6 @@ export class Screen implements Stage, Seat {
     if (!await this.leaves(page)) return;
     leave();
     await there();
-  }
-
-  draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {
-    inlay(draw, el, life, stay, { host: this.ui.host, input, close: () => { this.close(); }, pressed: event => this.ui.pressed(event) });
   }
 
   protected viewOf(shown: Shown, life: Life): PageView | BlankView {
