@@ -71,7 +71,7 @@ test("a reach dry run sends nothing, and after restart the result stays local wh
   assert.ok(mac.disk.names().every(path => !mac.disk.peek(path)?.includes(secret.reply)));
 });
 
-test("a saved local reply without its shared receipt is uncertain, never unsent", { tags: ["ops.dispatch"] }, async () => {
+test("a saved local reply without its shared receipt is uncertain, never unsent", { tags: ["ops.dispatch", "host.unknown-outcome"] }, async () => {
   const world = new World();
   let sends = 0;
   const mac = new Device(world, [delivery(async () => { sends++; return secret; })]);
@@ -107,7 +107,7 @@ test("revocation just before dispatch leaves no intent for a reach that never st
   assert.equal(sends, 1);
 });
 
-test("a crash after sending cannot silently send a second time", async () => {
+test("a crash after sending cannot silently send a second time", { tags: ["host.unknown-outcome"] }, async () => {
   const world = new World();
   let sends = 0;
   const mac = new Device(world, [delivery(async () => { sends++; return new Promise(() => {}); })]);

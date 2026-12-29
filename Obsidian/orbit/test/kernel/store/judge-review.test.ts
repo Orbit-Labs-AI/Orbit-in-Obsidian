@@ -88,7 +88,7 @@ test("opening more collections cannot postpone the first retry of a locked file"
   assert.deepEqual(titles(target), ["locked"]);
 });
 
-test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", async () => {
+test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");
   await a.create("two");

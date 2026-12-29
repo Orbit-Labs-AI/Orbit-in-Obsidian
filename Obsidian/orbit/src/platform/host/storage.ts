@@ -47,6 +47,7 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, pau
       }
     },
     write: (path, text) => save(() => files.write(path, text, confirm)),
+    ...(files.writeBytes && { writeBytes: (path, bytes) => save(() => files.writeBytes!(path, bytes, confirm)) }),
     remove: path => save(() => files.remove(path, confirm)),
   };
 }

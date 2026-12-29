@@ -15,6 +15,9 @@ export interface Storage {
   list(folder: string, cleanBefore?: number, also?: string, scan?: Scan): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string, confirm?: () => void): Promise<void>;
+  readBytes?(path: string): Promise<Uint8Array | undefined>;
+  writeBytes?(path: string, bytes: Uint8Array, confirm?: () => void): Promise<void>;
+  stat?(path: string): Promise<{ readonly bytes: number; readonly changed: number } | undefined>;
   remove(path: string, confirm?: () => void): Promise<void>;
 }
 
@@ -185,7 +188,7 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
   };
 }
 
-type Adapter = Pick<DataAdapter, "stat" | "list" | "read" | "write" | "rename" | "mkdir" | "remove">;
+type Adapter = Pick<DataAdapter, "stat" | "list" | "read" | "write" | "rename" | "mkdir" | "remove"> & Partial<Pick<DataAdapter, "readBinary" | "writeBinary">>;
 
 export function phone(adapter: Adapter, skipped?: (path: string) => void): Storage & { devices(): Promise<string[]> } {
   const full = (path: string) => parts(path).join("/");
@@ -220,8 +223,9 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
     await adapter.remove(old);
   }
 
-  async function publish(path: string, text: string, confirm?: () => void) {
-    let target = "", tmp = "", old = "", previous: string | undefined, publishing = false;
+  async function publish(path: string, value: string | Uint8Array, confirm?: () => void) {
+    const binary = typeof value !== "string";
+    let target = "", tmp = "", old = "", previous: string | undefined, replacing = false, publishing = false;
     try {
       const names = parts(path);
       target = names.join("/");
@@ -237,27 +241,43 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       }
       tmp = dir + "/" + partial();
       old = tmp.slice(0, -4) + "old." + name;
-      previous = await read(target);
+      if (!binary) previous = await read(target);
+      replacing = binary ? (await adapter.stat(target))?.type === "file" : previous !== undefined;
       confirm?.();
-      await adapter.write(tmp, text);
-      if (previous !== undefined) {
-        if (await adapter.read(target) !== previous) throw new Error("Record changed during save");
+      if (binary) await adapter.writeBinary!(tmp, value.slice().buffer);
+      else await adapter.write(tmp, value);
+      if (replacing) {
+        if (!binary && await adapter.read(target) !== previous) throw new Error("Record changed during save");
         confirm?.();
         await adapter.rename(target, old);
-        if (await adapter.read(old) !== previous) throw new Error("Record changed during save");
+        if (!binary && await adapter.read(old) !== previous) throw new Error("Record changed during save");
       }
       if (await adapter.stat(target)) throw new Error("Record appeared during save");
       confirm?.();
       publishing = true;
       await adapter.rename(tmp, target);
+      if (binary) {
+        const saved = new Uint8Array(await adapter.readBinary!(target));
+        if (saved.length !== value.length || !saved.every((byte, i) => byte === value[i])) throw new Error("Unverified replacement");
+      }
     } catch (error) {
+      if (binary) {
+        const staged = tmp && await adapter.stat(tmp);
+        try {
+          if (publishing && !staged && await adapter.stat(target)) await adapter.remove(target);
+          if (replacing && !await adapter.stat(target) && await adapter.stat(old)) await adapter.rename(old, target);
+        } finally {
+          if (staged) await adapter.remove(tmp);
+        }
+        throw error;
+      }
       let staged = null;
       if (tmp) try { staged = await adapter.stat(tmp); } catch {}
       let published = false, verifiedAbsent = false;
       if (publishing && !staged) {
         try {
           const current = await read(target);
-          if (current === text) published = true;
+          if (current === value) published = true;
           else verifiedAbsent = true;
         } catch {}
       }
@@ -271,8 +291,10 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
         throw error;
       }
     }
-    if (previous !== undefined) {
-      try { await retire(old, target, confirm, text); }
+    if (binary) {
+      if (replacing) await adapter.remove(old);
+    } else if (previous !== undefined) {
+      try { await retire(old, target, confirm, value); }
       catch { skipped?.(old.slice(6)); }
     }
   }
@@ -311,6 +333,20 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
         displaced.delete(file);
         return content;
       });
+    },
+    ...(adapter.readBinary && {
+      async readBytes(path) {
+        const file = full(path);
+        try { return new Uint8Array(await adapter.readBinary!(file)); }
+        catch (error) { if (!await adapter.stat(file)) return undefined; throw error; }
+      },
+    }),
+    ...(adapter.readBinary && adapter.writeBinary && {
+      writeBytes: (path, bytes, confirm) => run(full(path), () => publish(path, bytes, confirm)),
+    }),
+    async stat(path) {
+      const info = await adapter.stat(full(path));
+      return info?.type === "file" ? { bytes: info.size, changed: info.mtime } : undefined;
     },
     async write(path, text, confirm) { return run(full(path), () => publish(path, text, confirm)); },
     async remove(path, confirm) {

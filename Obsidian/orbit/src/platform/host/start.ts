@@ -1,6 +1,8 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
+import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { clock } from "./clock.ts";
 import { device, ephemeralDevice, hash, random, type HostRenewal, type ThisDevice } from "./device.ts";
 import { phone, watched, type Disk, type Storage } from "./disk.ts";
@@ -472,10 +474,15 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     signal.throwIfAborted();
     const called = current.name ?? "";
     const services = memory.writable() ? deviceServices(guardedDevice, { name: deviceName, form, called }) : [];
+    const configured = setup.services ?? [];
+    const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
+    const supplied = hasCustomPrivateFiles
+      ? configured
+      : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
     const opened = orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
-      services: [...setup.services ?? [], ...services],
+      services: [...supplied, ...services],
     });
     opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
     await opened.settled;

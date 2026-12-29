@@ -87,8 +87,21 @@ export function computer(root: string, skipped?: (path: string) => void, retry: 
       try { return await readFile(await physical(parts(path)), "utf8"); }
       catch (error) { if (absent(error)) return undefined; throw error; }
     },
+    async readBytes(path) {
+      try {
+        const raw = await readFile(await physical(parts(path)));
+        return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      } catch (error) { if (absent(error)) return undefined; throw error; }
+    },
+    async stat(path) {
+      const info = await inspect(await physical(parts(path)));
+      return info?.isFile() ? { bytes: info.size, changed: info.mtimeMs } : undefined;
+    },
     async write(path, text, confirm) {
       await replaceFile(join(root, ...parts(path)), new TextEncoder().encode(text), undefined, checks(confirm));
+    },
+    async writeBytes(path, bytes, confirm) {
+      await replaceFile(join(root, ...parts(path)), bytes, undefined, checks(confirm));
     },
     async remove(path, confirm) {
       await removeFile(join(root, ...parts(path)), checks(confirm));

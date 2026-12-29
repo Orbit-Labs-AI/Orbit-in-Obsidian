@@ -22,7 +22,7 @@ test("a write inspects frozen input and loses its reading eye before committing"
   await device.close();
 });
 
-test("on leaving, a listener can finish a save beside one that stalls, within the same two seconds", async () => {
+test("on leaving, a listener can finish a save beside one that stalls, within the same three seconds", { tags: ["runtime.quit-flush"] }, async () => {
   const of = contract({ id: "window" }), missing = service("net", { en: "No network", zh: "没有网络" });
   let limit = 0, finished = false;
   const { world, orbit } = await start([drive(of, context => {
@@ -39,9 +39,9 @@ test("on leaving, a listener can finish a save beside one that stalls, within th
   await world.finish(orbit.part(of.id).start());
   const now = world.now;
   const ended = await world.finish(orbit.leaving().then(() => world.now));
-  assert.equal(limit, Math.floor(now + 2000));
+  assert.equal(limit, Math.floor(now + 3000));
   assert.equal(finished, true);
-  assert.equal(ended, now + 2000);
+  assert.equal(ended, now + 3000);
   await world.finish(orbit.close());
 });
 

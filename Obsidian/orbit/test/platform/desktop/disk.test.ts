@@ -44,7 +44,7 @@ test("a completed write is a whole UTF-8 file; a crash leaves no visible fragmen
   assert.deepEqual(await disk.list("log"), []);
 });
 
-test("do not follow a link or accept a path outside Orbit, even for a read or a removal", async t => {
+test("do not follow a link or accept a path outside Orbit, even for a read or a removal", { tags: ["host.safe-path"] }, async t => {
   const { root, disk } = await vault(t);
   await mkdir(join(root, "Orbit"));
   await writeFile(join(root, "note.md"), "keep");
