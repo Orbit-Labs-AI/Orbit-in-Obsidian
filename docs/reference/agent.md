@@ -238,6 +238,7 @@ Hands one whole request to the built-in agent on this device: a dry run shows th
 
 | Code | Meaning |
 | --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
 | `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
 | `not-trusted` | This device hasn’t authorized the request |
@@ -682,6 +683,7 @@ Accepts only a request verified and allowed on this device.
 
 | Code | Meaning |
 | --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
 | `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
 | `not-trusted` | This device hasn’t authorized the request |

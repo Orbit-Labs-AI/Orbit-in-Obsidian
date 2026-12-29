@@ -25,11 +25,11 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`auth`](auth.md) | Accounts | Connects model providers and keeps the keys in the keychain. | `host`, [`identity`](identity.md) | Optional | 11 all, 2 different |
 | [`board`](board.md) | Board | Tasks as Today, list, table and columns. | [`detail`](detail.md), [`task`](task.md) | Optional | 41 not stated |
 | [`calendar`](calendar.md) | Calendar and reminders | Puts what has a date on its day, and reminds you in time. | [`identity`](identity.md), [`store`](store.md) | Optional | 11 all, 2 different |
-| [`card`](card.md) | Link cards | Draws a link as a card with title, picture and facts of what it leads to. | [`component`](component.md), `host` | — | — |
+| [`card`](card.md) | Link cards | Recognizes, fetches and caches X, GitHub and web page links as structured cards. | [`docmodel`](docmodel.md) | Optional | 12 all, 12 different |
 | [`cite`](cite.md) | Citations | References are kept once, cited after a few letters, and listed at the end of the note in a way that reads well without Orbit. | [`docmodel`](docmodel.md) | Optional | 16 all, 1 different |
 | [`comment`](comment.md) | Comments | Keeps threads on a note, block, passage or several notes. | [`identity`](identity.md), [`store`](store.md) | Optional | 24 all, 2 different |
 | [`component`](component.md) | Component framework | Turns a few lines in a note into something to look at, press and fill in. | [`docmodel`](docmodel.md) | Always on | 10 all |
-| [`compose`](compose.md) | Block reuse | Moves, splits, joins and reuses text across notes; footnotes, links, threads and tasks go along. | [`docmodel`](docmodel.md) | Optional | 10 all, 3 different |
+| [`compose`](compose.md) | Block reuse | Moves, splits, joins and reuses text across notes; footnotes, links, threads and tasks go along. | [`docmodel`](docmodel.md), [`document`](document.md) | Optional | 10 all, 3 different |
 | [`config`](config.md) | Settings | One entry, one page for each kind, found in one's own words. | [`runtime`](runtime.md), [`store`](store.md) | Always on | 14 all, 2 different |
 | [`context`](context.md) | Context | Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests. | [`docmodel`](docmodel.md), `index`, [`ops`](ops.md) | Optional | 4 all |
 | [`decision`](decision.md) | Decisions | Keeps questions to decide with their options, outcome and reason, so that they can be looked up later. | [`detail`](detail.md), [`task`](task.md) | Optional | 37 not stated |
@@ -41,7 +41,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`editor`](editor.md) | Editor | Provides one rich text field and device-local drafts for notes, dialogs, comments, tasks, and chats. | [`component`](component.md), [`docmodel`](docmodel.md) | Always on | 8 all, 2 different |
 | [`embed`](embed.md) | Embedded items | Lets tasks, decisions, and threads appear directly in a note, with their title and state kept up to date. | [`detail`](detail.md), [`docmodel`](docmodel.md) | Optional | 9 all, 2 different |
 | `events` | Event stream | Tells every reader what has been committed, in the order of each device, and lets a reader go on from its last position. | [`runtime`](runtime.md) | — | 2 all |
-| [`export`](export.md) | Export | Turns a note into good-looking PDF, Word and Markdown, with live parts frozen. | [`component`](component.md), [`docmodel`](docmodel.md) | Always on | 3 all, 14 different |
+| [`export`](export.md) | Export | Turns a note into good-looking PDF, Word and Markdown, with live parts frozen. | [`component`](component.md), [`docmodel`](docmodel.md) | Always on | 7 all, 10 different |
 | `flow` | Flows and automation | Runs work through fixed steps and approvals, and rules of the kind: when this happens, do that. | [`decision`](decision.md), [`task`](task.md) | — | — |
 | [`forge`](forge.md) | GitHub | Read project issues and pull requests, link them to tasks, and publish notes to GitHub. | [`auth`](auth.md), [`document`](document.md), [`identity`](identity.md), [`project`](project.md), [`task`](task.md) | Optional | 34 all, 4 different |
 | [`genui`](genui.md) | Interactive blocks | Charts, numbers, contents, buttons and forms in a note, and ways to insert and change them. | [`component`](component.md), [`ops`](ops.md), [`ui`](ui.md) | Optional | 9 all |
