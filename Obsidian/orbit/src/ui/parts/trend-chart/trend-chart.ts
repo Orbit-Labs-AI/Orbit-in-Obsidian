@@ -174,7 +174,7 @@ export const TrendChart = component({
       }
       if (lastI < 0) return null;
       const value = sItem.values[lastI]!;
-      const text = `${inLanguage(sItem.name, lang)} ${fmtVal(value, true)}`;
+      const text = items.length > 1 ? `${inLanguage(sItem.name, lang)} ${fmtVal(value, true)}` : fmtVal(value, true);
       return { id: sItem.id, sIdx, lastI, value, text, width: measure(text, fontPx, 600) };
     }).filter((x): x is NonNullable<typeof x> => x !== null);
 
