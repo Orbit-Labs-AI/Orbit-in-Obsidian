@@ -1,5 +1,5 @@
 import type { PdfSettings } from "../../platform/export-adapter.ts";
-import { asWritten, derived, EditableWord, fill, h, PickerList, PlainField, PropertyList, sentence, state, Switch, together, type Child, type Live, type Property, type State, type Words } from "../../ui/index.ts";
+import { asWritten, derived, EditableWord, fill, h, PickerList, PlainField, PropertyList, sentence, state, Switch, together, type Change, type Child, type Live, type Place, type Property, type State, type Words } from "../../ui/index.ts";
 import { fontChoices } from "./pdf/layout.ts";
 import { DEFAULT_SETTINGS, MAX_PAGE_MM, clamp } from "./pdf/settings.ts";
 
@@ -14,6 +14,32 @@ type Line =
   | { readonly key: Of<boolean>; readonly name: Words; readonly note?: Words };
 type Rule = (now: PdfSettings) => boolean;
 export type Group = { readonly id: string; readonly title: Words; readonly says?: () => Child; readonly lines: readonly (Line & { readonly when?: Rule })[] };
+
+export const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+export const word = (key: string, name: Words, change: Change, value?: Words, wrong?: Words | null) => h(EditableWord, { key, name, change, ...value && { value }, ...wrong && { wrong } });
+
+export const listed = (facts: readonly Place[]) => {
+  const names = facts.map((_, index) => `{fact${index}}`);
+  return sentence([names.join("，"), names.join(", ")] as Words, Object.fromEntries(facts.map((fact, index) => [`fact${index}`, fact])), "side");
+};
+
+export function several(options: Options) {
+  return word("several", ["多篇笔记", "Several notes"], {
+    options: [
+      { id: "merge", label: ["合并为一个文件", "One file"] },
+      { id: "separate", label: ["每篇笔记一个文件", "One file for each note"] },
+    ],
+    value: options.text("multiMode"),
+  });
+}
+
+export function previewItem(parent: HTMLElement, tag: string, kind = "", text?: string) {
+  const node = parent.ownerDocument.createElement(tag);
+  node.className = kind ? "orbit orbit-export-" + kind : "orbit";
+  if (text !== undefined) node.textContent = text;
+  parent.append(node);
+  return node;
+}
 
 const mm: Words = ["毫米", "mm"];
 const side = (key: Of<number>, name: Words) => ({ key, name, unit: mm, from: 0, to: 100, when: (now: PdfSettings) => now.margin === "custom" });

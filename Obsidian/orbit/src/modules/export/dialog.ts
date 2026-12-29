@@ -1,8 +1,8 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
-import { asWritten, counted, Disclosure, EditableWord, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, type Change, type Child, type Fold, type Life, type Place, type Words } from "../../ui/index.ts";
+import { asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, type Child, type Fold, type Life, type Words } from "../../ui/index.ts";
 import { drawMarkdownLook, markdownAlerts, markdownBar, markdownFacts, markdownFolds } from "./markdown/look.ts";
 import type { ExportModule } from "./module.ts";
-import { MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES, saving } from "./options.ts";
+import { listed, MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES, previewItem, saving, several, sizeOf, word } from "./options.ts";
 import { MAX_PAGE_MM } from "./pdf/settings.ts";
 import { ExportSession, type Format } from "./session.ts";
 import { drawSheet } from "./sheet.ts";
@@ -11,9 +11,6 @@ const words = {
   title: ["导出“{title}”", "Export {title}"],
   save: ["导出", "Export"],
   format: ["格式", "Format"],
-  several: ["多篇笔记", "Several notes"],
-  merge: ["合并为一个文件", "One file"],
-  separate: ["每篇笔记一个文件", "One file for each note"],
   paper: ["纸张", "Paper"],
   size: ["纸张大小", "Paper size"],
   width: ["宽度", "Width"],
@@ -62,16 +59,8 @@ const LOOK = "orbit-export-look";
 const PATIENT_MS = 400;
 const PAPERS = Object.entries(PAPER_CHOICES).map(([id, label]) => ({ id, label }));
 const MOBILE_PAPERS = Object.entries(MOBILE_PAPER_CHOICES).map(([id, label]) => ({ id, label }));
-const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const pagesOf = (count: number) => counted(count, "页", "page", "pages");
 const place = (key: string, fill: (element: HTMLElement, life: Life) => void) => h(Native, { key, mount: (element, life) => { element.classList.add(LOOK); fill(element, life); } });
-const word = (key: string, name: Words, change: Change, value?: Words, wrong?: Words | null) => h(EditableWord, { key, name, change, ...value && { value }, ...wrong && { wrong } });
-
-const listed = (facts: readonly Place[]) => {
-  const names = facts.map((_, index) => `{fact${index}}`);
-  return sentence([names.join("，"), names.join(", ")] as Words, Object.fromEntries(facts.map((fact, index) => [`fact${index}`, fact])), "side");
-};
-
 function pagesWord(session: ExportSession): Child {
   const { pages, range, chosen: { value: { ok, text } } } = session, printed = session.printed.value;
   const value = pages.value === "some" && ok && text ? fill(words.someOf, { range: text }) : pages.value === "some" && !printed ? words.some : printed ? fill(words.allOf, { pages: pagesOf(printed.info.pages) }) : words.all;
@@ -92,23 +81,20 @@ function sizeWord({ options }: ExportSession): Child {
 function facts(session: ExportSession, module: ExportModule): Child {
   const { options, isWord, isMarkdown, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
   if (isMarkdown) return markdownFacts(session, module);
-  const several = session.files.length > 1 ? [word("several", words.several, { options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }], value: options.text("multiMode") })] : [];
+  const batch = session.files.length > 1 ? [several(options)] : [];
   if (isWord) {
     const mobileNote = module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
-    return several.length ? (mobileNote ? [listed(several), mobileNote] : listed(several)) : mobileNote;
+    return batch.length ? (mobileNote ? [listed(batch), mobileNote] : listed(batch)) : mobileNote;
   }
-  if (session.isMobilePdf) {
-    if (session.files.length > 1) return null;
-    return listed([
-      word("paper", words.paper, { options: MOBILE_PAPERS, value: options.text("pageSize") }),
-      word("orientation", words.orientation, { turn: () => { flag.value = !flag.peek(); } }, landscape ? words.landscape : words.portrait),
-      ...printed ? [fill(words.dims, { width: Math.round(printed.info.widthMm), height: Math.round(printed.info.heightMm) })] : [],
-    ]);
-  }
-  return listed([
-    ...several,
-    word("paper", words.paper, { options: PAPERS, value: options.text("pageSize") }),
-    pageSize === "Custom" || pageSize === "Single" ? sizeWord(session) : word("orientation", words.orientation, { turn: () => { flag.value = !flag.peek(); } }, landscape ? words.landscape : words.portrait),
+  const mobile = session.isMobilePdf;
+  if (mobile && batch.length) return null;
+  const paper = word("paper", words.paper, { options: mobile ? MOBILE_PAPERS : PAPERS, value: options.text("pageSize") });
+  const orientation = !mobile && (pageSize === "Custom" || pageSize === "Single") ? sizeWord(session)
+    : word("orientation", words.orientation, { turn: () => { flag.value = !flag.peek(); } }, landscape ? words.landscape : words.portrait);
+  if (mobile) return listed([paper, orientation,
+    ...printed ? [fill(words.dims, { width: Math.round(printed.info.widthMm), height: Math.round(printed.info.heightMm) })] : [],
+  ]);
+  return listed([...batch, paper, orientation,
     ...separate ? [] : [pagesWord(session), ...printed && !session.chosen.value.text ? [asWritten(sizeOf(printed.bytes.length))] : []],
   ]);
 }
@@ -147,28 +133,15 @@ function previewLinkedNotes(paths: readonly string[], module: ExportModule, zh: 
   return h(Native, {
     key: "linked-preview",
     mount: (element, life) => {
-      const doc = element.ownerDocument;
       element.classList.add("orbit-export-link-previews");
-      const shown = paths.slice(0, 12);
-      const items = shown.map(path => {
-        const row = doc.createElement("div");
-        row.className = "orbit orbit-export-link-item";
-        const head = doc.createElement("div");
-        head.className = "orbit orbit-export-link-path";
-        head.textContent = path;
-        const body = doc.createElement("div");
-        body.className = "orbit orbit-export-link-excerpt";
-        body.textContent = "…";
-        row.append(head, body);
-        element.append(row);
-        return { path, body };
+      const items = paths.slice(0, 12).map(path => {
+        const row = previewItem(element, "div", "link-item");
+        previewItem(row, "div", "link-path", path);
+        return { path, body: previewItem(row, "div", "link-excerpt", "…") };
       });
-      if (paths.length > shown.length) {
-        const moreEl = doc.createElement("div");
-        moreEl.className = "orbit orbit-export-link-more";
-        const extra = paths.length - shown.length;
-        moreEl.textContent = (zh ? words.moreLinks[0] : words.moreLinks[1]).replace("{count}", String(extra));
-        element.append(moreEl);
+      if (paths.length > items.length) {
+        const extra = paths.length - items.length;
+        previewItem(element, "div", "link-more", (zh ? words.moreLinks[0] : words.moreLinks[1]).replace("{count}", String(extra)));
       }
       void Promise.all(items.map(async ({ path, body }) => {
         try {

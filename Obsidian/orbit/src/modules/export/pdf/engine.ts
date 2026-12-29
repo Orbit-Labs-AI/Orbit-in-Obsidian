@@ -11,7 +11,7 @@ import {
   BASE_CSS, MATH_SEL, PENDING, PX, SCAFFOLD, computeGeometry, loadLinkedStyles,
   num, parsePageRange, sheetCss, type PageGeometry,
 } from "./layout.ts";
-import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
+import { buildPageRuleCss, fitWideContent, makeEl, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
 import { applyPageLinks, checkEmbeds, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
@@ -123,15 +123,7 @@ export class PrintDocument {
     cls?: string,
     attrs?: Record<string, string>,
   ): HTMLElementTagNameMap[K] {
-    const node = this.doc!.createElement(tag);
-    if (cls) node.className = cls;
-    if (attrs) {
-      for (const [key, value] of Object.entries(attrs)) {
-        sa(node, key, value);
-      }
-    }
-    if (parent) parent.appendChild(node);
-    return node;
+    return makeEl(this.doc!, parent, tag, cls, attrs);
   }
 
   private cfg<T>(key: string, fallback: T): T {

@@ -1,9 +1,9 @@
 import { markdownReaders, type MarkdownReader } from "../../../contracts/export.ts";
 import type { MarkdownBundle } from "../../../platform/markdown-place.ts";
 import { taken, type Taken } from "../../../shared/outgoing.ts";
-import { AlertBar, asWritten, Checkbox, counted, EditableWord, fill, h, Segmented, sentence, state, type Change, type Child, type Fold, type Life, type Place, type Words } from "../../../ui/index.ts";
+import { AlertBar, asWritten, Checkbox, counted, fill, h, Segmented, state, type Child, type Fold, type Life, type Place, type Words } from "../../../ui/index.ts";
 import type { ExportModule } from "../module.ts";
-import { saving } from "../options.ts";
+import { listed, previewItem, saving, several, sizeOf, word } from "../options.ts";
 import type { ExportSession } from "../session.ts";
 
 export interface ShowMarkdownHandle {
@@ -15,9 +15,6 @@ export type ShowMarkdown = (parent: HTMLElement, life: Life, text: string, note?
 
 const words = {
   reader: ["给谁看", "For whom"],
-  several: ["多篇笔记", "Several notes"],
-  merge: ["合并为一个文件", "One file"],
-  separate: ["每篇笔记一个文件", "One file for each note"],
   as: ["保存方式", "Save as"],
   folder: ["文件夹", "Folder"],
   archive: ["压缩包 (.zip)", "ZIP archive"],
@@ -50,12 +47,6 @@ const AS_OPTIONS = [
   { id: "archive", label: words.archive },
 ] as const;
 
-const word = (key: string, name: Words, change: Change, value?: Words) => h(EditableWord, { key, name, change, ...value && { value } });
-const listed = (facts: readonly Place[]) => {
-  const names = facts.map((_, index) => `{fact${index}}`);
-  return sentence([names.join("，"), names.join(", ")] as Words, Object.fromEntries(facts.map((fact, index) => [`fact${index}`, fact])), "side");
-};
-const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const labelOf = (kind: Taken, zh: boolean) => zh ? taken[kind].zh : taken[kind].en;
 
 export function exportFolderPath(parent: string, firstWritten: string): string {
@@ -97,12 +88,7 @@ export function markdownFacts(session: ExportSession, module: ExportModule): Chi
   const facts: Place[] = [
     word("md-reader", words.reader, { options: READER_OPTIONS, value: session.mdReader }),
   ];
-  if (session.files.length > 1) {
-    facts.push(word("several", words.several, {
-      options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }],
-      value: session.options.text("multiMode"),
-    }));
-  }
+  if (session.files.length > 1) facts.push(several(session.options));
   if (!mobile) {
     facts.push(word("md-as", words.as, { options: AS_OPTIONS, value: session.mdAs }));
   }
@@ -162,93 +148,40 @@ export function markdownFolds(session: ExportSession, module: ExportModule): rea
   return [{ id: saving.id, says: saving.title, draw: () => session.options.draw(saving) }];
 }
 
-function addSection(
-  parent: HTMLElement,
-  heading: string,
-  count: number,
-  items: readonly string[],
-  emphasis = false,
-): void {
-  const doc = parent.ownerDocument;
-  const block = doc.createElement("div");
-  block.className = emphasis ? "orbit orbit-export-md-group orbit-export-md-group-notes" : "orbit orbit-export-md-group";
-  const head = doc.createElement("div");
-  head.className = "orbit orbit-export-md-heading";
-  const title = doc.createElement("span");
-  title.className = "orbit";
-  title.textContent = heading;
-  const badge = doc.createElement("span");
-  badge.className = "orbit orbit-export-md-count";
-  badge.textContent = String(count);
-  head.append(title, badge);
-  block.append(head);
-  if (items.length) {
-    const ul = doc.createElement("ul");
-    ul.className = "orbit orbit-export-md-list";
-    for (const item of items) {
-      const li = doc.createElement("li");
-      li.className = "orbit";
-      li.textContent = item;
-      ul.append(li);
-    }
-    block.append(ul);
-  }
-  parent.append(block);
-}
-
 function renderSide(side: HTMLElement, bundle: MarkdownBundle, zh: boolean): void {
-  const doc = side.ownerDocument;
   side.replaceChildren();
   const say = ([z, e]: Words) => zh ? z : e;
-  const hasAlong = bundle.files.length > 0 || bundle.missing.length > 0 || bundle.notes.length > 0 || bundle.addresses.length > 0;
-  const hasStays = bundle.stays.length > 0;
-  if (!hasAlong && !hasStays) {
-    const empty = doc.createElement("p");
-    empty.className = "orbit orbit-export-md-empty";
-    empty.textContent = say(words.clean);
-    side.append(empty);
-    return;
+  function group(heading: string, items: readonly string[], notes = false, count = items.length) {
+    const block = previewItem(side, "div", "md-group");
+    if (notes) block.classList.add("orbit-export-md-group-notes");
+    const head = previewItem(block, "div", "md-heading");
+    previewItem(head, "span", "", heading);
+    previewItem(head, "span", "md-count", String(count));
+    if (!items.length) return;
+    const list = previewItem(block, "ul", "md-list");
+    for (const item of items) previewItem(list, "li", "", item);
   }
-  if (hasAlong) {
-    const title = doc.createElement("h4");
-    title.className = "orbit orbit-export-md-section";
-    title.textContent = say(words.goesAlong);
-    side.append(title);
-    if (bundle.notes.length > 0) {
-      addSection(side, say(words.otherNotes), bundle.notes.length, bundle.notes, true);
-    }
-    if (bundle.files.length > 0) {
-      addSection(side, say(words.pictures), bundle.files.length, bundle.files.map(file => `${file.to} (${sizeOf(file.bytes)})`));
-    }
-    if (bundle.missing.length > 0) {
-      addSection(side, say(words.missing), bundle.missing.length, bundle.missing);
-    }
-    if (bundle.addresses.length > 0) {
-      addSection(side, say(words.addresses), bundle.addresses.length, bundle.addresses);
-    }
+  const { files, missing, notes, addresses, stays } = bundle;
+  if (files.length || missing.length || notes.length || addresses.length) {
+    previewItem(side, "h4", "md-section", say(words.goesAlong));
+    if (notes.length) group(say(words.otherNotes), notes, true);
+    if (files.length) group(say(words.pictures), files.map(file => `${file.to} (${sizeOf(file.bytes)})`));
+    if (missing.length) group(say(words.missing), missing);
+    if (addresses.length) group(say(words.addresses), addresses);
+  } else if (!stays.length) {
+    previewItem(side, "p", "md-empty", say(words.clean));
   }
-  if (hasStays) {
-    const title = doc.createElement("h4");
-    title.className = "orbit orbit-export-md-section";
-    title.textContent = say(words.staysHere);
-    side.append(title);
-    for (const entry of bundle.stays) {
-      const items = entry.what.filter(Boolean);
-      addSection(side, labelOf(entry.kind, zh), entry.what.length, items);
-    }
+  if (stays.length) {
+    previewItem(side, "h4", "md-section", say(words.staysHere));
+    for (const entry of stays) group(labelOf(entry.kind, zh), entry.what.filter(Boolean), false, entry.what.length);
   }
 }
 
 export function drawMarkdownLook(container: HTMLElement, life: Life, session: ExportSession, module: ExportModule): void {
-  const doc = container.ownerDocument;
-  const layout = doc.createElement("div");
-  layout.className = "orbit orbit-export-md";
-  const main = doc.createElement("div");
-  main.className = "orbit orbit-export-md-main";
-  const side = doc.createElement("aside");
-  side.className = "orbit orbit-export-md-side";
-  layout.append(main, side);
-  container.replaceChildren(layout);
+  container.replaceChildren();
+  const layout = previewItem(container, "div", "md");
+  const main = previewItem(layout, "div", "md-main");
+  const side = previewItem(layout, "aside", "md-side");
 
   let previewLife: Life | null = null;
   let previewHandle: ShowMarkdownHandle | null = null;
@@ -278,21 +211,11 @@ export function drawMarkdownLook(container: HTMLElement, life: Life, session: Ex
     const active = bundle.texts[index] ?? bundle.texts[0];
     const text = active?.text ?? "";
     const notePath = session.files.length === 1 ? session.files[0]?.path : undefined;
-    if (mode === "source") {
-      clearPreview();
-      const pre = doc.createElement("pre");
-      pre.className = "orbit orbit-export-source";
-      pre.textContent = text;
-      main.replaceChildren(pre);
-      return;
-    }
     const show = module.markdown?.show;
-    if (!show) {
+    if (mode === "source" || !show) {
       clearPreview();
-      const pre = doc.createElement("pre");
-      pre.className = "orbit orbit-export-source";
-      pre.textContent = text;
-      main.replaceChildren(pre);
+      main.replaceChildren();
+      previewItem(main, "pre", "source", text);
       return;
     }
     if (previewHandle && previewNote === notePath) {
@@ -301,9 +224,7 @@ export function drawMarkdownLook(container: HTMLElement, life: Life, session: Ex
     }
     clearPreview();
     main.replaceChildren();
-    const host = doc.createElement("div");
-    host.className = "orbit orbit-export-md-preview";
-    main.append(host);
+    const host = previewItem(main, "div", "md-preview");
     previewLife = life.child();
     previewNote = notePath;
     previewHandle = show(host, previewLife, text, notePath);
