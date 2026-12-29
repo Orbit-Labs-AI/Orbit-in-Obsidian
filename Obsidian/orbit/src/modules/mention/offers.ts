@@ -5,7 +5,6 @@ import { state, type Live, type State } from "../../ui/index.ts";
 const HOUR = 3_600_000, NOWHERE = { on: { to: "item", item: "comment:terms" as Key }, seen: null, words: null, why: "here" } as const;
 
 export type Reading = Runs | Extract<Offered, { cannot: unknown }> | null;
-export type Shown = ReadonlyMap<string, Reading>;
 export const runsOf = ({ model, thinking, account, destination }: Runs): Runs => ({ model, thinking, account, destination });
 
 export interface Ground {
@@ -33,12 +32,9 @@ export class Offers {
   }
   renew(): void { for (const one of this.#seen.values()) this.#read(one); }
 
-  /** What the lines say at this moment, to be kept with a press: they may read anew before the request leaves. */
-  now(): Shown { return new Map([...this.#seen].map(([key, { now }]) => [key, now.peek()])); }
-
-  isShown({ to: { person, agent }, wish }: Ask, offer: Offer, shown = this.now()): boolean {
-    const key = canonical([addressKey({ to: "agent", person, agent }), wish]), one = this.#seen.get(key), runs = runsOf(offer);
-    if (!one || !shown.has(key) || canonical(shown.get(key)) === canonical(runs)) return true;
+  isShown({ to: { person, agent }, wish }: Ask, offer: Offer): boolean {
+    const one = this.#seen.get(canonical([addressKey({ to: "agent", person, agent }), wish])), runs = runsOf(offer);
+    if (!one || canonical(one.now.peek()) === canonical(runs)) return true;
     this.renew();
     one.turn += 1;
     one.now.value = runs;

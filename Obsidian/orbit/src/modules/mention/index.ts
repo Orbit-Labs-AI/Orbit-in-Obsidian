@@ -3,7 +3,7 @@ import { comments } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { putAwayRequest, requestKey, type Ask, type Known, type Requests } from "../../contracts/mention.ts";
+import { putAwayRequest, requestKey, type Known, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
 import { derived, screens, state, type Screens } from "../../ui/index.ts";
@@ -14,7 +14,7 @@ import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
 import { Notes } from "./notes.ts";
-import { Offers, type Shown } from "./offers.ts";
+import { Offers } from "./offers.ts";
 import { askPerson } from "./question.ts";
 import { stripOf, type Model, type Payer } from "./strip.ts";
 import { Waiting } from "./waiting.ts";
@@ -51,8 +51,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const names = derived(() => new Names(agents.value.map(({ agent, name }) => ({ address: agent, names: [name, agent.agent] })), context.workspace.kind === "team"));
 
   const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
-  const paying = new Map<string, Gesture>(), shownAt = new WeakMap<Gesture, Shown>();
-  const pressOf = ({ request, to }: Ask): Gesture | undefined => [...paying].find(([key]) => requestKey(key, to) === request)?.[1];
+  const paying = new Map<string, Gesture>();
   let port: Requests | undefined, press: Gesture | undefined;
   const requests = (): Requests => port && context.isOn(agentModule) ? port : NOBODY;
   const offers = new Offers({
@@ -76,7 +75,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const around: Around = {
     offer: request => requests().offer(request),
     create(request, seal) {
-      press = pressOf(request.ask);
+      press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       try { return requests().create(request, seal); } finally { press = undefined; }
     },
     known: request => requests().known(request),
@@ -84,7 +83,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     made: madeIn,
     me: () => context.me,
     shares: ask => ask.asker === context.me && ask.to.person === context.me,
-    isShown(ask, offer) { const press = pressOf(ask); return offers.isShown(ask, offer, press && shownAt.get(press)); },
+    isShown: (ask, offer) => offers.isShown(ask, offer),
     outside: () => null,
     stands: ({ on }) => on.to !== "file" || register.peek()?.about(on.file).is !== "deleted",
     watch(_about, changed, signal) {
@@ -131,11 +130,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       return () => { stop(); end(); };
     },
     report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
-    press(event) {
-      const press = ui.pressed(event);
-      if (press) shownAt.set(press, offers.now());
-      return press;
-    },
+    press: event => ui.pressed(event),
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
     draw(request, el, life, hide) {
@@ -160,7 +155,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
     by: asker => waiting.by(asker),
     async paying(key, gesture, work) {
       if (!gesture || paying.has(key)) return await work();
-      if (!shownAt.has(gesture)) shownAt.set(gesture, offers.now());
       paying.set(key, gesture);
       try { return await work(); } finally { paying.delete(key); }
     },
