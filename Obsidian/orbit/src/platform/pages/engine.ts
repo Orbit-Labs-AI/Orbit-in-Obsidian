@@ -11,6 +11,7 @@ export interface ManagedPane {
   readonly view?: unknown;
   text(): string;
   base?(): string | undefined;
+  holds(path: string): boolean;
   isComposing(): boolean;
   apply(nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): boolean;
   markSaved?(raw: string, plainText: string): void;
@@ -413,10 +414,9 @@ export class PagesEngine {
   }
 
   #undo(page: Page, before: string, own: ReadonlyMap<ManagedPane, string>, origin: Origin): void {
-    const live = new Set(this.#adapter.panesOf(page.path).map(item => item.pane));
     let left: string | undefined;
     for (const [item, mine] of own) {
-      if (!live.has(item.pane)) continue;
+      if (!item.holds(page.path)) continue;
       const now = item.text();
       const next = takeBack(before, mine, now);
       if (next !== now) this.#show(page, [item], next, "orbit.abort");
