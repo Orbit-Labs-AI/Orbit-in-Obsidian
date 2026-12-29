@@ -2,7 +2,7 @@ import { actions, archiveNote, deleteNote, impact, restoreNote, result } from ".
 import type { Action } from "../../contracts/reference.ts";
 import { Refusal, undo, type Of, type Screen, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, counted, Disclosure, fill, h, mount, pair, sentence, state, toast, type Fold, type From, type State, type Words,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, counted, Disclosure, fill, h, mount, pair, PropertyList, sentence, state, toast, type Fold, type From, type State, type Words,
 } from "../../ui/index.ts";
 
 type Outcome = Of<typeof result.output>;
@@ -43,10 +43,9 @@ const words = {
   halfDelete: ["{problem}{what}已删除。", "{problem} Deleted: {what}."],
   selection: ["{items}（共 {files}）", "{items} ({files})"],
   archive: ["归档文件夹", "the archive"], original: ["原位置", "their original locations"],
-  move: ["将 {note} 移至 {to}。", "Move {note} to {to}."],
-  rename: ["已有同名笔记，{note} 将改名并移至 {to}。", "Name taken. Rename and move {note} to {to}."],
-  restore: ["将 {note} 恢复到 {to}。", "Restore {note} to {to}."],
-  remove: ["删除 {note}（{dest}）。", "Delete {note} ({dest})."],
+  selected: ["所选内容", "Selection"],
+  move: ["移至", "Move to"], rename: ["已有同名笔记，改名并移至", "Name taken. Rename and move to"],
+  restore: ["恢复至", "Restore to"], remove: ["删除方式", "Deletion method"],
   system: ["系统回收站", "the system trash"], gone: ["永久删除", "permanent deletion"], vault: ["仓库的 .trash 文件夹", "the vault’s .trash folder"],
   trash: ["删除的记录会在所有设备上隐藏，但仍保留在共享记录和 Git 历史中。这台设备会保留文件副本 30 天。", "Deleted records are hidden on all devices but stay in shared records and Git history. File copies stay on this device for 30 days."],
   uncertain: ["按 Obsidian 的删除设置处理，无法确认是否可恢复", "Obsidian’s deletion setting; recovery is not guaranteed"],
@@ -66,15 +65,17 @@ const words = {
   cancel: ["取消", "Cancel"], close: ["关闭", "Close"],
 } as const satisfies Record<string, Words>;
 
-function summarySentence(action: Action, { roots, goes }: Plan) {
+function summary(action: Action, { roots, goes }: Plan, label: Words) {
   const first = roots[0]!, single = roots.length === 1 && !first.folder;
   const note = single ? asWritten(first.path) : fill(words.selection, {
     items: counted(roots.length, "项", "item", "items"),
     files: counted(roots.reduce((sum, root) => sum + root.files, 0), "个文件", "file", "files"),
   });
-  if (action === "delete") return sentence(words.remove, { note, dest: goes === "system" || goes === "gone" || goes === "vault" ? words[goes] : words.uncertain });
-  const restoring = action === "restore", to = single ? asWritten(first.destination) : restoring ? words.original : words.archive;
-  return sentence(restoring ? words.restore : single && nameOf(first.path) !== nameOf(first.destination) ? words.rename : words.move, { note, to });
+  const restoring = action === "restore", rename = action === "archive" && single && nameOf(first.path) !== nameOf(first.destination);
+  const destination = action === "delete"
+    ? { id: "delete", name: words.remove, draw: goes === "system" || goes === "gone" || goes === "vault" ? words[goes] : words.uncertain }
+    : { id: "to", name: restoring ? words.restore : rename ? words.rename : words.move, draw: single ? asWritten(first.destination) : restoring ? words.original : words.archive };
+  return h(PropertyList, { label, properties: [{ id: "from", name: words.selected, draw: note }, destination] });
 }
 
 function checkbox(item: Choice) {
@@ -192,7 +193,7 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
       }
       const folds = linked(choices);
       return [
-        summarySentence(action, plan),
+        summary(action, plan, act),
         renewed.value && warn(words.renewed),
         deleting && warn(plan.uncopied ? fill(words.uncopied, { count: plan.uncopied }) : words.trash),
         plan.unknown.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.unknown, { items: together(plan.unknown.map(id => {

@@ -2,7 +2,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deleteThread, draftOf, openList, openNew, openThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { setDraft } from "../../../src/contracts/editor.ts";
+import { asking, type Asker, type AskingBox } from "../../../src/contracts/mention.ts";
+import { contract, give, implement } from "../../../src/kernel/index.ts";
+import { asWritten, mount, sentence } from "../../../src/ui/index.ts";
 import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
+
+test("Escape releases a mounted reply contribution and the next thread gets a working composer", { tags: ["comment.side-view"] }, async t => {
+  const mention = contract({ id: "mention", points: [asking], gives: [give(asking, { id: "mention.asker", feature: "mention.ask", data: {} })] });
+  const cleared: string[] = [];
+  const box: Pick<AskingBox, "send" | "under"> = {
+    send: () => async () => { throw new Error("unexpected send"); },
+    under(source, place) {
+      const panel = mount(h.dom.host, place, () => sentence(["在 {source} 下方", "Under {source}"], { source: asWritten(source) }));
+      panel.life.own(() => { cleared.push(source); });
+      return panel.end;
+    },
+  };
+  const h = await side(t, { extra: [{ of: mention, load: async () => ({ default: implement(mention, () => ({ gives: { "mention.asker": { box } as Asker } })) }) }] });
+  const a = await h.keyOf(A), first = await h.say(a, "Who checks the cargo?"), second = await h.say(a, "Is 40 right?", "Yes");
+  await h.go(A);
+  const view = await h.open();
+  view.row(first).click();
+  await h.settle();
+  assert.match(view.text(), /Under comment:/);
+  const mounted = view.entries();
+  await view.key(view.all("[data-entry]")[0]!, "Escape");
+  assert.deepEqual(cleared, mounted);
+  view.row(second).click();
+  await h.settle();
+  assert.deepEqual(h.dom.errors.map(String), []);
+  assert.equal(h.write.here.length, 1);
+  assert.match(view.text(), /Is 40 right\?/);
+});
 
 test("the list follows the note from one to the next, and a note without comments says what to do", { tags: ["comment.side-view"] }, async t => {
   const h = await side(t), a = await h.keyOf(A), b = await h.keyOf(B);
@@ -112,7 +143,7 @@ test("a new comment is written in the list that can be seen, about this note and
   assert.equal(h.write.here.length, 1, "words that were not sent are found again");
 });
 
-test("resolved and deleted threads are one line each, and what a person resolves here can be taken back", { tags: ["comment.side-view", "comment.resolve"] }, async t => {
+test("thread views sit above one list, and changing views never mixes resolved or deleted threads with open ones", { tags: ["comment.side-view", "comment.resolve"] }, async t => {
   const h = await side(t), a = await h.keyOf(A), fee = await h.say(a, "Is 40 right?"), year = await h.say(a, "Which year?"), gone = await h.say(a, "Never mind");
   await h.world.finish(h.me.call(deleteThread, { thread: gone }, { expect: h.me.get(threads, gone)!.$.revision }));
   await h.go(A);
@@ -124,6 +155,14 @@ test("resolved and deleted threads are one line each, and what a person resolves
   assert.equal(h.me.get(threads, fee)!.resolved, true);
   assert.deepEqual(view.rows(), [year]);
   assert.match(view.text(), /Resolved 1/);
+  assert.match(view.text(), /Open 1.*Resolved 1.*Deleted 1.*Which year\?/s);
+  await view.press("Resolved 1");
+  assert.deepEqual(view.rows(), [fee]);
+  await view.press("Deleted 1");
+  assert.match(view.text(), /Never mind/);
+  assert.deepEqual(view.rows(), []);
+  await view.press("Open 1");
+  assert.deepEqual(view.rows(), [year]);
   await view.key(view.row(year), "r");
   assert.deepEqual([h.write.here.length, h.write.here[0]?.focused], [1, 1], "R answers at once");
 });
