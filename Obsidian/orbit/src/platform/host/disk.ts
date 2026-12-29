@@ -1,3 +1,5 @@
+import { rootMigration, sameBytes } from "./migrate-root.ts";
+import { logFolder, logRoot, orbitFolder, orbitRoot } from "../../shared/orbit-root.ts";
 import type { DataAdapter } from "obsidian";
 import { markUnpublished, type Clock } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
@@ -103,7 +105,7 @@ const stage = /^\.orbit-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.(?:part|old\.(
 export function parts(path: string): string[] {
   const names = path.split("/");
   if (!names.every(valid)) throw new Error("Invalid Orbit path");
-  return ["Orbit", ...names];
+  return [orbitRoot, ...names];
 }
 
 export function partial(): string {
@@ -137,24 +139,24 @@ interface Walk {
 export function listing(walk: Walk, skipped?: (path: string) => void): Storage["list"] {
   let survey = true;
   return async (folder, before, also, scan) => {
-    const roots = [folder ? parts(folder).join("/") : "Orbit"];
+    const roots = [folder ? parts(folder).join("/") : orbitRoot];
     if (also) roots.push(parts(also).join("/"));
-    const seen: Seen[] = [], dirs = (walk.recover ? survey : before !== undefined) ? ["Orbit"] : [...roots];
+    const seen: Seen[] = [], dirs = (walk.recover ? survey : before !== undefined) ? [orbitRoot] : [...roots];
     survey = false;
     while (dirs.length) {
       const dir = dirs.pop()!;
       let names;
       try { names = await walk.names(dir); }
       catch (error) {
-        if (!skipped || roots.includes(dir) || dir === "Orbit") throw error;
+        if (!skipped || roots.includes(dir) || dir === orbitRoot) throw error;
         survey = true;
-        scan?.retry?.(dir.slice(6));
-        skipped(dir.slice(6));
+        scan?.retry?.(dir.slice(orbitFolder.length));
+        skipped(dir.slice(orbitFolder.length));
         continue;
       }
       for (const name of names) {
         let path = dir + "/" + name;
-        if (!valid(name)) { skipped?.(path.slice(6)); continue; }
+        if (!valid(name)) { skipped?.(path.slice(orbitFolder.length)); continue; }
         let target = path;
         try {
           let file;
@@ -175,12 +177,12 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
             path = target;
           } else file = await walk.stat(path);
           if (file?.type === "folder") dirs.push(path);
-          if (file?.type === "file" && roots.some(root => path.startsWith(root + "/"))) seen.push({ path: path.slice(6), bytes: file.size, changed: file.mtime });
+          if (file?.type === "file" && roots.some(root => path.startsWith(root + "/"))) seen.push({ path: path.slice(orbitFolder.length), bytes: file.size, changed: file.mtime });
         } catch (error) {
           survey = true;
-          scan?.retry?.(target.slice(6));
+          scan?.retry?.(target.slice(orbitFolder.length));
           if (!skipped) throw error;
-          skipped(path.slice(6));
+          skipped(path.slice(orbitFolder.length));
         }
       }
     }
@@ -190,9 +192,32 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
 
 type Adapter = Pick<DataAdapter, "stat" | "list" | "read" | "write" | "rename" | "mkdir" | "remove"> & Partial<Pick<DataAdapter, "readBinary" | "writeBinary">>;
 
-export function phone(adapter: Adapter, skipped?: (path: string) => void): Storage & { devices(): Promise<string[]> } {
+export function phone(adapter: Adapter, skipped?: (path: string) => void): Storage & { devices(): Promise<string[]> } & ReturnType<typeof rootMigration> {
   const full = (path: string) => parts(path).join("/");
   const run = byTarget(), displaced = new Map<string, string>();
+
+  async function ensureParent(names: string[], confirm?: () => void) {
+    let dir = "";
+    for (const part of names) {
+      dir = dir ? dir + "/" + part : part;
+      if (!await adapter.stat(dir)) {
+        confirm?.();
+        try { await adapter.mkdir(dir); }
+        catch (error) { if ((await adapter.stat(dir))?.type !== "folder") throw error; }
+      }
+    }
+    return dir;
+  }
+  async function names(dir: string) {
+    if ((await adapter.stat(dir))?.type !== "folder") return [];
+    const { files, folders } = await adapter.list(dir);
+    return [...files, ...folders].filter(path => path.startsWith(dir + "/")).map(path => path.slice(dir.length + 1));
+  }
+  async function readMigration(path: string) {
+    if (adapter.readBinary) return new Uint8Array(await adapter.readBinary(path));
+    if (path.endsWith(".bin")) throw new Error("Binary reads unavailable");
+    return new TextEncoder().encode(await adapter.read(path));
+  }
 
   async function read(file: string) {
     try { return await adapter.read(file); }
@@ -230,15 +255,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       const names = parts(path);
       target = names.join("/");
       const name = names.pop()!;
-      let dir = "";
-      for (const part of names) {
-        dir = dir ? dir + "/" + part : part;
-        if (!await adapter.stat(dir)) {
-          confirm?.();
-          try { await adapter.mkdir(dir); }
-          catch (error) { if ((await adapter.stat(dir))?.type !== "folder") throw error; }
-        }
-      }
+      const dir = await ensureParent(names, confirm);
       tmp = dir + "/" + partial();
       old = tmp.slice(0, -4) + "old." + name;
       if (!binary) previous = await read(target);
@@ -295,22 +312,41 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       if (replacing) await adapter.remove(old);
     } else if (previous !== undefined) {
       try { await retire(old, target, confirm, value); }
-      catch { skipped?.(old.slice(6)); }
+      catch { skipped?.(old.slice(orbitFolder.length)); }
     }
   }
 
   return {
     keeps: "app",
+    ...rootMigration({
+      names, read: readMigration, type: async path => (await adapter.stat(path))?.type,
+      async create(path, bytes, confirm) {
+        const target = full(path), dir = await ensureParent(parts(path).slice(0, -1), confirm);
+        const tmp = dir + "/" + partial();
+        try {
+          confirm();
+          if (adapter.writeBinary) await adapter.writeBinary(tmp, bytes.slice().buffer);
+          else await adapter.write(tmp, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+          if (!sameBytes(await readMigration(tmp), bytes)) throw new Error("Orbit could not verify the staged file");
+          if (await adapter.stat(target)) return false;
+          confirm();
+          try { await adapter.rename(tmp, target); }
+          catch (error) {
+            if (await adapter.stat(tmp) && await adapter.stat(target)) return false;
+            throw error;
+          }
+          return true;
+        } finally {
+          if (await adapter.stat(tmp)) await adapter.remove(tmp);
+        }
+      },
+    }),
     async devices() {
-      if (!await adapter.stat("Orbit/log")) return [];
-      return (await adapter.list("Orbit/log")).folders.map(path => path.slice("Orbit/log/".length));
+      if ((await adapter.stat(logRoot))?.type !== "folder") return [];
+      return (await adapter.list(logRoot)).folders.map(path => path.slice(logFolder.length));
     },
     list: listing({
-      async names(dir) {
-        if (!await adapter.stat(dir)) return [];
-        const { files, folders } = await adapter.list(dir);
-        return [...files, ...folders].filter(path => path.startsWith(dir + "/")).map(path => path.slice(dir.length + 1));
-      },
+      names,
       stat: path => adapter.stat(path),
       remove: path => adapter.remove(path),
       recover: (from, to, before, confirm) => run(to, async () => {

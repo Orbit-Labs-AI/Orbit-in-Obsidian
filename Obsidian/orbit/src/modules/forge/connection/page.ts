@@ -46,7 +46,7 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
     if ("ticket" in reply) { shown.value = reply; error.value = null; return; }
     shown.value = session.pending;
     error.value = reply.problem === "rejected" ? ["GitHub 拒绝了令牌，请换一个。", "GitHub rejected this token. Use another."]
-      : reply.problem === "storage" ? ["无法访问本机钥匙串。", "Cannot use the device keychain."]
+      : reply.problem === "storage" ? ["无法访问这台设备的钥匙串。", "Cannot access the keychain on this device."]
       : reply.problem === "offline" || reply.problem === "failed" || reply.problem === "limited"
         ? ["暂时无法连接，稍后会再试。", "Cannot connect yet. Orbit will retry."]
         : ["没有找到可用的登录信息。", "No usable sign-in found."];
@@ -71,7 +71,7 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
           sentence(fill(["令牌只会发送到 {base}。", "This token will go only to {base}."], { base }), {}, "side"),
           phone(ctx) && sentence([mobile.zh, mobile.en], {}, "side"),
           h(PlainField, { label: ["GitHub 个人访问令牌", "GitHub personal access token"], value: token, kind: "secret",
-            keychain: ctx.has(secrets) ? ["保存在本机的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored in this device’s Obsidian keychain. Other plugins in this vault can read it."]
+            keychain: ctx.has(secrets) ? ["保存在这台设备的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored in this device’s Obsidian keychain. Other plugins in this vault can read it."]
               : ["只用于本次会话。", "For this session only."] }),
           h(Button, { label: fill(["连接 {host}", "Connect to {host}"], { host }), tone: "main", onPress: send(() => token.peek()), ...(!token.value.trim() && { blocked: ["请先填写访问令牌。", "Enter an access token first."] as Words }) }),
           base === defaultBase && ctx.has(processes) && !phone(ctx) && ctx.setting(signInWith) !== "token" &&

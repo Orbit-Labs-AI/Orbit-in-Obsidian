@@ -1,3 +1,4 @@
+import { privateFolders } from "../../../shared/orbit-root.ts";
 import type { Guard } from "../../../contracts/guard.ts";
 import type { GitCarrierOptions } from "../git-carrier/index.ts";
 import { changed, file, fingerprint, object } from "./automation.ts";
@@ -8,7 +9,7 @@ const quote = (name: string) => name.replace(/[\\*?[\]!#]/g, "\\$&").replace(/ +
 const safe = (name: unknown): name is string => typeof name === "string" && !!name && !name.startsWith(".") && !/[/\\\x00-\x1f]/.test(name);
 
 function block(directory: string, plugins: readonly string[], appearance: Record<string, unknown>, eol: string) {
-  const d = quote(directory), lines = [begin, d + "/*"];
+  const d = quote(directory), lines = [begin, ...privateFolders.map(folder => "/" + folder), d + "/*"];
   for (const name of ["app", "appearance", "community-plugins", "core-plugins", "types"]) lines.push("!" + d + "/" + name + ".json");
   if (plugins.length) lines.push("!" + d + "/plugins/", d + "/plugins/*");
   for (const id of [...new Set(plugins)].sort()) {

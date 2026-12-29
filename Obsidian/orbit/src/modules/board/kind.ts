@@ -21,7 +21,7 @@ const words = {
   search: ["搜索", "Search"],
   layout: ["布局", "Layout"],
   empty: ["这里还没有条目", "Nothing here yet"],
-  fits: ["没有符合的条目", "No item fits"],
+  fits: ["没有符合条件的条目", "No matching items"],
   clear: ["全部清除", "Clear all"],
   older: ["显示较早结束的", "Show older closed"],
   archived: ["显示已归档的", "Show archived"],

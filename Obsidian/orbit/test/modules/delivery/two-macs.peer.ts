@@ -1,0 +1,1138 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { git, noreply, prepareProfile } from "../../../../orbit-collab-core/e2e/env.mjs";
+import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
+import { openAndPlaceCursor, pollUntil } from "../../../../orbit-collab-core/e2e/lib.mjs";
+import { Hand, pastFirstPage, shows } from "../../e2e/hand.ts";
+import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
+import { OrbitAdapter } from "../../kit/two-host/app.ts";
+import { machineTag } from "../../kit/two-host/machine.ts";
+import type { PeerOrder } from "./two-macs.run.ts";
+
+const SSH_CMD =
+  "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o IdentityAgent=none -o UpdateHostKeys=no";
+const NOTE = "产品与研发/协作测试/并发编辑.md";
+const NOTE_QUOTE = "春天的早晨";
+const MODEL = "Gemini 4 Neon";
+const RELAY_PREFIX = "ORBIT_PAIR ";
+
+interface Frame {
+  readonly kind: string;
+  readonly cue: string;
+  readonly data?: Record<string, unknown>;
+}
+
+const order: PeerOrder = JSON.parse(process.argv[2] ?? "");
+const { ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: pairId, ORBIT_GATE_OUT: out } = process.env;
+if (!scratch || !pairId || !out) throw new Error("two-macs.peer runs only inside gate pair");
+
+const root = await mkdtemp(join(scratch, "two-macs-agent-"));
+const frames = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+
+const log = (msg: string) => console.error(`[${order.role}@${order.side}] ${msg}`);
+const sendFrame = (frame: object) => process.stdout.write(`${RELAY_PREFIX}${JSON.stringify(frame)}\n`);
+const say = (cue: string, data?: Record<string, unknown>) => {
+  log(`say ${cue}`);
+  sendFrame({ kind: "control", cue, ...(data ? { data } : {}) });
+};
+async function hear(cue: string): Promise<Record<string, unknown>> {
+  const { value, done } = await frames.next();
+  if (done) throw new Error(`peer disconnected before cue "${cue}"`);
+  const frame = JSON.parse(value.slice(RELAY_PREFIX.length)) as Frame;
+  if (frame.cue !== cue) throw new Error(`expected cue "${cue}", got "${frame.cue}"`);
+  log(`heard ${cue}`);
+  return frame.data ?? {};
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>(resolve => server.close(() => resolve()));
+  return port;
+}
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+const roleName = order.role === "alice" ? "Alice" : "Bob";
+const deviceName = order.role === "alice" ? "Alice Mac" : "Bob Mac";
+const agentName = order.role === "alice" ? "Alice’s helper" : "Bob’s helper";
+const keyLabel = order.role === "alice" ? "Alice key" : "Bob key";
+const otherDeviceName = order.role === "alice" ? "Bob Mac" : "Alice Mac";
+const otherAgentName = order.role === "alice" ? "Bob’s helper" : "Alice’s helper";
+
+const folder = join(root, order.role);
+const home = join(folder, "home");
+const vault = join(folder, `vault-${order.role}`);
+const userdata = join(folder, "userdata");
+const logFile = join(folder, "obsidian.log");
+await mkdir(home, { recursive: true });
+await writeFile(join(home, ".gitconfig"), "");
+
+let remote = "";
+if (order.seed) {
+  const info = await hear("repo");
+  remote = "peer-host:" + String(info.remote);
+  await git(order.seed, ["-c", `core.sshCommand=${SSH_CMD}`, "push", "-q", remote, "collab"], home);
+  say("seeded");
+} else {
+  remote = join(folder, "shared.git");
+  await git(folder, ["init", "-q", "--bare", "-b", "collab", remote], home);
+  say("repo", { remote });
+  await hear("seeded");
+}
+
+const cloneArgs = ["clone", "-q", "--branch", "collab"];
+if (order.seed) cloneArgs.push("-c", `core.sshCommand=${SSH_CMD}`);
+cloneArgs.push(remote, vault);
+await git(folder, cloneArgs, home);
+for (const [k, v] of [
+  ["user.name", roleName],
+  ["user.email", noreply(order.role)],
+  ["commit.gpgsign", "false"],
+  ["core.hooksPath", ".git/hooks"],
+] as const) {
+  await git(vault, ["config", k, v], home);
+}
+
+const providers = new StandInProviders();
+const standIn = await providers.serve();
+let host: Host | null = null;
+const getHost = (): Host | null => host;
+let hand!: Hand;
+const shotsSent: string[] = [];
+
+async function capture(name: string): Promise<void> {
+  if (!order.shots || !host?.cdp) return;
+  await hand.run(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await sleep(200);
+  const { data } = await host.cdp.send("Page.captureScreenshot", { format: "png" }) as { data: string };
+  const file = `${name}.png`;
+  await writeFile(join(out!, file), Buffer.from(data, "base64"), { flag: "wx" });
+  shotsSent.push(file);
+  log(`shot ${file} (${data.length} b64)`);
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timeout after ${ms}ms: ${label}`)), ms)),
+  ]);
+}
+
+async function callOp<T = any>(name: string, input: Record<string, unknown> = {}, press = false): Promise<{ ok: true; value: T } | { ok: false; code?: string; error: string }> {
+  return withTimeout(hand.run(async (opName: string, payload: Record<string, unknown>, withPress: boolean) => {
+    const running = (window as any).app?.plugins?.plugins?.orbit?.running;
+    const orbit = running?.orbit;
+    if (!orbit) return { ok: false as const, error: "orbit kernel unavailable" };
+    try {
+      const op = orbit.named(opName);
+      const res = await orbit.me.call(op, payload, withPress ? { press: orbit.press() } : {});
+      return { ok: true as const, value: JSON.parse(JSON.stringify(res?.out ?? null)) as T };
+    } catch (error: any) {
+      const detail = error?.says?.en ? `${error.code ?? "refused"}: ${error.says.en}` : String(error?.message ?? error);
+      return { ok: false as const, code: error?.code, error: detail };
+    }
+  }, name, input, press), 25_000, `callOp(${name})`);
+}
+
+async function mustOp<T = any>(name: string, input: Record<string, unknown> = {}, press = false): Promise<T> {
+  const res = await callOp<T>(name, input, press);
+  if (!res.ok) throw new Error(`${name} failed: ${res.error}`);
+  return res.value;
+}
+
+async function see(label: string, probe: () => Promise<boolean | null>, options: { tries: number; waitMs: number }): Promise<void> {
+  if (!await pollUntil(probe, options)) throw new Error(`${label} timed out: ${(await readDialogText()).slice(-600)}`);
+}
+
+async function syncSettled(tries = 12): Promise<number> {
+  const start = Date.now();
+  for (let i = 0; i < tries; i += 1) {
+    const res = await callOp<{ phase?: string; waiting?: number }>("sync.now", {});
+    if (res.ok && res.value?.phase === "settled" && (res.value?.waiting ?? 0) === 0) return Date.now() - start;
+    await sleep(300);
+  }
+  return Date.now() - start;
+}
+
+async function remoteRefsDigest(): Promise<string> {
+  try {
+    return (await git(vault, ["ls-remote", "origin"], home)).trim();
+  } catch {
+    return "";
+  }
+}
+
+async function waitAnyRemoteChange(prev: string, timeoutMs = 8_000): Promise<{ ms: number; next: string; auto: boolean }> {
+  const start = Date.now();
+  const end = start + timeoutMs;
+  while (Date.now() < end) {
+    const next = await remoteRefsDigest();
+    if (next && next !== prev) return { ms: Date.now() - start, next, auto: true };
+    await sleep(150);
+  }
+  await syncSettled(4);
+  const next = await remoteRefsDigest();
+  return { ms: Date.now() - start, next, auto: false };
+}
+
+async function launch(firstBoot: boolean): Promise<void> {
+  if (firstBoot) {
+    await prepareProfile(userdata);
+    const appJsonPath = join(vault, ".obsidian/app.json");
+    const current = existsSync(appJsonPath) ? JSON.parse(await readFile(appJsonPath, "utf8")) : {};
+    current.userName = roleName;
+    await writeFile(appJsonPath, JSON.stringify(current, null, 2) + "\n");
+  }
+  const port = await freePort();
+  host = new Host({ name: order.role, home, userdata, vault, port, log: logFile }, { log });
+  await host.launch({ earlyAttach: !firstBoot });
+  await host.openVault();
+  hand = new Hand((method, params) => host!.cdp!.send(method, params), undefined, 15_000);
+  await hand.run(() => { localStorage.setItem("language", "en"); });
+  await hand.run(routeToStandIn, standIn.port, Object.values(hosts));
+  const { missing } = await host.enablePlugins(["orbit"]);
+  if (missing.length) throw new Error(`plugins did not start: ${missing.join(", ")}`);
+  await hand.until("orbit kernel runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running));
+  await hand.run(async () => {
+    const plugin = (window as any).app.plugins.plugins.orbit;
+    await plugin.running.orbit.settled;
+    if (plugin.shell?.host?.language) plugin.shell.host.language.value = "en";
+  });
+  await pastFirstPage(hand);
+  await callOp("config.update", { set: { "ui.language": "en" }, for: "device" }, true);
+  if (firstBoot) {
+    const guard = await callOp<{ setup: { operation: string; input: Record<string, unknown> } | null }>("guard.status", {});
+    if (guard.ok && guard.value?.setup) {
+      await mustOp(guard.value.setup.operation, guard.value.setup.input, true);
+    }
+  }
+  await openAndPlaceCursor(host, NOTE, NOTE_QUOTE);
+}
+
+async function connectModelAccount(): Promise<void> {
+  const pressBelow = async (label: string, words: string) => {
+    await hand.until(label, words => {
+      const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
+      found?.scrollIntoView({ block: "center" });
+      return Boolean(found);
+    }, words);
+    await hand.press(label, words);
+  };
+  const into = async (selector: string, text: string) => {
+    await hand.until("field " + selector, sel => {
+      const found = [...document.querySelectorAll<HTMLInputElement>(sel)].at(-1);
+      found?.focus();
+      found?.select();
+      return Boolean(found && document.activeElement === found);
+    }, selector);
+    await hand.type(text);
+  };
+  const closed = () => hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+
+  await hand.run(async () => {
+    const { app } = window as any;
+    const { orbit } = app.plugins.plugins.orbit.running;
+    app.vault.setConfig("settingsPopoutWindow", false);
+    await orbit.me.call(orbit.named("config.open"), { page: "agents" });
+  });
+  await pressBelow("connect", "Connect an account");
+  await pressBelow("provider", "Google");
+  await into('.orbit-dialog input[type="text"]', keyLabel);
+  await into('.orbit-dialog input[type="password"]', sampleKeys.google);
+  await pressBelow("save", "Connect");
+  await closed();
+  await hand.until("account ready", shows, "Google, ready");
+  await pressBelow("choose model", "Choose a model");
+  await into('.orbit-dialog input[role="combobox"]', MODEL);
+  await hand.until("model option", model => Boolean(document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model)), MODEL);
+  await hand.key("Enter", "Enter", 13);
+  await pressBelow("use model", "Use " + MODEL);
+  await closed();
+  await pressBelow("pay with key", `Pay with “${keyLabel}”`);
+  await pressBelow("read terms", "Read and decide");
+  await hand.until("disclosure", shows, "go to Google");
+  await pressBelow("agree", "Agree");
+  await closed();
+  await hand.until("model in use", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Google, in use"));
+  await hand.run(() => { (window as any).app.setting.close(); });
+  await hand.until("settings closed", () => !document.querySelector(".modal-container .vertical-tab-content"));
+}
+
+async function setupIdentityAndPair(): Promise<{ myKey: string; myPerson: string; myDevice: string; otherKey: string; otherPerson: string }> {
+  await mustOp("identity.update-agent", { agent: "alphaino", name: agentName, answers: true }, true);
+  await mustOp("identity.update", { called: roleName, device: deviceName }, true);
+  const mine = await mustOp<{ key: string; person: string; device: string; agents: { name: string; answers: boolean }[] }>("identity.get", {});
+  if (!mine.agents.some(a => a.name === agentName && a.answers)) throw new Error(`${agentName} is not accepting requests`);
+  await mustOp("config.update", { set: { "sync.git": true }, for: "device" }, true);
+  await syncSettled(12);
+
+  let otherKey = "";
+  let otherPerson = "";
+  if (order.role === "alice") {
+    say("id-pushed", { key: mine.key, person: mine.person, device: mine.device });
+    const other = await hear("id-pushed");
+    otherKey = String(other.key);
+    otherPerson = String(other.person);
+  } else {
+    const other = await hear("id-pushed");
+    otherKey = String(other.key);
+    otherPerson = String(other.person);
+    say("id-pushed", { key: mine.key, person: mine.person, device: mine.device });
+  }
+
+  await see("named device arrived", async () => {
+    await callOp("sync.now", {});
+    const listed = await mustOp<{ source: string; name: string }[]>("identity.list-devices", {});
+    return listed.some(d => d.source === otherKey && d.name === otherDeviceName);
+  }, { tries: 20, waitMs: 500 });
+
+  await mustOp("identity.trust-device", { key: otherKey, person: otherPerson }, true);
+  await syncSettled(12);
+
+  if (order.role === "alice") {
+    say("trusted");
+    await hear("trusted");
+  } else {
+    await hear("trusted");
+    say("trusted");
+  }
+
+  await see("remote agent available", async () => {
+    await callOp("sync.now", {});
+    const agents = await mustOp<{ key: string; name: string; on: string }[]>("identity.list-agents", {});
+    return agents.some(p => p.key === otherKey && p.name === otherAgentName && p.on === otherDeviceName);
+  }, { tries: 20, waitMs: 500 });
+
+  return { myKey: mine.key, myPerson: mine.person, myDevice: mine.device, otherKey, otherPerson };
+}
+
+async function readDialogEntries(): Promise<{ id: string; text: string }[]> {
+  return hand.run(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].map(el => ({
+      id: el.dataset.entry ?? "",
+      text: el.innerText.trim(),
+    })),
+  );
+}
+
+async function readDialogText(): Promise<string> {
+  return hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "");
+}
+
+async function mentionRemoteAgent(targetAgentName: string, targetDeviceName: string, words: string): Promise<void> {
+  await hand.until("composer has focus", () => document.activeElement === document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
+  await hand.type("@");
+  await hand.until("picker open", () => !!document.querySelector(".suggestion-container .suggestion-item"));
+  for (const ch of targetAgentName.slice(0, 2)) await hand.type(ch);
+  await hand.until(
+    `suggestion for ${targetAgentName}`,
+    (name: string, dev: string) =>
+      [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")].some(
+        el => el.innerText.includes(name) && el.innerText.includes(dev),
+      ),
+    targetAgentName,
+    targetDeviceName,
+  );
+  const pos = await hand.run((name: string, dev: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")].find(
+      el => el.innerText.includes(name) && el.innerText.includes(dev),
+    );
+    if (!found) return null;
+    const r = found.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, targetAgentName, targetDeviceName);
+  if (!pos) throw new Error(`missing suggestion row for ${targetAgentName} (${targetDeviceName})`);
+  await hand.click(pos.x, pos.y);
+  await hand.until("suggestion closed", () => !document.querySelector(".suggestion-container"));
+  for (const ch of words) await hand.type(ch);
+}
+
+async function pressDialogButton(label: string, text: string): Promise<void> {
+  await hand.until(`${label} button "${text}"`, target => {
+    const btn = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, .modal button')]
+      .filter(el => el.getClientRects().length && el.innerText.trim() === target)
+      .at(-1);
+    btn?.scrollIntoView({ block: "center" });
+    return Boolean(btn);
+  }, text);
+  await hand.press(label, text);
+}
+
+async function waitAsking(timeoutMs = 20_000): Promise<Asking> {
+  return Promise.race([
+    providers.next(),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("stand-in provider received no request within " + timeoutMs + "ms")), timeoutMs)),
+  ]);
+}
+
+async function listThreadsForNote(): Promise<{ thread: string; on: string; at: string }[]> {
+  const ensured = await mustOp<{ file: string }>("document.ensure-key", { path: NOTE });
+  return withTimeout(hand.run(async (fileKey: string) => {
+    const orbit = (window as any).app?.plugins?.plugins?.orbit?.running?.orbit;
+    const cols = orbit?.part("comment")?.of?.collections ?? [];
+    const threadsCol = cols.find((c: { id: string }) => c.id === "comment.threads");
+    if (!threadsCol) return [];
+    await orbit.store.load(threadsCol);
+    const all = [...orbit.store.lookUp.all(threadsCol)] as { thread: string; on?: string; $?: { made?: { at?: string } } }[];
+    return all
+      .filter(row => row.on === fileKey)
+      .map(row => ({ thread: row.thread, on: row.on ?? "", at: row.$?.made?.at ?? "" }))
+      .sort((a, b) => a.at.localeCompare(b.at));
+  }, ensured.file), 20_000, "listThreadsForNote");
+}
+
+async function openThreadDialog(thread: string): Promise<void> {
+  await mustOp("comment.open", { thread });
+  await hand.until("thread dialog open", () => Boolean(document.querySelector('[role="dialog"] [data-entry]')));
+}
+
+async function closeDialogs(): Promise<void> {
+  await hand.run(() => {
+    for (const btn of document.querySelectorAll<HTMLElement>('[role="dialog"] .modal-close-button, .modal-container .modal-close-button')) {
+      btn.click();
+    }
+  });
+  await hand.key("Escape", "Escape", 27);
+  await sleep(150);
+}
+
+async function trace(label: string) {
+  const records = await hand.run(() => {
+    const orbit = (window as any).app.plugins.plugins.orbit.running.orbit;
+    const all = (part: string, id: string) => [...orbit.store.lookUp.all(orbit.part(part).of.collections.find((c: { id: string }) => c.id === id))];
+    const runs = all("agent", "agent.requests").map(({ request, state, why, answer }) => ({ request, state, why, answer }));
+    const events = all("delivery", "delivery.evidence").map(({ id, letter: { route, state, why } }) => ({ id, request: route.request, comment: route.comment, state, why }));
+    const problems = orbit.problems.map(({ where, error }: any) => ({ where, code: error?.code, message: error?.message }));
+    return { runs, events, problems };
+  });
+  const entries = await readDialogEntries();
+  const calls = providers.answers.map(a => ({ provider: a.provider, firstQuestion: a.body.includes("Please check both paragraphs."), passage: a.body.includes(NOTE_QUOTE) }));
+  log(`${label}: model calls=${calls.length} runs=${records.runs.map(r => r.state).join(",")} receipts=${records.events.map(e => e.state).join(",")}`);
+  traces.push({ label, entries, calls, ...records });
+}
+const traces: unknown[] = [];
+const issues: string[] = [];
+
+async function sendReply(question: string): Promise<void> {
+  await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+  await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
+  await hand.until("remote terms", name => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(name), otherDeviceName);
+  await pressDialogButton(question, "Reply");
+  await hand.until("reply posted", words => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].some(el => el.innerText.includes(words)), question);
+  await syncSettled();
+}
+
+async function seeProgress(question: string, state: string): Promise<void> {
+  await see(state + " on " + question, async () => {
+    await callOp("sync.now", {});
+    const dialog = await readDialogText();
+    const start = dialog.lastIndexOf(question);
+    return start >= 0 && dialog.slice(start).includes(state);
+  }, { tries: 20, waitMs: 350 });
+}
+
+const network = new OrbitAdapter({ login: order.role, home, vault, userdata, logFile, log, useSsh: !!order.seed, sshCommand: SSH_CMD });
+
+async function offline(work: () => Promise<void>) {
+  try {
+    if (await network.cutOff()) throw new Error("Remote reachable during simulated outage");
+    await work();
+  } finally {
+    await network.reconnect();
+  }
+}
+
+async function questionOnAlice(question: string): Promise<Asking> {
+  await see("Alice received " + question, async () => {
+    await callOp("sync.now", {});
+    return (await readDialogText()).includes(question);
+  }, { tries: 30, waitMs: 350 });
+  const asking = await waitAsking();
+  if (!asking.body.includes(question)) throw new Error("Wrong question reached the model");
+  return asking;
+}
+
+async function checkAnswer(question: string, words: string, expectedCalls: number, credited = "Alice’s helper") {
+  await see("agent reply " + words, async () => {
+    await callOp("sync.now", {});
+    return (await readDialogEntries()).some(entry => entry.text.includes(words) && entry.text.includes(credited));
+  }, { tries: 30, waitMs: 350 });
+  const verified = await hand.run((question: string, words: string) => {
+    const orbit = (window as any).app.plugins.plugins.orbit.running.orbit;
+    const collection = orbit.part("comment").of.collections.find((c: { id: string }) => c.id === "comment.comments");
+    const rows = [...orbit.store.lookUp.all(collection)];
+    const asks = rows.filter(row => row.said.text.includes(question));
+    const replies = rows.filter(row => row.after === asks[0]?.comment && row.$.made.by.agent);
+    return asks.length === 1 && replies.length === 1 && replies[0].said.text === words && replies[0].thread === asks[0].thread && replies[0].$.made.by.agent.id === "alphaino";
+  }, question, words);
+  if (!verified || providers.answers.length !== expectedCalls) throw new Error("Expected exactly one agent run and one reply to " + question);
+}
+
+async function afterOutage() {
+  const before = providers.answers.length;
+  const question = "Please answer after reconnecting.";
+  const answer = "I received the question after reconnecting.";
+  if (order.role === "alice") {
+    await offline(async () => {
+      await callOp("sync.now", {});
+      say("s3-offline");
+      await hear("s3-sent");
+      if ((await readDialogText()).includes(question) || providers.answers.length !== before) throw new Error("The isolated Mac received the question");
+      await capture("s3-1-alice-offline");
+    });
+    const asking = await questionOnAlice(question);
+    asking.say(answer);
+    asking.end();
+    await syncSettled();
+    await checkAnswer(question, answer, before + 1);
+    await syncSettled();
+    say("s3-answered");
+    await hear("s3-seen");
+  } else {
+    await hear("s3-offline");
+    await sendReply(question);
+    await seeProgress(question, "Nothing heard yet");
+    await capture("s3-1-bob-waiting");
+    say("s3-sent");
+    await hear("s3-answered");
+    await checkAnswer(question, answer, before);
+    say("s3-seen");
+  }
+  await capture("s3-2-" + order.role + "-back");
+  await trace("after reconnect");
+  return { modelCalls: providers.answers.length - before };
+}
+
+async function withdrawalAndStop() {
+  const before = providers.answers.length;
+  const withdrawn = "Withdraw this before it starts.";
+  const running = "Stop this while in progress.";
+  if (order.role === "alice") {
+    await offline(async () => {
+      say("s4-offline");
+      await hear("s4-withdrawn");
+    });
+    await seeProgress(withdrawn, "The request was withdrawn");
+    await capture("s4-2-alice-withdrawn");
+    await syncSettled();
+    say("s4-withdrawal-received");
+    await hear("s4-start");
+    const asking = await questionOnAlice(running);
+    asking.say("This is not a finished answer.");
+    await seeProgress(running, "Working");
+    await capture("s4-3-alice-working");
+    say("s4-working");
+    await hear("s4-seen");
+    await pressDialogButton("stop work", "Stop");
+    await seeProgress(running, "You stopped this request");
+    if (!await pollUntil(async () => asking.left, { tries: 25, waitMs: 150 })) throw new Error("The model connection remained open after Stop");
+    await syncSettled();
+    say("s4-stopped");
+    await hear("s4-done");
+  } else {
+    await hear("s4-offline");
+    await sendReply(withdrawn);
+    await pressDialogButton("withdraw before start", "Withdraw");
+    await seeProgress(withdrawn, "Withdrawal sent");
+    await capture("s4-1-bob-withdraw");
+    await syncSettled();
+    say("s4-withdrawn");
+    await hear("s4-withdrawal-received");
+    await seeProgress(withdrawn, "The request was withdrawn");
+    await capture("s4-2-bob-withdrawn");
+    await sendReply(running);
+    say("s4-start");
+    await hear("s4-working");
+    await seeProgress(running, "Working");
+    await capture("s4-3-bob-working");
+    say("s4-seen");
+    await hear("s4-stopped");
+    await seeProgress(running, "The agent’s owner stopped this request");
+    say("s4-done");
+  }
+  await capture("s4-4-" + order.role + "-stopped");
+  await trace("after withdrawal and stop");
+  const calls = providers.answers.length - before;
+  if (calls !== (order.role === "alice" ? 1 : 0)) throw new Error("An unexpected call started during withdrawal or stop");
+  return { modelCalls: calls };
+}
+
+async function whileWorking() {
+  const before = providers.answers.length;
+  const question = "Can we keep editing while you answer?";
+  const alice = "Alice added a date: Friday.";
+  const bob = "Bob added a time: noon.";
+  const edit = "Shared note edited during this question.";
+  const answer = "The discussion is still open.";
+  const write = async (words: string) => {
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await hand.type(words);
+    await pressDialogButton("plain reply", "Reply");
+    await hand.until("person posted", words => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].some(row => row.innerText.includes(words)), words);
+  };
+  const together = async () => {
+    await see("both replies and changed page", async () => {
+      await callOp("sync.now", {});
+      const entries = await readDialogEntries();
+      return [alice, bob].every(words => entries.filter(entry => entry.text.includes(words)).length === 1) && (await readFile(join(vault, NOTE), "utf8")).includes(edit);
+    }, { tries: 30, waitMs: 400 });
+  };
+  if (order.role === "alice") {
+    await hear("s5-asked");
+    const asking = await questionOnAlice(question);
+    asking.say("The discussion ");
+    await seeProgress(question, "Working");
+    await syncSettled();
+    await offline(async () => {
+      say("s5-working");
+      await write(alice);
+      await hear("s5-bob-wrote");
+      if ((await readDialogText()).includes(bob)) throw new Error("The two writers never diverged");
+      await capture("s5-1-alice-writes");
+    });
+    await together();
+    await capture("s5-2-alice-together");
+    await hand.run(async () => {
+      const store = (window as any).app.plugins.plugins.orbit.running.orbit.store;
+      await store.look(undefined, true);
+    });
+    await syncSettled();
+    say("s5-together");
+    await hear("s5-saw-both");
+    asking.say("is still open.");
+    asking.end();
+    await checkAnswer(question, answer, before + 1);
+    await syncSettled();
+    say("s7-answered");
+    await hear("s7-verified");
+  } else {
+    await sendReply(question);
+    say("s5-asked");
+    await hear("s5-working");
+    await seeProgress(question, "Working");
+    await write(bob);
+    await hand.run(async (path: string, words: string) => {
+      const vault = (window as any).app.vault;
+      await vault.process(vault.getAbstractFileByPath(path), (old: string) => old + "\n" + words + "\n");
+    }, NOTE, edit);
+    await capture("s5-1-bob-writes");
+    await syncSettled();
+    say("s5-bob-wrote");
+    await hear("s5-together");
+    await together();
+    await capture("s5-2-bob-together");
+    say("s5-saw-both");
+    await hear("s7-answered");
+    await checkAnswer(question, answer, before);
+    say("s7-verified");
+  }
+  await together();
+  await capture("s7-1-" + order.role + "-answer");
+  await trace("after concurrent replies and replay");
+  return { entries: await readDialogEntries(), modelCalls: providers.answers.length - before, note: edit };
+}
+
+async function onTask() {
+  const title = "Review the two launch paragraphs";
+  const question = "Which paragraphs belong on this task?";
+  const forward = "Both paragraphs belong here.";
+  const back = "Can you confirm the task milestone?";
+  const reverse = "The milestone is Friday.";
+  const noteThread = (await listThreadsForNote()).at(0)?.thread;
+  if (!noteThread) throw new Error("No original thread to return to");
+  await closeDialogs();
+  const before = providers.answers.length;
+  let item: string;
+  const atTask = async (comment?: string) => {
+    await mustOp("detail.open", { item, at: comment ? "comments/" + comment : "comments" });
+    await hand.until("task composer", () => !!document.querySelector(".orbit-dialog .orbit-composer .cm-content"));
+    await hand.run(() => document.querySelector(".orbit-dialog .orbit-composer .cm-content")!.scrollIntoView({ block: "center" }));
+  };
+  const reply = async (question: string, answer: string) => {
+    const asking = await waitAsking();
+    if (!asking.body.includes(title) || !asking.body.includes(question)) throw new Error("The model did not read this task and question");
+    asking.say(answer);
+    asking.end();
+    await checkAnswer(question, answer, before + 1, agentName);
+    await syncSettled();
+  };
+  if (order.role === "bob") {
+    const created = await mustOp<{ tasks: string[] }>("task.create", { title }, true);
+    item = created.tasks[0]!;
+    await atTask();
+    await hand.clickOn(".orbit-dialog .orbit-composer .cm-content");
+    await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
+    await hand.until("task terms", name => document.body.innerText.includes(name), otherDeviceName);
+    await capture("s2-1-bob-task");
+    await pressDialogButton("send in task", "Comment");
+    await hand.until("task comment", text => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(el => el.innerText.includes(text)), question);
+    const message = (await readDialogEntries()).find(entry => entry.text.includes(question));
+    if (!message) throw new Error("No posted question in the task");
+    await syncSettled();
+    say("s2-sent", { item, comment: message.id });
+    await hear("s2-first");
+    await checkAnswer(question, forward, before, otherAgentName);
+    await capture("s2-2-bob-answered");
+    say("s2-seen");
+    await hear("s2-reverse");
+    await seeProgress(back, "Working");
+    await reply(back, reverse);
+    say("s2-back");
+    await hear("s2-done");
+  } else {
+    const sent = await hear("s2-sent");
+    item = String(sent.item);
+    await see("task arrived", async () => {
+      await callOp("sync.now", {});
+      return (await callOp("task.get", { task: item })).ok;
+    }, { tries: 20, waitMs: 300 });
+    await atTask(String(sent.comment));
+    await hand.until("task request", words => document.body.innerText.includes(words), question);
+    await capture("s2-1-alice-task");
+    await reply(question, forward);
+    await capture("s2-2-alice-answered");
+    say("s2-first");
+    await hear("s2-seen");
+    await sendReply(back);
+    say("s2-reverse");
+    await hear("s2-back");
+    await checkAnswer(back, reverse, before + 1, otherAgentName);
+    say("s2-done");
+  }
+  await capture("s2-3-" + order.role + "-reverse");
+  await trace("task answers");
+  const entries = await readDialogEntries();
+  await closeDialogs();
+  await openThreadDialog(noteThread);
+  return { item, entries, modelCalls: providers.answers.length - before };
+}
+
+async function observeAnswer(label: string, question: string) {
+  const ended = await pollUntil(async () => {
+    const text = await readDialogText(), start = text.lastIndexOf(question);
+    return start >= 0 && !text.slice(start).includes("Working");
+  }, { tries: 20, waitMs: 150 });
+  await trace(label);
+  if (!ended) issues.push(label + ": the posted reply still says Working");
+}
+
+async function permissions() {
+  const calls = providers.answers.length;
+  const reset = "Ask again after revocation.";
+  const blocked = "Test the refusal rule.";
+  if (order.role === "alice") {
+    await pressDialogButton("reset permission", "Stop allowing this device");
+    await hand.until("standing permission cleared", () => !document.body.innerText.includes("Stop allowing this device"));
+    say("permission-reset");
+    await hear("permission-ask");
+    await seeProgress(reset, "Your approval is needed");
+    await capture("s6-1-alice-asks-again");
+    await pressDialogButton("refuse future requests", "Always decline this device");
+    await seeProgress(reset, "You declined this request");
+    say("permission-refused");
+    await hear("permission-block");
+    await seeProgress(blocked, "You declined this request");
+    await capture("s6-2-alice-rule");
+    await syncSettled();
+    say("permission-applied");
+    await hear("permission-done");
+    await pressDialogButton("restore permission for the next story", "Allow this device again");
+    await hand.until("future permission restored", () => document.body.innerText.includes("Stop allowing this device"));
+    say("permission-restored");
+  } else {
+    await hear("permission-reset");
+    await sendReply(reset);
+    await capture("s6-1-bob-asked");
+    say("permission-ask");
+    await hear("permission-refused");
+    await seeProgress(reset, "The owner declined this request");
+    await sendReply(blocked);
+    say("permission-block");
+    await hear("permission-applied");
+    await seeProgress(blocked, "The owner declined this request");
+    await capture("s6-2-bob-rule");
+    say("permission-done");
+    await hear("permission-restored");
+  }
+  await trace("after refusal");
+  if (providers.answers.length !== calls) throw new Error("A model was called after permission was withdrawn");
+  return { modelCalls: providers.answers.length - calls, entries: await readDialogEntries() };
+}
+
+async function runStory1() {
+  const details: Record<string, unknown> = {};
+  const timings: {
+    trial: number;
+    sendToAtWorkMs: number;
+    sendToAnswerMs: number;
+    carrierMs: number;
+    breakdown: Record<string, number>;
+  }[] = [];
+
+  if (order.role === "bob") {
+    await hand.run(async (notePath: string) => {
+      const { app } = window as any;
+      await app.workspace.openLinkText(notePath, "", false);
+      await new Promise(r => setTimeout(r, 250));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    }, NOTE);
+    await hand.until("composer ready", () => Boolean(document.querySelector('[role="dialog"] .orbit-composer .cm-content')));
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please check both paragraphs.");
+    await hand.until("terms strip shows Alice Mac", () => {
+      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      return txt.includes("Alice Mac") && txt.includes("shared discussion");
+    });
+    await capture("s1-1-bob-before-send");
+
+    const beforeRefs = await remoteRefsDigest();
+    await pressDialogButton("bob comment", "Comment");
+    await hand.until("first-use confirm", () => document.body.innerText.includes("Send request"));
+    await capture("s1-1b-bob-confirm");
+    log("s1a: pressing Send request");
+    await hand.press("confirm send", "Send request");
+    log("s1a: waiting for bob comment posted");
+    await hand.until("bob comment posted", () => document.querySelectorAll('[role="dialog"] [data-entry]').length >= 1);
+    log("s1a: bob comment posted; waiting remote change");
+    const push1 = await waitAnyRemoteChange(beforeRefs, 8_000);
+    log(`s1a: remote changed in ${push1.ms}ms (auto=${push1.auto}); settling sync`);
+    await syncSettled(6);
+    log("s1a: listing threads");
+    const threads = await listThreadsForNote();
+    const threadId = threads.at(-1)?.thread ?? "";
+    log(`s1a: threadId=${threadId}`);
+    say("s1a-sent", { thread: threadId, autoPushMs: push1.ms, auto: push1.auto });
+
+    await hear("s1a-working");
+    log("s1a: pulling for Working");
+    await see("Bob saw Working", async () => {
+      await callOp("sync.now", {});
+      const txt = await readDialogText();
+      return txt.includes("Working") ? true : null;
+    }, { tries: 25, waitMs: 400 });
+    await capture("s1-3-bob-working");
+    say("s1a-bob-saw-working");
+
+    await hear("s1a-answered");
+    log("s1a: pulling for answer");
+    await see("Bob saw first answer", async () => {
+      await callOp("sync.now", {});
+      const txt = await readDialogText();
+      return txt.includes("Alice’s helper checked both paragraphs: they match.") ? true : null;
+    }, { tries: 25, waitMs: 400 });
+    await observeAnswer("first on Bob", "Please check both paragraphs.");
+    await capture("s1-4-bob-answered");
+    details.s1aEntries = await readDialogEntries();
+    details.s1aDialog = await readDialogText();
+
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mentionRemoteAgent(otherAgentName, otherDeviceName, "Second check please.");
+    await hand.until("terms strip second", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Alice Mac"));
+    const beforeRefs2 = await remoteRefsDigest();
+    await pressDialogButton("bob reply", "Reply");
+    await sleep(400);
+    const askedAgain = await hand.run(() => document.body.innerText.includes("Send request"));
+    if (askedAgain) throw new Error("Bob was asked Send request a second time for the same confirmed agent");
+    await waitAnyRemoteChange(beforeRefs2, 8_000);
+    await syncSettled(6);
+    say("s1b-sent", { thread: threadId });
+
+    await hear("s1b-answered");
+    await see("Bob saw second answer", async () => {
+      await callOp("sync.now", {});
+      const txt = await readDialogText();
+      return txt.includes("Second check from Alice’s helper: confirmed without asking again.") ? true : null;
+    }, { tries: 20, waitMs: 400 });
+    await observeAnswer("second on Bob", "Second check please.");
+    await capture("s1-5-bob-second");
+    details.s1bEntries = await readDialogEntries();
+
+    const s1cInfo = await hear("s1c-sent");
+    const reverseThread = String(s1cInfo.thread ?? "");
+    await closeDialogs();
+    await see("Bob saw reverse thread", async () => {
+      await callOp("sync.now", {});
+      const list = await listThreadsForNote();
+      return list.some(t => t.thread === reverseThread) ? true : null;
+    }, { tries: 20, waitMs: 400 });
+    await openThreadDialog(reverseThread);
+    await hand.until("bob approval needed", () => {
+      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      return txt.includes("Your approval is needed") && txt.includes("Always allow this device");
+    });
+    await capture("s1-6-bob-approval");
+
+    const askingP = waitAsking(20_000);
+    await pressDialogButton("bob always allow", "Always allow this device");
+    const asking = await askingP;
+    asking.say("Bob’s helper checked the schedule: all clear.");
+    asking.end();
+    await hand.until("bob reverse answered", () => {
+      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      return txt.includes("Bob’s helper checked the schedule: all clear.");
+    });
+    await trace("reverse on Bob");
+    await capture("s1-7-bob-answered");
+    details.s1cEntries = await readDialogEntries();
+    await syncSettled(10);
+    say("s1c-answered");
+    await hear("s1c-done");
+
+    await closeDialogs();
+    await openThreadDialog(threadId);
+    for (let trial = 1; trial <= 3; trial += 1) {
+      await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+      await mentionRemoteAgent(otherAgentName, otherDeviceName, `Timing check #${trial}.`);
+      await hand.until("terms strip timing", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Alice Mac"));
+      const prevRefs = await remoteRefsDigest();
+      const t0 = Date.now();
+      await pressDialogButton(`timing ${trial} reply`, "Reply");
+      const push1Res = await waitAnyRemoteChange(prevRefs, 8_000);
+      const tPushed = Date.now();
+      say(`timing-${trial}-sent`, { trial, t0, push1Ms: push1Res.ms, auto: push1Res.auto });
+
+      const workMsg = await hear(`timing-${trial}-working`);
+      const tPullWorkStart = Date.now();
+      await see("Bob saw Working on trial", async () => {
+        await callOp("sync.now", {});
+        const txt = await readDialogText();
+        const start = txt.lastIndexOf(`Timing check #${trial}.`);
+        return start >= 0 && txt.slice(start).includes("Working");
+      }, { tries: 20, waitMs: 250 });
+      const tBobWorking = Date.now();
+      const pull2Ms = tBobWorking - tPullWorkStart;
+      say(`timing-${trial}-saw-working`);
+
+      const ansMsg = await hear(`timing-${trial}-answered`);
+      const tPullAnsStart = Date.now();
+      const expectedAns = `Timing answer #${trial} from Alice’s helper.`;
+      await see("Bob saw trial answer", async () => {
+        await callOp("sync.now", {});
+        const txt = await readDialogText();
+        return txt.includes(expectedAns) ? true : null;
+      }, { tries: 20, waitMs: 250 });
+      const tBobAnswered = Date.now();
+      const pull3Ms = tBobAnswered - tPullAnsStart;
+      say(`timing-${trial}-done`);
+
+      const carrierPush1 = tPushed - t0;
+      const carrierPull1 = Number(workMsg.pull1Ms ?? 0);
+      const carrierPush2 = Number(workMsg.push2Ms ?? 0);
+      const carrierPush3 = Number(ansMsg.push3Ms ?? 0);
+      const carrierMs = carrierPush1 + carrierPull1 + carrierPush2 + pull2Ms + carrierPush3 + pull3Ms;
+      timings.push({
+        trial,
+        sendToAtWorkMs: tBobWorking - t0,
+        sendToAnswerMs: tBobAnswered - t0,
+        carrierMs,
+        breakdown: { carrierPush1, carrierPull1, carrierPush2, carrierPull2: pull2Ms, carrierPush3, carrierPull3: pull3Ms },
+      });
+    }
+    details.timings = timings;
+  } else {
+    const s1aInfo = await hear("s1a-sent");
+    const threadId = String(s1aInfo.thread ?? "");
+    log(`s1a: pulling thread ${threadId}`);
+    await see("Alice received thread", async () => {
+      await callOp("sync.now", {});
+      const list = await listThreadsForNote();
+      return list.some(t => t.thread === threadId) ? true : null;
+    }, { tries: 25, waitMs: 400 });
+    await openThreadDialog(threadId);
+    await hand.until("alice approval needed", () => {
+      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      return txt.includes("Your approval is needed") && txt.includes("Always allow this device");
+    });
+    await capture("s1-2-alice-approval");
+
+    const beforeWorkRefs = await remoteRefsDigest();
+    const asking1P = waitAsking(20_000);
+    await pressDialogButton("alice always allow", "Always allow this device");
+    const asking1 = await asking1P;
+    asking1.say("Alice’s helper checked both paragraphs: ");
+    await hand.until("alice working visible", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Working"));
+    await capture("s1-3-alice-working");
+    await waitAnyRemoteChange(beforeWorkRefs, 8_000);
+    await syncSettled(6);
+    say("s1a-working");
+
+    await hear("s1a-bob-saw-working");
+    asking1.say("they match.");
+    asking1.end();
+    await hand.until("alice answered", () => {
+      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      return txt.includes("Alice’s helper checked both paragraphs: they match.");
+    });
+    await observeAnswer("first on Alice", "Please check both paragraphs.");
+    await capture("s1-4-alice-answered");
+    details.s1aEntries = await readDialogEntries();
+    details.s1aDialog = await readDialogText();
+    await syncSettled(10);
+    say("s1a-answered");
+
+    await hear("s1b-sent");
+    const asking2P = waitAsking(20_000);
+    await see("Alice saw second request", async () => {
+      await callOp("sync.now", {});
+      const txt = await readDialogText();
+      return txt.includes("Second check please.") ? true : null;
+    }, { tries: 20, waitMs: 400 });
+    const askedOnSecond = await hand.run(() => document.body.innerText.includes("Your approval is needed"));
+    if (askedOnSecond) throw new Error("Alice was asked for approval again on the second request");
+    const asking2 = await asking2P;
+    asking2.say("Second check from Alice’s helper: confirmed without asking again.");
+    asking2.end();
+    await hand.until("alice second answered", () => {
+      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      return txt.includes("Second check from Alice’s helper: confirmed without asking again.");
+    });
+    await syncSettled(6);
+    await observeAnswer("second on Alice", "Second check please.");
+    await capture("s1-5-alice-second");
+    details.s1bEntries = await readDialogEntries();
+    await syncSettled(10);
+    say("s1b-answered");
+
+    await closeDialogs();
+    await hand.run(async (notePath: string) => {
+      const { app } = window as any;
+      await app.workspace.openLinkText(notePath, "", false);
+      await new Promise(r => setTimeout(r, 250));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    }, NOTE);
+    await hand.until("alice composer ready", () => Boolean(document.querySelector('[role="dialog"] .orbit-composer .cm-content')));
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please confirm the schedule.");
+    await hand.until("terms strip shows Bob Mac", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Bob Mac"));
+    await capture("s1-6-alice-before-send");
+    await pressDialogButton("alice comment", "Comment");
+    await hand.until("alice first-use confirm", () => document.body.innerText.includes("Send request"));
+    await hand.press("alice confirm send", "Send request");
+    await hand.until("alice comment posted", () => document.querySelectorAll('[role="dialog"] [data-entry]').length >= 1);
+    await syncSettled(10);
+    const allThreads = await listThreadsForNote();
+    const reverseThread = allThreads.find(t => t.thread !== threadId)?.thread;
+    if (!reverseThread) throw new Error("The reverse question has no separate thread");
+    say("s1c-sent", { thread: reverseThread });
+
+    await hear("s1c-answered");
+    await see("Alice saw reverse answer", async () => {
+      await callOp("sync.now", {});
+      const txt = await readDialogText();
+      return txt.includes("Bob’s helper checked the schedule: all clear.") ? true : null;
+    }, { tries: 20, waitMs: 400 });
+    await trace("reverse on Alice");
+    await capture("s1-7-alice-answered");
+    details.s1cEntries = await readDialogEntries();
+    say("s1c-done");
+
+    await closeDialogs();
+    await openThreadDialog(threadId);
+    for (let trial = 1; trial <= 3; trial += 1) {
+      await hear(`timing-${trial}-sent`);
+      const askingP = waitAsking(20_000);
+      const tPull1Start = Date.now();
+      await see("Alice saw trial request", async () => {
+        await callOp("sync.now", {});
+        const txt = await readDialogText();
+        return txt.includes(`Timing check #${trial}.`) ? true : null;
+      }, { tries: 20, waitMs: 250 });
+      const pull1Ms = Date.now() - tPull1Start;
+      const beforeWork = await remoteRefsDigest();
+      const asking = await askingP;
+      asking.say(`Timing answer #${trial} `);
+      await hand.until("alice timing working", (question: string) => {
+        const text = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+        const start = text.lastIndexOf(question);
+        return start >= 0 && text.slice(start).includes("Working");
+      }, `Timing check #${trial}.`);
+      const push2Res = await waitAnyRemoteChange(beforeWork, 8_000);
+      await syncSettled(4);
+      say(`timing-${trial}-working`, { pull1Ms, push2Ms: push2Res.ms });
+
+      await hear(`timing-${trial}-saw-working`);
+      const beforeAns = await remoteRefsDigest();
+      asking.say("from Alice’s helper.");
+      asking.end();
+      const expectedAns = `Timing answer #${trial} from Alice’s helper.`;
+      await hand.until("alice timing answered", (words: string) => {
+        const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+        return txt.includes(words);
+      }, expectedAns);
+      const push3Res = await waitAnyRemoteChange(beforeAns, 8_000);
+      await syncSettled(4);
+      say(`timing-${trial}-answered`, { push3Ms: push3Res.ms });
+      await hear(`timing-${trial}-done`);
+    }
+  }
+
+  await trace("after trials");
+  return details;
+}
+
+const report: Record<string, unknown> = {
+  run: order.run,
+  side: order.side,
+  role: order.role,
+  machine: machineTag(order.run),
+  stories: {},
+  issues,
+  traces,
+  shots: shotsSent,
+  consoleErrors: [],
+  ok: false,
+};
+
+try {
+  await launch(true);
+  await connectModelAccount();
+  const pairing = await setupIdentityAndPair();
+  report.pairing = pairing;
+  const storyOut: Record<string, unknown> = {};
+  report.stories = storyOut;
+  for (const story of order.stories) {
+    if (story === "s1") storyOut.s1 = await runStory1();
+    else if (story === "s2" && storyOut.s1) storyOut.s2 = await onTask();
+    else if (story === "s3" && storyOut.s1) storyOut.s3 = await afterOutage();
+    else if (story === "s4" && storyOut.s1) storyOut.s4 = await withdrawalAndStop();
+    else if (story === "s5" && storyOut.s1) storyOut.s5 = storyOut.s7 = await whileWorking();
+    else if (story === "s6" && storyOut.s1) storyOut.s6 = await permissions();
+    else throw new Error(`unknown story: ${story}`);
+  }
+  report.consoleErrors = getHost()?.consoleErrors ?? [];
+  report.ok = !issues.length;
+} catch (error) {
+  report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  if (!String(report.error).includes('got "failed"')) say("failed");
+  if (getHost()?.cdp && report.pairing) {
+    try { await trace("failure"); } catch (traceError) { log("Trace unavailable: " + String(traceError)); }
+  }
+  if (getHost()?.cdp && String(report.error).includes("timed out")) {
+    const devices = await callOp<{ name: string; is: string; knowsMe: boolean }[]>("identity.list-devices", {});
+    if (devices.ok) log("devices: " + JSON.stringify(devices.value.map(({ name, is, knowsMe }) => ({ name, is, knowsMe }))));
+    const agents = await callOp<{ name: string; on: string }[]>("identity.list-agents", {});
+    if (agents.ok) log("agents: " + JSON.stringify(agents.value.map(({ name, on }) => ({ name, on }))));
+    log("sync: " + JSON.stringify(await callOp("sync.status", {})));
+  }
+  try { await capture(`error-${order.role}`); } catch (captureError) { log("No failure screenshot: " + String(captureError)); }
+  log(`FAILED: ${report.error}`);
+} finally {
+  let closed = { gone: true, portClosed: true };
+  const running = getHost();
+  if (running) {
+    closed = await running.quit().catch(() => ({ gone: false, portClosed: false }));
+    host = null;
+  }
+  await standIn.close();
+  await rm(root, { recursive: true, force: true });
+  report.cleanup = { ...closed, scratchGone: !existsSync(root) };
+  await writeFile(join(out, "report.json"), JSON.stringify(report));
+  const clean = closed.gone && closed.portClosed && !existsSync(root);
+  sendFrame({ kind: "cleanup", ok: clean, pidsGone: closed.gone, portsClosed: closed.portClosed });
+  process.exit(clean ? 0 : 1);
+}

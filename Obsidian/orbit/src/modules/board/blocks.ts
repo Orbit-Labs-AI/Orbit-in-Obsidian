@@ -129,7 +129,7 @@ const SPACES: Readonly<Record<"project" | "person" | "label" | "note", Words>> =
   project: words("names of projects, with commas; `not …` leaves them out, `none` is without one", "项目名，用逗号隔开；`not …` 是排除，`none` 是没有项目"),
   person: words("`me`, `my agents`, or names of people and agents, with commas; also `not …` and `none`", "`me`（我）、`my agents`（我的 Agent），或人和 Agent 的名字，用逗号隔开；也可以写 `not …` 和 `none`"),
   label: words("tags, with commas; also `not …` and `none`", "标签，用逗号隔开；也可以写 `not …` 和 `none`"),
-  note: words("`this note`, or names of notes; also `not …` and `none`", "`this note`（本页），或笔记名；也可以写 `not …` 和 `none`"),
+  note: words("`this note`, or names of notes; also `not …` and `none`", "`this note`（这篇笔记），或笔记名；也可以写 `not …` 和 `none`"),
 };
 const AGENTS = words("`me`, `my agents`, or the name of an agent, with commas; also `not …` and `none`", "`me`（我）、`my agents`（我的 Agent），或某个 Agent 的名字，用逗号隔开；也可以写 `not …` 和 `none`");
 
@@ -561,8 +561,8 @@ export const tasksKindCode: KindCode<Values, BoardAnswer> = {
     const hiddenDone = data.hidden.done;
     const notes: Said[] = [
       both(querySentence(values, here, false), querySentence(values, here, true)),
-      ...(hiddenDone > 0 ? [say(here, `${hiddenDone} more are done`, `另有 ${hiddenDone} 项已完成`)] : []),
-      ...(strangers.size > 0 ? [say(here, `${strangers.size} of these name somebody who isn't in this space`, `其中 ${strangers.size} 项写着不在这个空间的人`)] : []),
+      ...(hiddenDone > 0 ? [say(here, hiddenDone === 1 ? "1 more is done" : `${hiddenDone} more are done`, `另有 ${hiddenDone} 项已完成`)] : []),
+      ...(strangers.size > 0 ? [say(here, strangers.size === 1 ? "1 of these names somebody who isn't in this space" : `${strangers.size} of these name somebody who isn't in this space`, `其中 ${strangers.size} 项写着不在这个空间的人`)] : []),
     ];
     return {
       title,

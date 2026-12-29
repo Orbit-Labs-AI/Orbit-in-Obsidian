@@ -82,13 +82,13 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en") {
   let runningOrbit: Awaited<ReturnType<Desk["open"]>> | null = null;
   const uiScreens: Screens = {
     host: ui.host, here: ui.ground, again() {}, lines: () => [], note: preactSignal(null),
-    notes: { text: async path => pages.files.get(path) ?? null, picked: () => null, show: async () => {} },
+    notes: { text: async path => pages.files.get(path) ?? null, picked: () => null, cursor: () => null, show: async () => {} },
     pressed: () => runningOrbit ? runningOrbit.press() : undefined,
     stay: signal => runningOrbit!.stay(runningOrbit!.me, signal),
     open: async () => {},
   };
   const extraModules: readonly Module[] = [
-    ...modules.filter(m => m.of.id !== "docmodel" && m.of.id !== "document"),
+    ...modules.filter(m => m.of.id !== "docmodel" && m.of.id !== "document" && m.of.id !== agent.module.of.id),
     agent.module,
   ];
   class BenchDevice extends Desk {

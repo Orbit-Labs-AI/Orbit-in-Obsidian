@@ -27,6 +27,12 @@ switch (name) {
     break;
   case "inspect": process.stdout.write(JSON.stringify({ args: process.argv.slice(3), env: Object.keys(process.env) })); break;
   case "pipe": process.stdin.pipe(process.stdout); break;
+  case "split": {
+    const words = Buffer.from("错误：没有登录");
+    process.stderr.write(words.subarray(0, 4));
+    setTimeout(() => process.stderr.write(words.subarray(4)), 60);
+    break;
+  }
   case "exit": break;
   case "leave": helper("hold", ["ignore", "inherit", "ignore"]).unref(); break;
   case "fast": {

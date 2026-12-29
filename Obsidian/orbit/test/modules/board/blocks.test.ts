@@ -82,13 +82,13 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en") {
   let runningOrbit: Awaited<ReturnType<Desk["open"]>> | null = null;
   const uiScreens: Screens = {
     host: ui.host, here: ui.ground, again() {}, lines: () => [], note: preactSignal(null),
-    notes: { text: async path => pages.files.get(path) ?? null, picked: () => null, show: async () => {} },
+    notes: { text: async path => pages.files.get(path) ?? null, picked: () => null, cursor: () => null, show: async () => {} },
     pressed: () => runningOrbit ? runningOrbit.press() : undefined,
     stay: signal => runningOrbit!.stay(runningOrbit!.me, signal),
     open: async () => {},
   };
   const extraModules: readonly Module[] = [
-    ...modules.filter(m => m.of.id !== "docmodel" && m.of.id !== "document"),
+    ...modules.filter(m => m.of.id !== "docmodel" && m.of.id !== "document" && m.of.id !== agent.module.of.id),
     agent.module,
   ];
   class BenchDevice extends Desk {
@@ -166,7 +166,7 @@ test("tasks block lists tasks via board.list, shows query and hidden done count,
     const text = block.el.textContent ?? "";
     assert.match(text, /Check map legend/);
     assert.doesNotMatch(text, /Select paper stock/);
-    assert.match(text, /1 more are done/);
+    assert.match(text, /1 more is done/);
     assert.match(text, /project Shorebird Guide/i);
 
     const tick = block.el.querySelector<HTMLButtonElement>("button[role=checkbox]");
@@ -184,7 +184,7 @@ test("tasks block lists tasks via board.list, shows query and hidden done count,
     const checked = (await bench.call(checkBlocks, { file: notePath })).out;
     const frozen = (await bench.call(getBlock, { file: notePath, at: checked.blocks[0]!.at! })).out;
     assert.match(frozen.markdown, /Check map legend/);
-    assert.match(frozen.markdown, /另有 1 项已完成|1 more are done/);
+    assert.match(frozen.markdown, /另有 1 项已完成|1 more is done/);
 
     const redundant = (await bench.call(checkBlocks, { text: "tasks: Bad\nstatus: done\ndone: 5" })).out;
     assert.ok(redundant.blocks[0]!.findings.some(f => f.level === "wrong" && f.repair), "redundant done with status yields repairable finding");
