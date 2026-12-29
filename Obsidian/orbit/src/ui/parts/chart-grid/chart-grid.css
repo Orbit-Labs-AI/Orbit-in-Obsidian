@@ -98,11 +98,14 @@
     min-inline-size: 0;
   }
 
+  .orbit-chart-grid-tile[data-drop] {
+    background: var(--orbit-near);
+  }
+
   .orbit-chart-grid-tile[data-drop]::after {
     position: absolute;
     inset-block: 0;
-    inline-size: 3px;
-    border-radius: 2px;
+    inline-size: 1px;
     background: var(--orbit-here);
     content: "";
   }
@@ -113,6 +116,12 @@
 
   .orbit-chart-grid-tile[data-drop="after"]::after {
     inset-inline-end: -10px;
+  }
+
+  .orbit-chart-grid-tile-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
 
   .orbit-chart-grid-tile-uncopied {

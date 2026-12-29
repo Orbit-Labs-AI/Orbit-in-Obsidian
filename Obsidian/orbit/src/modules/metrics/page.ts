@@ -9,7 +9,7 @@ import { dayOf, spanOf } from "./words.ts";
 const YEAR = 371, advanced: Words = ["高级", "Advanced"];
 const words = {
   title: ["统计", "Statistics"], days: ["时段", "Period"], day: ["日期", "Day"], metric: ["指标", "Metric"], arrange: ["自定义", "Customize"], done: ["完成", "Done"], again: ["重试", "Try again"],
-  failed: ["暂时读不到统计数字。", "The numbers can’t be read right now."], back: ["回到最近 {days}", "Back to the last {days}"],
+  failed: ["暂时读不到统计数字。", "The numbers can’t be read right now."], back: ["最近 {days}", "the last {days}"],
 } as const satisfies Record<string, Words>;
 
 /** What a page of statistics is about. The page itself knows nobody: who is spoken of stands in the widgets. */
@@ -100,11 +100,11 @@ export const page = ({ place, widgets, who, own }: Subject): Draw => (screen, st
     const say = () => {
       const { day } = focus.value, span = Number(days.value), answer = period.value.value;
       const options = [...new Set<number>([...periods, look.days])].sort((a, b) => a - b).map(one => ({ id: String(one), label: spanOf(one) })), word = h(EditableWord, { name: words.days, change: { options, value: days } });
-      if (day) return sentence(["{day}这一天。{back}", "On {day}. {back}"], {
+      if (day) return sentence(["{day}这一天。重新看{period}。", "On {day}. Show {period} again."], {
         day: h(EditableWord, { name: words.day, value: dayOf(day), change: { slip: close => h(DateSlip, { spec: {
           label: words.day, savedDate: day, savedTime: "", savedRepeat: "", today: now.value, withTime: false, withRepeat: false, clearable: false, chineseHolidays: false, cues: [], onCommit: to => { if (to !== day) choose(to as Day); close(); }, onClear: () => {}, onClose: () => close(),
         } }) } }),
-        back: h(Button, { label: fill(words.back, { days: spanOf(span) }), icon: "undo-2", onPress: () => { day && choose(null); } }),
+        period: h(EditableWord, { name: words.days, value: fill(words.back, { days: spanOf(span) }), change: { turn: () => choose(null) } }),
       });
       return answer?.before ? sentence(["最近{days}，与之前的{before}对比。", "The last {days}, compared with the {before} before."], { days: word, before: spanOf(span) }) : sentence(["最近{days}。", "The last {days}."], { days: word });
     };

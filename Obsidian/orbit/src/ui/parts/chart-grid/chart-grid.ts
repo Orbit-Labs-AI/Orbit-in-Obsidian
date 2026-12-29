@@ -47,10 +47,11 @@ const WORDS = {
 
 const safe = (cell: string | number | null) => String(cell ?? "").replace(/[&<>]/g, sign => `&#${sign.charCodeAt(0)};`);
 /** As text for an editor and as a table for a spreadsheet, which would put a pasted CSV into a single column. */
-async function copy({ navigator, ClipboardItem: Item, Blob: Part }: Win & typeof globalThis, rows: Rows, csv: string) {
-  if (typeof Item !== "function") return navigator.clipboard.writeText(csv);
+async function copy(win: Win & typeof globalThis, rows: Rows, csv: string) {
+  const { clipboard } = win.navigator, { ClipboardItem: Item, Blob: Part } = win;
+  if (typeof Item !== "function") return clipboard.writeText(csv);
   const table = `<table>${rows.map(row => `<tr>${row.map(cell => `<td>${safe(cell)}</td>`).join("")}</tr>`).join("")}</table>`;
-  return navigator.clipboard.write([new Item({ "text/plain": new Part([csv], { type: "text/plain" }), "text/html": new Part([table], { type: "text/html" }) })]);
+  return clipboard.write([new Item({ "text/plain": new Part([csv], { type: "text/plain" }), "text/html": new Part([table], { type: "text/html" }) })]);
 }
 
 const Body = component({

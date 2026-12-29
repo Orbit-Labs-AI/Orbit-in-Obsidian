@@ -19,18 +19,18 @@ function rowsOf({ period, day }: Seen, shown: readonly Column[]): readonly Row[]
   const each = shown.map(one => ({ id: one.id, of: one.of.map(metric => eachDay(period, metric)) })), estimated = new Set(period.coverage.estimated);
   return period.days!.map((date, at) => ({ day: date, chosen: date === day, estimated: estimated.has(date), numbers: Object.fromEntries(each.map(({ id, of }) => [id, together(of.map(values => values[at] ?? null))])) })).reverse();
 }
-const facts = new Map<Column, Fact<Row>>(columns.map(one => [one, { id: one.id, name: one.name, width: 92, end: true, draw: ({ numbers }) => { const value = numbers[one.id] ?? null; return value === null ? null : numberOf(value); } }]));
+const facts = new Map<Column, Fact<Row>>(columns.map(one => [one, { id: one.id, name: one.name, width: 92, end: true, named: true, draw: ({ numbers }) => { const value = numbers[one.id] ?? null; return value === null ? null : numberOf(value); } }]));
 const marks = ({ chosen, estimated }: Row) => [chosen && h(Chip, { key: "chosen", label: ["所选", "Chosen"] }), estimated && h(Chip, { key: "estimated", label: ["估算", "Estimated"] })];
 
 const Daily = component({
   id: "metrics-daily", name: ["每日明细", "Daily details"], purpose: ["每天一行，可以按一列排序。", "A row for each day, which can be ordered by a column."],
-  props: { seen: s.own<Seen>() }, words: { days: ["每日明细", "Daily details"], none: ["这段时间没有日子", "No days in this time"] }, role: "group", keys: [], states: {},
+  props: { seen: s.own<Seen>() }, words: { days: ["每日明细", "Daily details"], day: ["日期", "Day"], none: ["这段时间没有日子", "No days in this time"] }, role: "group", keys: [], states: {},
 }, ui => {
   const sort = state<Sort>(null);
   return ({ seen }) => {
     const shown = known(seen), rows = rowsOf(seen, shown), by = sort.value;
     return table<Row>({
-      label: ui.words("days"), place: "metrics.daily", dense: true, sort, empty: ui.words("none"), after: marks,
+      label: ui.words("days"), titleName: ui.words("day"), place: "metrics.daily", dense: true, sort, empty: ui.words("none"), after: marks,
       rows: by ? [...rows].sort((a, b) => ((a.numbers[by.id] ?? -1) - (b.numbers[by.id] ?? -1) || (a.day < b.day ? -1 : 1)) * (by.down ? -1 : 1)) : rows,
       id: row => row.day, name: row => formatDay(row.day, ui.host.language.value, { relative: false }), title: row => dayOf(row.day), facts: shown.map(one => facts.get(one)!), onOpen: row => seen.choose(row.day),
     });

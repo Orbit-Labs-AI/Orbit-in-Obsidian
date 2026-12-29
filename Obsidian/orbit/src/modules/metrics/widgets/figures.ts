@@ -28,7 +28,7 @@ function widget(id: string, { of, title, less, beside, shared, advanced, offered
         if (before !== null) more.push(changeOf(value, before));
         const cut = less ? valueOf(shown, less) : null, second = beside && define(beside[0]), n = second ? valueOf(shown, second.id) : null, agents = shared ? metrics.reduce((sum, one) => sum + byAgents(shown, one.id), 0) : 0;
         if (cut) more.push(fill(value >= cut ? ["净增 {some}", "net {some}"] : ["净减 {some}", "{some} fewer in all"], { some: amountOf(Math.abs(value - cut), unit) }));
-        if (second && n !== null && !(day && second.id === "metrics.active-days")) more.push(fill(beside[1], { n: numberOf(n), some: amountOf(n, second.unit) }));
+        if (second && n && !(day && second.id === "metrics.active-days")) more.push(fill(beside[1], { n: numberOf(n), some: amountOf(n, second.unit) }));
         if (agents) more.push(fill(["其中 Agent {n}", "{n} by agents"], { n: numberOf(agents) }));
       }
       return h(Metric, {

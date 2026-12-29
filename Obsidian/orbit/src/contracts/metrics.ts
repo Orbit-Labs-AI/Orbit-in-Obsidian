@@ -257,7 +257,7 @@ export const listMetrics = operation({
     days: maybe(whole(1, limits.days, { zh: "几天，默认 30", en: "How many days, 30 unless said otherwise" })),
     to: maybe(day({ zh: "到哪一天为止，默认今天", en: "The last day; today unless said otherwise" })),
     who: maybe(who, { zh: "谁的；个人空间里总是本人，团队里默认整个团队", en: "Whose; alone always one’s own, in a team everyone unless said otherwise" }),
-    metrics: maybe(list(metricId, limits.metrics, { zh: "只要这些指标", en: "Only these metrics" })),
+    metrics: maybe(list(metricId, limits.metrics, { zh: "只要这些指标，now 里的也一样", en: "Only these metrics, also among those of now" })),
     also: maybe(list(one(parts), 8, { zh: "还要什么", en: "What else" })),
   }),
   output: shape({
@@ -348,7 +348,7 @@ export const toBuild = {
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
   operations: { listDefinitions, openStatistics }, points: [counted],
-  gives: [statisticsMain, command(openStatistics, { icon: "chart-column" }), way("link", openStatistics, { id: "metrics.link" })],
+  gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
   skill: {
     zh: "引用统计数字之前，用 metrics.list-definitions 看清它算了什么、没有算什么。",
     en: "Before quoting a number of the statistics, read in metrics.list-definitions what it counts and what it leaves out.",
