@@ -1,11 +1,15 @@
 import { foundProjects } from "./found.ts";
-import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
 import { mayChangeProject, projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+
+function checkRepositories(names: readonly string[] = []) {
+  if (!names.every(repository)) throw new Refusal("invalid", { zh: "请按 owner/name 格式填写仓库。", en: "Use owner/name for each repository." });
+}
 
 function matches(rows: Project[], called: string) {
   const key = called.trim(), value = fold(called);
@@ -55,12 +59,14 @@ export default implement(projectModule, context => {
 
   return { gives: { "project.found": foundProjects(context), "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
-    createProject(tx, { name, again, about, note, files }) {
+    createProject(tx, { name, again, about, note, files, repositories }) {
+      checkRepositories(repositories);
       checkName(tx, name, undefined, again);
-      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
+      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], repositories: repositories ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
+      checkRepositories(set.repositories?.add);
       const { name, ...fields } = set;
       if (name === undefined || name.trim() === row.name) tx.change(projects, project, fields);
       else {
