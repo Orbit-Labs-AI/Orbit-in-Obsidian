@@ -1,0 +1,80 @@
+import { inspect } from "../../kit/visual/inspect.ts";
+import { orbitInspectOptions } from "../../kit/visual/orbit.ts";
+import themes from "../host/themes.json" with { type: "json" };
+
+const pause = ms => new Promise(done => setTimeout(done, ms));
+async function until(condition, label) {
+  for (let turn = 0; turn < 80; turn++) {
+    if (condition()) return;
+    await pause(25);
+  }
+  throw new Error(label + ": " + document.body.innerText.slice(0, 160));
+}
+
+async function prepare(page) {
+  const global = { parts: "orbit", config: "orbit", board: "board", views: "board", detail: "detail", decision: "votes", graph: "graphPage", identity: "identity", export: "bench" }[page];
+  if (global) await until(() => window[global], global);
+  if (page === "parts") {
+    orbit.stand("view", (ground, life) => orbit.createElement(orbit.UnfoldingAction, {
+      icon: "pencil", label: ["编辑", "Edit"], words: "shown",
+      onPress: () => orbit.taskDialog(ground, life, "task:T-1", async () => {}),
+    }));
+    document.querySelector("#view button").click();
+  }
+  if (page === "detail") {
+    const [task] = await detail.make({ title: "First", description: "Words", subtasks: [{ title: "Part" }] });
+    await detail.open(task);
+  }
+  if (page === "decision") {
+    const { PAPER } = await import("../../modules/decision/page/paper.ts");
+    const key = await votes.make(PAPER);
+    await votes.cast("p-marta", key, [0]);
+    await votes.cast("p-shen", key, [1]);
+    await votes.open(key);
+  }
+  if (page === "config") {
+    const harness = await import("../../modules/config/harness.ts");
+    const raw = await (await fetch("/scripts/settings/register.jsonl")).text();
+    const { modules } = harness.buildSettingsFromRows(raw.trim().split("\n").map(line => JSON.parse(line)));
+    const parts = harness.createSampleParts();
+    const { stay } = harness.createBrowserStandin({ form: "phone", modules, parts });
+    const groups = harness.buildTabGroups({ host: orbit.host, stay, modules, parts });
+    const box = document.createElement("div");
+    box.style.cssText = "max-width:680px;margin:0 auto;padding:16px";
+    document.body.append(box);
+    harness.renderTabPageInto(box, groups[0].rows.find(item => item.id === "general"));
+  }
+  await until(() => document.querySelector(".orbit button, button.orbit"), page);
+  await document.fonts.ready;
+  await pause(300);
+  return global;
+}
+
+let ready;
+export async function check(row, page) {
+  document.body.classList.remove("theme-light", "theme-dark", "mod-macos", "is-tablet", "is-phone");
+  document.body.classList.add("theme-" + row.theme, "is-mobile", "mod-ios", row.width < 500 ? "is-phone" : "is-tablet");
+  for (const [name, value] of Object.entries(themes["orbit-" + row.theme])) document.body.style.setProperty(name, value);
+  const global = await (ready ??= prepare(page));
+  await until(() => innerWidth === row.width, "resize");
+  await pause(100);
+  const errors = (window[global]?.errors ?? []).map(String);
+  if (page === "document") {
+    const input = document.querySelector(".orbit-dialog input[type=text]");
+    input.value = row.theme === "light" ? "计划" : "计划表";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: input.value }));
+    await until(() => document.body.innerText.includes(input.value + ".md"), "file preview");
+  }
+  const root = document.querySelector(".orbit-dialog") ?? document.body;
+  const controls = [...root.querySelectorAll("button, input, textarea, [role=button]")].filter(el => el.getClientRects().length);
+  const findings = inspect(root, orbitInspectOptions({ mode: "touch", maxFindings: 50, maxPerCode: 15 }));
+  errors.push(...findings.filter(item => item.severity === "error").map(item => item.message));
+  if (document.documentElement.scrollWidth > innerWidth + 1) errors.push("Horizontal page overflow");
+  return {
+    width: innerWidth, height: innerHeight, theme: document.body.classList.contains("theme-dark") ? "dark" : "light",
+    controls: controls.length, errors, findings, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
+    support: { has: CSS.supports("selector(:has(*))"), container: CSS.supports("container-type", "inline-size"),
+      backdrop: CSS.supports("backdrop-filter", "blur(1px)"), dialog: typeof HTMLDialogElement === "function",
+      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, hover: matchMedia("(hover:hover)").matches },
+  };
+}
