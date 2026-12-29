@@ -5,6 +5,12 @@ import type { Words } from "../../../ui/index.ts";
 
 const both = ({ zh, en }: Name): Words => [zh, en], { labels } = commentModule, passage = anchorModule.labels;
 
+export const onDevice = {
+  privateHere: ["这段讨论只保存在这台设备上。", "This discussion stays on this device."],
+  privateStart: ["新讨论只保存在这台设备上。", "New discussions stay on this device."],
+  formerlyShared: ["这段讨论仍在共享记录里，只能阅读。新讨论会保存在这台设备上。", "This discussion is still in the shared log and is now read-only. New discussions stay on this device."],
+} as const;
+
 export const words = {
   placeholder: both(labels.placeholder),
   answer: both(labels.answer),
@@ -37,9 +43,9 @@ export const words = {
   choose: both(passage.choose),
   unknown: both(commentRefusals.private),
   privatePassage: both(commentRefusals.privatePassage),
-  privateHere: ["这段讨论保存在私密记录里。", "This discussion is in the private log."],
-  privateStart: ["新讨论将写入私密记录。", "New discussions go in the private log."],
-  formerlyShared: ["这段讨论仍在共享记录里，只能阅读。新讨论将写入私密记录。", "This discussion is still in the shared log and is now read-only. New discussions go in the private log."],
+  privateHere: ["这段讨论和你的私密笔记保存在一起。", "This discussion is kept with your private notes."],
+  privateStart: ["新讨论会和你的私密笔记保存在一起。", "New discussions are kept with your private notes."],
+  formerlyShared: ["这段讨论早于笔记转为私密，仍在仓库的公共记录里，只能阅读。新讨论会和你的私密笔记保存在一起。", "This discussion began before the note was private. It stays in the vault's common records and can only be read. New discussions are kept with your private notes."],
   formerlyPrivate: ["这段讨论仍是私密的，只能阅读。新讨论会写入共享记录。", "This discussion is still private and is now read-only. New discussions go in the shared log."],
   startPrivate: ["新建私密讨论", "Start a private discussion"],
   startShared: ["新建共享讨论", "Start a shared discussion"],
