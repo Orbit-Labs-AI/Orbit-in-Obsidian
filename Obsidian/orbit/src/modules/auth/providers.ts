@@ -75,7 +75,9 @@ export const ownServer = ({ provider: id, providerName: name, keyAt: address }: 
   id, name, address, begins: [], list: { path: "/models", holds: "data", missing: true },
   signIn: key => ({ authorization: `Bearer ${key}` }), refuses: status => status === 401,
 });
-export const looksLikeKey = (text: string): boolean => /(?:^|\s)sk-/.test(text) || providers.some(({ begins }) => begins.some(start => text.includes(start)));
+export const loginMaterial = (text: string): boolean =>
+  /(?:sk-ant-o(?:at|rt)\d*-|gh[our]_|github_pat_|ya29\.|1\/\/|eyJ[\w-]+\.eyJ[\w-]+\.|\bBearer\s|"(?:access|refresh|access_token|refresh_token|session_token|id_token)"\s*:)/i.test(text);
+export const looksLikeKey = (text: string): boolean => loginMaterial(text) || /(?:^|\s)sk-/.test(text) || providers.some(({ begins }) => begins.some(start => text.includes(start)));
 export const ownerOf = (key: string): Pick<Provider, "id" | "name"> | undefined => key.startsWith("sk-kimi-") ? kimiCode : providers.find(({ begins }) => begins.some(start => key.startsWith(start)));
 
 export function takes({ address: base }: Provider, address: string): boolean {

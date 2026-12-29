@@ -4,6 +4,7 @@ import {
 import { programsHere, type ProgramsHere } from "../../contracts/crew.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { screens } from "../../ui/host.ts";
 import { drawKeyEntry, drawRemove, drawRename } from "./dialogs.ts";
 import { keyEntryFor } from "./entry.ts";
@@ -28,12 +29,13 @@ export default implement(authModule, async context => {
   };
   const nameOf = (id: string, look: Look = context) => at(id, look)?.name ?? id;
   const blocked = () => context.has(secrets) ? null : noKeychain;
-  const staying = (look: Look) => [...look.all(accounts)].filter(({ state }) => state !== "leaving");
+  const mine = belongsTo(context), owned = (look: Look) => [...look.all(accounts)].filter(mine);
+  const staying = (look: Look) => owned(look).filter(({ state }) => state !== "leaving");
   const gone = (): never => { throw new Refusal("gone", checkAccount.refuses.gone); };
   const neverUsed = (revision: number, now: string) => Math.max(revision + 1, Date.parse(now));
   const present = (look: Look, account: AccountKey) => {
     const row = look.get(accounts, account);
-    return row && row.state !== "leaving" ? row : gone();
+    return row && mine(row) && row.state !== "leaving" ? row : gone();
   };
   const named = (look: Look, provider: string, typed: string, own?: AccountKey) => {
     const label = typed.trim(), refuse = (code: "no-name" | "name-taken" | "name-is-key"): never => { throw new Refusal(code, createAccount.refuses[code]); };
@@ -75,7 +77,7 @@ export default implement(authModule, async context => {
   });
   const entry = keyEntryFor(context, chain, id => nameOf(id)), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person);
   let begun = false;
-  context.live(accounts, { where: ({ state }) => state === "leaving" }, rows => {
+  context.live(accounts, { where: row => mine(row) && row.state === "leaving" }, rows => {
     for (const { key, trouble } of rows) if (!begun || !trouble) leave(key);
     begun = true;
   });
@@ -100,14 +102,14 @@ export default implement(authModule, async context => {
         return { ways: [...hosted, ...local, ...others(eye).map(one => otherWay(one, closed, accountsAt))], blocked: closed };
       },
       listAccounts: ({ provider }, eye) => ({
-        accounts: [...eye.all(accounts)].filter(one => provider === undefined || one.provider === provider).map(row => ({
+        accounts: owned(eye).filter(one => provider === undefined || one.provider === provider).map(row => ({
           account: row.key, provider: row.provider, providerName: nameOf(row.provider, eye), label: row.label, method: row.method, checked: row.checked, ...standingOf(row, nameOf(row.provider, eye)),
         })),
         blocked: blocked(),
       }),
       createAccount(tx, { provider, label }) {
         if (!at(provider, tx)) throw new Refusal("provider", createAccount.refuses.provider);
-        if ([...tx.all(accounts)].length >= MOST) throw new Refusal("too-many", createAccount.refuses["too-many"]);
+        if (owned(tx).length >= MOST) throw new Refusal("too-many", createAccount.refuses["too-many"]);
         return { account: tx.create(accounts, { provider, label: named(tx, provider, label), method: "api-key", state: "missing", revision: 1 }) };
       },
       updateAccount(tx, { account, label, newKey }) {
@@ -135,13 +137,19 @@ export default implement(authModule, async context => {
         },
       },
       deleteAccount(tx, { account }) {
-        if (!tx.get(accounts, account)) gone();
+        const row = tx.get(accounts, account);
+        if (!row || !mine(row)) gone();
         tx.change(accounts, account, { state: "leaving", trouble: null });
       },
       finishRemoval: {
-        look: ({ account }) => chain.isGone(account),
+        look: ({ account }, eye) => {
+          const row = eye.get(accounts, account);
+          if (!row || !mine(row) || row.state !== "leaving") return gone();
+          return chain.isGone(account);
+        },
         do(tx, { account }, isGone) {
-          if (tx.get(accounts, account)?.state !== "leaving") return gone();
+          const row = tx.get(accounts, account);
+          if (!row || !mine(row) || row.state !== "leaving") return gone();
           if (isGone) tx.delete(accounts, account);
           else tx.change(accounts, account, { trouble: "keychain" });
         },

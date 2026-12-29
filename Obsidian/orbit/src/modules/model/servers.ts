@@ -2,6 +2,7 @@ import { checkServer, createServer, deleteServer, servers, updateServer, type Ac
 import type { Keys, OtherWay } from "../../contracts/auth.ts";
 import { net, surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context, type Eye, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { placeOf, reachAt } from "./address.ts";
 import { nameFor, readModels, type Server } from "./own.ts";
 
@@ -18,8 +19,8 @@ function addressFrom(typed: string): string {
   if (typeof place === "string") throw new Refusal(place, createServer.refuses[place]!);
   return place.address;
 }
-function nameIn(look: Look, wanted: string, own?: string): string {
-  const taken = new Set([...look.all(servers)].filter(({ key }) => key !== own).map(({ name }) => name));
+function nameIn(rows: Server[], wanted: string, own?: string): string {
+  const taken = new Set(rows.filter(({ key }) => key !== own).map(({ name }) => name));
   let name = wanted;
   for (let n = 2; taken.has(name); n += 1) name = `${wanted.slice(0, 56)} ${n}`;
   return name;
@@ -44,6 +45,11 @@ export function serverWay({ key: provider, name: providerName, address, keyed, m
 export function serverOperations(context: Context, { keys, accounts }: Ring) {
   let serial = 0;
   const gone = (): never => { throw new Refusal("gone", updateServer.refuses.gone); };
+  const mine = belongsTo(context), owned = (look: Look) => [...look.all(servers)].filter(mine);
+  const at = (look: Look, server: Server["key"]) => {
+    const row = look.get(servers, server);
+    return row && mine(row) ? row : gone();
+  };
   const within = async <T>(signal: AbortSignal, ask: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     const late = new AbortController(), timer = `server:${++serial}`;
     context.work.after(PATIENCE, timer, () => late.abort());
@@ -52,28 +58,28 @@ export function serverOperations(context: Context, { keys, accounts }: Ring) {
   return {
     createServer(tx: Tx, { address: typed, name, keyed }: Of<typeof createServer.input>) {
       if (context.use(surroundings).form !== "computer") throw new Refusal("not-on-phone", createServer.refuses["not-on-phone"]);
-      if ([...tx.all(servers)].length >= MOST) throw new Refusal("too-many", createServer.refuses["too-many"]);
+      if (owned(tx).length >= MOST) throw new Refusal("too-many", createServer.refuses["too-many"]);
       const address = addressFrom(typed);
-      return { server: tx.create(servers, { name: nameIn(tx, name?.trim() || nameFor(address)), address, keyed: keyed ?? false, revision: 1, models: [] }) };
+      return { server: tx.create(servers, { name: nameIn(owned(tx), name?.trim() || nameFor(address)), address, keyed: keyed ?? false, revision: 1, models: [] }) };
     },
     updateServer(tx: Tx, { server, name, address: typed, keyed, models }: Of<typeof updateServer.input>) {
-      const row = tx.get(servers, server) ?? gone(), address = typed ? addressFrom(typed) : row.address, needs = keyed ?? row.keyed;
+      const row = at(tx, server), address = typed ? addressFrom(typed) : row.address, needs = keyed ?? row.keyed;
       tx.change(servers, server, {
-        address, keyed: needs, ...(name?.trim() && { name: nameIn(tx, name.trim(), server) }), ...(models && { models }),
+        address, keyed: needs, ...(name?.trim() && { name: nameIn(owned(tx), name.trim(), server) }), ...(models && { models }),
         ...((address !== row.address || needs !== row.keyed) && { revision: row.revision + 1, checked: null, trouble: null }),
       });
     },
     deleteServer: {
       look: (_: Of<typeof deleteServer.input>, eye: Eye) => accounts(eye),
       do(tx: Tx, { server }: Of<typeof deleteServer.input>, known: readonly AccountFacts[]) {
-        if (!tx.get(servers, server)) gone();
+        at(tx, server);
         if (known.some(({ provider }) => provider === server)) throw new Refusal("has-key", deleteServer.refuses["has-key"]);
         tx.delete(servers, server);
       },
     },
     checkServer: {
       async look({ server }: Of<typeof checkServer.input>, eye: Eye): Promise<{ readonly revision: number; readonly found: Found }> {
-        const row = eye.get(servers, server) ?? gone(), url = `${row.address}/models`;
+        const row = at(eye, server), url = `${row.address}/models`;
         const ask = (headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Found> => within(signal, async signal => {
           let status: number, body = "";
           try {
@@ -93,7 +99,7 @@ export function serverOperations(context: Context, { keys, accounts }: Ring) {
         return { revision, found: await ring.use({ account: account.account, revision: account.revision, address: url }, ask, eye.signal) };
       },
       do(tx: Tx, { server }: Of<typeof checkServer.input>, { revision, found }: { readonly revision: number; readonly found: Found }) {
-        const row = tx.get(servers, server) ?? gone(), trouble = "trouble" in found ? found.trouble : null;
+        const row = at(tx, server), trouble = "trouble" in found ? found.trouble : null;
         if (row.revision !== revision) return { models: row.models.length, trouble: row.trouble };
         const models = "models" in found ? merged(row.models, found.models) : row.models;
         tx.change(servers, server, { models, checked: tx.now, trouble });

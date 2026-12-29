@@ -27,6 +27,20 @@ test("what a model is for is read from its name, and one that its server passes 
   deepStrictEqual(["gpt-oss:120b-cloud", "kimi-k2:cloud", "cloudy:8b"].map(runsElsewhere), [true, true, false]);
 });
 
+test("changing members on a shared device hides the previous member's server and payer", { tags: ["model.own-server", "model.account-in-use"] }, async t => {
+  const it = await openOwn(t), { server } = await it.add(undefined, { keyed: true });
+  const setup = it.here.setup.bind(it.here), host = it.here.host.bind(it.here);
+  await it.here.close();
+  it.here.host = () => ({ ...host(), profile: { prefix: "" } });
+  it.here.setup = () => ({ ...setup(), person: "another" });
+  await it.begin();
+  ok(!(await it.press(listWays, {})).out.ways.some(way => way.provider === server));
+  await rejects(it.press(checkServer, { server }), code("gone"));
+  await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
+  await rejects(it.press(deleteServer, { server }), code("gone"));
+  ok(!(await it.press(listModels, {})).out.models.some(model => model.provider === server));
+});
+
 test("AlphainO answers with a model on this computer: no account, no key, no catalogue, and the words come as they are written", { tags: ["model.own-server", "model.disclosure", "model.usage"] }, async t => {
   const it = await openOwn(t), { server, found } = await it.add();
   deepStrictEqual(found, { models: 3, trouble: null });
