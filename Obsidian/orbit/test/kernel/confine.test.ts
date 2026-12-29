@@ -178,6 +178,9 @@ test("after a private read, may() and Eye.may() refuse operations that leave the
   assert.equal(entry.get(run, papers, secret)?.text, secret);
   assert.equal(entry.drew(run), true);
   assert.deepEqual(run.may(send), refused);
+  assert.deepEqual(run.may(send, { into: "private" }), refused);
+  assert.deepEqual(run.may(send, { into: "private" }, "permission"), { yes: true });
+  assert.equal(await go(run.call(send, { into: "private" }, { key: "still-external" })), "private");
   assert.deepEqual(run.may(mail), refused);
   assert.equal(run.may(put).yes, true);
   assert.equal(run.may(keep).yes, true);

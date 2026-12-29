@@ -19,6 +19,7 @@ const LEGACY_PREFIXES = ["orbit-decisions-drafts:", "orbit-ui-draft:choice"] as 
 export interface ParsedLegacyDraft {
   readonly legacyKey: string;
   readonly account: string;
+  readonly scoped: boolean;
   readonly target: `decision:${string}` | null;
   readonly question: string;
   readonly options: readonly string[];
@@ -100,11 +101,12 @@ function parseItem(storageKey: string, item: unknown, index: number, defaultAcco
   if (!question && !options.length && !background && !reason && !ownWords) return null;
 
   const keyActor = storageKey.startsWith("orbit-decisions-drafts:") ? storageKey.slice("orbit-decisions-drafts:".length).trim() : "";
-  const account = asString(obj["actor"] ?? obj["account"] ?? keyActor, 80) || defaultAccount;
+  const explicitAccount = asString(obj["actor"] ?? obj["account"] ?? keyActor, 80);
+  const account = explicitAccount || defaultAccount;
   const target = asTarget(obj["id"] ?? obj["decisionId"]);
   const legacyKey = `${storageKey}#${asString(obj["id"], 80) || index}`.slice(0, 200);
 
-  return { legacyKey, account, target, question, options, background, reason, ownWords, closes, priority };
+  return { legacyKey, account, scoped: Boolean(explicitAccount), target, question, options, background, reason, ownWords, closes, priority };
 }
 
 export function parseLegacyDraftStorage(
@@ -201,7 +203,9 @@ export function decisionDraftOps(context: Context): Pick<
         });
         return { draft: existing.key };
       }
-      const key = input.draft ?? `decision-draft:${digest(JSON.stringify([account, ws, input.target ?? "", input.question ?? "", nowIso, ++serial]))}` as DecisionDraftKey;
+      const key = (!existing && input.draft)
+        ? input.draft
+        : `decision-draft:${digest(JSON.stringify([account, ws, input.target ?? "", input.question ?? "", nowIso, ++serial]))}` as DecisionDraftKey;
       const created = tx.create(decisionDrafts, {
         account,
         workspace: ws,
@@ -293,11 +297,13 @@ export function decisionDraftOps(context: Context): Pick<
     importLegacyDecisionDrafts(tx, { entries }) {
       const ws = workspace();
       const nowIso = new Date(context.now()).toISOString();
-      const existingKeys = new Set(
-        [...tx.all(decisionDrafts)]
-          .filter(row => row.workspace === ws && row.legacyKey)
-          .map(row => `${row.account}:${row.legacyKey}`),
-      );
+      const existingScoped = new Set<string>();
+      const existingUnscoped = new Set<string>();
+      for (const row of tx.all(decisionDrafts)) {
+        if (row.workspace !== ws || !row.legacyKey) continue;
+        existingScoped.add(`${row.account}:${row.legacyKey}`);
+        existingUnscoped.add(row.legacyKey);
+      }
       const parsed = parseLegacyDraftStorage(entries, tx.by.person);
       const imported: DecisionDraftKey[] = [];
       let skipped = 0;
@@ -307,12 +313,13 @@ export function decisionDraftOps(context: Context): Pick<
           continue;
         }
         const dedupe = `${item.account}:${item.legacyKey}`;
-        if (existingKeys.has(dedupe)) {
+        if (existingScoped.has(dedupe) || (!item.scoped && existingUnscoped.has(item.legacyKey))) {
           skipped += 1;
           continue;
         }
-        existingKeys.add(dedupe);
-        const key = `decision-draft:legacy-${digest(JSON.stringify([ws, dedupe]))}` as DecisionDraftKey;
+        existingScoped.add(dedupe);
+        if (!item.scoped) existingUnscoped.add(item.legacyKey);
+        const key = `decision-draft:legacy-${digest(JSON.stringify([ws, item.scoped ? dedupe : item.legacyKey]))}` as DecisionDraftKey;
         if (tx.get(decisionDrafts, key)) {
           skipped += 1;
           continue;
@@ -368,9 +375,9 @@ export function draftAlarms(context: Context): () => void {
       return;
     }
     watching = true;
-    context.live(decisionDrafts, {}, (rows, change) => {
+    context.defer(context.live(decisionDrafts, {}, (rows, change) => {
       if (change.all) for (const row of rows) sync(row.key);
       else for (const key of [...change.came, ...change.changed, ...change.went]) sync(key);
-    });
+    }));
   };
 }

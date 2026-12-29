@@ -71,7 +71,7 @@ export async function passageAt(caller: Speaker, to: NotePlacement): Promise<Fou
 }
 
 const stays: Words = { zh: "无法确认哪些段落仍是当时写入的回答，笔记保持原样。", en: "Orbit can no longer identify the exact answer. The note was not changed." };
-const tooMany: Words = { zh: "撤销需要一次改动太多段落，笔记保持原样。", en: "Undo would change too many paragraphs at once. The note was not changed." };
+const tooMany: Words = { zh: "撤销需要一次修改太多段落，笔记保持原样。", en: "Undo would change too many paragraphs at once. The note was not changed." };
 const inWords = (error: unknown, moved?: Words): unknown => {
   if (!(error instanceof Refusal)) return error;
   const says = moved && hasMoved(error) ? moved : (patchNote.refuses as Readonly<Record<string, Words>>)[error.code];

@@ -1,11 +1,13 @@
 import { commentModule, comments, projectThread, threads, type ThreadKey } from "../../contracts/comment.ts";
-import { decisionFields, decisionModule, decisions, type Decision, type DecisionKey } from "../../contracts/decision.ts";
+import { decisionFields, decisionModule, decisions, standing, type Decision, type DecisionKey } from "../../contracts/decision.ts";
 import { decisionHistory, decisionHistoryKinds } from "../../contracts/decision-history.ts";
 import type { PartCode } from "../../contracts/detail.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Eye, type FieldOf, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt } from "../../shared/author.ts";
-import { localDay } from "../../shared/day.ts";
-import { asWritten, FailedState, formatDay, h, LoadingState, mount, pair, sentence, state, type Words } from "../../ui/index.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { asWritten, FailedState, h, LoadingState, mount, pair, sentence, state, type Words } from "../../ui/index.ts";
+import { atClock } from "../../ui/parts/time/said.ts";
 import type { People } from "./people.ts";
 import { poll } from "./poll.ts";
 import { answer, links, stateOf } from "./read.ts";
@@ -40,22 +42,36 @@ const KIND_ORDER: Record<Kind, number> = {
 
 const cut = (text: string, most: number) => text.length <= most ? text : text.slice(0, most - 1) + "…";
 
-function personName(context: Context, eye: Eye, person: string | null, agent: string | null): string {
-  if (!person) return "";
-  const [zh, en] = authorLabel(nameAuthor({ person, agent }, {
+function personName(
+  context: Context,
+  eye: Eye,
+  identity: IdentityReads | undefined,
+  person: string | null,
+  agent: string | null,
+  stamp?: Stamp | null,
+): string {
+  if (!stamp && !person) return "";
+  const [zh, en] = authorLabel(nameAuthor(stamp ?? (person ? { person, agent } : null), {
     me: eye.by.person,
     workspace: context.workspace.kind,
     device: context.device,
+    identity,
     nameOf: id => eye.nameOf(id),
   }));
   return context.say({ zh, en });
 }
 
-function byOf(context: Context, eye: Eye, stamp: Stamp | null | undefined, fallbackPerson?: string | null): Entry["by"] {
+function byOf(
+  context: Context,
+  eye: Eye,
+  identity: IdentityReads | undefined,
+  stamp: Stamp | null | undefined,
+  fallbackPerson?: string | null,
+): Entry["by"] {
   const author = authorOf(stamp);
   const person = author?.person ?? fallbackPerson ?? null;
   const agent = author?.agent?.id ?? null;
-  return { person, agent, name: personName(context, eye, person, agent) };
+  return { person, agent, name: personName(context, eye, identity, person, agent, author ? stamp : undefined) };
 }
 
 function optionText(row: Decision, ids: readonly string[], labels?: readonly string[], words?: string | null): string {
@@ -66,6 +82,8 @@ function optionText(row: Decision, ids: readonly string[], labels?: readonly str
 
 export function readHistory(context: Context): Pick<Implementation<typeof decisionModule>["operations"], "decisionHistory"> {
   const team = context.workspace.kind === "team";
+  let identity: IdentityReads | undefined;
+  context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
   return {
     async decisionHistory({ decision }, eye): Promise<HistoryOut> {
       const alive = eye.get(decisions, decision);
@@ -78,13 +96,15 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       const stateNow = replacedBy.length ? "replaced" : current?.state ?? stateOf(row, false);
       const entries: Entry[] = [];
       const say = (zh: string, en: string) => cut(context.say({ zh, en }), 1_000);
+      const who = (stamp: Stamp | null | undefined, fallbackPerson?: string | null) => byOf(context, eye, identity, stamp, fallbackPerson);
+      const label = (person: string | null) => personName(context, eye, identity, person, null);
 
       const made = row.$.made;
       entries.push({
         id: `created:${made.act}`,
         kind: "created",
         at: writtenAt(made),
-        by: byOf(context, eye, made),
+        by: who(made),
         rule: false,
         summary: say(`提出问题：${row.question}`, `Created: ${row.question}`),
       });
@@ -95,7 +115,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           id: `started:${askedStamp?.act ?? row.asked}`,
           kind: "started",
           at: row.asked,
-          by: byOf(context, eye, askedStamp),
+          by: who(askedStamp),
           rule: false,
           summary: row.closes
             ? say(`开始投票，截止时间：${row.closes}`, `Started voting, closes ${row.closes}`)
@@ -107,10 +127,10 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       for (const field of TRACKED_FIELDS) {
         const stamp = eye.wrote(decisions, decision, field);
         if (!stamp || stamp.act === made.act || (askedStamp && stamp.act === askedStamp.act)) continue;
-        const label = context.say(decisionFields[field]);
+        const fieldLabel = context.say(decisionFields[field]);
         const bucket = byAct.get(stamp.act);
-        if (bucket) bucket.fields.push(label);
-        else byAct.set(stamp.act, { stamp, fields: [label] });
+        if (bucket) bucket.fields.push(fieldLabel);
+        else byAct.set(stamp.act, { stamp, fields: [fieldLabel] });
       }
       for (const [act, { stamp, fields }] of byAct) {
         const joinedZh = fields.join("、");
@@ -119,7 +139,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           id: `changed:${act}`,
           kind: "changed",
           at: writtenAt(stamp),
-          by: byOf(context, eye, stamp),
+          by: who(stamp),
           rule: false,
           summary: say(`修改了${joinedZh}`, `Updated ${joinedEn}`),
         });
@@ -129,11 +149,12 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
         const parts: string[] = [];
         if (corr.question) parts.push(`${corr.question.was} -> ${corr.question.now}`);
         for (const opt of corr.options ?? []) parts.push(`${opt.was} -> ${opt.now}`);
+        const corrStamp = eye.wrote(decisions, decision, "same", `${corr.from}>${corr.to}`) ?? eye.wrote(decisions, decision, "question");
         entries.push({
           id: `reworded:${index}:${corr.to}`,
           kind: "reworded",
-          at: writtenAt(eye.wrote(decisions, decision, "same", `${corr.from}>${corr.to}`) ?? eye.wrote(decisions, decision, "question")),
-          by: byOf(context, eye, eye.wrote(decisions, decision, "same", `${corr.from}>${corr.to}`) ?? eye.wrote(decisions, decision, "question")),
+          at: writtenAt(corrStamp),
+          by: who(corrStamp),
           rule: false,
           summary: parts.length
             ? say(`更正措辞：${parts.join("；")}`, `Corrected wording: ${parts.join("; ")}`)
@@ -143,7 +164,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
 
       for (const [voter, casts] of Object.entries(row.ballots)) {
         const stamp = eye.wrote(decisions, decision, "ballots", voter);
-        const by = byOf(context, eye, stamp, voter);
+        const by = who(stamp, voter);
         for (const [index, cast] of casts.entries()) {
           const withdrawn = !cast.options.length && !cast.words;
           const chosen = optionText(row, cast.options, cast.labels, cast.words);
@@ -169,7 +190,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           id: `objection:${voter}`,
           kind: "objection",
           at: writtenAt(stamp),
-          by: byOf(context, eye, stamp, voter),
+          by: who(stamp, voter),
           rule: false,
           summary: say(`提出异议：${objection.words}`, `Raised an objection: ${objection.words}`),
         });
@@ -182,12 +203,11 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           for (const thread of threadRows) {
             const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
             for (const comment of visible) {
-              const by = byOf(context, eye, comment.$.made);
               entries.push({
                 id: `comment:${comment.comment}`,
                 kind: "comment",
                 at: writtenAt(comment.$.made),
-                by,
+                by: who(comment.$.made),
                 rule: false,
                 summary: cut(comment.said.text.replace(/\s+/g, " ").trim(), 200),
               });
@@ -231,7 +251,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
 
         if (current.state === "tie") {
           const tiedLabels = (current.count.result.tied ?? []).map(id => row.options.find(one => one.id === id)?.words ?? id);
-          const breaker = personName(context, eye, current.tieBreaker, null) || current.tieBreaker;
+          const breaker = label(current.tieBreaker) || current.tieBreaker;
           entries.push({
             id: `tie:${current.closes ?? "now"}`,
             kind: "tie",
@@ -244,7 +264,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
             ),
           });
         } else if (current.state === "unanswered") {
-          const owner = personName(context, eye, current.owner, null) || current.owner;
+          const owner = label(current.owner) || current.owner;
           entries.push({
             id: `unanswered:${current.closes ?? "now"}`,
             kind: "unanswered",
@@ -256,7 +276,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
               `No winning outcome; waiting for ${owner} to decide`,
             ),
           });
-        } else if (current.outcome && current.outcome !== row.outcome && current.count.decidedBy === "votes") {
+        } else if (current.outcome && current.count.decidedBy === "votes") {
           const winners = answer(row, current.outcome).join(context.say({ zh: "、", en: ", " }));
           entries.push({
             id: `vote-outcome:${current.closes ?? "now"}`,
@@ -271,19 +291,21 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
 
       if (row.outcome) {
         const stamp = eye.wrote(decisions, decision, "outcome");
-        const by = byOf(context, eye, stamp);
         const winners = answer(row, row.outcome).join(context.say({ zh: "、", en: ", " }));
         const prep = row.outcome.preparedBy?.agent;
+        const prior = !standing(row);
         const summary = row.outcome.tie
           ? say(`拍板决定：${winners}`, `Broke the tie: ${winners}`)
-          : prep
-            ? say(`作出决定：${winners}（由 ${prep} 拟好建议）`, `Decided: ${winners} (prepared by ${prep})`)
-            : say(`作出决定：${winners}`, `Decided: ${winners}`);
+          : prior
+            ? say(`先前决定：${winners}`, `Earlier decision: ${winners}`)
+            : prep
+              ? say(`作出决定：${winners}（由 ${prep} 拟好建议）`, `Decided: ${winners} (prepared by ${prep})`)
+              : say(`作出决定：${winners}`, `Decided: ${winners}`);
         entries.push({
           id: `outcome:${stamp?.act ?? "set"}`,
           kind: "outcome",
           at: writtenAt(stamp),
-          by,
+          by: who(stamp),
           rule: false,
           summary,
         });
@@ -295,7 +317,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           id: `applied:${stamp?.act ?? row.applied}`,
           kind: "applied",
           at: writtenAt(stamp),
-          by: byOf(context, eye, stamp),
+          by: who(stamp),
           rule: false,
           summary: say("已落实决策结果", "Carried out the outcome"),
         });
@@ -307,7 +329,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           id: `archived:${stamp?.act ?? "yes"}`,
           kind: "archived",
           at: writtenAt(stamp),
-          by: byOf(context, eye, stamp),
+          by: who(stamp),
           rule: false,
           summary: say("已归档决策", "Archived the decision"),
         });
@@ -318,7 +340,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           id: `deleted:${row.$.last.act}`,
           kind: "deleted",
           at: writtenAt(row.$.last),
-          by: byOf(context, eye, row.$.last),
+          by: who(row.$.last),
           rule: false,
           summary: say("已删除决策", "Deleted the decision"),
         });
@@ -343,7 +365,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
   };
 }
 
-export function historyPart(_context: Context, people: People): PartCode {
+export function historyPart(context: Context, people: People): PartCode {
   return {
     says(item, stay, show) {
       const stop = stay.answer(decisionHistory, { decision: item as DecisionKey }, out => {
@@ -354,7 +376,7 @@ export function historyPart(_context: Context, people: People): PartCode {
     },
     draw(screen, stay) {
       const { item } = screen.input as { item: DecisionKey };
-      mount(screen, stay, ({ ground, life }) => {
+      mount(screen, stay, ({ life }) => {
         const data = state<HistoryOut | null>(null);
         const loading = state(true);
         const failed = state(false);
@@ -387,16 +409,14 @@ export function historyPart(_context: Context, people: People): PartCode {
           }
           const rows = data.value?.entries ?? [];
           if (!rows.length) return sentence(["暂无历史记录。", "No history yet."], {}, "side");
-          const lang = ground.host.language.value;
+          const nowMs = context.now();
           return rows.map(entry => {
             const who: Words = entry.rule
               ? ["规则", "Rule"]
               : entry.by.name
                 ? asWritten(entry.by.name)
                 : ["未知作者", "Unknown author"];
-            const when: Words = entry.at
-              ? asWritten(`${formatDay(localDay(Date.parse(entry.at)), lang)} ${entry.at.slice(11, 16)}`)
-              : ["时间不详", "unknown time"];
+            const when: Words = (entry.at && atClock(entry.at, nowMs)) || ["时间不详", "unknown time"];
             return sentence(
               ["[{kind}] {who}（{when}）：{summary}", "[{kind}] {who} ({when}): {summary}"],
               { kind: pair(decisionHistoryKinds[entry.kind]), who, when, summary: asWritten(entry.summary) },

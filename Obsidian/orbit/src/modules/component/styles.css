@@ -105,11 +105,6 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-action-row[data-orbit-block-menu] {
-    justify-content: flex-end;
-    margin-block-start: 0.25rem;
-  }
-
   .orbit-block-summary {
     margin-block: 0 0.5em;
     color: var(--orbit-soft);

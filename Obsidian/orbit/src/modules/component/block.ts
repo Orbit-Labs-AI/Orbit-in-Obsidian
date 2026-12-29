@@ -1,5 +1,4 @@
 import {
-  toText,
   type Act, type BlockDraft, type BlockFrame, type BlockTarget, type Finding, type Here,
   type NoteHeading, type NotePlace, type Placed, type PressOutcome, type Reading, type ReadyAct, type Repair, type Shown, type Want,
 } from "../../contracts/component.ts";
@@ -416,7 +415,7 @@ export function mountBlock(options: BlockMountOptions): void {
           source: rawBody,
           findings: [{
             line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong",
-            says: { zh: "这个旧决策块里的编号格式不对，请检查 id。", en: "This old decision block has an invalid ID. Check its id." },
+            says: { zh: "这个旧决策块里的编号格式不对，请检查 ID。", en: "This old decision block has an invalid ID. Check its id." },
           }],
           here,
         });
@@ -633,34 +632,6 @@ export function mountBlock(options: BlockMountOptions): void {
         },
       };
 
-      const onToText = currentSnap.path && !archivedNow && blockPlace
-        ? async () => {
-          const path = livePath();
-          if (!path || checkArchivedNow()) {
-            void refreshSnap(true);
-            sayToast(say(here, "This note is archived and cannot be changed.", "这篇笔记已归档，不能修改。"));
-            return;
-          }
-          if (!(await placedNow())) {
-            void refreshSnap(true);
-            sayToast(say(here, "This block has just changed. Nothing was done; look at it again.", "这一块刚刚改过，什么也没有做，请再看一眼。"));
-            return;
-          }
-          try {
-            const { out: written } = await stay.call(toText, { file: path, at: blockPlace, ...(currentSnap.since ? { since: currentSnap.since } : {}) });
-            sayToast(
-              say(here, "Turned into plain text.", "已转成文字。"),
-              written.back.length ? async () => {
-                await stay.call(patchNote, { file: written.path, since: written.since, edits: [...written.back] });
-                return { says: say(here, "Interactive block restored.", "已恢复为交互块。") };
-              } : undefined,
-            );
-          } catch (error) {
-            sayToast(error instanceof Refusal ? error.says[lang] : say(here, "Could not turn this block into text.", "未能将这一块转成文字。"));
-          }
-        }
-        : undefined;
-
       hasDrawnContent = true;
       applyHeldHeight(false);
       onDraw?.();
@@ -670,7 +641,6 @@ export function mountBlock(options: BlockMountOptions): void {
         findings: placed.findings,
         placeKey: heightKey,
         ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
-        ...(onToText ? { onToText } : {}),
         onOutcome: sayToast,
         fieldsService,
         formSession,

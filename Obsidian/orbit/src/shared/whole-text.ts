@@ -84,12 +84,12 @@ export function wholeTextRefusal(
   const byEditEn = editOp ? `, or use ${editOp} to add/tick a step or change one passage` : "";
   if (code === "unread") {
     return {
-      zh: `说明共有 ${length} 字，超过了 ${limit} 字的预览上限。替换全文前请先用 ${readOp} 读取全文并传回 digest${byEditZh}。`,
+      zh: `说明共有 ${length} 字，超过了 ${limit} 字的预览上限。替换全文前请先用 ${readOp} 读取全文并传回校验值${byEditZh}。`,
       en: `The description is ${length} characters, longer than the ${limit}-character preview. Read it whole with ${readOp} first and pass back its digest to replace it${byEditEn}.`,
     };
   }
   return {
-    zh: `说明在读取后已有变动，或传入的 digest 与当前全文不符。请重新用 ${readOp} 读取全文并传回新的 digest。`,
+    zh: `说明在读取后已有变动，或传入的校验值与当前全文不符。请重新用 ${readOp} 读取全文并传回新的校验值。`,
     en: `The description changed since it was read, or the digest does not match the current text. Read it again with ${readOp} and pass back the fresh digest.`,
   };
 }

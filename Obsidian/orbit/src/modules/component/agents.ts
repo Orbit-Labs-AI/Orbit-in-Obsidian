@@ -165,7 +165,7 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
         const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
         const extra: Finding[] = block.closed ? [] : [{ line: 1, from: 0, to: 0, code: "line", level: "wrong", says: unclosedFence }];
         if (!translated) {
-          const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 id。") };
+          const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 ID。") };
           return { at: placeFor(tree, block), kind: "decision", title: "", findings: formatFindings([...extra, invalid], lang) };
         }
         const body = translated.block;
@@ -207,7 +207,7 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
           ({ out: doc } = await turn.call(getBlocks, {
             file: rendered.note.path,
             at: rendered.localPlace,
-            ...(input.since ? { since: input.since } : {}),
+            since: input.since ?? rendered.note.version,
           }));
         } catch (error) {
           throw mapPatchError(error);
@@ -265,7 +265,7 @@ async function renderBlock(
   const rawBody = blockBody(tree, block);
   const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
   if (!translated) {
-    const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 id。") };
+    const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 ID。") };
     return { note, localPlace, hasWrong: true, out: { kind: "decision", title: "", says: invalid.says[lang], markdown: "", since: note.version, findings: formatFindings([invalid], lang) } };
   }
   const body = translated.block;

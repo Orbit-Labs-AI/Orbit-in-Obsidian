@@ -10,7 +10,7 @@ const decisionKey = key("decision");
 
 export const draftSources = {
   current: { zh: "当前编写", en: "Typed here" },
-  legacy: { zh: "旧版草稿", en: "From dev.23 / Personal" },
+  legacy: { zh: "旧版草稿", en: "From earlier version" },
 } as const satisfies Record<string, Name>;
 
 export const decisionDrafts = collection({
@@ -164,7 +164,7 @@ export const importLegacyDecisionDrafts = operation({
   agent: "never",
   name: { zh: "导入旧版本机决策草稿", en: "Import legacy decision drafts" },
   what: {
-    zh: "把 dev.23（orbit-decisions-drafts）与个人版（orbit-ui-draft:choice）留在本机的未保存决策草稿一次性迁入，不重复导入。",
+    zh: "把旧版团队版与个人版留在本机的未保存决策草稿一次性迁入，不重复导入。",
     en: "Imports legacy dev.23 (orbit-decisions-drafts) and Personal (orbit-ui-draft:choice) unsaved decision drafts from device storage without duplicates.",
   },
   input: shape({

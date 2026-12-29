@@ -1,7 +1,7 @@
 import { registeredFiles, type FileRegister } from "../../contracts/document.ts";
 import type { NoteMark, NoteMarkHost, NoteMarksCode, NoteSpan } from "../../contracts/editor.ts";
 import { archiveFolder, archiveOf, inArchive, moves, noteLinks, outcomes, type NoteLinks } from "../../contracts/lifecycle.ts";
-import { surroundings, surroundingsChanged } from "../../contracts/services.ts";
+import { surroundingsChanged } from "../../contracts/services.ts";
 import { files, filesChanged, type Context, type Files, type Stop, type Words } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts";
@@ -442,10 +442,6 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
   let snapshot: StateSnapshot | null = null;
   let serial = 0;
 
-  const currentLanguage = (): "en" | "zh" => {
-    if (context.has(surroundings)) return context.use(surroundings).language;
-    return context.say({ en: "en", zh: "zh" }) === "en" ? "en" : "zh";
-  };
 
   const archiveRoot = (): string => {
     try {
@@ -525,6 +521,9 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     if (cached !== undefined) return cached;
 
     const fromArchived = inArchive(fromNote, snap.archive);
+    const fromIsShared = context.workspace.kind === "team" && register.privacy(fromNote, context) !== "private";
+    const targetDisclosed = (candidatePath: string): boolean =>
+      !fromIsShared || register.privacy(candidatePath, context) === "shared";
     const finish = (state: LinkState): LinkState => {
       const final = state === "archived" && fromArchived ? "live" : state;
       if (snap.stateCache.size < 10_000) snap.stateCache.set(cacheKey, final);
@@ -534,6 +533,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     let dest: string | null = linksService ? linksService.leads(target, fromNote) : null;
     if (!dest && vault) dest = resolveInVaultFiles(target, fromNote, vault, snap);
     if (dest) {
+      if (!targetDisclosed(dest)) return finish("live");
       return finish(inArchive(dest, snap.archive) ? "archived" : "live");
     }
 
@@ -545,13 +545,14 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     if (vault && relPath) {
       const archivedCandidate = snap.archive + "/" + normalizeSlash(relPath);
       const hit = vault.get(archivedCandidate) ?? (!/\.[^/.]+$/.test(archivedCandidate) ? vault.get(archivedCandidate + ".md") : undefined);
-      if (hit && !hit.folder) return finish("archived");
+      if (hit && !hit.folder && targetDisclosed(relPath) && targetDisclosed(hit.path)) return finish("archived");
     }
 
     const wantedPath = explicitRelative && relPath ? stripMd(relPath) : stripMd(target);
     const stem = stemOf(explicitRelative && relPath ? relPath : target);
     const candidates = snap.tombstonesByStem.get(stem) ?? [];
     const matched = candidates.filter(entry => {
+      if (!targetDisclosed(entry.path)) return false;
       if (explicitRelative && relPath) return entry.normPath === wantedPath;
       if (!target.includes("/")) return true;
       return entry.normPath === wantedPath || entry.normPath.endsWith("/" + wantedPath);
@@ -563,7 +564,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     }
 
     const checkPath = relPath ?? (target.includes("/") ? normalizeSlash(target) : null);
-    if (checkPath) {
+    if (checkPath && targetDisclosed(checkPath)) {
       const normCheck = norm(checkPath);
       for (const folder of snap.deletedFolders) {
         if (normCheck.startsWith(norm(folder) + "/")) return finish("deleted");
@@ -722,7 +723,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
         const ranges = host.visible();
         const links = collectVisibleLinks(ranges);
         const snap = getSnapshot();
-        const lang = currentLanguage();
+
         const nextMarks: NoteMark[] = [];
 
         for (const link of links) {
@@ -736,12 +737,12 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
             kind: "inline",
             tone: look.tone,
             className: "orbit-link-state",
-            title: look.title[lang],
+            title: context.say(look.title),
             attrs: { "data-link-state": state },
             badge: {
-              text: look.text[lang],
+              text: context.say(look.text),
               icon: look.icon,
-              label: look.aria[lang],
+              label: context.say(look.aria),
               tone: look.tone,
             },
           });

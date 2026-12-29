@@ -37,7 +37,7 @@ export default implement(decisionModule, context => {
     gives: {
       "decision.block": decisionKindCode,
       "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.happened": finishedVotes(context),
-      "decision.item": page(context, receipts), "decision.list": listView, "decision.list-block": decisionsKindCode,
+      "decision.item": page(context, receipts), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
       "decision.progress": progressDecisions(context), "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
     },
   };

@@ -3,7 +3,6 @@ import type { FieldsService } from "../../../contracts/editor.ts";
 import { now, sentence as joinSentences } from "../../../shared/block/say.ts";
 import { still } from "../../../shared/block/still.ts";
 import { h, Native, type Child } from "../../../ui/index.ts";
-import { drawBlockMenu } from "../menu.ts";
 import { drawEmpty, drawSkipped } from "../wrong.ts";
 import { drawButton, type OutcomeHandler } from "./button.ts";
 import { drawForm, type FormSession } from "./form.ts";
@@ -48,13 +47,12 @@ export interface BlockViewProps {
   readonly findings: readonly Finding[];
   readonly placeKey: string;
   readonly onRepair?: (repair: Repair, event: Event) => Promise<void>;
-  readonly onToText?: (event: Event) => Promise<void>;
   readonly onOutcome?: OutcomeHandler;
   readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
 }
 
-export function drawBlock({ shown, frame, findings, placeKey, onRepair, onToText, onOutcome, fieldsService, formSession }: BlockViewProps): Child {
+export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome, fieldsService, formSession }: BlockViewProps): Child {
   const titleNode = shown.title
     ? h(Native, {
       key: `title:${shown.title}`,
@@ -90,7 +88,6 @@ export function drawBlock({ shown, frame, findings, placeKey, onRepair, onToText
     })
     : null;
 
-  const menuNode = !frame.here.archived && onToText ? drawBlockMenu({ here: frame.here, placeKey, onToText }) : null;
   const skippedNode = drawSkipped(findings, frame.here, placeKey, onRepair);
-  return [titleNode, body, footNode, menuNode, skippedNode];
+  return [titleNode, body, footNode, skippedNode];
 }
