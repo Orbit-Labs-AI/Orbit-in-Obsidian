@@ -23,9 +23,16 @@ async function main() {
       takeover: { type: "boolean", default: false },
       all: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
+      proof: { type: "string" },
     },
     allowPositionals: false,
   });
+
+  if (values.release && values.proof === undefined) {
+    console.error("registry: --release needs a kept round of this commit; make one with `node Obsidian/orbit/scripts/test.ts --out DIR` (join shares with `--join`), then run again with `--proof DIR`.");
+    process.exitCode = 1;
+    return;
+  }
 
   const [{ formatFeature }, { loadRepoRegistry }] = await Promise.all([
     import("./registry/check.ts"),
@@ -35,6 +42,7 @@ async function main() {
   const { summary, result, errors } = await loadRepoRegistry(rootDir, {
     release: values.release,
     full: values.full,
+    ...(values.proof === undefined ? {} : { proof: values.proof }),
   });
   const ms = Math.round(performance.now() - started);
 
