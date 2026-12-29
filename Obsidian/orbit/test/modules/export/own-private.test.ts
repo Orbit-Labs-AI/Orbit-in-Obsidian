@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { signal } from "@preact/signals";
-import { docmodelModule } from "../../../src/contracts/docmodel.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
+import { docmodelModule, noteMoments } from "../../../src/contracts/docmodel.ts";
+import { documentModule, fileRegister, pagePrivacy } from "../../../src/contracts/document.ts";
 import { exportHost, exportModule, getMarkdown } from "../../../src/contracts/export.ts";
 import { pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { noteLinks, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
@@ -14,6 +14,7 @@ import { modules as all } from "../../../src/modules/index.ts";
 import type { ExportModule } from "../../../src/modules/export/module.ts";
 import type { MarkdownChoices } from "../../../src/modules/export/markdown/parts.ts";
 import { makeBundle } from "../../../src/modules/export/markdown/bundle.ts";
+import { markdownFor } from "../../../src/modules/export/markdown/copy.ts";
 import { archive } from "../../../src/modules/export/markdown/archive.ts";
 import { saveVaultExport } from "../../../src/platform/export-files.ts";
 import { createMarkdownPlace } from "../../../src/platform/markdown-place.ts";
@@ -23,6 +24,10 @@ import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { createMockPdfWorld, type MockPdfWorld } from "./helpers/pdf-host.ts";
+import { createDom } from "../../../../orbit-testkit/dom.mjs";
+import * as pdfLinks from "../../../src/modules/export/pdf/links.ts";
+import { ExportSources } from "../../../src/modules/export/prepare-word.ts";
+import { OmissionLog } from "../../../src/modules/export/note/omissions.ts";
 import { createMockWordAdapter, tinyPng } from "./helpers/word-host.ts";
 import { collectText, readZipEntries, validateDocxPackage } from "./word/ooxml-validator.ts";
 
@@ -413,7 +418,8 @@ test("team: private embed, private link, missing and good picture all finish in 
   assert.ok(!word.xmlText.includes("Private/") && !word.xmlText.includes("CANARY_PRIVATE_SECRET_BODY_999") && !word.text.includes("missing-picture"));
   assert.ok(docx.omissions.some(o => o.kind === "embed-missing"));
   assert.ok(docx.omissions.some(o => o.kind === "picture-missing"));
-  assert.ok(docx.omissions.some(o => o.samples.some(s => s.includes("SecretTarget"))) && docx.omissions.some(o => o.samples.some(s => s.includes("missing-picture"))));
+  assert.ok(docx.omissions.some(o => o.samples.some(s => s.includes("missing-picture"))), "missing picture still named in omissions");
+  assert.ok(!/secrettarget/i.test(JSON.stringify(docx.omissions)), "private target title absent from omission samples");
 
   const pdfOut = await pdfRun(h, { files: [root], format: "pdf", destination: "/out/mix.pdf" });
   assert.equal(pdfOut.written.length, 1);
@@ -426,7 +432,7 @@ test("team: private embed, private link, missing and good picture all finish in 
   const mdOut = await pdfRun(h, { files: [root], format: "markdown", destination: dir, markdown: { as: "folder" } });
   const mdFile = mdOut.written.find(p => p.endsWith(".md"))!;
   const mdText = await readFile(mdFile, "utf8");
-  assert.ok(mdText.includes("Intro words stay"));
+  assert.ok(mdText.includes("Intro words stay") && mdText.includes("named alias") && mdText.includes("explicit label"), "Markdown keeps explicit labels without private path");
   assert.ok(!mdText.includes("SecretTarget") && !mdText.includes("Private/") && !mdText.includes("CANARY_PRIVATE_SECRET_BODY_999") && !mdText.includes("missing-picture"));
   assert.equal(mdOut.written.filter(p => p.endsWith(".png")).length, 1, "good picture copied once");
   assert.ok(mdOut.omissions.some(o => o.kind === "embed-missing") && mdOut.omissions.some(o => o.kind === "picture-missing"));
@@ -584,3 +590,145 @@ test("mobile Word export of a private note writes into a private vault folder by
   await assert.rejects(pdfRun(h, { files: ["Private/Note.md"], format: "markdown", destination: "Shared" }));
   assert.ok(![...h.vaultBinary.keys()].some(p => p.startsWith("Shared/")));
 });
+
+test("solo export aborts at write time when a shared root, an included note or an included picture turns private", async t => {
+  const cases = [
+    ["root", "Public.md"],
+    ["child", "Child.md"],
+    ["asset", "Images/pic.png"],
+  ] as const;
+  for (const [, target] of cases) {
+    for (const format of ["docx", "pdf", "markdown"] as const) {
+      const dir = await mkdtemp(join(tmpdir(), "orbit-solo-toctou-"));
+      const h = await openHarness({
+        kind: "solo",
+        files: { "Public.md": "Root body\n\n![[Child]]\n\n![[Images/pic.png]]\n", "Child.md": "CHILD_BODY_777" },
+        assets: { "Images/pic.png": png },
+      });
+      try {
+        if (format === "docx") {
+          const orig = h.module.wordAdapter.renderWord!;
+          h.module.wordAdapter.renderWord = async (...args) => {
+            const out = await orig(...args);
+            h.guardPrivate.add(target);
+            return out;
+          };
+          await assert.rejects(pdfRun(h, { files: ["Public.md"], format, destination: "/out/x.docx" }), { code: "no-note" });
+          assert.equal(h.pdf.writtenFiles.size, 0);
+        } else if (format === "pdf") {
+          h.setBeforePrint(() => { h.guardPrivate.add(target); });
+          await assert.rejects(pdfRun(h, { files: ["Public.md"], format, destination: "/out/x.pdf" }), { code: "no-note" });
+          assert.equal(h.pdf.writtenFiles.size, 0);
+        } else {
+          const md = h.module.markdown!;
+          const bundle = await h.world.finish(md.bundle!([h.module.notesIn(["Public.md"])[0]!], "Public", choices, { signal: new AbortController().signal, onProgress() {} }));
+          h.guardPrivate.add(target);
+          await assert.rejects(h.world.finish(md.place!.write(bundle, "folder", dir, { signal: new AbortController().signal, onProgress() {} })), { code: "no-note" });
+          assert.deepEqual(await readdir(dir), []);
+        }
+      } finally {
+        await h.close();
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
+test("Markdown keeps explicit private and missing link labels without leaking private names into missing or omissions, and all formats reject title/path labels", async t => {
+  const root = "Notes/LabelTest.md";
+  const body = [
+    "Private links: [[Private/SecretSalary|Q4 numbers]] and [Q4 plan](Private/SecretSalary.md) and missing [[MissingNote|Keep me]].",
+    "",
+    "Leaky labels: [[Private/SecretSalary|Private/SecretSalary]] | [[Private/SecretSalary|SecretSalary.md]] | [[Private/SecretSalary|SecretSalary.md]] | [[Private/SecretSalary|secretsalary]] | [Private/SecretSalary.md](Private/SecretSalary.md)",
+    "",
+    "Embeds: ![[Private/SecretSalary]] and ![[Private/secret.png]]",
+    "",
+  ].join("\n");
+  const h = await openHarness({
+    kind: "team",
+    files: { [root]: body, "Private/SecretSalary.md": "SALARY_SECRET_BODY_88" },
+    assets: { "Private/secret.png": png },
+  });
+  t.after(() => h.close());
+  const leakRe = /secretsalary|private\/|secret\.png|salary_secret_body_88/i;
+
+  const md = h.module.markdown!;
+  const bundle = await h.world.finish(md.bundle!([h.module.notesIn([root])[0]!], "LabelTest", choices, { signal: new AbortController().signal, onProgress() {} }));
+  const text = bundle.texts[0]!.text;
+  assert.ok(text.includes("Q4 numbers") && text.includes("Q4 plan") && text.includes("Keep me"), "Markdown keeps safe explicit labels and missing labels: " + text);
+  assert.ok(!leakRe.test(text), "Markdown text has no private path/title/asset name: " + text);
+  assert.ok(!bundle.missing.some(m => /secretsalary|secret\.png|private\//i.test(m)), "bundle.missing holds no private names: " + JSON.stringify(bundle.missing));
+  assert.ok(!leakRe.test(JSON.stringify(bundle.stays)), "stays holds no private names: " + JSON.stringify(bundle.stays));
+
+  const docxOut = await pdfRun(h, { files: [root], format: "docx", destination: "/out/labels.docx" });
+  const word = docxParts(h.pdf.writtenFiles.get("/out/labels.docx")!);
+  assert.ok(word.text.includes("Q4 numbers") && word.text.includes("Q4 plan") && word.text.includes("Keep me"));
+  assert.ok(!leakRe.test(word.text) && !/secretsalary|private\//i.test(word.xmlText), "Word has no private title or path: " + word.text);
+  assert.ok(!/secretsalary|private\//i.test(JSON.stringify(docxOut.omissions)), "Word omissions have no private samples");
+
+  const pdfOut = await pdfRun(h, { files: [root], format: "pdf", destination: "/out/labels.pdf" });
+  const html = new TextDecoder().decode(h.pdf.writtenFiles.get("/out/labels.pdf")!);
+  assert.ok(html.includes("Q4 numbers") && html.includes("Q4 plan") && html.includes("Keep me"));
+  assert.ok(!leakRe.test(html), "PDF has no private title or path: " + html);
+  assert.ok(!/secretsalary|private\//i.test(JSON.stringify(pdfOut.omissions)));
+});
+
+test("PDF removes unshared local img elements from rendered DOM while keeping unresolved link words", () => {
+  const dom = createDom();
+  const div = dom.document.createElement("div");
+  div.innerHTML = '<div class="markdown-embed is-loaded" src="Other.md"><img src="Private/secret.png"><a class="internal-link" data-href="FuturePlan">FuturePlan</a><a class="internal-link" data-href="Private/SecretSalary.md">Q4 title</a></div>';
+  const host = {
+    shared: (path: string) => !path.startsWith("Private/"),
+    resolveLink: (target: string) => target === "FuturePlan" ? null : target === "Other.md" || target === "Private/secret.png" || target === "Private/SecretSalary.md" ? target : null,
+    parseLinktext: (linktext: string) => ({ path: linktext, subpath: "" }),
+  };
+  const log = new OmissionLog();
+  assert.equal(typeof (pdfLinks as { cleanRenderedDom?: unknown }).cleanRenderedDom, "function");
+  (pdfLinks as unknown as { cleanRenderedDom: (root: HTMLElement, from: string, host: never, sources: ExportSources, log: OmissionLog) => void })
+    .cleanRenderedDom(div, "A.md", host as never, new ExportSources(host as never), log);
+  assert.equal(div.querySelector("img"), null, "private img removed from DOM");
+  assert.ok(!div.innerHTML.includes("Private/"), "no private path left in rendered DOM: " + div.innerHTML);
+  assert.ok(div.textContent?.includes("FuturePlan"), "unresolved link keeps its label words");
+  assert.ok(div.textContent?.includes("Q4 title"), "explicit safe label on private link stays");
+});
+
+test("markdownFor computes source and target privacy from the caller turn look rather than host predicates", async () => {
+  const register = { privacy: (path: string) => pagePrivacy({ kind: "solo" }, path) };
+  let reads = 0;
+  const moments = {
+    async read({ file }: { file: string }) { reads++; return { path: file, text: "TURN_PRIVATE_BODY_XYZ", version: "1" }; },
+  };
+  const signal = new AbortController().signal;
+  const fakeContext = {
+    signal,
+    workspace: { kind: "solo" },
+    defer() {},
+    items(point: unknown, cb: (items: unknown[]) => void) {
+      if (point === fileRegister) cb([{ code: register }]);
+      else if (point === noteMoments) cb([{ code: moments }]);
+      return () => {};
+    },
+    look(turn: { by?: { agent?: unknown } }) { return { readPrivate: () => !turn.by?.agent }; },
+    use(service: unknown) {
+      if (service === filesService) return { get: () => undefined };
+      if (service === noteLinks) return { follow: () => null };
+      return {};
+    },
+  };
+  const hostBase = {
+    getVaultName: () => "V", getVaultConfig: () => false, language: () => "en" as const, picked: () => null,
+    shared: () => true, sharedTarget: () => true,
+  };
+  const tools = { outgo, travel, slugs, join: joinText };
+  const notesList = [{ path: "Private/Note.md", basename: "Note", extension: "md", kind: "note" as const }];
+  const personSpeaker = { by: { person: "ada" }, signal } as never;
+  const agentSpeaker = { by: { person: "ada", agent: { id: "alphaino" } }, signal } as never;
+  const person = markdownFor(fakeContext as never, { ...hostBase, stay: personSpeaker } as never, tools);
+  const agent = markdownFor(fakeContext as never, { ...hostBase, stay: agentSpeaker } as never, tools);
+  const personBundle = await person.bundle(notesList, "Note", choices, { signal, onProgress() {} });
+  assert.ok(personBundle.texts[0]!.text.includes("TURN_PRIVATE_BODY_XYZ"), "person turn alone may read own private note");
+  const afterPerson = reads;
+  await assert.rejects(agent.bundle(notesList, "Note", choices, { signal, onProgress() {} }), { code: "no-note" });
+  assert.equal(reads, afterPerson, "agent turn never reads private note through host.shared");
+});
+
