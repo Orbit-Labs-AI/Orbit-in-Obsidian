@@ -18,6 +18,8 @@ export function pendingReceipt(previous?: Act, next?: Act): Act | undefined {
   return next?.via === "module" && (next.hops ?? 0) > (previous.hops ?? 0) ? next : previous;
 }
 
+const MOST = 200;
+
 class Live {
   readonly #query: Query<any>;
   readonly #show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void;
@@ -48,33 +50,43 @@ class Live {
     return lo;
   }
   show(): void {
-    if (this.#reset) {
-      this.#byId.clear();
-      for (const row of this.#table?.all() ?? []) if (this.#query.where?.(row) ?? true) this.#byId.set(this.#key(row), row);
-      this.#rows = [...this.#byId.values()].sort(this.#order);
-      this.#reset = false;
-    } else for (const id of this.#dirty) {
-      const before = this.#byId.get(id), now = this.#table?.get(id);
+    const change = this.#reset ? this.#rebuild() : this.#take(), cause = this.#cause;
+    this.#cause = undefined;
+    if (change) this.#show(this.#page!, cause, change);
+  }
+  #rebuild(): Difference<string> | undefined {
+    this.#reset = false;
+    this.#dirty.clear();
+    this.#byId.clear();
+    for (const row of this.#table?.all() ?? []) if (this.#query.where?.(row) ?? true) this.#byId.set(this.#key(row), row);
+    this.#rows = [...this.#byId.values()].sort(this.#order);
+    return this.#compare();
+  }
+  /** Only the touched records are looked at. */
+  #take(): Difference<string> | undefined {
+    const came: Rec<any>[] = [], went: Rec<any>[] = [], changed: Rec<any>[] = [];
+    for (const id of this.#dirty) {
+      const before = this.#byId.get(id), found = this.#table?.get(id), now = found && (this.#query.where?.(found) ?? true) ? found : undefined;
+      if (before === now) continue;
       if (before) { this.#rows.splice(this.#at(before), 1); this.#byId.delete(id); }
-      if (now && (this.#query.where?.(now) ?? true)) {
-        this.#byId.set(id, now);
-        this.#rows.splice(this.#at(now), 0, now);
-      }
+      if (now) { this.#byId.set(id, now); this.#rows.splice(this.#at(now), 0, now); }
+      (!before ? came : now ? changed : went).push(now ?? before!);
     }
     this.#dirty.clear();
-    const page = this.#rows.slice(0, this.#query.limit);
-    const cause = this.#cause;
-    this.#cause = undefined;
-    if (this.#page?.length === page.length && page.every((row, i) => row === this.#page![i])) return;
-    let change: Difference<string> = { all: true };
-    if (this.#page) {
-      const was = new Map(this.#page.map(row => [this.#key(row), row])), now = new Set(page.map(row => this.#key(row)));
-      const came = page.filter(row => !was.has(this.#key(row))).map(row => this.#key(row));
-      const went = [...was.keys()].filter(id => !now.has(id));
-      const changed = page.filter(row => was.has(this.#key(row)) && was.get(this.#key(row)) !== row).map(row => this.#key(row));
-      if (came.length + went.length + changed.length <= 200) change = { came, went, changed };
-    }
-    return this.#show(this.#page = Object.freeze(page), cause, change);
+    if (this.#query.limit !== undefined || !this.#page) return this.#compare();
+    const count = came.length + went.length + changed.length, ids = (rows: Rec<any>[]) => rows.sort(this.#order).map(this.#key);
+    if (!count) return undefined;
+    this.#page = Object.freeze([...this.#rows]);
+    return count <= MOST ? { came: ids(came), went: ids(went), changed: ids(changed) } : { all: true };
+  }
+  #compare(): Difference<string> | undefined {
+    const before = this.#page, page = this.#page = Object.freeze(this.#rows.slice(0, this.#query.limit));
+    if (!before) return { all: true };
+    if (before.length === page.length && page.every((row, i) => row === before[i])) return undefined;
+    const was = new Map(before.map(row => [this.#key(row), row])), now = new Set(page.map(this.#key));
+    const came = page.map(this.#key).filter(id => !was.has(id)), went = [...was.keys()].filter(id => !now.has(id));
+    const changed = page.filter(row => was.has(this.#key(row)) && was.get(this.#key(row)) !== row).map(this.#key);
+    return came.length + went.length + changed.length <= MOST ? { came, went, changed } : { all: true };
   }
 }
 

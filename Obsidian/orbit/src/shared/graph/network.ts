@@ -407,6 +407,14 @@ export class Network {
     return this.issuesById.get(id) ?? emptyIssues;
   }
 
+  /** Only what a task waits for: nothing is walked for it, unlike for all that `task` tells. */
+  waitsOf(id: string): Pick<TaskRead, "waitingFor" | "waitingUntil"> | undefined {
+    const { tasks, index } = this.relations, i = index.get(id);
+    if (i === undefined) return;
+    const active = isOpen(at(tasks, i));
+    return { waitingFor: active ? this.waits(i) : [], waitingUntil: active ? this.waitingUntil(i) : undefined };
+  }
+
   task(id: string): TaskRead | undefined {
     const { tasks, index } = this.relations, i = index.get(id);
     if (i === undefined) return;
@@ -425,8 +433,7 @@ export class Network {
       beginning,
       end,
       ready: active && this.sole[i] === none && this.readyCandidate(i),
-      waitingFor: active ? this.waits(i) : [],
-      waitingUntil: active ? this.waitingUntil(i) : undefined,
+      ...this.waitsOf(id)!,
       roots: active ? this.roots(i) : [],
       followers: followers.map(name),
       unlocks: (this.unlocks[i] ?? []).map(name),

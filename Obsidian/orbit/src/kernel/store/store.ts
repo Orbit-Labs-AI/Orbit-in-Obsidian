@@ -349,7 +349,7 @@ export class Store {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
         zh: "无法读取本机设置。请重新打开工作空间后再修改。",
       });
-      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText(), undefined, table.recovery);
+      const table = this.#tables.get(name)!, of = table.of, next = table.copy(act.do.map(c => c.id));
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
