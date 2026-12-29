@@ -74,8 +74,8 @@ const asAbove = { zh: "沿用上级文件夹", en: "As the folder above" } as co
 const agentsWords = { may: { zh: "Agent 可以修改", en: "Agents may change it" }, never: { zh: "Agent 不能修改", en: "Agents may not change it" } } as const;
 
 /**
- * What somebody has set for a folder or a note. Nothing set is no record. The key comes from the folder's path or the note's lasting key, so two devices make one record;
- * a note keeps it wherever it is moved, and a new note at the old path begins without it.
+ * What somebody has set for a folder or a note. Nothing set is no record. A note keeps its record wherever it is moved, and a new note at the old path begins without one;
+ * a folder's record gets another `path` when the folder is moved. Who owns a note stands in the note itself (`propertyReads`), never here.
  */
 export const places = collection({
   id: "access.places", feature: "access.rules", name: { zh: "文件夹和笔记的编辑规则", en: "Edit rules of folders and notes" },
@@ -83,7 +83,7 @@ export const places = collection({
   fields: {
     path: text(1_000, { zh: "文件夹路径；笔记则为上次设置时的路径", en: "The folder; for a note, where it was when this was last set" }),
     note: maybe(fileKey),
-    owners: each(person, MOST, { zh: "负责人", en: "Who is in charge" }),
+    owners: each(person, MOST, { zh: "负责人；对笔记来说是所有者之外的负责人", en: "Who is in charge; for a note, further people beside its owner" }),
     edits: maybe(one(edits, { zh: "谁能修改；不写则沿用上级文件夹", en: "Who can edit; without it as the folder above says" })),
     editors: each(person, MOST, { zh: "选定的人", en: "The chosen people" }),
     duty: text(200, { zh: "负责人在这里负责什么", en: "What whoever is in charge takes care of here" }),
@@ -116,7 +116,8 @@ export const refusals = {
   locked: { zh: "“{from}”已锁定，请先解锁。", en: "“{from}” is locked. Unlock it first." },
   agents: { zh: "已设置 Agent 不能修改“{from}”。", en: "Agents may not change “{from}”." },
   maintainers: { zh: "只有维护者可以进行这项操作。", en: "Only a maintainer can do this." },
-  "hand-over": { zh: "只有笔记的负责人或维护者可以转交。", en: "Only the owner of the note or a maintainer can hand it over." },
+  "hand-over": { zh: "只有笔记的所有者或维护者可以转交；没有所有者时，作者也可以。", en: "Only the owner of the note or a maintainer can hand it over, or an author while nobody owns it." },
+  "owner-only": { zh: "只有笔记的所有者或维护者可以设置谁能修改。", en: "Only the owner of the note or a maintainer sets who can edit it." },
   "not-ready": { zh: "编辑规则尚未读取完成，请稍后重试。", en: "The edit rules are still being read. Try again in a moment." },
   outside: { zh: "这个路径不在仓库内。", en: "This path is not inside the vault." },
 } as const satisfies Record<string, Words>;
@@ -141,7 +142,7 @@ export const placeRules = point<Record<string, never>, PlaceRule>({
 const from = text(1_000, { zh: "规则所在的文件夹或笔记", en: "The folder or note that says so" });
 const about = shape({
   path: text(1_000),
-  owners: list(shape({ person, from }), 1_000, { zh: "负责人，沿途各级文件夹累加", en: "Who is in charge; those of all folders above count too" }),
+  owners: list(shape({ person, from }), 1_000, { zh: "负责人：笔记的所有者，加上沿途各级文件夹的负责人", en: "Who is in charge: the owner of the note, and those of all folders above it" }),
   edits: shape({ is: one(edits), from: orNull(from) }, { zh: "谁能修改，以最近的一级为准", en: "Who can edit, as the nearest rule says" }),
   editors: list(person, MOST),
   duty: orNull(shape({ says: text(200), from })),
@@ -204,17 +205,14 @@ export const listPlaces = operation({
 });
 
 const people = (words: Words) => maybe(shape({ add: maybe(list(person, MOST)), remove: maybe(list(person, MOST)) }, words));
-const named = (path: string, language: keyof Words, nameOf: (key: string) => string) => {
-  const name = path.startsWith("file:") ? nameOf(path) : path;
-  return language === "zh" ? `“${name}”` : `“${name}”`;
-};
+const named = (path: string, nameOf: (key: string) => string) => `“${path.startsWith("file:") ? nameOf(path) : path}”`;
 const noRule = { zh: "整个仓库、隐藏文件夹和 Orbit 自己的文件夹不能设置规则，请选择一个文件夹或一篇笔记。", en: "The whole vault, hidden folders and Orbit's own folder take no rule. Choose a folder or a note." } as const;
 export const updateRule = operation({
   id: "access.update", feature: "access.change-rule", does: "write", agent: "asks", when: { workspace: "team" }, with: [ensureFile],
   name: { zh: "设置谁能修改", en: "Set who can edit" },
   what: {
-    zh: "设置文件夹或笔记的负责人、谁能修改和职责，只改写出的部分。文件夹由维护者设置，笔记由负责人或维护者设置。",
-    en: "Sets who is in charge of a folder or note, who can edit it and what they take care of, and changes only what is named. Maintainers do it for a folder, the owner or a maintainer for a note.",
+    zh: "设置文件夹或笔记的负责人、谁能修改和职责，只改写出的部分。文件夹由维护者设置，笔记由所有者或维护者设置。更换所有者请用 property.hand-over。",
+    en: "Sets who is in charge of a folder or note, who can edit it and what they take care of, and changes only what is named. Maintainers do it for a folder, the owner or a maintainer for a note. Another owner comes by property.hand-over.",
   },
   input: shape({
     path: place, owners: people({ zh: "增减负责人", en: "Add or remove people in charge" }),
@@ -222,7 +220,7 @@ export const updateRule = operation({
   }),
   writes: [writes(places, { create: true, fields: ["path", "note", "owners", "edits", "editors", "duty"] })],
   refuses: { "no-place": noRule, "no-file": { zh: "找不到这篇笔记。", en: "There is no such note." } },
-  says: ({ path }, language, nameOf) => language === "zh" ? `设置谁能修改${named(path, language, nameOf)}` : `Set who can edit ${named(path, language, nameOf)}`,
+  says: ({ path }, language, nameOf) => language === "zh" ? `设置谁能修改${named(path, nameOf)}` : `Set who can edit ${named(path, nameOf)}`,
   replaces: ["team/orbit-identity/operation/access.set"],
   example: { input: { path: "Finance", edits: "owners", duty: "Budget and invoices" } },
 });
@@ -232,7 +230,7 @@ export const deleteRule = operation({
   what: { zh: "移除一个文件夹或笔记的负责人、编辑权限和职责，之后沿用上级文件夹；锁定、Agent 限制和优先级不变。", en: "Takes away who is in charge, who can edit and the duty of one folder or note, which then follows the folder above. A lock, the limit for agents and the priority stay." },
   input: shape({ path: place }), writes: [writes(places, { fields: ["owners", "edits", "editors", "duty"] })],
   refuses: { missing: { zh: "这里没有设置规则。", en: "No rule is set here." } },
-  says: ({ path }, language, nameOf) => language === "zh" ? `移除${named(path, language, nameOf)}的规则` : `Remove the rule of ${named(path, language, nameOf)}`,
+  says: ({ path }, language, nameOf) => language === "zh" ? `移除${named(path, nameOf)}的规则` : `Remove the rule of ${named(path, nameOf)}`,
   replaces: ["team/orbit-identity/operation/access.remove"],
 });
 export const protectPlace = operation({
@@ -243,7 +241,7 @@ export const protectPlace = operation({
   writes: [writes(places, { create: true, fields: ["path", "note", "locked", "agents"] })],
   refuses: { "no-place": noRule, "no-file": updateRule.refuses!["no-file"]!, unavailable: { zh: "已经是这样了。", en: "It is so already." } },
   says: ({ path, locked, agents }, language, nameOf) => {
-    const on = named(path, language, nameOf);
+    const on = named(path, nameOf);
     if (locked !== undefined && locked !== null) return language === "zh" ? `${locked ? "锁定" : "解锁"}${on}` : `${locked ? "Lock" : "Unlock"} ${on}`;
     return language === "zh" ? `${agents === "never" ? "不让" : "允许"} Agent 修改${on}` : `${agents === "never" ? "Keep agents out of" : "Let agents change"} ${on}`;
   },
@@ -255,9 +253,18 @@ export const setPriority = operation({
   input: shape({ path: place, priority: one({ none: { zh: "无", en: "None" }, ...priorities }) }),
   writes: [writes(places, { create: true, fields: ["path", "note", "priority"] })],
   refuses: { "no-place": { zh: "只有笔记有优先级。", en: "Only notes have a priority." }, "no-file": updateRule.refuses!["no-file"]! },
-  says: ({ path }, language, nameOf) => language === "zh" ? `设置${named(path, language, nameOf)}的优先级` : `Set the priority of ${named(path, language, nameOf)}`,
+  says: ({ path }, language, nameOf) => language === "zh" ? `设置${named(path, nameOf)}的优先级` : `Set the priority of ${named(path, nameOf)}`,
   replaces: ["team/orbit-identity/operation/document.update"],
   example: { input: { path: "Projects/Delta.md", priority: "high" } },
+});
+
+/** Asked by access itself when a folder was renamed or moved on this device, so that its rule doesn't stay behind. Never an agent. */
+export const carryRules = operation({
+  id: "access.carry-rules", feature: "access.rule-rename", does: "write", agent: "may",
+  name: { zh: "让规则跟随文件夹", en: "Take the rules along with a folder" },
+  what: { zh: "文件夹在本机改名或移动后，更新其中各条规则的路径，规则内容不变。", en: "After a folder was renamed or moved on this device, gives the rules in it their new path and changes nothing else." },
+  input: shape({ from: text(1_000), to: text(1_000) }), output: shape({ carried: whole(0, 1_000_000) }), writes: [writes(places, { fields: ["path"] })],
+  says: ({ from, to }, language) => language === "zh" ? `让“${from}”的规则跟随到“${to}”` : `Take the rules of “${from}” along to “${to}”`,
 });
 
 export const enforceRules = setting({
@@ -296,7 +303,7 @@ export const accessModule = contract({
 
 /* ---- What the later pieces build. Each moves its part into `accessModule` with its handlers; whoever lands last removes `toBuild`. ---- */
 
-const about1 = shape({ path: maybe(place) });
+const whichPlace = shape({ path: maybe(place) });
 export const openAccess = operation({
   id: "access.open", feature: "access.rules", does: "read", agent: "may",
   name: { zh: "查看谁能修改这篇笔记", en: "Show who can edit this note" },
@@ -304,7 +311,7 @@ export const openAccess = operation({
   input: shape({ path: place }), output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
 });
 export const accessWindow = dialog({
-  id: "access.window", feature: "access.rules", name: { zh: "谁能修改", en: "Who can edit" }, icon: "lock-keyhole", size: "medium", input: about1,
+  id: "access.window", feature: "access.rules", name: { zh: "谁能修改", en: "Who can edit" }, icon: "lock-keyhole", size: "medium", input: whichPlace,
 });
 export const foldersPart = settingsPart({
   id: "access.folders", feature: "access.change-rule", at: "team/rules", name: { zh: "文件夹的编辑规则", en: "Edit rules of folders" }, icon: "folder-lock", when: { workspace: "team" },
@@ -325,7 +332,7 @@ export const askToEdit = operation({
   output: shape({ tasks: list(key("task"), 50), open: list(key("task"), 50, { zh: "此前已申请、尚未处理", en: "Asked before and still open" }) }), writes: [],
   refuses: { nobody: { zh: "这里没有负责人，也不知道维护者是谁。", en: "Nobody is in charge here, and no maintainer is known." }, "may-already": { zh: "你可以直接修改。", en: "You can edit it already." } },
   says: ({ paths }, language, nameOf) => {
-    const first = named(paths[0] ?? "", language, nameOf);
+    const first = named(paths[0] ?? "", nameOf);
     return language === "zh" ? `申请修改${first}${paths.length > 1 ? `等 ${paths.length} 处` : ""}` : `Ask to edit ${first}${paths.length > 1 ? ` and ${paths.length - 1} more` : ""}`;
   },
 });
@@ -382,7 +389,7 @@ export const clearCrossings = operation({
 export const toBuild = {
   first: {
     collections: [places], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
-    operations: { checkAccess, deleteRule, listPlaces, protectPlace, setPriority, updateRule },
+    operations: { carryRules, checkAccess, deleteRule, listPlaces, protectPlace, setPriority, updateRule },
     gives: [
       give(accessReads, { id: "access.reads", feature: "access.check", data: {} }), ...protectWays,
       command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
