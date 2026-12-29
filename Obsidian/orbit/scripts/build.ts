@@ -9,6 +9,7 @@ import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
+import { routerModels } from "../src/shared/model/routes.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 4_900_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
@@ -44,6 +45,7 @@ export const workerShims: readonly WorkerShimRule[] = Object.freeze([
     shim: "src/workers/alphaino/shims/provider-env.ts",
     allowedImporters: [
       "@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+      "@earendil-works/pi-ai/dist/api/openai-completions.js",
       "@earendil-works/pi-ai/dist/api/openai-responses.js",
     ],
     expectedExports: ["getProviderEnvValue"],
@@ -105,9 +107,11 @@ export const workerShims: readonly WorkerShimRule[] = Object.freeze([
     version: "7.59.0",
     shim: "src/workers/alphaino/shims/openai-sdk.ts",
     allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/openai-completions.js",
       "@earendil-works/pi-ai/dist/api/openai-responses.js",
     ],
     expectedImports: {
+      "@earendil-works/pi-ai/dist/api/openai-completions.js": ["default"],
       "@earendil-works/pi-ai/dist/api/openai-responses.js": ["default"],
     },
   },
@@ -270,6 +274,16 @@ function workerShimPlugin(dir: string, matched: Set<string>): Plugin {
       const tsApi = new API();
       buildApi.onEnd(() => {
         tsApi.close();
+      });
+      buildApi.onLoad({ filter: /[\\/]pi-ai[\\/]dist[\\/]providers[\\/]data[\\/]openrouter\.json$/ }, ({ path }) => {
+        const api = "openai-completions";
+        const catalogue = JSON.parse(readFileSync(path, "utf8")) as Record<string, Record<string, unknown>>;
+        const selected = routerModels.map(id => {
+          const key = "chat:" + id, model = catalogue[api]?.[key];
+          if (!model) throw new Error("Missing OpenRouter model: " + id);
+          return [key, model];
+        });
+        return { contents: JSON.stringify({ [api]: Object.fromEntries(selected) }), loader: "json" };
       });
       buildApi.onResolve({ filter: /.*/ }, args => {
         if (args.kind === "entry-point") return undefined;

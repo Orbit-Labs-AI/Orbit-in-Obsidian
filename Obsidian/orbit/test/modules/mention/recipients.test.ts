@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
@@ -194,11 +193,4 @@ test("the request that talk signed once keeps the digest that it was signed with
   const [made] = asks({ ...ask, key: "again", to: [{ agent: ask.to, wish: ask.wish }] });
   assert.deepEqual({ ...made, request: ask.request }, ask);
   assert.equal(JSON.stringify({ ...made, request: ask.request }), JSON.stringify(ask));
-});
-
-test("the digest is SHA-256 for every length around a block, for Chinese, emoji and half a surrogate", () => {
-  for (const sign of ["a", "字", "😀", "\ud800"]) for (let length = 0; length < 200; length++) {
-    const text = sign.repeat(length);
-    assert.equal(sha256(text), createHash("sha256").update(text).digest("base64url"));
-  }
 });

@@ -25,14 +25,15 @@ const troubles: Readonly<Record<Trouble, Say>> = {
 const kept = (label: string): Words => ({ zh: `“${label}”已经停用，但它的密钥没能从钥匙串删除。请再移除一次。`, en: `“${label}” is out of use, but its key couldn't be deleted from the keychain. Remove it once more.` });
 
 export const nameOf = (provider: string): string => providerAt(provider)?.name ?? provider;
-export function troubleWith({ label, provider }: Pick<Account, "label" | "provider">, trouble: Trouble): Blocked {
-  return { why: trouble, says: troubles[trouble](label, nameOf(provider)) };
+/** `at` is what the provider is called; only a server of the person's own has a name that isn't known here. */
+export function troubleWith({ label, provider }: Pick<Account, "label" | "provider">, trouble: Trouble, at = nameOf(provider)): Blocked {
+  return { why: trouble, says: troubles[trouble](label, at) };
 }
-export function standingOf(row: Pick<Account, "label" | "provider" | "state" | "trouble">): Standing {
-  const { state, label, provider, trouble } = row;
+export function standingOf(row: Pick<Account, "label" | "provider" | "state" | "trouble">, at = nameOf(row.provider)): Standing {
+  const { state, label, trouble } = row;
   if (state === "ready") return { state, blocked: null };
-  if (state === "leaving") return { state, blocked: { why: trouble ?? state, says: trouble ? kept(label) : states.leaving(label, nameOf(provider)) } };
-  return { state, blocked: state === "unchecked" && trouble ? troubleWith(row, trouble) : { why: state, says: states[state](label, nameOf(provider)) } };
+  if (state === "leaving") return { state, blocked: { why: trouble ?? state, says: trouble ? kept(label) : states.leaving(label, at) } };
+  return { state, blocked: state === "unchecked" && trouble ? troubleWith(row, trouble, at) : { why: state, says: states[state](label, at) } };
 }
 export const noKeychain: Blocked = {
   why: "no-keychain", says: { zh: "这台设备不能安全地保存密钥，所以不能连接账号。", en: "This device can't keep a key safely, so no account can be connected." },
