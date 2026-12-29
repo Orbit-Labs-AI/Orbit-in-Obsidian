@@ -17,7 +17,7 @@ const own: Recipient = { agent: mine, wish: null };
 const look: Look = { place: () => null, is: () => "unknown" };
 const people = (...names: [string, string][]) => new Names(names.flatMap(([person, name]) => [
   { address: { to: "person", person } as const, names: [name] }, { address: target(agent(person)), names: ["AlphainO", "alphaino"] },
-]), true);
+]), true, { person: "gh-bob", vault: "Harbour (team)" });
 
 const pick = (at: Target, text: string, from: number, over: Partial<Choice> = {}): Picked =>
   ({ trigger: TRIGGER, value: JSON.stringify({ target: at, wish: none, ask: true, ...over }), text, from, to: from + text.length });
@@ -34,7 +34,7 @@ const names = people(["gh-linche", "林澈"], ["gh-bob", "Bob"], ["gh-bobby", "B
 const link = written(target(bob), names);
 
 test("an agent whose name needs a link is asked when it was picked, and never replaced by the chat's own agent", () => {
-  assert.equal(link, "[@Bob@AlphainO](obsidian://orbit?agent=gh-bob%2Falphaino)");
+  assert.match(link, /^\[@Bob@AlphainO\]\(obsidian:\/\/orbit\?open=mention&[^()]+\)$/);
   for (const [before, after] of [["", ""], ["", " is that right?"], ["请 ", " 看一下"], ["- ", ""], ["**", "**"], ["> [!note]\n> ", " ?"], ["| a |\n| --- |\n| ", " |"]] as const) {
     const one = picked(bob, link, before, after);
     assert.deepEqual(chosen(one, own), { to: ["gh-bob"], dropped: 0 }, before);
@@ -57,6 +57,13 @@ test("whatever signs a name has, what Orbit writes for him reads back as him, an
   }
 });
 
+test("an earlier agent link can still be read and only a deliberate pick counts", () => {
+  const old = "[@Bob@AlphainO](obsidian://orbit?agent=gh-bob%2Falphaino)";
+  assert.deepEqual(read(parse(old), names, look).names.map(one => one.target), [target(bob)]);
+  assert.deepEqual(recipients([], parse(old), null, []), { to: [], dropped: [] });
+  assert.deepEqual(chosen(picked(bob, old)), { to: ["gh-bob"], dropped: 0 });
+});
+
 test("the same link pasted names him and asks nobody", () => {
   const tree = parse(`${link} is that right?`);
   assert.equal(recipients.length, 4);
@@ -76,7 +83,7 @@ test("a pick that stands in code, a quotation or other protected syntax asks nob
 });
 
 test("a link that was changed after it was picked, or that means somebody else, asks nobody", () => {
-  const other = written(target(bobby), names), edited = link.replace("gh-bob", "gh-eve");
+  const other = written(target(bobby), new Names(names.known, true, { person: bobby.person, vault: "Harbour" })), edited = link.replace("gh-bob", "gh-eve");
   assert.deepEqual(chosen({ picks: [pick(target(bob), other, 0)], tree: parse(other) }, own), { to: [], dropped: 1 });
   assert.deepEqual(chosen({ picks: [pick(target(bob), link, 0)], tree: parse(edited) }, own), { to: [], dropped: 1 });
   assert.deepEqual(chosen({ picks: [pick(target(bob), "@{Bob@AlphainO}", 3)], tree: parse("@{Bob@AlphainO}") }, own), { to: [], dropped: 1 });
