@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { answerAskBack, applyProposal, askBacks, BUILT_IN, proposals, type AgentChangeRequest, type Handoff } from "../../../src/contracts/agent.ts";
+import { answerAskBack, applyProposal, askBacks, BUILT_IN, proposals, purgeRequests, type AgentChangeRequest, type Handoff } from "../../../src/contracts/agent.ts";
+import { answering, answers, type Answering } from "../../../src/contracts/answer.ts";
 import { docmodelModule, getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
-import { toolModule } from "../../../src/contracts/tool.ts";
+import { plans, toolModule } from "../../../src/contracts/tool.ts";
+import { countLocalCopies, eraseLocalCopies } from "../../../src/modules/store/erase/copies.ts";
 import {
   collection, contract, files, implement, key, offer, operation, pages, Refusal, shape, text, writes, type AnyOperation, type Key, type Module, type Tx,
 } from "../../../src/kernel/index.ts";
@@ -38,6 +40,11 @@ const amendSecret = operation({
   input: shape({ secret: key("risk-secret"), body: text(200) }),
   writes: [writes(privateSecrets, { fields: ["body"] })], says: () => "Amend a secret", example: { input: { secret: "risk-secret:1", body: "more" } },
 });
+const amendAsk = operation({
+  id: "riskleak.amend-ask", feature: "riskleak.item", does: "write", agent: "asks",
+  name: amendSecret.name, what: amendSecret.what, input: amendSecret.input,
+  writes: [writes(privateSecrets, { fields: ["body"] })], says: ({ body }) => "Confirm " + body,
+});
 const writeShared = operation({
   id: "riskleak.write-shared", feature: "riskleak.item", does: "write", agent: "may",
   name: { zh: "写共享", en: "Write shared" }, what: { zh: "写共享记录", en: "Writes shared record" },
@@ -52,7 +59,7 @@ const fileAway = operation({
 });
 const leakContract = contract({
   id: "riskleak", guards: true, collections: [sharedItems, privateSecrets],
-  operations: { readSecret, seedSecret, amendSecret, writeShared, fileAway },
+  operations: { readSecret, seedSecret, amendSecret, amendAsk, writeShared, fileAway },
 });
 const blocked: ReadonlySet<AnyOperation> = new Set([writeShared, fileAway, patchNote]);
 const toolPart: Module = { of: toolModule, load: () => import("../../../src/modules/tool/index.ts") };
@@ -74,6 +81,7 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
         operations: {
           seedSecret: (tx: Tx, { body }: { body: string }) => ({ secret: tx.create(privateSecrets, { body }, { private: true }) }),
           readSecret: ({ secret }: { secret: Key<"risk-secret"> }, eye) => ({ body: eye.get(privateSecrets, secret)?.body ?? "" }),
+          amendAsk: (tx, { secret, body }) => tx.change(privateSecrets, secret, { body }),
           amendSecret: (tx: Tx, { secret, body }: { secret: Key<"risk-secret">; body: string }) => tx.change(privateSecrets, secret, { body }),
           writeShared: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(sharedItems, { title }) }),
           fileAway: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(sharedItems, { title }, drawer.isPrivate ? { private: true } : {}) }),
@@ -99,7 +107,7 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
   return {
     bench, secret, drawer,
     read: async (handoff: Handoff) => (await handoff.as.call(readSecret, { secret })).out.body,
-    async run(work: (handoff: Handoff) => Promise<unknown>): Promise<unknown> {
+    async run(work: (handoff: Handoff) => Promise<unknown>, note?: Key): Promise<unknown> {
       let error: unknown = null;
       bench.program.work = async handoff => {
         try { await work(handoff); } catch (reason) { error = reason; }
@@ -107,7 +115,8 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
       };
       await bench.send(bench.request({
         key: `own-chat-${++asked}`, words: "@{AlphainO} Summarize my salary",
-        about: [{ on: { to: "item", item: ownTurnKey }, seen: null, words: null, why: "here" }],
+        about: [{ on: { to: "item", item: ownTurnKey }, seen: null, words: null, why: "here" },
+          ...note ? [{ on: { to: "item", item: note }, seen: null, words: null, why: "here" } as const] : []],
       }));
       await bench.pass(4_000);
       return error;
@@ -117,6 +126,75 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
     items: () => [...bench.orbit.me.all(sharedItems)],
   };
 }
+
+test("erasing a waiting plan cannot save its old steps again after the approval wakes", { tags: ["store.erase-copies", "tool.changes"] }, async t => {
+  const { bench, run, secret } = await open(t, { team: false }), { me } = bench.orbit;
+  me.live(plans, {}, () => undefined);
+  const id = "note:waiting" as Key;
+  await run(handoff => handoff.change({ key: "waiting", why: SECRET, steps: [
+    { operation: amendAsk.id, input: { secret, body: "Plan: " + SECRET }, expect: [me.get(privateSecrets, secret)!.$.revision] },
+  ] }), id);
+  assert.equal([...me.all(plans)][0]?.state, "waits");
+  const targets = [{ in: "document.notes", id }], context = bench.program.context;
+  assert.equal(await bench.soon(countLocalCopies(context, targets)), 2);
+  assert.equal((await bench.soon(eraseLocalCopies(context, targets, t.signal))).scrubbedCopies, 2);
+  await bench.pass(4_000);
+  assert.deepEqual([...me.all(plans)], []);
+  assert.deepEqual(bench.rows(), []);
+});
+
+for (const via of ["note", "answer source", "prior run", "step input"] as const) test(`erasing via ${via} scrubs linked copies but preserves unrelated requests`, { tags: ["store.erase-copies", "agent.ask-back", "agent.proposals", "tool.changes"] }, async t => {
+  const desk = await open(t, { team: false }), { bench } = desk, { me } = bench.orbit;
+  const note = via === "answer source" ? "task:salary" as const : "note:salary" as const;
+  const other = `${note}-extra` as const;
+  me.live(plans, {}, () => undefined);
+  me.live(answers, {}, () => undefined);
+  for (const target of [note, other]) {
+    const words = target === note ? SECRET : "Keep this other note";
+    let failure: unknown;
+    await desk.run(async handoff => {
+      try {
+        let service: Answering | undefined;
+        bench.program.context.items(answering, items => { service = items[0]?.code; })();
+        const draft = via === "answer source" ? service!.begin(handoff, {
+          request: handoff.request, words, limit: 60_000, used: words.length, hasPrivate: true, omitted: [],
+          sources: [{ id: "S1", address: target, kind: "task", revision: "one", seen: null, changed: false, private: true, why: "chosen", title: "Note", text: words, chars: words.length }],
+        }) : undefined;
+        draft?.say("Answer: " + words);
+        const { answer } = await handoff.askBack({ question: "Confirm " + words, defaultAnswer: words });
+        await handoff.change({ key: "proposal-" + target, why: answer, steps: [{ operation: fileAway.id, input: { title: via === "step input" ? target : answer } }] });
+        await handoff.change({ key: "plan-" + target, why: answer, steps: [{ operation: amendSecret.id, input: { secret: desk.secret, body: via === "step input" ? target : "Plan: " + answer }, expect: [me.get(privateSecrets, desk.secret)!.$.revision] }] });
+        await draft?.finish();
+      } catch (error) { failure = error; }
+    }, via === "note" ? target : undefined);
+    const pending = [...me.all(askBacks)].find(row => row.state === "waiting")!;
+    await bench.soon(me.call(answerAskBack, { askBack: pending.askBack }, { press: bench.orbit.press() }));
+    await bench.pass(4_000);
+    assert.ifError(failure);
+  }
+  const copies = () => [desk.proposed(), [...me.all(plans)], ...via === "step input" ? [] : [[...me.all(askBacks)]], ...via === "answer source" ? [[...me.all(answers)]] : []];
+  for (const rows of copies()) {
+    assert.equal(rows.length, 2, JSON.stringify(rows));
+    assert.ok(JSON.stringify(rows).includes(SECRET));
+  }
+  const first = bench.rows().find(row => row.request === [...me.all(askBacks)].find(q => q.defaultAnswer === SECRET)!.request)!;
+  if (via === "prior run") await bench.soon(me.call(purgeRequests, { requests: [first.request] }, { press: bench.orbit.press(), expect: first.$.revision }));
+  if (via === "answer source") assert.ok(me.get(answers, first.request)?.sources?.some(key => key === note));
+  const targets = [via === "prior run" ? { in: "logs.runs", id: first.run! } : { in: via === "answer source" ? "task.tasks" : "document.notes", id: note }];
+  const context = bench.program.context;
+  const counted = await bench.soon(countLocalCopies(context, targets));
+  const { scrubbedCopies } = await bench.soon(eraseLocalCopies(context, targets, t.signal));
+  for (const rows of copies()) {
+    assert.ok(!JSON.stringify(rows).includes(SECRET), JSON.stringify(rows));
+    assert.equal(rows.length, 1);
+    assert.ok(JSON.stringify(rows).includes("Keep this other note"));
+  }
+  assert.equal(counted, { note: 4, "answer source": 5, "prior run": 3, "step input": 2 }[via]);
+  assert.equal(scrubbedCopies, counted);
+  assert.equal(bench.rows().length, via === "step input" ? 2 : 1);
+  if (via === "note") assert.ok(bench.rows()[0]!.on.includes(other));
+  assert.equal(await bench.soon(countLocalCopies(context, targets)), 0);
+});
 
 const isPrivateRefusal = (error: unknown): boolean => error instanceof Refusal && error.code === "not-allowed" && /private sources/.test(error.says.en);
 
