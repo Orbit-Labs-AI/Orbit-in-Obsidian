@@ -8,7 +8,7 @@ type Subscription = { readonly module: string; readonly setting: string; readonl
 const rule = (who: ServiceCall): Rule => Object.hasOwn(deviceAccess, who.module) ? deviceAccess[who.module as keyof typeof deviceAccess] : {};
 const closed = () => Object.assign(new Refusal("off", {
   en: "Enable this feature on this device first.",
-  zh: "请先在此设备上启用这项功能。",
+  zh: "请先在这台设备上启用这项功能。",
 }), { sent: false });
 
 function take(who: ServiceCall, file = false) {
