@@ -20,8 +20,8 @@
 | `invalid` | 只有团队设置可以锁定或解除锁定。 | 4 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
 | `missing` | 找不到这条记录。 | 41 |
-| `mixed-scope` | 批量清除时只能选择私密记录。 | 3 |
-| `not-allowed` | 这项设置已由团队锁定。 | 22 |
+| `mixed-scope` | 批量清除时只能选择私密记录。 | 4 |
+| `not-allowed` | 这项设置已由团队锁定。 | 23 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
 | `on-its-way` | 这条记录或其中的部分内容尚未同步到这台设备。 | 5 |
 | `over` | 本次操作已结束。 | 25 |
@@ -32,7 +32,7 @@
 | `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 15 |
 | `too-large` | 这个文件超过 20 MB，无法附加。 | 3 |
 | `too-long` | 操作超时。 | 5 |
-| `too-many` | 本次运行已达到私密提议的数量上限。 | 17 |
+| `too-many` | 本次运行已达到私密提议的数量上限。 | 18 |
 | `uncertain` | 操作可能已经完成，请在重试前检查。 | 3 |
 | `unknown` | Orbit 找不到请求的操作、视图、组件或集合。 | 8 |
 | `unreadable` | 这个字段由更新版本的 Orbit 写入，请更新后先阅读内容再决定。 | 2 |
@@ -281,6 +281,7 @@
 | `empty` | [`review.hand-in`](review.zh-CN.md) | 请写一句总结，并列出要看的内容。 |
 | `empty` | [`store.erase`](store.zh-CN.md) | 请至少选择一项要彻底抹除的内容。 |
 | `empty` | [`store.erase-preview`](store.zh-CN.md) | 请至少选择一项要彻底抹除的内容。 |
+| `empty` | [`store.open-erase`](store.zh-CN.md) | 请至少选择一项要彻底抹除的内容。 |
 | `empty` | [`store.schedule-erase`](store.zh-CN.md) | 请至少选择一项要彻底抹除的内容。 |
 | `empty` | [`tool.allow-steps`](tool.zh-CN.md) | 没有选中任何一项 |
 | `empty` | [`tool.run-steps`](tool.zh-CN.md) | 没有选中任何一项 |
@@ -485,6 +486,7 @@
 | `missing-template` | [`layout.delete-team-layout`](layout.zh-CN.md) | 找不到要删除的团队布局方案。 |
 | `mixed-scope` | [`store.erase`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
 | `mixed-scope` | [`store.erase-preview`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
+| `mixed-scope` | [`store.open-erase`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
 | `mixed-scope` | [`store.schedule-erase`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
 | `month-limit` | [`model.reserve-request`](model.zh-CN.md) | 这次请求可能超出每月费用上限，所以没有发送。 |
 | `more` | [`memory.forget`](memory.zh-CN.md) | 又有记忆是由它总结出来的，请重新看过再忘掉 |
@@ -745,6 +747,7 @@
 | `not-allowed` | [`model.settle-request`](model.zh-CN.md) | 只有 Orbit 自己在发送请求时记录用量。 |
 | `not-allowed` | [`store.erase`](store.zh-CN.md) | 只有作者本人或经核实的维护者可以彻底抹除共享内容。 |
 | `not-allowed` | [`store.erase-preview`](store.zh-CN.md) | 只有作者本人或经核实的维护者可以彻底抹除共享内容。 |
+| `not-allowed` | [`store.open-erase`](store.zh-CN.md) | 只有作者本人或经核实的维护者可以彻底抹除共享内容。 |
 | `not-allowed` | [`store.schedule-erase`](store.zh-CN.md) | 只有作者本人或经核实的维护者可以彻底抹除共享内容。 |
 | `not-allowed` | [`tool.allow-steps`](tool.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`tool.forget-plan`](tool.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
@@ -1215,6 +1218,7 @@
 | `too-many` | [`review.update`](review.zh-CN.md) | 请减少审阅人数。 |
 | `too-many` | [`store.erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
 | `too-many` | [`store.erase-preview`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
+| `too-many` | [`store.open-erase`](store.zh-CN.md) | 一次最多彻底抹除 500 项内容。 |
 | `too-many` | [`tool.create-access`](tool.zh-CN.md) | 最多连接 20 个程序，请先断开不用的 |
 | `too-many-senders` | [`message.create`](message.zh-CN.md) | 一条消息最多添加 9 位共同发送者（含发件人共 10 位） |
 | `too-much` | [`memory.merge`](memory.zh-CN.md) | 合起来超过了一条记忆能放下的归类、来源或说明，请少合几条，或先用 memory.get 读完再把说明写短 |

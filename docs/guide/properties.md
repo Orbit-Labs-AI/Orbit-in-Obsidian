@@ -2,16 +2,13 @@
 
 English | [简体中文](properties.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
-Orbit keeps at most four short properties at the top of your notes (`added`, `updated`, `Agent` and `Types`), preserves properties a new note already carries, and previews every change before tidying older notes.
+Orbit keeps a fixed set of short properties at the top of your notes: `added`, `updated`, `Agent` and `Types` in a personal workspace, and seven ordered properties (`added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer` and `Types`) on shared human notes and board notes. Agent notes require only dates. Orbit preserves properties a new note already carries, and previews every change before tidying older notes.
 
 ## What Orbit writes, and when
 
 In a personal workspace, Orbit uses `added`, `updated`, `Agent` and `Types` while keeping all other metadata in its own store. When you create a note locally, Orbit fills only missing fields and adds an agent name to `Agent` without overwriting values the note already carries. After 1.5 seconds of net edits to a note's body (when the note already has properties), Orbit refreshes `updated`; undoing back to the original text reverses Orbit's change.
 
-To keep a folder out of automatic updates, add it to **Excluded folders** in the settings for files. To stop writing properties at all, set **Properties of notes** to **none**; other Orbit features keep working.
+To keep a folder out of automatic updates, add it to **Excluded folders** in the settings for files. To stop writing properties at all, set **Properties of notes** to **none** in a personal workspace, or **Properties of shared notes** to **none** for shared notes; other Orbit features keep working.
 
 ## Correct which agent is named
 

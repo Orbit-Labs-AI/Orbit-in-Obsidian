@@ -1,4 +1,5 @@
 import { tasks as collection, type FileKey, type TaskKey } from "../../../contracts/task.ts";
+import type { StoredRepeat } from "../../../contracts/repeat.ts";
 import type { ProjectKey } from "../../../contracts/project.ts";
 import { digest, type By, type Day, type OldRecord, type Values } from "../../../kernel/index.ts";
 import { fit, timeOf, uninterrupted, type Remark } from "../../../shared/old.ts";
@@ -14,7 +15,7 @@ export interface Known {
   project(text: string): ProjectKey | null;
 }
 export interface OldPassage { readonly id: string; readonly path: string; readonly heading: string; readonly block: string }
-export interface Later { readonly passages: readonly OldPassage[]; readonly repeat: { readonly rule: string; readonly from: "due" | "done" } | null; readonly project?: string }
+export interface Later { readonly passages: readonly OldPassage[]; readonly project?: string }
 export interface TakenTask {
   readonly key: TaskKey;
   readonly record: OldRecord<typeof collection> & { readonly values: Values<typeof collection> };
@@ -26,8 +27,7 @@ export interface TakenTasks { readonly tasks: readonly TakenTask[]; readonly rem
 const says = {
   person: { zh: "找不到这个人，任务已保留，请重新选择。", en: "No person matches this name. The task was kept; choose someone else." },
   file: { zh: "找不到这个文件，路径附在这里。", en: "This file could not be found. Its path is preserved here." },
-  repeat: { zh: "这项任务会重复。Orbit 会记住这条规则，等重复功能可用时再启用。", en: "This task repeats. Orbit keeps the rule until repeating is available." },
-  passage: { zh: "这项任务由原文转来。出处已保留，等任务能显示原文时再放入。", en: "This task was created from a passage in a note. Its source location is kept until passages are available." },
+  passage: { zh: "这项任务由笔记中的一段原文转来，Orbit 无法自动找回这段原文。原来的位置附在这里，需要时可重新选中并补充到任务。", en: "This task was made from a passage that Orbit can’t attach by itself. Its old location is kept here; select the passage again to add it to the task." },
   cycle: { zh: "“周期”中的文字不是重复规则，已改为标签。", en: "The text in Cycle is not a valid repeat rule, so it was kept as a tag." },
   project: { zh: "旧任务没有写项目，现在随父任务归入项目。", en: "The old task had no project and now belongs to its parent’s project." },
   unlisted: { zh: "还找不到这个项目。任务先不归入项目，原名称附在这里。", en: "This project could not be found yet. The task has no project for now, and the original name is preserved here." },
@@ -37,12 +37,16 @@ const says = {
   shortened: { zh: "这个字段的内容过长，已截短。完整内容附在这里。", en: "This field was too long and was shortened. The full text is preserved here." },
 } as const;
 
-const rules: Readonly<Record<string, string>> = { daily: "FREQ=DAILY", weekdays: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "FREQ=WEEKLY", biweekly: "FREQ=WEEKLY;INTERVAL=2", monthly: "FREQ=MONTHLY" };
-const units: Readonly<Record<string, string>> = { day: "DAILY", week: "WEEKLY", month: "MONTHLY" };
-export function repeatOf(cycle: string, hasDue: boolean): Later["repeat"] {
-  const text = cycle.trim().toLowerCase(), [, count, unit] = /^every (\d{1,3}) (day|week|month)s?$/.exec(text) ?? [], n = Number(count);
-  const rule = Object.hasOwn(rules, text) ? rules[text]! : n >= 1 ? `FREQ=${units[unit!]}${n > 1 ? `;INTERVAL=${n}` : ""}` : null;
-  return rule === null ? null : { rule, from: hasDue ? "due" : "done" };
+export function repeatOf(cycle: string, hasDue: boolean): StoredRepeat | null {
+  const text = cycle.trim().toLowerCase(), from = hasDue ? "due" : "done";
+  if (text === "daily") return { rule: { frequency: "daily" }, from };
+  if (text === "weekdays") return { rule: { frequency: "weekly", weekdays: [1, 2, 3, 4, 5] }, from };
+  if (text === "weekly") return { rule: { frequency: "weekly" }, from };
+  if (text === "biweekly") return { rule: { frequency: "weekly", interval: 2 }, from };
+  if (text === "monthly") return { rule: { frequency: "monthly" }, from };
+  const [, count, unit] = /^every (\d{1,3}) (day|week|month)s?$/.exec(text) ?? [], n = Number(count);
+  if (!unit || n < 1) return null;
+  return { rule: { frequency: unit === "day" ? "daily" : unit === "week" ? "weekly" : "monthly", ...(n > 1 && { interval: n }) }, from };
 }
 
 export const taskKey = (id: string): TaskKey => `task:${id}`;
@@ -106,7 +110,6 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
   };
 
   const repeat = repeatOf(old.cycle, old.due !== ""), cycle = repeat ? "" : old.cycle.trim(), labels = [...old.labels, ...(cycle ? [cycle] : [])];
-  if (repeat) tell("later", says.repeat, old.cycle, "cycle");
   if (cycle) tell("decided", says.cycle, cycle, "cycle");
   const passages = [...(old.sourceId ? [{ id: old.sourceId, path: old.note, heading: old.sourceHeading, block: old.sourceBlock }] : []), ...old.mentions.filter(id => id !== old.sourceId).map(id => ({ id, path: "", heading: "", block: "" }))];
   if (passages.length) tell("later", says.passage, JSON.stringify(passages), "sourceId");
@@ -120,7 +123,7 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
     title: old.title, description: old.description, names: {}, status: old.status, accepted: null, priority: old.priority, tags: [...new Set(labels)],
     parent: old.parentId ? link(old.parentId) : null, project, beforeMove: null, rank: orderOf(old), prerequisites: old.blockedBy.map(link), related: [...(old.decisionId ? [`decision:${old.decisionId}` as const] : []), ...old.related.map(link)],
     files: [...new Set([...files(old.links, "links"), ...files([old.note], "note")])], home: home && homeFile ? { file: homeFile, as: home.as, at: isLong ? "" : home.at, words: home.words } : null,
-    start: null, due: old.due ? old.due as Day : null, estimate: null, assignees: assignees.map(person => ({ to: "person" as const, person })), askedBy, acceptor: null,
+    start: null, due: old.due ? old.due as Day : null, estimate: null, repeat: repeat ?? null, assignees: assignees.map(person => ({ to: "person" as const, person })), askedBy, acceptor: null,
     editing: editing[old.permission], editors: people(old.editors, "editors"), archived: old.archived,
   }, (field, how, words) => tell("value", says[how], words, field));
   const made = signed(old.createdBy, old.createdAt, "createdBy"), last = signed(old.updatedBy, old.updatedAt, "updatedBy"), isUnlisted = old.project.trim() !== "" && known.project(old.project) === null;
@@ -132,7 +135,7 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
     askedBy: digest(old.owner), assignees: digest(JSON.stringify(old.assignees)), editors: digest(JSON.stringify(old.editors)),
   };
   return {
-    key: taskKey(old.id), later: { passages, repeat, ...(isUnlisted && { project: old.project }) }, ...(old.deletedAt !== undefined && { deletedAt: old.deletedAt }),
+    key: taskKey(old.id), later: { passages, ...(isUnlisted && { project: old.project }) }, ...(old.deletedAt !== undefined && { deletedAt: old.deletedAt }),
     record: { from: sourceOf[old.edition], place: old.place.path, marks, ...(unresolved.size && { unresolved: [...unresolved] }), ...last, ...((made.by || made.at) && { made }), values },
   };
 }

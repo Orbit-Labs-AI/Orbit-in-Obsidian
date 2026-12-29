@@ -21,12 +21,12 @@ import { createMockPdfWorld, type MockPdfHostOptions } from "./helpers/pdf-host.
 const modules = all.filter(({ of }) => of === exportModule);
 const FILES = { "Set/One.md": "# One\n", "Set/Two.md": "# Two\n", "Other.md": "x" };
 
-async function running(options: MockPdfHostOptions = {}) {
+async function running(options: MockPdfHostOptions = {}, kind: "solo" | "team" = "solo") {
   const pdf = await createMockPdfWorld({ files: FILES, ...options }), world = new World(5), opened: [readonly string[], Format | undefined, string | undefined][] = [];
   let module: ExportModule | undefined;
   const { host } = pdf.exports.ui;
   const mac = new Device(world, modules, "ada");
-  const orbit: Orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [
+  const orbit: Orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), workspace: { kind, name: "Vault" }, services: [
       offer(screens, { for: () => ({ host, here: null, note: signal(null), stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
       offer(exportHost, { for: () => ({ open: async () => ({ adapter: pdf.adapter, word: pdf.word.adapter }), runs: found => {
         module = found as ExportModule | undefined;
@@ -90,14 +90,18 @@ describe("the export as a module", () => {
     } finally { await one.end(); }
   });
 
-  it("the production adapter refuses an unshared preview before opening its editor or vault contents", { tags: ["export.redact"] }, async () => {
-    const one = await running({ files: { "Private/Diary.md": "not for export" } });
+  it("the production adapter lets a person alone export his private preview, and refuses it in a team before opening vault contents", { tags: ["export.redact"] }, async () => {
+    const team = await running({ files: { "Private/Diary.md": "not for export" } }, "team");
     try {
       let opened = false;
-      one.pdf.adapter.readNoteMarkdown = async () => { opened = true; return "not for export"; };
-      await assert.rejects(one.module!.adapter.readNoteMarkdown(one.pdf.note("Private/Diary.md")), { code: "no-note" });
+      team.pdf.adapter.readNoteMarkdown = async () => { opened = true; return "not for export"; };
+      await assert.rejects(team.module!.adapter.readNoteMarkdown(team.pdf.note("Private/Diary.md")), { code: "no-note" });
       assert.equal(opened, false);
-    } finally { await one.end(); }
+    } finally { await team.end(); }
+    const solo = await running({ files: { "Private/Diary.md": "my own private words" } }, "solo");
+    try {
+      assert.equal(await solo.module!.adapter.readNoteMarkdown(solo.pdf.note("Private/Diary.md")), "my own private words");
+    } finally { await solo.end(); }
   });
 
   it("converts readable item links on PDF/Word and Markdown export while hiding missing or private items", { tags: ["embed.paper"] }, async () => {

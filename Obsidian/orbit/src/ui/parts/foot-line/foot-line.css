@@ -10,6 +10,10 @@
     border-block-start: 1px solid var(--orbit-line);
   }
 
+  .orbit-foot-line .orbit-button {
+    min-block-size: var(--orbit-target);
+  }
+
   .orbit-foot-line:empty {
     min-block-size: 0;
     padding-block: 0;

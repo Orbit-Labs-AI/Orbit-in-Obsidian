@@ -7,8 +7,8 @@ import { REQUEST_TABLE, handledOperations, tableRows } from "./agent-operations.
 const require = createRequire(import.meta.url);
 
 export const REFERENCES = Object.freeze([
-  Object.freeze({ file: "../docs/agent/orbit-collab/agent-bridge-reference.md", none: "none", comma: ", ", translated: false }),
-  Object.freeze({ file: "../docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md", none: "无", comma: "、", translated: true }),
+  Object.freeze({ file: "../docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md", none: "none", comma: ", ", translated: false }),
+  Object.freeze({ file: "../docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.zh-CN.md", none: "无", comma: "、", translated: true }),
 ]);
 export const REGENERATE = "run node Obsidian/orbit-collab-core/test/helpers/bridge-reference.mjs --write after changing the parameters of a request or a code";
 const CODE_TABLE = /^\| (?:Code|代码) \|/;

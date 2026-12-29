@@ -88,7 +88,7 @@ test("export.markdown: a changed word without a named cut or a travel edit never
   await assert.rejects(makeBundle(source, { ...tools, travel: () => ({ text: "not the note", changes: [], diagrams: [] }) })([root], "Guide", choices, watch));
 });
 
-test("export.markdown: resolve a nested picture in its own folder and remove the entire label of a private link there", { tags: ["export.markdown"] }, async () => {
+test("export.markdown: resolve a nested picture in its own folder and keep a private link explicit label without its path", { tags: ["export.markdown"] }, async () => {
   const { source, notes, reads } = harbour();
   const words = "Tides ![[photo]] [[diary|secret patient]]";
   notes.set(root.path, "![[details]]");
@@ -114,7 +114,8 @@ test("export.markdown: resolve a nested picture in its own folder and remove the
     return result(raw, [{ from: 0, to: raw.length, kind: "embed", ref, what: "details", inner: inside, does: "brought in", insert: "> " + inside.text }]);
   } };
   const out = await makeBundle(sourceWithTwins, nested)([root], "Guide", choices, watch);
-  assert.equal(out.texts[0]!.text.trim(), "> Tides ![](Guide.assets/View.png)");
+  assert.equal(out.texts[0]!.text.trim(), "> Tides ![](Guide.assets/View.png) secret patient");
+  assert.ok(!out.texts[0]!.text.includes("Diary") && !out.texts[0]!.text.includes("secret.png"));
   assert.ok(!reads.includes("Wrong/Pier.png"));
   const skip = await makeBundle(sourceWithTwins, nested)([root], "Guide", { ...choices, includeEmbeds: false }, watch);
   assert.equal(skip.texts[0]!.text, "");
