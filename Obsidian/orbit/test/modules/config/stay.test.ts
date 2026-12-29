@@ -11,7 +11,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -30,7 +30,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /crew|roster/.test(id)), kind === "team" ? ["feature:crew", "feature:roster"] : []);
   }
 });
 

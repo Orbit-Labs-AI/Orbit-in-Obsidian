@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
   resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -250,10 +250,26 @@ test("only access guards, and each shared collection is accounted for by its own
     "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
     "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
-    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
+    "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
     "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "lifecycle.moves", "lifecycle.outcomes",
-    "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
+    "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
+    "mention.links", "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
+});
+
+test("every operation that can write files names its targets or explains where their rights are checked", () => {
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
+  const reads = "reads the text of a note and writes only records";
+  const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
+  const none: Record<string, string> = {
+    "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
+    "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
+    ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
+    "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
+    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+  };
+  const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
+  assert.deepEqual(silent.sort(), Object.keys(none).sort());
 });

@@ -1,6 +1,9 @@
 import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
-import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { changesOf } from "./change.ts";
 import { effects } from "./effects.ts";
+import { placesOf } from "./places.ts";
+import { readsOf } from "./read.ts";
 
 const yes: May = { yes: true };
 const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
@@ -17,7 +20,7 @@ function ownerRule(context: Context, owner: string, id: string): RecordRule["may
   };
 }
 
-function guard(context: Context): Guard {
+function guard(context: Context, touched: (asked: Asked) => May): Guard {
   const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
   let issue = 0;
   const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
@@ -62,10 +65,13 @@ function guard(context: Context): Guard {
   return {
     sees: () => true,
     reads: of => rules.get(of.id)?.rule.reads ?? [],
-    may({ by, changes, past, operation }) {
-      if (past || !changes?.length) return yes;
-      if (checked?.changes === changes && checked.by === by) return checked.answer;
+    may(asked) {
+      const { by, changes, past, operation } = asked;
+      if (past) return yes;
+      if (changes && checked?.changes === changes && checked.by === by) return checked.answer;
       try {
+        const first = touched(asked);
+        if (!first.yes || !changes?.length) return first;
         const answer = check(by, changes, operation === undo || operation === resolveConflict);
         const entry = { changes, by, answer };
         checked = entry;
@@ -79,4 +85,11 @@ function guard(context: Context): Guard {
   };
 }
 
-export default implement(accessModule, context => ({ guard: guard(context) }));
+export default implement(accessModule, context => {
+  const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context, vault), { may, refuses, operations } = changesOf(context, here, vault);
+  return {
+    guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
+    gives: { "access.places": may, "access.reads": here.reads },
+    operations: { ...operations, ...readsOf(context, here, vault) },
+  };
+});

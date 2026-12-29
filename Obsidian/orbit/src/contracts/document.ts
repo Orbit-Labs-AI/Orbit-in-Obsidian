@@ -32,6 +32,7 @@ import {
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
+import { touching } from "./access-touches.ts";
 import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
@@ -384,6 +385,7 @@ export const documentModule = contract({
   signals: [registerChanged],
   points: [fileRegister, noteScope],
   gives: [
+    touching(createNote, ({ path }, folderOf) => [{ does: "create", path: folderOf(path ?? "") }]),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
