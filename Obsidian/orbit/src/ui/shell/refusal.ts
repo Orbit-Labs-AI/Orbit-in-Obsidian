@@ -2,8 +2,8 @@ import { Refusal, type Orbit } from "../../kernel/index.ts";
 import type { Ground } from "../component.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
-import { fill, type Words } from "../words.ts";
-import { absence, explain, pair, retry } from "./absence.ts";
+import { fill, pair, type Words } from "../words.ts";
+import { absence, explain, retry } from "./absence.ts";
 import type { Pressed } from "./press.ts";
 
 const words = {

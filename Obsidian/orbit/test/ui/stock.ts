@@ -5,8 +5,12 @@ import { examples as actionRow } from "./parts/action-row/examples.ts";
 import { examples as advanced } from "./parts/advanced/examples.ts";
 import { AlertBar } from "../../src/ui/parts/alert-bar/alert-bar.ts";
 import { examples as alertBar } from "./parts/alert-bar/examples.ts";
+import { examples as barChart } from "./parts/bar-chart/examples.ts";
+import { BarChart } from "../../src/ui/parts/bar-chart/bar-chart.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "../../src/ui/parts/button/button.ts";
+import { examples as chartGrid } from "./parts/chart-grid/examples.ts";
+import { ChartGrid } from "../../src/ui/parts/chart-grid/chart-grid.ts";
 import { Checkbox } from "../../src/ui/parts/checkbox/checkbox.ts";
 import { examples as checkbox } from "./parts/checkbox/examples.ts";
 import { examples as chip } from "./parts/chip/examples.ts";
@@ -17,6 +21,10 @@ import { examples as columns } from "./parts/columns/examples.ts";
 import { Columns } from "../../src/ui/parts/columns/columns.ts";
 import { DateField } from "../../src/ui/parts/date-field/date-field.ts";
 import { examples as dateField } from "./parts/date-field/examples.ts";
+import { examples as diagram } from "./parts/diagram/examples.ts";
+import { Diagram } from "../../src/ui/parts/diagram/diagram.ts";
+import { examples as heatmap } from "./parts/heatmap/examples.ts";
+import { Heatmap } from "../../src/ui/parts/heatmap/heatmap.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "../../src/ui/parts/dialog/dialog.ts";
 import { Diff } from "../../src/ui/parts/diff/diff.ts";
@@ -65,6 +73,8 @@ import { examples as propertyList } from "./parts/property-list/examples.ts";
 import { PropertyList } from "../../src/ui/parts/property-list/property-list.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "../../src/ui/parts/segmented/segmented.ts";
+import { examples as windowSample } from "./parts/window-sample/examples.ts";
+import { WindowSample } from "../../src/ui/parts/window-sample/window-sample.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
@@ -85,6 +95,8 @@ import { examples as toolbar } from "./parts/toolbar/examples.ts";
 import { Toolbar } from "../../src/ui/parts/toolbar/toolbar.ts";
 import { examples as tooltip } from "./parts/tooltip/examples.ts";
 import { Tooltip } from "../../src/ui/parts/tooltip/tooltip.ts";
+import { examples as trendChart } from "./parts/trend-chart/examples.ts";
+import { TrendChart } from "../../src/ui/parts/trend-chart/trend-chart.ts";
 import { examples as treeTable } from "./parts/tree-table/examples.ts";
 import { TreeTable } from "../../src/ui/parts/tree-table/tree-table.ts";
 import { examples as unfoldingAction } from "./parts/unfolding-action/examples.ts";
@@ -112,6 +124,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
+  { group: "actions", declaration: WindowSample.declaration, examples: windowSample },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
@@ -135,6 +148,11 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
+  { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
+  { group: "charts", declaration: BarChart.declaration, examples: barChart },
+  { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
+  { group: "charts", declaration: Diagram.declaration, examples: diagram },
+  { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
   { group: "patterns", declaration: Places.declaration, examples: places },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },

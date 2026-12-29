@@ -80,9 +80,9 @@ describe("task feature proofs in Chrome", { concurrency: 2 }, () => {
     const { screen, keys } = await openBoard(t, { layout: "table", group: null, levels: false, order: [{ field: "title", direction: "asc" }], fields: ["status", "due", "priority"] });
     const id = await screen.run(() => [...board.keys].find(([raw, key]) => {
       const row = board.get(raw);
-      return row.status === "todo" && document.querySelector(`[data-id="item:0:${key}"] [data-fact=due] .orbit-editable-word`);
+      return row.status === "todo" && document.querySelector(`[data-id="${key}"] [data-fact=due] .orbit-editable-word`);
     })![0]);
-    const dueButton = `[data-id="item:0:${keys.get(id)!}"] [data-fact=due] .orbit-editable-word`;
+    const dueButton = `[data-id="${keys.get(id)!}"] [data-fact=due] .orbit-editable-word`;
 
     await screen.click(await screen.at(dueButton));
     await until(screen, "calendar with quick choices", () => {
@@ -157,9 +157,9 @@ describe("task feature proofs in Chrome", { concurrency: 2 }, () => {
     const { screen, keys } = await openBoard(t, { layout: "table", group: null, levels: false, order: [{ field: "title", direction: "asc" }], fields: ["status", "priority", "due"] });
     const id = await screen.run(() => [...board.keys].find(([raw, key]) => {
       const row = board.get(raw);
-      return row.status === "todo" && document.querySelector(`[data-id="item:0:${key}"] [data-fact=priority] .orbit-editable-word`);
+      return row.status === "todo" && document.querySelector(`[data-id="${key}"] [data-fact=priority] .orbit-editable-word`);
     })![0]);
-    const prioButton = `[data-id="item:0:${keys.get(id)!}"] [data-fact=priority] .orbit-editable-word`;
+    const prioButton = `[data-id="${keys.get(id)!}"] [data-fact=priority] .orbit-editable-word`;
 
     await screen.click(await screen.at(prioButton));
     await until(screen, "priority choices", () => document.querySelectorAll(".orbit-layer [role=radio]").length === 5);

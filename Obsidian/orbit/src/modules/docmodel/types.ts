@@ -71,11 +71,13 @@ export interface Host {
   readonly lost: string
   /** Draws an answer that grows; `blocks` are its parts of this moment. */
   mount(box: HTMLElement, path: string, blocks: () => readonly string[], grown: () => void): { draw(): void; end(): void }
-  /** The lasting key of a note, if it has one. */
-  keyOf(path: string): string | null
 }
 
+/** Asked in every turn: throws if the caller may not do there any more what he is about to do, and gives the lasting key of the note at this path. */
+export type CheckNote = (path: string) => string | null
+
 export interface PatchRequest {
+  readonly check?: CheckNote | undefined
   readonly path: string
   readonly since?: Version | undefined
   readonly edits: readonly Edit[]
@@ -86,6 +88,7 @@ export interface PatchRequest {
   ask?(): void
 }
 export interface WriteRequest {
+  readonly check?: CheckNote | undefined
   readonly path: string
   readonly by: By
   readonly key?: string | undefined
@@ -101,7 +104,7 @@ export interface WriteRequest {
   askFor(edits: readonly Edit[], since: Version): void
   make(tree: MarkdownTree, version: Version): readonly Change[]
 }
-export interface CreateRequest extends Pick<WriteRequest, "path" | "by" | "key" | "module" | "work"> {
+export interface CreateRequest extends Pick<WriteRequest, "path" | "by" | "key" | "module" | "work" | "check"> {
   readonly text: string
   /** Makes the file, or false if one is there. */
   put(path: string, text: string): Promise<boolean>
