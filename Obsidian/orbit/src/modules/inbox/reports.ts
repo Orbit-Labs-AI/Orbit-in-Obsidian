@@ -75,16 +75,16 @@ export function waitingReports(context: Context): WaitingSource {
         if (row.paths.length) linkParts.push(...row.paths);
         if (row.tasks.length) linkParts.push(...row.tasks.map(k => look.nameOf(k) || k));
         const line = linkParts.length ? clip(linkParts.join(" · "), limits.line) : null;
-        const at = row.at ?? row.$.made.at;
+        const at = row.at ?? row.$.made.at ?? "";
         return {
           entry: `report/${row.report}`,
-          round: at,
+          round: at || row.$.revision,
           kind: "message",
           item: firstTask ?? row.report,
           title: clip(row.summary, limits.title),
           line,
           where,
-          since: at,
+          since: at || null,
           due: null,
           from: { person: row.person, agent: row.agent ?? null, ...(row.model ? { model: row.model } : {}) },
           revision: row.$.revision,
