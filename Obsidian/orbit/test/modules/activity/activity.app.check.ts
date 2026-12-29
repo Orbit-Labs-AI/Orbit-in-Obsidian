@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
+import { Touch } from "../../e2e/touch.ts";
 
 const shots = process.argv[2], language = process.argv[3] ?? "en", say = (zh: string, en: string) => language === "zh" ? zh : en;
 const words = {
   label: say("订购标签", "Order the labels"), print: say("把书送去印刷", "Send the book to the printer"), fee: say("第二张表里的费用还是去年的。", "The fees in the second table are last year’s."),
   question: say("封面用哪一版？", "Which cover do we take?"), map: say("画港口的地图", "Draw the map of the harbour"), project: say("港口指南", "Harbour guide"),
 };
+if (shots) process.env.ORBIT_APP_PICTURES = shots;
 const session = await openOrbitApp({ name: "activity", deadlineMs: 55_000, seedFiles: { "Harbour guide.md": "# Harbour guide\n\nThe fees.\n" } });
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
 const hand = new Hand(send, shots && join(shots, language + "-"));
@@ -21,42 +23,49 @@ const texts = () => hand.run(selector => [...document.querySelectorAll<HTMLEleme
 const has = (words: string) => hand.until("a line with " + words, (selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(words)), row, words);
 const focusOn = (title: string) => hand.until("focus on " + title, (selector, title) => { const el = [...document.querySelectorAll<HTMLElement>(selector)].find(one => one.innerText.includes(title)); el?.focus(); return !!el && document.activeElement === el; }, row, title);
 const theme = (dark: boolean) => hand.run(dark => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); }, dark);
-const size = (width: number, height: number, mobile = false) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
 const open = () => hand.run(() => { (window as any).app.commands.executeCommandById("orbit:activity.open"); });
 const inside = () => hand.run(selector => { const el = document.querySelector<HTMLElement>(selector)!; return el.scrollWidth - el.clientWidth; }, view + " .view-content");
 
+
 await walk(session, hand, "activity", ready, [
-  ["what has happened stands there, opens by key, is narrowed by who did it, and Back brings the choice again", async () => {
+  ["an empty page says what makes its first line", async () => {
     if (language === "zh") { await hand.run(() => localStorage.setItem("language", "zh")); await session.relaunch(); await ready(); }
-    await size(1100, 800);
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await hand.run(() => { const { app } = window as any; app.workspace.leftSplit.collapse(); app.workspace.rightSplit.collapse(); });
     await open();
-    await hand.until("the empty page says what makes its first line", (selector, words) => document.querySelector<HTMLElement>(selector)?.innerText.includes(words), view, say("还没有动态", "Nothing has happened yet"));
+    await hand.until("the empty page", (selector, words) => document.querySelector<HTMLElement>(selector)?.innerText.includes(words), view, say("还没有动态", "Nothing has happened yet"));
     await hand.picture("empty");
+  }],
+  ["what has happened stands there with who did it, and what has come since the visit is marked", async () => {
     const { project } = await call("me", "project.create", { name: words.project });
     const { tasks: [task] } = await call("me", "task.create", { title: words.label, project });
     await call("me", "task.create", { title: words.print });
     const { file } = await call("me", "document.ensure-key", { path: "Harbour guide.md" });
     await call("agent", "comment.create", { on: { item: file }, text: words.fee });
-    await call("me", "decision.create", { question: words.question, options: [{ text: "A" }, { text: "B" }] });
+    await call("me", "decision.create", { question: words.question, options: [{ words: "A" }, { words: "B" }] });
     await has(words.question);
     await call("me", "activity.mark-seen", { arrived: (await call("me", "activity.list", {})).arrived });
     await call("agent", "task.submit", { tasks: [task], report: "Ordered" });
     await call("agent", "task.create", { title: words.map, project });
     await has(words.map);
-    const shown = await texts();
-    assert.ok(shown.some(text => text.includes(words.label) && text.includes("AlphainO") && text.includes(say("任务待验收", "Task awaits acceptance"))), shown.join("\n"));
-    assert.ok(shown.some(text => text.includes(words.fee) && text.includes("Harbour guide")), shown.join("\n"));
-    assert.doesNotMatch(shown.join(), /同事|成员|\b(colleague|member)\b/i);
-    assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, row + "[data-unread]"), 2, "only what has come since the visit is marked");
     for (const dark of [false, true]) { await theme(dark); await hand.picture("list-" + (dark ? "dark" : "light")); }
     await theme(false);
+    const shown = await texts();
+    assert.ok(shown.some(text => text.includes(words.label) && text.includes("AlphainO") && text.includes(say("任务待验收", "Task awaits acceptance"))), shown.join("\n"));
+    assert.ok(shown.some(text => text.includes(words.fee) && text.includes("AlphainO") && text.includes("Harbour guide")), shown.join("\n"));
+    assert.ok(shown.every(text => /\d\d:\d\d/.test(text)), "every line says when: " + shown.join("\n"));
+    assert.doesNotMatch(shown.join(), /同事|成员|\b(colleague|member)\b/i);
+    assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, row + "[data-unread]"), 2, "only what has come since the visit is marked");
     assert.ok(await inside() <= 1, "nothing scrolls sideways");
+  }],
+  ["a line opens by key", async () => {
     await focusOn(words.map);
     await hand.key("Enter", "Enter", 13);
     await hand.until("the task is open", words => !!document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words.map);
     await hand.key("Escape", "Escape", 27);
     await hand.until("the task is closed", () => !document.querySelector(".orbit-dialog"));
+  }],
+  ["who did it narrows the list, and Back brings the choice again", async () => {
     await hand.press("more", say("更多", "More"));
     await hand.press("who did it", say("谁做的", "Who did it"));
     await hand.press("the agent", "AlphainO");
@@ -69,26 +78,26 @@ await walk(session, hand, "activity", ready, [
     assert.ok(!(await texts()).some(text => text.includes(words.print)), "Back brings the choice again");
     await hand.press("clear", say("全部清除", "Clear all"));
     await has(words.print);
+  }],
+  ["one press marks everything as seen, and a tab that was open comes back by itself", async () => {
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));
     await hand.until("no mark is left", selector => !document.querySelector(selector), row + "[data-unread]");
     await session.relaunch(); await ready();
-    await hand.until("the tab that was open comes back by itself", selector => !!document.querySelector(selector), view);
+    await hand.until("the tab that was open", selector => !!document.querySelector(selector), view);
   }],
-  ["on a phone the page stands in one column and a press opens the line", async () => {
-    await size(390, 844, true);
-    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
-    await hand.run(() => { document.body.classList.add("is-mobile", "is-phone"); });
-    await open();
+  ["on a phone the page stands in one column and a finger opens a line", async () => {
+    const finger = new Touch(session);
+    await finger.emulate("phone");
+    await finger.command("activity.open");
     await has(words.print);
+    for (const dark of [false, true]) { await theme(dark); await finger.picture(language + "-phone-" + (dark ? "dark" : "light")); }
+    await theme(false);
     assert.ok(await inside() <= 1, "nothing scrolls sideways");
     const least = await hand.run(selector => Math.min(...[...document.querySelectorAll<HTMLElement>(selector)].map(el => el.getBoundingClientRect().height)), row);
     assert.ok(least >= 44, "a finger can hit every line: " + least);
-    for (const dark of [false, true]) { await theme(dark); await hand.picture("phone-" + (dark ? "dark" : "light")); }
-    await theme(false);
-    const at = await hand.run((selector, words) => { const box = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.innerText.includes(words))!.getBoundingClientRect(); return { x: box.x + 60, y: box.y + box.height / 2 }; }, row, words.print);
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...at, id: 1 }] });
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const id = await hand.run((selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.innerText.includes(words))!.dataset.id!, row, words.print);
+    await finger.tap(row + "[data-id=" + JSON.stringify(id) + "]");
     await hand.until("the task is open", words => !!document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words.print);
-    await hand.picture("phone-opened");
+    await finger.picture(language + "-phone-opened");
   }],
 ]);

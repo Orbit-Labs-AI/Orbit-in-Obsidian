@@ -50,7 +50,7 @@ export default implement(activityModule, context => {
         await things.ready();
         const arrived = eye.by.agent ? "" : (await eye.past({ most: 1, acts: [] })).arrived;
         const kept = eye.get(here, thisDevice), days = DAYS[filters.period ?? "all"], until = [since, days === undefined ? undefined : morning(context.now(), days)].filter(one => one !== undefined && one !== null).sort().at(-1) ?? null;
-        const pace = soon ? "soon" : "whole", began = context.now(), alarm = `activity.late.${++turns}`, { promise: late, resolve } = Promise.withResolvers<void>();
+        const pace = soon ? "soon" : "whole", began = Math.floor(context.now()), alarm = `activity.late.${++turns}`, { promise: late, resolve } = Promise.withResolvers<void>();
         const who = new Map<string, NonNullable<Happened["by"]>>(), what = new Map<string, Name>();
         context.work.after(PATIENCE[pace], alarm, async () => { resolve(); });
         try {
