@@ -32,6 +32,7 @@ export interface WriteJournal {
 
 export interface RecoveryReport {
   readonly recovered: readonly string[];
+  readonly kept: readonly { readonly path: string; readonly id: string; told(): Promise<void> }[];
   readonly cleared: number;
   readonly skipped: readonly string[];
 }
@@ -197,7 +198,7 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
         } else broken.push(name);
       }
       if (broken.length) await device.write(new Map(), broken);
-      return out.sort((a, b) => Number(!!a.confirmed) - Number(!!b.confirmed) || b.at - a.at);
+      return out.sort((a, b) => b.at - a.at || Number(!!a.confirmed) - Number(!!b.confirmed));
     },
   };
 }
