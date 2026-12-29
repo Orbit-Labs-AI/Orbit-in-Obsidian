@@ -648,6 +648,22 @@ describe("Pages crash-safe recovery journal", () => {
     restarted.dispose();
   });
 
+  it("accepts an appended answer only once when another plugin stamps an updated property on save", async () => {
+    const env = createCrashEnv();
+    const path = "Notes/stamped.md";
+    const original = "---\ntitle: Log\n---\nQuestion\n";
+    env.disk.set(path, utf8(original));
+    const run = env.start();
+    env.processHook = (file, _work, save) => {
+      env.disk.set(file.path, utf8(save().replace("title: Log", "title: Log\nupdated: today")));
+    };
+    const saved = await run.ctrl.service.turn(path, ORBIT, now => ({ write: now.raw + "Answer\n", then: ok => ok }), never());
+    assert.equal(saved, true);
+    assert.equal(fromUtf8(env.disk.get(path)!), "---\ntitle: Log\nupdated: today\n---\nQuestion\nAnswer\n");
+    assert.equal(env.local.recoveryKeys().length, 0);
+    run.dispose();
+  });
+
   it("refuses to touch the disk unless a separate read confirms the entire journal record", async () => {
     for (const kind of ["text", "carrier"]) {
       const env = createCrashEnv();

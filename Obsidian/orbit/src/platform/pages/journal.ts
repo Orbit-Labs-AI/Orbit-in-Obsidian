@@ -1,7 +1,18 @@
 import type { Local } from "../host/local.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 
+export interface FileStamp {
+  readonly ctime: number;
+  readonly mtime: number;
+}
+
+export function sameStamp(left: FileStamp, right: FileStamp | undefined): boolean {
+  return left.ctime === right?.ctime && left.mtime === right.mtime;
+}
+
 export interface PendingWrite {
+  readonly file?: FileStamp | undefined;
+  readonly confirmed?: true;
   readonly id: string;
   readonly path: string;
   readonly kind: "text" | "bytes";
@@ -13,6 +24,7 @@ export interface PendingWrite {
 export interface WriteJournal {
   begin(entry: Omit<PendingWrite, "id">): Promise<string>;
   clear(id: string): Promise<void>;
+  complete(id: string, stamp: FileStamp | undefined, restored?: boolean): Promise<void>;
   move(from: string, to: string): Promise<void>;
   removePath(path: string): Promise<void>;
   all(): Promise<readonly PendingWrite[]>;
@@ -24,7 +36,6 @@ export interface RecoveryReport {
   readonly skipped: readonly string[];
 }
 
-const FOLDER = "private/pages-recovery/";
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -87,14 +98,18 @@ function parsePending(raw: unknown): PendingWrite | null {
       || typeof value.was !== "string"
       || typeof value.wanted !== "string"
       || typeof value.at !== "number" || !Number.isFinite(value.at)
+      || value.file !== undefined && (!Number.isFinite(value.file.ctime) || !Number.isFinite(value.file.mtime))
+      || value.confirmed !== undefined && (value.confirmed !== true || !value.file)
     ) return null;
     return {
       id: value.id,
       path: normalizeVaultPath(value.path),
       kind: value.kind,
       was: value.was,
-      wanted: value.wanted,
+      wanted: value.confirmed ? value.was : value.wanted,
       at: value.at,
+      file: value.file,
+      ...(value.confirmed && { confirmed: true }),
     };
   } catch {
     return null;
@@ -107,17 +122,22 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
     if (!open) throw new Error("The storage of this device is not open");
     return open;
   };
-  const at = (id: string) => FOLDER + id + ".json";
-  const paths = new Map<string, string>();
-  const idsAt = (path: string) => [...paths].filter(([, note]) => note === path).map(([id]) => id);
-  const drop = async (ids: readonly string[]) => {
-    if (!ids.length) return;
-    const removing = ids.map(id => [id, paths.get(id)] as const);
-    for (const id of ids) paths.delete(id);
+  const pending = "private/pages-recovery/";
+  const confirmed = "private/pages-confirmed/";
+  const active = new Map<string, PendingWrite>();
+  const key = (entry: PendingWrite) => (entry.confirmed ? confirmed : pending) + entry.id + ".json";
+  const encode = (entry: PendingWrite) => JSON.stringify(entry.confirmed ? { ...entry, wanted: "" } : entry);
+  const at = (path: string) => [...active.values()].filter(entry => entry.path === path);
+  const replace = async (drop: PendingWrite[], add: PendingWrite[] = []) => {
+    if (!drop.length && !add.length) return;
+    const device = local();
+    for (const entry of drop) active.delete(entry.id);
+    for (const entry of add) active.set(entry.id, entry);
     try {
-      await local().write(new Map(), ids.map(at));
+      await device.write(new Map(add.map(entry => [key(entry), encode(entry)])), drop.map(key));
     } catch (error) {
-      for (const [id, path] of removing) if (path) paths.set(id, path);
+      for (const entry of add) active.delete(entry.id);
+      for (const entry of drop) active.set(entry.id, entry);
       throw error;
     }
   };
@@ -125,54 +145,59 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
     async begin(entry) {
       const id = crypto.randomUUID();
       const record: PendingWrite = { ...entry, id, path: normalizeVaultPath(entry.path) };
-      const device = local(), key = at(id), encoded = JSON.stringify(record);
-      let committed = false;
-      paths.set(id, record.path);
+      const device = local(), name = key(record);
+      await replace([], [record]);
       try {
-        await device.write(new Map([[key, encoded]]));
-        committed = true;
-        if ((await device.read([key])).get(key) !== encoded) throw new Error("Could not verify the recovery record");
+        if ((await device.read([name])).get(name) !== encode(record)) throw new Error("Could not verify the recovery record");
         return id;
       } catch (error) {
-        paths.delete(id);
-        if (committed) await device.write(new Map(), [key]);
+        await replace([record]);
         throw error;
       }
     },
-    clear: id => drop([id]),
-    removePath: path => drop(idsAt(normalizeVaultPath(path))),
+    async clear(id) {
+      const record = active.get(id);
+      if (record) await replace([record]);
+    },
+    async complete(id, stamp, restored = false) {
+      const record = active.get(id);
+      if (!record) return;
+      const drop = at(record.path);
+      const text = restored ? record.was : record.wanted;
+      if (!stamp || !text) return replace(drop);
+      const copy: PendingWrite = { ...record, id: crypto.randomUUID(), file: stamp, confirmed: true, was: text, wanted: text };
+      const older = [...active.values()].filter(entry => entry.confirmed && entry.path !== record.path);
+      let units = older.reduce((sum, entry) => sum + entry.was.length, text.length);
+      for (let i = 0; i < older.length && (older.length - i >= 512 || units > 16 * 1024 * 1024); i++) {
+        drop.push(older[i]!);
+        units -= older[i]!.was.length;
+      }
+      await replace(drop, [copy]);
+    },
+    removePath: path => replace(at(normalizeVaultPath(path))),
     async move(from, to) {
       const cleanFrom = normalizeVaultPath(from);
       const cleanTo = normalizeVaultPath(to);
-      const ids = idsAt(cleanFrom);
-      if (cleanFrom === cleanTo || !ids.length) return;
-      for (const id of ids) paths.set(id, cleanTo);
-      const device = local();
-      const found = await device.read(ids.map(at));
-      const moved = new Map<string, string>();
-      for (const id of ids) {
-        const entry = parsePending(found.get(at(id)));
-        if (entry && paths.get(id) === cleanTo) moved.set(at(id), JSON.stringify({ ...entry, path: cleanTo }));
-      }
-      if (moved.size) await device.write(moved);
+      if (cleanFrom === cleanTo) return;
+      const entries = at(cleanFrom);
+      await replace(entries, entries.map(entry => ({ ...entry, path: cleanTo })));
     },
     async all() {
       const device = local();
-      const keys = await device.keys(FOLDER);
+      const keys = [...await device.keys(pending), ...await device.keys(confirmed)];
       if (!keys.length) return [];
       const found = await device.read(keys);
       const out: PendingWrite[] = [];
       const broken: string[] = [];
-      for (const [key, value] of found) {
+      for (const [name, value] of found) {
         const entry = parsePending(value);
-        if (entry && key === at(entry.id)) {
-          paths.set(entry.id, entry.path);
+        if (entry && name === key(entry)) {
+          active.set(entry.id, entry);
           out.push(entry);
-        } else broken.push(key);
+        } else broken.push(name);
       }
       if (broken.length) await device.write(new Map(), broken);
-      out.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-      return out;
+      return out.sort((a, b) => Number(!!a.confirmed) - Number(!!b.confirmed) || b.at - a.at);
     },
   };
 }

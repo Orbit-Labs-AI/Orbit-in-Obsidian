@@ -7,7 +7,7 @@ import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
-import { encodeUtf8, isTruncatedBytes, isTruncatedText, type RecoveryReport, type WriteJournal } from "./journal.ts";
+import { bytesEqual, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import type { JoinFn } from "./join.ts";
 import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
 
@@ -300,7 +300,14 @@ export function createObsidianPages(options: {
     return isVaultFile(found) ? found : null;
   };
 
+  const stamp = async (path: string): Promise<FileStamp | undefined> => {
+    const info = await app.vault.adapter.stat?.(path);
+    if (info && Number.isFinite(info.ctime) && Number.isFinite(info.mtime)) return { ctime: info.ctime, mtime: info.mtime };
+    return undefined;
+  };
+
   const engine = new PagesEngine({
+    stamp,
     clock,
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
@@ -326,14 +333,15 @@ export function createObsidianPages(options: {
         await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
       }
     },
-    restoreText: async (path, was, wanted) => {
+    restoreText: async (path, was, wanted, expected, seen) => {
       options.protection.check(path);
       const file = findFile(path);
       if (file) {
         let restored = false;
         await app.vault.process(file, found => {
           options.protection.check(path);
-          if (file.path !== path || !isTruncatedText(found, was, wanted)) return found;
+          if (file.path !== path || expected && !sameStamp(expected, file.stat)
+            || seen !== undefined && seen !== found || !isTruncatedText(found, was, wanted)) return found;
           restored = true;
           return was;
         });
@@ -342,12 +350,13 @@ export function createObsidianPages(options: {
       const { adapter } = app.vault;
       if (await adapter.exists(path)) {
         const diskBytes = new Uint8Array(await adapter.readBinary(path));
-        if (!isTruncatedBytes(diskBytes, encodeUtf8(was), encodeUtf8(wanted))) return false;
+        if (expected && !sameStamp(expected, await stamp(path)) || seen !== undefined && !bytesEqual(diskBytes, encodeUtf8(seen))
+          || !isTruncatedBytes(diskBytes, encodeUtf8(was), encodeUtf8(wanted))) return false;
         options.protection.check(path);
         await adapter.writeBinary(path, new Uint8Array(encodeUtf8(was)).buffer);
         return true;
       }
-      if (!was.length) return false;
+      if (expected || seen !== undefined || !was.length) return false;
       const folder = path.slice(0, path.lastIndexOf("/"));
       if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
       options.protection.check(path);
@@ -356,17 +365,18 @@ export function createObsidianPages(options: {
       else await adapter.writeBinary(path, new Uint8Array(encodeUtf8(was)).buffer);
       return true;
     },
-    restoreBytes: async (path, was, wanted) => {
+    restoreBytes: async (path, was, wanted, expected, seen) => {
       options.protection.check(path);
       const { adapter } = app.vault;
       if (await adapter.exists(path)) {
         const diskBytes = new Uint8Array(await adapter.readBinary(path));
-        if (!isTruncatedBytes(diskBytes, was, wanted)) return false;
+        if (expected && !sameStamp(expected, await stamp(path)) || seen && !bytesEqual(diskBytes, seen)
+          || !isTruncatedBytes(diskBytes, was, wanted)) return false;
         options.protection.check(path);
         await adapter.writeBinary(path, new Uint8Array(was).buffer);
         return true;
       }
-      if (!was.byteLength) return false;
+      if (expected || seen !== undefined || !was.byteLength) return false;
       const folder = path.slice(0, path.lastIndexOf("/"));
       if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
       options.protection.check(path);
