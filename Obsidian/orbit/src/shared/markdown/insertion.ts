@@ -31,7 +31,7 @@ export function insertion(tree: MarkdownTree, from: number, to = from): Span | n
 
   const cells = row.filter(b => b.kind === "cell")
   const block = cells.find(b => tree.locate(b).to >= from) ?? cells.at(-1)
-    ?? row.findLast(b => b.kind === "paragraph" || b.kind === "heading" || b.kind === "callout")
+    ?? row.filter(b => b.kind === "paragraph" || b.kind === "heading" || b.kind === "callout").at(-1)
   if (!block) return text.slice(start, end).trim() ? null : { from, to }
   const loc = tree.locate(block)
   let left = Math.max(start, loc.from), right = Math.min(end, loc.to)
