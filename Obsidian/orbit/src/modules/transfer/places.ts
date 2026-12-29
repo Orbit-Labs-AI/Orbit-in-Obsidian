@@ -27,7 +27,7 @@ export const oldPlaces: readonly OldPlace[] = [
   read("reviews", "审阅", "Reviews", "event", /^decision$/, "review.old"),
   read("views", "共享的看板视图", "Shared views of the board", "event", /^view$/, "board.old-views"),
   read("last-view", "看板最后的样子", "How the board looked last", "storage", /^orbit-board-view/, "board.old-views"),
-  read("card-places", "白板上卡片的位置", "Places of cards on the whiteboard", "vault", /^Collaboration\/state\/boards\/|^Orbit\/data\/state\/whiteboard--/, "graph.old"),
+  read("card-places", "白板上卡片的位置", "Card positions on the canvas", "vault", /^Collaboration\/state\/boards\/|^Orbit\/data\/state\/whiteboard--/, "graph.old"),
 
   // People, devices, rights
   read("names", "成员、别名和成员文件夹", "Members, earlier names and member folders", "event", /^member$/, "identity.old"),
@@ -43,7 +43,7 @@ export const oldPlaces: readonly OldPlace[] = [
 
   // Messages, marks, what has happened
   read("messages", "消息和收件人", "Messages and whom they were for", "vault", /^Collaboration\/records\/notice(?:s|-addresses)\//, "message.old"),
-  read("marks", "已读、归档和稍后提醒标记", "What was read, put away and put off", "vault", /^Collaboration\/state\/accounts\/[^/]+\/(?:notify|identity)--|^Orbit\/data\/state\/(?:notify|personal)--/, "inbox.take-over"),
+  read("marks", "已读、归档和稍后提醒标记", "What was read, archived, and snoozed", "vault", /^Collaboration\/state\/accounts\/[^/]+\/(?:notify|identity)--|^Orbit\/data\/state\/(?:notify|personal)--/, "inbox.take-over"),
   read("told", "这台设备已提醒过的内容", "What this device has announced", "plugins", /^orbit-notify\/delivery\//, "inbox.take-over"),
   read("history", "以前的任务变化", "How tasks changed before", "vault", /^Collaboration\/log\/(?:packs\/)?history\/|^Orbit\/data\/history\//, "activity.old"),
   read("numbers", "以前每天的数字", "The numbers of earlier days", "vault", /^Collaboration\/log\/(?:packs\/)?history\/|^Orbit\/data\/history\//, "metrics.old"),
@@ -75,20 +75,20 @@ export const oldPlaces: readonly OldPlace[] = [
   read("first-events", "最早版本的隐藏记录", "Hidden records of the first builds", "vault", /^\.orbit-collab\/events\//, "transfer.start"),
 
   // What stays where it is
-  left("canvases", "导出的白板", "Exported whiteboards", "vault", /^Collaboration\/records\/canvases\/|^Orbit\/画布\//, file),
+  left("canvases", "导出的白板", "Exported canvases", "vault", /^Collaboration\/records\/canvases\/|^Orbit\/画布\//, file),
   left("reports", "Agent 的报告", "Reports of agents", "vault", /^Collaboration\/reports\//, file),
   left("releases", "旧插件的更新通知", "News about old plugin builds", "vault", /^Collaboration\/records\/releases\//, { zh: "说的是旧插件的版本；新版自己更新。", en: "It is about builds of the old plugins. The new Orbit updates itself." }),
-  left("made-files", "旧版生成的说明、目录和索引", "Guides, catalogues and indexes", "vault", /^Collaboration\/(?:README\.md|catalog\.json|store\.json|team\/catalog\.json|records\/tasks\.base|state\/index\/|log\/staging\/)|^Collaboration\/log\/packs\/.+\.index\.json$|^Orbit\/(?:README\.md|store\.json|data\/attachments\.json)$|^Attachments\/清单\.json$/, own),
+  left("made-files", "旧版生成的说明、目录和索引", "Guides, catalogs, and indexes", "vault", /^Collaboration\/(?:README\.md|catalog\.json|store\.json|team\/catalog\.json|records\/tasks\.base|state\/index\/|log\/staging\/)|^Collaboration\/log\/packs\/.+\.index\.json$|^Orbit\/(?:README\.md|store\.json|data\/attachments\.json)$|^Attachments\/清单\.json$/, own),
   left("errors", "旧版的错误记录", "Errors of the old version", "vault", /^Collaboration\/log\/diagnostics\//, { zh: "旧版只保留三个月，与新版无关。", en: "The old version kept them for three months; they say nothing about the new one." }),
-  left("device-errors", "旧版在本机的错误记录", "Errors of the old version on this device", "plugins", /^orbit-personal\/diagnostics\//, { zh: "旧版只保留三个月，与新版无关。", en: "The old version kept them for three months; they say nothing about the new one." }),
+  left("device-errors", "旧版在这台设备上的错误记录", "Errors of the old version on this device", "plugins", /^orbit-personal\/diagnostics\//, { zh: "旧版只保留三个月，与新版无关。", en: "The old version kept them for three months; they say nothing about the new one." }),
   left("caches", "旧插件的缓存", "Caches of the old plugins", "plugins", /^orbit-identity\/(?:index|journal-cache)\/|^orbit-identity\/(?:history-entries|rollover)\.json$|^orbit-(?:projects|comments)\/(?:snapshots|cache)|^orbit-notify\/(?:stats-cache\/|delivery\/.+cursors\.json$|activity\/[^/]+\/snapshot\.json$)/, own),
   left("programs", "旧插件本身", "The old plugins themselves", "plugins", /^orbit-[a-z-]+\/(?:main\.js|manifest\.json|styles\.css)$/, { zh: "保留安装，方便随时切回。", en: "They stay installed, so that you can go back at any time." }),
   left("damaged-settings", "损坏设置的副本", "Copies of damaged settings", "plugins", /\.unreadable-/, { zh: "旧版也读不出来，原样保留。", en: "The old version could not read them either. They stay as they are." }),
   left("put-aside", "旧版同步搁置的版本", "Versions that the old Sync had put aside", "git", /^kept\//, { zh: "仍在 .git/orbit-sync/kept 中，按时间分文件夹；旧版不再清理它们。", en: "They are still in .git/orbit-sync/kept, a folder for each time. The old Sync no longer clears them away." }),
   left("sync-notes", "旧版同步自己的记录", "Notes of the old Sync", "git", /^(?:held-|half-moves|pull\.json|emptied|commit-token|index-lock|remote-tip|renames|disk-names|private-moves|maintenance|transport|trust-cache|access-audit|(?:protection|access)-last|diagnostics\/)/, settled),
-  left("sync-memory", "旧版同步在本机的记录", "What the old Sync remembered here", "storage", /^orbit-(?:store-removals|sync-team-layout|sync-workspace-applied|sync-choice:|identity-(?:access|protection)|projects-publications?(?::|$))/, settled),
+  left("sync-memory", "旧版同步在这台设备上的记录", "What the old Sync remembered here", "storage", /^orbit-(?:store-removals|sync-team-layout|sync-workspace-applied|sync-choice:|identity-(?:access|protection)|projects-publications?(?::|$))/, settled),
   left("looks", "旧界面的显示方式", "How old views looked", "storage", /^orbit-(?:projects-view:|sidebar-tabs|comments-show-resolved|personal-comments-show-resolved|changes-seen|guide|notify-device$|personal-started$|projects:device:|projects-last-login$)/, look),
-  left("storage-caches", "旧插件在本机的缓存", "Caches of the old plugins on this device", "storage", /^orbit-(?:comments-anchor-follow|decisions-homes|notify-releases|view-snapshot)/, own),
+  left("storage-caches", "旧插件在这台设备上的缓存", "Caches of the old plugins on this device", "storage", /^orbit-(?:comments-anchor-follow|decisions-homes|notify-releases|view-snapshot)/, own),
 ];
 
 export const placesOf = (where: OldPlace["in"], name: string): readonly OldPlace[] => oldPlaces.filter(place => place.in === where && place.at.test(name));

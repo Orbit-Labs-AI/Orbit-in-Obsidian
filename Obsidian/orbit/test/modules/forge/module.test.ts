@@ -1,3 +1,4 @@
+import { documentModule } from "../../../src/contracts/document.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { offer, Orbit, type Gesture } from "../../../src/kernel/index.ts";
@@ -13,7 +14,7 @@ import { observe } from "../../../src/modules/forge/view.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
 
 async function start() {
-  const world = new World(), modules = [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const world = new World(), modules = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub(), raw = new Map<string, string>();
   const vault: Secrets = {

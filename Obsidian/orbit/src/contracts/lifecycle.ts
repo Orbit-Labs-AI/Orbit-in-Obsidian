@@ -173,7 +173,7 @@ export interface Copies {
   /** Puts it back at its path; "taken" if something else is there. */
   restore(id: string, signal: AbortSignal): Promise<"back" | "taken" | "missing">;
 }
-export const copies = service<Copies>("lifecycle.copies", { en: "This device can’t keep a copy before deleting.", zh: "此设备无法在删除前保留副本。" }, ["lifecycle"]);
+export const copies = service<Copies>("lifecycle.copies", { en: "This device can’t keep a copy before deleting.", zh: "这台设备无法在删除前保留副本。" }, ["lifecycle"]);
 /** Which copies belong to a deletion. The bytes never leave the device, so only the device that deleted can bring the file back. */
 export const copied = collection({
   id: "lifecycle.copied", feature: "lifecycle.restore", place: "device", key: { ticket },
@@ -298,7 +298,7 @@ export interface NoteLinks {
     signal?: AbortSignal,
   ): Promise<{ readonly unrepaired: readonly { readonly path: string; readonly original: string }[] }>;
 }
-export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "此设备无法检查链接。" });
+export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "这台设备无法检查链接。" });
 
 /** Obsidian’s own Delete and moves into the archive, from its list, a command, a key, a drag or another plugin. Several selected files are asked about once, together. */
 export interface OwnWay { readonly action: "archive" | "delete"; readonly paths: readonly string[]; readonly to: string | null; readonly asks: boolean }
