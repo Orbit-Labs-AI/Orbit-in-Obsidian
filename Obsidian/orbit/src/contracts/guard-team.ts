@@ -41,7 +41,7 @@ const termEntry = shape({
  * Authority and handover resolution live in one file (authority.ts) so the user's choice in identity/team.md #1 stays isolated.
  */
 export const maintainerRoster = collection({
-  id: "guard.maintainers", teamRight: "roster", feature: "guard.hand-over-maintainers",
+  id: "guard.maintainers", teamRight: "roster", signed: ["administrator", "founding", "written"], feature: "guard.hand-over-maintainers",
   name: { zh: "团队维护者名单", en: "Team maintainer list" },
   oldRights: guardTeamOldRights["guard.maintainers"],
   key: { roster: key("roster") },

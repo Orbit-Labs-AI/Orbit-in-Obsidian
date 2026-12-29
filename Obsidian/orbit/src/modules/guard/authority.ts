@@ -115,6 +115,9 @@ export function foundingChoices(record: MaintainerRoster) {
   return choices;
 }
 
+const rosterSides = (record: MaintainerRoster) =>
+  [parseWrittenList(record.written), ...record.$.open.flatMap(open => open.is === "other-value" && open.field === "written" ? [parseWrittenList(open.value)] : [])].filter(side => side.length > 0);
+
 export function resolveRoster(
   record: MaintainerRoster | undefined,
   gitSnapshot?: GitMaintainerSnapshot | null,
@@ -140,7 +143,7 @@ export function resolveRoster(
       const founders = [...foundingChoices(record).keys()].sort();
       if (founders.length > 1) return {
         ...emptyRoster(record.genesis ?? null), verified: true, diverged: true, founders, source: "store",
-        maintainers: uniqueSorted(record.members.filter(person => !founders.includes(person))),
+        maintainers: uniqueSorted(record.members.filter(person => !founders.includes(person) && rosterSides(record).every(side => side.includes(person)))),
         disputed: new Set(founders), terms: extractTerms(record),
       };
       return { ...emptyRoster(record.genesis ?? null, handOverMaintainers.refuses.unverified), diverged: true };
@@ -153,12 +156,8 @@ export function resolveRoster(
     }
 
     const terms = extractTerms(record), members = uniqueSorted(record.members ?? []), writtenHead = parseWrittenList(record.written);
-    const writtenConflicts = record.$.open
-      .filter((item): item is Extract<typeof item, { is: "other-value" }> => item.is === "other-value" && item.field === "written")
-      .map(item => parseWrittenList(item.value))
-      .filter(side => side.length > 0);
+    const writtenSides = rosterSides(record), writtenConflicts = writtenSides.slice(writtenHead.length ? 1 : 0);
     const memberConflicts = record.$.open.some(item => item.is === "other-value" && (item.field === "members" || item.field.startsWith("members/")));
-    const writtenSides = [writtenHead, ...writtenConflicts].filter(side => side.length > 0);
     let effective = members, diverged = false;
 
     if (!effective.length) {

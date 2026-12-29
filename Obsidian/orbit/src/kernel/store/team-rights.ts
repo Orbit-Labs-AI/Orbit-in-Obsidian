@@ -305,7 +305,7 @@ export class TeamRights {
       reconsider,
       accepted: (of, id, { wrote, signedBy }) => this.#shelves.get(of)?.records.get(id)?.get(wrote.act)
         ?.some(node => node.accepted && node.write.signedBy === signedBy && node.write.wrote.by?.person === wrote.by?.person) === true,
-      sumsOf: ({ act, by, device }) => [...this.#acts.get(act) ?? []].flatMap(({ accepted, write: { wrote, sum } }) => accepted && wrote.device === device && wrote.by?.person === by?.person ? [sum] : []),
+      sumsOf: ({ act, by }) => [...this.#acts.get(act) ?? []].flatMap(({ accepted, write: { wrote, sum } }) => accepted && wrote.by?.person === by?.person ? [sum] : []),
       sums: keep => [...new Set([...this.#nodes()].filter(node => node.known && keep(node.write, node.accepted)).map(node => node.write.sum))],
       refused: () => [...this.#nodes()].filter(node => !node.accepted).map(node => node.write),
     };
