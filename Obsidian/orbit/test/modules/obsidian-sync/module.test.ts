@@ -8,6 +8,7 @@ import {
   openObsidianSyncSettings,
   type ObsidianSyncAdapter,
 } from "../../../src/contracts/obsidian-sync.ts";
+import { linesFromReport } from "../../../src/modules/obsidian-sync/index.ts";
 import { createObsidianSyncAdapter } from "../../../src/platform/obsidian-sync/adapter.ts";
 import { createFakeClock, createFakeObsidianSyncApp } from "../../platform/obsidian-sync/fake-app.ts";
 
@@ -98,8 +99,8 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });
     const excluded = partLines.slice()[0];
     assert.ok(excluded?.kind === "todo");
-    assert.match(excluded.says.en, /excludes.*Orbit\/log/);
-    assert.match(excluded.says.zh, /排除.*Orbit\/log/);
+    assert.match(excluded.says.en, /excludes.*task.*comment/);
+    assert.match(excluded.says.zh, /任务.*评论/);
     await orbit.me.call(openObsidianSyncSettings, {});
     assert.equal(fake.openSettingsCount, 1);
 
@@ -109,6 +110,17 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     adapter.dispose();
   }
   assert.equal(fake.listenerCount(), 0);
+});
+
+test("a quiet line for no Sync and for ordinary activity; only a repairable problem gets a warning", { tags: ["obsidian-sync.settings-status"] }, () => {
+  for (const options of [{ vaultId: null }, { syncing: true }, { initial: true }, { pause: true }]) {
+    const fake = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ...options });
+    const sync = createObsidianSyncAdapter({ app: fake.app, clock: createFakeClock() });
+    const lines = linesFromReport(sync.inspect());
+    assert.equal(lines[0]?.kind, options.pause ? "todo" : "says");
+    if (options.vaultId === null) assert.equal(lines[1]?.kind, "act");
+    sync.dispose();
+  }
 });
 
 test("obsidian-sync module shows not-set-up truthfully and refuses actions when borrowed APIs are missing", { tags: ["obsidian-sync.settings-status"] }, async () => {

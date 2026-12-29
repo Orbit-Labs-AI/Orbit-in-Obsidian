@@ -35,6 +35,7 @@ const dictionary = (o: object) => !!o && typeof o === "object" && [null, Object.
 const log = "Orbit/log/";
 const sample = log + "record.jsonl";
 const encryptedOverhead = 12 + 16;
+const tooLarge = (path: string) => ({ reason: "too-large" as const, file: path.slice(path.lastIndexOf("/") + 1) });
 
 function immediate(value: unknown) {
   if (value && typeof (value as PromiseLike<unknown>).then === "function") {
@@ -83,22 +84,21 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
   if (path.endsWith(".jsonl") && !filter.allowTypes.has("unsupported")) return allowed ? "unknown" : "other-types-off";
   if (!online) return "offline";
   if (typeof sync.syncStatus !== "string") return "unknown";
-  if (/subscription expired/i.test(sync.syncStatus)) return "expired";
   if (status === "paused") return "paused";
   if (status === "error") return "failed";
   if (status !== "synced" && status !== "syncing") return "unknown";
   if (!allowed || (path === sample && filter.ignoreFolders.some(dir => dir.startsWith(log)))) return "excluded";
   if (!server || immediate(server.isConnected()) !== true || !validNumber(server.perFileMax) || !validNumber(bytes)) return "unknown";
-  if (bytes > server.perFileMax) return "too-large";
+  if (bytes > server.perFileMax) return path === sample ? "excluded" : tooLarge(path);
   if (!dictionary(sync.localFiles) || !dictionary(sync.serverFiles) || !dictionary(sync.skippedFiles) ||
     !dictionary(sync.fileRetry) || !Array.isArray(sync.newServerFiles) || !validNumber(sync.version) ||
     [sync.initial, sync.ready, sync.syncing, sync.pause, sync.error].some(v => typeof v !== "boolean")) return "unknown";
   if (path === sample) {
     for (const key in sync.skippedFiles) if (key.startsWith(log)) {
-      return sync.skippedFiles[key]?.startsWith("File too large to sync") ? "too-large" : "unknown";
+      return sync.skippedFiles[key]?.startsWith("File too large to sync") ? tooLarge(key) : "unknown";
     }
   } else if (Object.hasOwn(sync.skippedFiles, path)) {
-    return sync.skippedFiles[path]?.startsWith("File too large to sync") ? "too-large" : "unknown";
+    return sync.skippedFiles[path]?.startsWith("File too large to sync") ? tooLarge(path) : "unknown";
   }
   if (sync.pause || sync.error || Object.keys(sync.fileRetry).length) return "unknown";
   if (sync.initial || !sync.ready || sync.newServerFiles.length || status === "syncing" || sync.syncing) return "working";
@@ -121,12 +121,13 @@ export function borrow(app: unknown, online: () => boolean) {
   const native = () => plugin().instance;
   let original = read(() => vault(native()));
   function check(path?: string, bytes?: number, piece?: Piece) {
-    return read(() => {
+    const result = read(() => {
       if (path !== undefined && (!path || typeof path !== "string" || bytes === undefined)) return "unknown";
       const current = plugin();
       if (!original && current.enabled && current.instance.initialized) original = vault(current.instance);
       return observe(current, online(), original, path, bytes, piece);
     }) ?? "unknown";
+    return typeof result === "string" ? { reason: result } : result;
   }
   function progress() {
     return read(() => {
@@ -161,7 +162,7 @@ export function borrow(app: unknown, online: () => boolean) {
     open: () => read(() => immediate(native().openSettings()) === undefined) === true,
     enable: () => read(() => {
       const sync = native();
-      return check() === "other-types-off" && immediate(sync.setSyncType("unsupported", true)) === undefined &&
+      return check().reason === "other-types-off" && immediate(sync.setSyncType("unsupported", true)) === undefined &&
         native() === sync && sync.filter.allowTypes instanceof Set && sync.filter.allowTypes.has("unsupported");
     }) === true,
   };

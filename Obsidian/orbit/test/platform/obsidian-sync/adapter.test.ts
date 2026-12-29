@@ -49,13 +49,16 @@ test("only a complete entry in the original vault proves the exact size and dige
 test("native skip, excluded subfolder and a disabled type each give a reason on this device", adapter, () => {
   for (const folder of ["Orbit", "Orbit/log", "Orbit/log/dev1"]) {
     const { a } = fixture({ ignoreFolders: [folder] });
-    assert.match(a.inspect().summary.en, /excludes.*Orbit\/log/);
+    assert.match(a.inspect().summary.en, /excludes.*task.*comment/);
+    assert.doesNotMatch(a.inspect().summary.en, /Orbit\/log/);
     assert.equal(a.carries(path, 3).yes, false);
     a.dispose();
   }
   const { a, i } = fixture();
   i.skippedFiles[path] = "File too large to sync (8 MB, max 5 MB)";
   assert.match(a.inspect().summary.en, /too large/);
+  assert.ok(a.inspect().summary.en.includes(path.split("/").at(-1)!));
+  assert.ok(a.inspect().summary.zh.includes(path.split("/").at(-1)!));
   delete i.skippedFiles[path];
   i.filter = { ...i.filter, allowTypes: new Set() };
   assert.match(a.inspect().summary.en, /is off/);
@@ -122,7 +125,7 @@ test("missing, throwing, stalled and changed facts never turn into a positive an
   a.dispose();
 });
 
-test("off, disconnected, paused, offline and subscription errors are distinct", adapter, async () => {
+test("off, disconnected, paused, offline and Sync errors are distinct", adapter, async () => {
   for (const [options, online, pattern] of [
     [{ enabled: false }, true, /not set up/], [{ vaultId: null }, true, /not set up/],
     [{ pause: true }, true, /paused/], [{}, false, /offline/],
@@ -133,8 +136,9 @@ test("off, disconnected, paused, offline and subscription errors are distinct", 
     a.dispose();
   }
   const { a, i } = fixture();
-  i.syncStatus = "Subscription expired";
-  assert.match(a.inspect().summary.en, /expired/);
+  i.error = true;
+  assert.match(a.inspect().summary.en, /error/);
+  i.error = false;
   i.syncStatus = "Fully synced";
   i.server.isConnected = () => false;
   assert.notEqual(a.inspect().phase, "settled");

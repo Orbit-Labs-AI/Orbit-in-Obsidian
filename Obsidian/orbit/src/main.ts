@@ -36,13 +36,15 @@ export default class OrbitPlugin extends Plugin {
     let told = false, notice: Notice | undefined;
     const clear = () => { notice?.hide(); notice = undefined; warning.value = null; };
     const update = (report: ObsidianSyncReport) => {
-      if (!report.otherTypesOff) return clear();
+      if (!report.otherTypesOff && notice) { notice.hide(); notice = undefined; }
+      if (report.phase !== "failed" && report.phase !== "paused") return clear();
       const action = report.canEnableOtherTypes ? enableObsidianSyncOtherTypes : report.canOpenSettings ? openObsidianSyncSettings : null;
-      if (!told) {
+      if (report.otherTypesOff && !told) {
         told = true;
         notice = new Notice(report.summary[language], 10_000);
       }
-      if (warning.peek()?.action?.label[1] === action?.name.en && warning.peek()) return;
+      const shown = warning.peek();
+      if (shown?.text[1] === report.summary.en && shown.action?.label[1] === action?.name.en) return;
       warning.value = {
         text: [report.summary.zh, report.summary.en],
         ...action && { action: {
@@ -55,7 +57,8 @@ export default class OrbitPlugin extends Plugin {
       };
     };
     const stop = services.obsidianSync.watch(update);
-    this.#clearWarning = () => { stop(); clear(); };
+    const active = this.app.workspace.on("active-leaf-change", () => services.obsidianSync.refreshOnline());
+    this.#clearWarning = () => { this.app.workspace.offref(active); stop(); clear(); };
     update(services.obsidianSync.inspect());
   }
 

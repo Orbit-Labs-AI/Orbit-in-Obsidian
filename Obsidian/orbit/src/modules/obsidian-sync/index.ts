@@ -10,10 +10,16 @@ import {
 
 export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
   const open = { by: openObsidianSyncSettings, input: {}, name: openObsidianSyncSettings.name, icon: "settings" };
-  if (report.phase === "settled") return [{
-    kind: "says", id: "obsidian-sync.summary",
-    says: { zh: "{status}", en: "{status}" }, places: { status: { words: report.summary } },
-  }];
+  if (report.phase !== "failed" && report.phase !== "paused") {
+    const lines: Line[] = [{
+      kind: "says", id: "obsidian-sync.summary",
+      says: { zh: "{status}", en: "{status}" }, places: { status: { words: report.summary } },
+    }];
+    if (report.canOpenSettings && (report.phase === "not-set-up" || report.phase === "unknown")) {
+      lines.push({ kind: "act", id: "obsidian-sync.open-settings-action", act: open });
+    }
+    return lines;
+  }
   const act = report.canEnableOtherTypes
     ? { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name }
     : report.canOpenSettings ? open : undefined;

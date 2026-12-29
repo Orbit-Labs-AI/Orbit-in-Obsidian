@@ -7,15 +7,22 @@ const messages = {
   settled: { en: "Obsidian Sync is connected and idle on this device.", zh: "本机的 Obsidian Sync 已连接，当前没有同步任务。" },
   working: { en: "Obsidian Sync is syncing on this device.", zh: "本机的 Obsidian Sync 正在同步。" },
   offline: { en: "This device is offline.", zh: "本机已离线。" },
-  paused: { en: "Obsidian Sync is paused on this device.", zh: "本机的 Obsidian Sync 已暂停。" },
-  expired: { en: "Obsidian Sync reports an expired subscription.", zh: "Obsidian Sync 提示订阅已过期。" },
-  failed: { en: "Obsidian Sync reports an error on this device.", zh: "本机的 Obsidian Sync 报告了错误。" },
+  paused: { en: "Obsidian Sync is paused. New tasks and comments stay on this device.", zh: "Obsidian Sync 已暂停，新增的任务和评论只保存在本机。" },
+  failed: { en: "Obsidian Sync reports an error. Tasks and comments may not reach your other devices.", zh: "Obsidian Sync 报告了错误，其他设备可能收不到任务和评论。" },
   "other-types-off": { en: "“Sync all other types” is off on this device. Obsidian Sync leaves out tasks and comments.", zh: "本机未开启“同步所有其他文件类型”，Obsidian Sync 不会同步任务和评论。" },
-  excluded: { en: "Obsidian Sync excludes all or part of Orbit/log on this device.", zh: "本机的 Obsidian Sync 排除了 Orbit/log 或其中的部分文件。" },
-  "too-large": { en: "A file is too large for Obsidian Sync on this device.", zh: "本机有文件过大，Obsidian Sync 无法同步。" },
+  excluded: { en: "Obsidian Sync excludes records on this device. Some tasks and comments stay here.", zh: "Obsidian Sync 排除了部分记录，相应的任务和评论只保存在本机。" },
   unknown: { en: "Orbit cannot confirm Sync status on this device. Check Obsidian Sync settings.", zh: "Orbit 无法确认本机的同步状态，请检查 Obsidian Sync 设置。" },
   stopped: { en: "Orbit stopped checking Sync on this device.", zh: "Orbit 已停止检查本机的同步状态。" },
 } satisfies Record<string, Name>;
+
+type Reading = ReturnType<ReturnType<typeof borrow>["check"]> | { reason: "stopped" };
+function words(reading: Reading): Name {
+  if (reading.reason !== "too-large") return messages[reading.reason];
+  return {
+    en: `“${reading.file}” is too large for Obsidian Sync. Tasks and comments in this file stay on this device.`,
+    zh: `“${reading.file}”过大，Obsidian Sync 无法同步。文件中的任务和评论只保存在本机。`,
+  };
+}
 
 type Wait = { reason: "settled" | "not-set-up" | "unavailable" | "timeout" | "aborted" };
 
@@ -42,11 +49,12 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
   let revision = 0;
 
   function inspect(): ObsidianSyncReport {
-    const observed = stopped.aborted ? "stopped" : sync.check();
-    const reason = observed === "settled" && listeners.size && !stop ? "unknown" : observed;
+    const observed: Reading = stopped.aborted ? { reason: "stopped" } : sync.check();
+    const result = observed.reason === "settled" && listeners.size && !stop ? { reason: "unknown" as const } : observed;
+    const { reason } = result;
     return {
-      phase: reason === "expired" || reason === "other-types-off" || reason === "too-large" || reason === "excluded" ? "failed" : reason,
-      summary: messages[reason],
+      phase: reason === "other-types-off" || reason === "too-large" || reason === "excluded" ? "failed" : reason,
+      summary: words(result),
       otherTypesOff: reason === "other-types-off",
       canEnableOtherTypes: reason === "other-types-off" && sync.canEnable(),
       canOpenSettings: !stopped.aborted && sync.canOpen(),
@@ -91,12 +99,13 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
       return enabled;
     },
     carries(path, bytes) {
-      const why = stopped.aborted ? "stopped" : sync.check(path, bytes);
-      return why === "settled" || why === "working" ? { yes: true } : { yes: false, why, says: messages[why] };
+      const result: Reading = stopped.aborted ? { reason: "stopped" } : sync.check(path, bytes);
+      const why = result.reason;
+      return why === "settled" || why === "working" ? { yes: true } : { yes: false, why, says: words(result) };
     },
     arrived(piece) {
       if (stopped.aborted) return "not-yet";
-      const result = sync.check(piece.path, piece.bytes, piece);
+      const { reason: result } = sync.check(piece.path, piece.bytes, piece);
       if (result === "settled") return "yes";
       return result === "other-types-off" || result === "excluded" || result === "too-large" ? "never" : "not-yet";
     },
