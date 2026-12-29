@@ -7,6 +7,7 @@ import { paths } from "../imports.ts";
 const names: Readonly<Record<string, string>> = {
   "Orbit in Obsidian": "The full product name in the glossary",
   Orbit: "The product's short name",
+  "Assisted-by": "The name of the Git trailer identifying a contributing agent",
   MCP: "Model Context Protocol",
   Antigravity: "The external program named in the connection list",
   https: "The scheme required for an internet model server",
