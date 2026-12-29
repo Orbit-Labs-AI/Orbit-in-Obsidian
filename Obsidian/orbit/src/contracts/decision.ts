@@ -260,19 +260,19 @@ const proposal = shape({
 });
 
 export const proposals = collection({
-  id: "decision.proposals", feature: "decision.outcome", name: { zh: "拟好的决定", en: "Prepared decisions" },
+  id: "decision.proposals", feature: "decision.outcome", name: { zh: "拟好的决策", en: "Prepared decisions" },
   key: { key: key("proposal") },
   fields: { decision: maybe(decision), wording: seen, count: text(40), answer: proposal },
 });
 
 export const propose = operation({
   id: "decision.propose", feature: "decision.outcome", does: "write", agent: "may",
-  name: { zh: "拟好决定", en: "Prepare a decision" },
+  name: { zh: "拟好决策", en: "Prepare a decision" },
   what: { zh: "为自己私下拟好答案、理由和随之落实的改动，轮到自己决定时才显示。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Privately prepares an answer, reason and task changes, shown only when it is your turn to decide. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change." },
   input: shape({ decision: it, wording: seen, review, ...proposal.fields }), output: written,
   writes: [writes(proposals, { create: true, fields: ["wording", "count", "answer"] })],
   refuses: refuses("reworded", "changed", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated"),
-  says: saysOf({ zh: "拟好决定", en: "Prepare a decision" }),
+  says: saysOf({ zh: "拟好决策", en: "Prepare a decision" }),
 });
 
 export const conclude = operation({
