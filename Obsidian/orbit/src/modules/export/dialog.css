@@ -53,6 +53,18 @@
     block-size: 100%;
   }
 
+  .orbit-export-page-html {
+    overflow: hidden;
+    cursor: default;
+  }
+
+  .orbit-export-frame {
+    display: block;
+    border: 0;
+    transform-origin: top left;
+    pointer-events: none;
+  }
+
   .orbit-export-page[data-left-out] > canvas {
     opacity: 0.3;
   }

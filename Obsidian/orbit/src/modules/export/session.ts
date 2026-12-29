@@ -1,8 +1,9 @@
+import type { NativePdfRequest } from "../../contracts/services.ts";
 import type { ExportNoteRef, Formula, PdfPrintOptions } from "../../platform/export-adapter.ts";
 import type { StillTheme } from "../../shared/still-theme.ts";
 import { asWritten, counted, derived, fill, state, type Life, type Live, type State, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
-import { Options } from "./options.ts";
+import { MOBILE_PAPER_CHOICES, Options } from "./options.ts";
 import type { PrintDocument } from "./pdf/engine.ts";
 import { inWords } from "./pdf/i18n.ts";
 import { parsePageRange } from "./pdf/layout.ts";
@@ -12,7 +13,7 @@ import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "./word/themes.ts";
 
 export type Format = "pdf" | "docx";
-type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
+type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo; readonly native?: NativePdfRequest };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
@@ -21,6 +22,8 @@ const words = {
   exporting: ["正在导出第 {at} 篇，共 {all} 篇…", "Exporting {at} of {all}…"],
   saved: ["已保存到 {path}", "Saved as {path}"],
   savedAll: ["已在 {path} 保存 {files}", "Saved {files} in {path}"],
+  sentToPdf: ["已交由系统导出 PDF", "Sent to system PDF export"],
+  mobileSingleOnly: ["移动端原生 PDF 每次仅支持导出单篇笔记；如需合并多篇笔记，请改选 Word 文档。", "Mobile native PDF exports one note at a time; switch to Word to export several notes together."],
   notExported: ["没有导出{notes}：{why}", "Not exported: {notes}. {why}"],
   notMade: ["无法生成文件：{why}", "The file could not be made: {why}"],
   lookAt: ["请留意 Word 文件中的这些地方：{list}", "Look at this in the Word file: {list}"],
@@ -33,6 +36,7 @@ const listed = (all: readonly Words[]): Words => [all.map(([zh]) => zh).join("�
 export class ExportSession {
   readonly files: readonly ExportNoteRef[];
   readonly title: string;
+  readonly isMobilePdf: boolean;
   readonly options: Options;
   readonly format: State<string>;
   readonly pages = state("all");
@@ -58,7 +62,11 @@ export class ExportSession {
     this.#life = life;
     this.files = files;
     this.title = title;
-    this.options = new Options(module.settings, module.ui.here.win.peek().document);
+    this.isMobilePdf = module.isMobilePdf;
+    const initialSettings = this.isMobilePdf && !Object.hasOwn(MOBILE_PAPER_CHOICES, module.settings.pageSize)
+      ? { ...module.settings, pageSize: defaultPaperForLanguage(module.adapter.getLanguage()) }
+      : module.settings;
+    this.options = new Options(initialSettings, module.ui.here.win.peek().document);
     this.format = state(format);
     this.chosen = derived(() => parsePageRange(this.pages.value === "some" && !this.separate ? this.range.value : "", this.printed.value?.info.pages ?? 0));
     life.own(() => { this.#drop(); });
@@ -92,7 +100,10 @@ export class ExportSession {
     this.range.value = whole ? "" : from === to ? String(from) : `${from}-${to}`;
   }
 
-  refuse(): Words | null { return !this.isWord && !this.chosen.value.ok ? words.outside : null; }
+  refuse(): Words | null {
+    if (this.isMobilePdf && !this.isWord && this.files.length > 1) return words.mobileSingleOnly;
+    return !this.isWord && !this.isMobilePdf && !this.chosen.value.ok ? words.outside : null;
+  }
 
   /** False if the person has thought better of it in the file dialog. */
   async save(): Promise<boolean> {
@@ -123,7 +134,8 @@ export class ExportSession {
   async #alone(work: () => Promise<void>) {
     try { await work(); } finally {
       this.#work = null;
-      if (!this.#life.ended && !this.failed.peek() && (this.format.peek() === "docx" ? !this.look.peek() : this.#preview && this.#preview !== this.#filled)) this.draw();
+      const blocked = this.isMobilePdf && this.files.length > 1;
+      if (!this.#life.ended && !this.failed.peek() && (this.format.peek() === "docx" ? !this.look.peek() : !blocked && this.#preview && this.#preview !== this.#filled)) this.draw();
     }
   }
 
@@ -137,8 +149,12 @@ export class ExportSession {
     for (;;) {
       const now = this.options.now.peek(), key = settingsKey(now), preview = this.#preview, isCurrent = () => key === settingsKey(this.options.now.peek());
       const kept = this.printed.peek();
-      if (this.#life.ended || !preview || kept?.key === key && this.#filled === preview) return;
-      if (kept?.key === key) { if (await preview.show(kept.bytes)) this.#filled = preview; continue; }
+      if (this.#life.ended || !preview || (this.isMobilePdf && this.files.length > 1) || kept?.key === key && this.#filled === preview) return;
+      if (kept?.key === key) {
+        const shown = kept.native ? preview.showHtml(kept.native.html, kept.info) : await preview.show(kept.bytes);
+        if (shown) this.#filled = preview;
+        continue;
+      }
       try {
         if (this.#job?.theme !== now.theme || !this.#job.print.ready) {
           this.#drop();
@@ -147,6 +163,15 @@ export class ExportSession {
         }
         const { print } = this.#job;
         await print.apply(now);
+        if (this.isMobilePdf) {
+          const native = await print.prepareNativeRequest(now);
+          const { geometry } = print.preparedPage();
+          const info = preview.showHtml(native.html, { pages: 1, widthMm: geometry.width, heightMm: geometry.pageHeight });
+          if (this.#life.ended) return;
+          this.vaultLinks.value = print.vaultLinks(false);
+          if (info) { this.#filled = preview; this.printed.value = { key, bytes: new Uint8Array(0), info, native }; }
+          continue;
+        }
         const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
         this.vaultLinks.value = print.vaultLinks(this.separate);
@@ -190,6 +215,18 @@ export class ExportSession {
   }
 
   async #saveOne() {
+    if (this.isMobilePdf) {
+      if (this.files.length > 1) return false;
+      await this.#settle();
+      if (this.#life.ended) return true;
+      const now = this.options.now.peek(), printed = this.printed.peek(), mobile = await this.#module.adapter.mobilePdf?.();
+      if (!mobile || !printed?.native || printed.key !== settingsKey(now)) throw new Error("The print window could not be opened.");
+      await this.#module.pdf.rememberSettings(now);
+      await mobile.printToPdf(printed.native, this.#life.signal);
+      if (this.#life.ended) return true;
+      this.#module.say(words.sentToPdf);
+      return true;
+    }
     await this.#settle();
     const range = this.chosen.peek();
     if (this.#life.ended) return true;
@@ -218,3 +255,4 @@ export class ExportSession {
 }
 export const notMade = (error: unknown): Words => fill(words.notMade, { why: inWords(error) });
 export const wasSaved = (path: string): Words => fill(words.saved, { path });
+export const sentToPdf = (): Words => words.sentToPdf;

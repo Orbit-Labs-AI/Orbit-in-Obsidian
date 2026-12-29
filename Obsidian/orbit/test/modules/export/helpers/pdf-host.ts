@@ -7,6 +7,7 @@ import type {
   ExportHostAdapter,
   ExportNoteRef,
   ExportRenderLifetime,
+  MobilePdfBackend,
   PdfDesktopBackend,
   PdfJsLib,
   PdfPrintOptions,
@@ -62,6 +63,8 @@ export interface MockPdfHostOptions {
   readonly language?: string;
   readonly isMacOS?: boolean;
   readonly available?: ExportAvailability;
+  readonly mobilePdf?: MobilePdfBackend | null;
+  readonly renderMarkdown?: (markdown: string, container: HTMLElement, sourcePath: string) => Promise<void>;
   readonly pagesFor?: (payload: Record<string, unknown>) => number;
   readonly saveDialog?: () => Promise<string | null>;
   readonly folderDialog?: () => Promise<string | null>;
@@ -311,9 +314,13 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     isMacOS: opts.isMacOS ?? true,
     availability: () => opts.available ?? { available: true },
     async desktop() {
-      if (!(opts.available ?? { available: true }).available) return null;
+      const can = opts.available ?? { available: true };
+      if (!can.available || can.mode === "mobile") return null;
       resources.desktopLoads++;
       return desktopBackend;
+    },
+    async mobilePdf() {
+      return opts.mobilePdf ?? null;
     },
     getLanguage: () => language,
     getVaultName: () => "TestVault",
@@ -356,7 +363,11 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     createRenderLifetime(): ExportRenderLifetime {
       return { load() {}, unload() {} };
     },
-    async renderMarkdown(markdown: string, container: HTMLElement): Promise<void> {
+    async renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string): Promise<void> {
+      if (opts.renderMarkdown) {
+        await opts.renderMarkdown(markdown, container, sourcePath);
+        return;
+      }
       const p = container.ownerDocument.createElement("p");
       p.textContent = markdown;
       container.appendChild(p);

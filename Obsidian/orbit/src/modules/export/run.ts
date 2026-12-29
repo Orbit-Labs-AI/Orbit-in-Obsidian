@@ -53,7 +53,7 @@ export interface ExportRunOutput {
 export interface ExportRunDeps {
   readonly adapter: ExportHostAdapter;
   readonly wordAdapter: WordHostAdapter;
-  readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings">;
+  readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings"> & Partial<Pick<ExportPdfModule, "exportNative">>;
   readonly onProgress?: (progress: ExportRunProgress) => void;
   readonly signal?: AbortSignal;
   readonly rememberDir?: (dir: string) => Promise<void>;
@@ -167,8 +167,30 @@ export async function runExportOperation(
   }
 
   if (input.format === "pdf") {
-    if (!adapter.availability().available) {
-      throw new ExportRefusalError("no-printing", REFUSALS["no-printing"], zh);
+    const availability = adapter.availability();
+    if (!availability.available) {
+      throw new ExportRefusalError("no-printing", availability.reason, zh);
+    }
+    if (availability.mode === "mobile") {
+      if (notes.length > 1) {
+        throw new ExportRefusalError("no-printing", {
+          zh: "移动端原生 PDF 每次仅支持导出单篇笔记，请改用 Word 文档。",
+          en: "Mobile native PDF exports one note at a time; choose Word document for several notes.",
+        }, zh);
+      }
+      if (input.pageRange) {
+        throw new ExportRefusalError("bad-range", {
+          zh: "移动端原生 PDF 暂不支持页码范围。",
+          en: "Mobile native PDF does not support page ranges.",
+        }, zh);
+      }
+      if (!pdf.exportNative) {
+        throw new ExportRefusalError("no-printing", REFUSALS["no-printing"], zh);
+      }
+      onProgress?.({ done: 0, total: 1, current: notes[0]!.path, stage: "render" });
+      const req = await pdf.exportNative(notes[0]!, undefined, title, signal);
+      onProgress?.({ done: 1, total: 1, current: notes[0]!.path, stage: "write" });
+      return { written: [], bytes: new TextEncoder().encode(req.html).byteLength, omissions: [], warnings: [] };
     }
     if (input.pageRange) {
       const checked = parsePageRange(input.pageRange, 100_000);

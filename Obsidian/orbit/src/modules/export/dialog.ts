@@ -1,7 +1,7 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
 import { asWritten, Button, counted, Disclosure, EditableWord, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, Switch, type Child, type Life, type Place, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
-import { more, PAPER_CHOICES } from "./options.ts";
+import { MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES } from "./options.ts";
 import { MAX_PAGE_MM } from "./pdf/settings.ts";
 import { ExportSession, type Format } from "./session.ts";
 import { drawSheet } from "./sheet.ts";
@@ -35,6 +35,7 @@ const words = {
   moreSays: ["更多：{holds}", "More: {holds}"],
   moreChanged: ["更多，改过 {changed} 项：{holds}", "More, {changed} changed: {holds}"],
   holds: ["边距、内容、分页、页眉页脚、字体、链接、保存后打开", "margins, content, page breaks, header and footer, fonts, links, open when saved"],
+  holdsMobile: ["边距、内容、分页、字体、链接", "margins, content, page breaks, fonts, links"],
   wordMore: ["更多：保存后打开", "More: open when saved"],
   wordMoreChanges: ["更多：保存后打开，Word 中有 {count} 项不同", "More: open when saved, {things} in Word"],
   reset: ["全部恢复默认", "Reset all of these"],
@@ -64,8 +65,15 @@ const words = {
   wordMany: ["{format}，{several}，{file}，{language}。", "{format}, {several}, {file}, {language}."],
   wordHolding: ["{format}，{file}，{language}，含{things}。", "{format}, {file}, {language}, with {things}."],
   wordHoldingMany: ["{format}，{several}，{file}，{language}，含{things}。", "{format}, {several}, {file}, {language}, with {things}."],
-  wordMobile: ["{format}，{file}，{language}。保存在这个仓库里；PDF 要在电脑上的 Obsidian 中导出。", "{format}, {file}, {language}. Saved in this vault; for a PDF, use Obsidian on a computer."],
-  wordMobileHolding: ["{format}，{file}，{language}，含{things}。保存在这个仓库里；PDF 要在电脑上的 Obsidian 中导出。", "{format}, {file}, {language}, with {things}. Saved in this vault; for a PDF, use Obsidian on a computer."],
+  pdfMobile: ["{format}，{paper}，{orientation}，{dims}。", "{format}, {paper}, {orientation}, {dims}."],
+  pdfMobilePending: ["{format}，{paper}，{orientation}。", "{format}, {paper}, {orientation}."],
+  pdfMobileMany: ["{format}。", "{format}."],
+  pdfMobileLimit: ["移动端通过 Obsidian 原生 PDF 导出，暂不支持书签、页码范围、页眉页脚、自定义纸张或多篇批量导出。", "Mobile uses Obsidian's native PDF export, which does not support bookmarks, page ranges, headers and footers, custom paper sizes, or batch export."],
+  pdfMobileSingle: ["移动端原生 PDF 每次仅支持导出单篇笔记；如需合并多篇笔记，请改选 Word 文档。", "Mobile native PDF exports one note at a time; switch to Word to export several notes together."],
+  wordMobile: ["{format}，{file}，{language}。保存在这个仓库里；移动端 PDF 导出需要 Obsidian 1.16 及以上版本。", "{format}, {file}, {language}. Saved in this vault; PDF export on mobile requires Obsidian 1.16 or newer."],
+  wordMobileHolding: ["{format}，{file}，{language}，含{things}。保存在这个仓库里；移动端 PDF 导出需要 Obsidian 1.16 及以上版本。", "{format}, {file}, {language}, with {things}. Saved in this vault; PDF export on mobile requires Obsidian 1.16 or newer."],
+  wordMobileCanPdf: ["{format}，{file}，{language}。保存在这个仓库里。", "{format}, {file}, {language}. Saved in this vault."],
+  wordMobileCanPdfHolding: ["{format}，{file}，{language}，含{things}。保存在这个仓库里。", "{format}, {file}, {language}, with {things}. Saved in this vault."],
   wordPending: ["{format}。", "{format}."],
   chinese: ["中文", "Chinese"],
   english: ["英文", "English"],
@@ -76,6 +84,7 @@ const words = {
 const LOOK = "orbit-export-look";
 const NAMES = [["headings", "个标题", "heading", "headings"], ["tables", "个表格", "table", "tables"], ["formulas", "个公式", "formula", "formulas"], ["pictures", "张图片", "picture", "pictures"], ["footnotes", "条脚注", "footnote", "footnotes"]] as const;
 const PAPER_OPTIONS = Object.entries(PAPER_CHOICES).map(([id, label]) => ({ id, label }));
+const MOBILE_PAPER_OPTIONS = Object.entries(MOBILE_PAPER_CHOICES).map(([id, label]) => ({ id, label }));
 const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const pagesOf = (count: number) => counted(count, "页", "page", "pages");
 const place = (key: string, fill: (element: HTMLElement, life: Life) => void) => h(Native, { key, mount: (element, life) => { element.classList.add(LOOK); fill(element, life); } });
@@ -178,15 +187,29 @@ function factsLine(session: ExportSession, module: ExportModule): Child {
     const mobile = module.wordAdapter.isMobile;
     if (things.length) {
       const joined: Words = [things.map(([zh]) => zh).join("、"), things.map(([, en]) => en).join(", ")];
-      if (mobile) return sentence(words.wordMobileHolding, { format, file, language, things: joined }, "side");
+      if (mobile) return sentence(module.canPrint ? words.wordMobileCanPdfHolding : words.wordMobileHolding, { format, file, language, things: joined }, "side");
       if (many) return sentence(words.wordHoldingMany, { format, several: severalWord(session), file, language, things: joined }, "side");
       return sentence(words.wordHolding, { format, file, language, things: joined }, "side");
     }
-    if (mobile) return sentence(words.wordMobile, { format, file, language }, "side");
+    if (mobile) return sentence(module.canPrint ? words.wordMobileCanPdf : words.wordMobile, { format, file, language }, "side");
     if (many) return sentence(words.wordMany, { format, several: severalWord(session), file, language }, "side");
     return sentence(words.word, { format, file, language }, "side");
   }
-  const now = session.options.now.value, printed = session.printed.value, custom = now.pageSize === "Custom" || now.pageSize === "Single";
+  const now = session.options.now.value, printed = session.printed.value;
+  if (session.isMobilePdf) {
+    if (many) return sentence(words.pdfMobileMany, { format }, "side");
+    const paper = h(EditableWord, { key: "paper", name: words.paper, change: { options: MOBILE_PAPER_OPTIONS, value: session.options.text("pageSize") } });
+    const orientation = h(EditableWord, {
+      key: "orientation",
+      name: words.orientation,
+      value: now.landscape ? words.landscape : words.portrait,
+      change: { turn: () => { const f = session.options.flag("landscape"); f.value = !f.peek(); } },
+    });
+    if (!printed) return sentence(words.pdfMobilePending, { format, paper, orientation }, "side");
+    const dims = fill(words.dims, { width: Math.round(printed.info.widthMm), height: Math.round(printed.info.heightMm) });
+    return sentence(words.pdfMobile, { format, paper, orientation, dims }, "side");
+  }
+  const custom = now.pageSize === "Custom" || now.pageSize === "Single";
   const paper = h(EditableWord, { key: "paper", name: words.paper, change: { options: PAPER_OPTIONS, value: session.options.text("pageSize") } });
   const orientation = h(EditableWord, {
     key: "orientation",
@@ -245,21 +268,22 @@ function moreSection(session: ExportSession, module: ExportModule): Child {
       }],
     });
   }
-  const changed = options.changed.value;
+  if (session.isMobilePdf && session.files.length > 1) return null;
+  const changed = options.changed.value, groups = moreFor(session.isMobilePdf);
   return h(Disclosure, {
     key: "more",
     label: words.more,
     place: "export",
     folds: [{
       id: "more",
-      says: fill(changed ? words.moreChanged : words.moreSays, { holds: words.holds, changed }),
+      says: fill(changed ? words.moreChanged : words.moreSays, { holds: session.isMobilePdf ? words.holdsMobile : words.holds, changed }),
       draw: () => [
         !mobile && h(Switch, { key: "open", label: words.open, on: options.flag("openAfterExport") }),
         h(Disclosure, {
           key: "groups",
           label: words.groups,
           place: "export.groups",
-          folds: more.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) })),
+          folds: groups.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) })),
         }),
         changed > 0 && h(Button, { key: "reset", icon: "undo-2", label: words.reset, onPress: () => { options.reset(); } }),
       ],
@@ -280,20 +304,28 @@ function vaultLinksLine(session: ExportSession): Child {
   }, "side");
 }
 
+function mobileLimitLine(session: ExportSession): Child {
+  if (!session.isMobilePdf || session.isWord) return null;
+  return sentence(session.files.length > 1 ? words.pdfMobileSingle : words.pdfMobileLimit, {}, "side");
+}
+
 function body(session: ExportSession, module: ExportModule): Child {
-  const { isWord } = session, why = session.failed.value, doing = session.doing.value, ready = isWord ? session.look.value : session.printed.value;
-  const waits = doing ?? (session.drawing.value || !ready ? isWord ? words.reading : words.drawing : null);
+  const { isWord } = session, blocked = session.isMobilePdf && !isWord && session.files.length > 1;
+  const why = session.failed.value, doing = session.doing.value, ready = isWord ? session.look.value : session.printed.value;
+  const waits = doing ?? (!blocked && (session.drawing.value || !ready) ? isWord ? words.reading : words.drawing : null);
   const look = session.look.value;
   return [
     factsLine(session, module),
     why ? h(FailedState, { key: "failed", cause: fill(words.noLook, { why }), retry: { label: words.again, onPress: () => { session.draw(); } } })
       : waits && h(LoadingState, { key: "waits", kind: "inline", label: waits, delay: 0, deadline: 0 }),
-    !isWord ? place("pdf", (element, life) => { session.show(element, life); })
+    blocked ? null
+      : !isWord ? place("pdf", (element, life) => { session.show(element, life); })
       : !look ? place("blank", () => {})
       : place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula); }),
     isWord && look && !session.whole.value && sentence(words.goesOn, {}, "side"),
     moreSection(session, module),
     vaultLinksLine(session),
+    mobileLimitLine(session),
   ];
 }
 

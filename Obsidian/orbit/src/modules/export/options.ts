@@ -21,14 +21,18 @@ const slots = (): Choices => ({ "": ["不显示", "Nothing"], "{{title}}": ["笔
 const slot = (key: Of<string>, name: Words) => ({ key, name, choices: slots, own: true }) as const;
 const fonts = (first: Words, cjk: boolean) => (doc: Document): Choices => ({ "": first, ...Object.fromEntries(fontChoices(cjk, doc).map(([id, label]) => [id, asWritten(label)])) });
 
-export const PAPER_CHOICES: Choices = {
+export const MOBILE_PAPER_CHOICES: Choices = {
   A4: ["A4", "A4"],
   A3: ["A3", "A3"],
   A5: ["A5", "A5"],
-  B5: ["B5", "B5"],
   Letter: ["美国信纸", "US Letter"],
   Legal: ["美国法律用纸", "US Legal"],
   Tabloid: ["美国小报", "US Tabloid"],
+};
+
+export const PAPER_CHOICES: Choices = {
+  ...MOBILE_PAPER_CHOICES,
+  B5: ["B5", "B5"],
   Custom: ["自定义大小", "Custom size"],
   Single: ["单张长页", "One long page"],
 };
@@ -78,6 +82,13 @@ export const more: readonly Group[] = [
     { key: "usePrintStyles", name: ["主题的打印样式", "Print styles of the theme"], note: ["加上主题和 CSS 片段专为打印准备的样式。", "Adds what the theme and your snippets keep for printing."] },
   ] },
 ];
+const MOBILE_OMITTED_LINES = new Set<Key>(["outline"]);
+export function moreFor(mobilePdf: boolean): readonly Group[] {
+  if (!mobilePdf) return more;
+  return more
+    .filter(group => group.id !== "hf")
+    .map(group => ({ ...group, lines: group.lines.filter(line => !MOBILE_OMITTED_LINES.has(line.key)) }));
+}
 const folded: readonly Key[] = ["openAfterExport", ...more.flatMap(({ lines }) => lines.map(({ key }) => key))];
 
 /** Every option as a value that a control writes. Numbers are kept as they are typed, and read within their limits. */

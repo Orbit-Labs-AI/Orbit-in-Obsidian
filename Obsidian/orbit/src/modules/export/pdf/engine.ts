@@ -1,11 +1,14 @@
+import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type {
   ElectronPrintOptions,
   ExportNoteRef,
   ExportRenderLifetime,
+  MobilePdfBackend,
   PdfDesktopBackend,
   PdfRenderHost,
   PdfPrintOptions,
   PdfSettings,
+  PrintSurfaceHandle,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
@@ -73,8 +76,10 @@ export class PrintDocument {
   readonly pages: readonly RenderedPageInput[] | null;
   readonly title: string;
   private readonly lifetime: ExportRenderLifetime;
+  private surface: PrintSurfaceHandle | null = null;
   private handle: PrintWindowHandle | null = null;
   private desktop: PdfDesktopBackend | null = null;
+  private mobile: MobilePdfBackend | null = null;
   win: Window | null = null;
   doc: Document | null = null;
   root: HTMLElement | null = null;
@@ -158,18 +163,32 @@ export class PrintDocument {
     if (this.destroyed) return;
     const desktop = await this.host.desktop();
     if (this.destroyed) return;
-    if (!desktop) {
-      throw new Error("The print window could not be opened.");
+    let surface: PrintSurfaceHandle;
+    if (desktop) {
+      this.desktop = desktop;
+      const handle = await desktop.openPrintWindow({ width: 900, height: 900 });
+      if (this.destroyed) {
+        handle.close();
+        return;
+      }
+      this.handle = handle;
+      surface = handle;
+    } else {
+      const mobile = (await this.host.mobilePdf?.()) ?? null;
+      if (this.destroyed) return;
+      if (!mobile) {
+        throw new Error("The print window could not be opened.");
+      }
+      this.mobile = mobile;
+      surface = mobile.openSurface({ width: 900, height: 900 });
+      if (this.destroyed) {
+        surface.close();
+        return;
+      }
     }
-    this.desktop = desktop;
-    const handle = await desktop.openPrintWindow({ width: 900, height: 900 });
-    if (this.destroyed) {
-      handle.close();
-      return;
-    }
-    this.handle = handle;
-    this.win = handle.win;
-    this.doc = handle.doc;
+    this.surface = surface;
+    this.win = surface.win;
+    this.doc = surface.doc;
     try {
       const doc = this.doc;
       const win = this.win as WindowWithEnhance;
@@ -181,7 +200,7 @@ export class PrintDocument {
       );
       doc.close();
       const hostWin = typeof window !== "undefined" ? (window as unknown as WindowWithEnhance) : undefined;
-      if (hostWin && typeof hostWin.globalEnhance === "function") {
+      if (hostWin && typeof hostWin.globalEnhance === "function" && typeof win.eval === "function") {
         win.eval.call(win, "(" + hostWin.globalEnhance.toString() + ")()");
       }
       const baseEl = qs<HTMLBaseElement>(doc, "base");
@@ -510,7 +529,10 @@ export class PrintDocument {
 
     const geom = computeGeometry(settings, this.noteW);
     const targetWidth = Math.max(100, Math.round(geom.layoutWidth));
-    if (Math.abs(win.innerWidth - targetWidth) > 2) {
+    const targetHeight = Math.max(100, Math.round(((geom.height - geom.top - geom.bottom) * PX) / geom.scale));
+    if (this.surface?.resize) {
+      this.surface.resize(targetWidth, targetHeight);
+    } else if (Math.abs(win.innerWidth - targetWidth) > 2) {
       await new Promise<void>(resolve => {
         const finish = () => {
           gWin().clearTimeout(timer);
@@ -520,7 +542,7 @@ export class PrintDocument {
         const timer = gWin().setTimeout(finish, 400);
         win.addEventListener("resize", finish);
         try {
-          win.resizeTo(targetWidth, Math.max(100, Math.round(((geom.height - geom.top - geom.bottom) * PX) / geom.scale)));
+          win.resizeTo(targetWidth, targetHeight);
         } catch {
           finish();
         }
@@ -574,6 +596,19 @@ export class PrintDocument {
     return { title: this.title, document: this.doc, root: this.root, geometry: this.geom };
   }
 
+  async prepareNativeRequest(options: PdfPrintOptions): Promise<NativePdfRequest> {
+    const page = this.preparedPage();
+    if (!this.mobile) throw new Error("The print window could not be opened.");
+    return this.mobile.prepareRequest(page, options);
+  }
+
+  async printToNative(options: PdfPrintOptions, signal?: AbortSignal): Promise<NativePdfRequest> {
+    const request = await this.prepareNativeRequest(options);
+    if (this.destroyed || !this.mobile) throw new Error("The print window could not be opened.");
+    await this.mobile.printToPdf(request, signal);
+    return request;
+  }
+
   async printToBytes(options: PdfPrintOptions): Promise<Uint8Array> {
     const { root, geometry } = this.preparedPage();
     if (!this.handle || !this.desktop) throw new Error("The print window could not be opened.");
@@ -614,10 +649,13 @@ export class PrintDocument {
     if (this.destroyed) return;
     this.destroyed = true;
     this.ready = false;
-    const handle = this.handle;
+    const surface = this.surface ?? this.handle;
+    this.surface = null;
     this.handle = null;
+    this.desktop = null;
+    this.mobile = null;
     try {
-      handle?.close();
+      surface?.close();
     } catch {
     }
     try {
