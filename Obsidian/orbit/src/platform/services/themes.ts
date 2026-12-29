@@ -1,5 +1,5 @@
 import type { App, Events } from "obsidian";
-import { Refusal, type Clock } from "../../kernel/index.ts";
+import { Refusal } from "../../kernel/index.ts";
 import { themeChanged, themeFiles, type ThemeFile, type Themes } from "../../contracts/services.ts";
 import { switchTheme, type BorrowedReport } from "../borrowed.ts";
 
@@ -17,14 +17,11 @@ const words = {
     en: "Obsidian did not put the theme on, so the window stays as it was. See in Obsidian's settings, under Appearance, whether themes are switched off.",
   },
 };
-/** Obsidian loads a theme a tenth of a second after it was chosen. */
-const patience = 3_000;
 const partOf = (path: string) => path + ".part";
 
-export function createObsidianThemes({ app, borrowed, clock, emit, signal }: {
+export function createObsidianThemes({ app, borrowed, emit, signal }: {
   readonly app: Pick<App, "vault" | "workspace">;
   readonly borrowed: BorrowedReport;
-  readonly clock: Pick<Clock, "wait">;
   readonly emit: (signal: typeof themeChanged, theme: string | null) => void;
   readonly signal: AbortSignal;
 }): Themes {
@@ -49,16 +46,6 @@ export function createObsidianThemes({ app, borrowed, clock, emit, signal }: {
   const whole = async (path: string) => {
     const text = await textOf(path), copy = text === null ? null : await textOf(partOf(path));
     return text !== null && copy !== null && text.length < copy.length && copy.startsWith(text) ? null : text;
-  };
-
-  /** Obsidian names the theme at once and loads it later; it doesn't load one that it holds back. */
-  const isOn = (theme: string) => borrowed.read("customCss", css => css.loadedTheme === undefined || css.loadedTheme === theme) ?? true;
-  const comesOn = async (theme: string) => {
-    if (isOn(theme)) return true;
-    const waiting = new AbortController();
-    const change = workspace.on("css-change", () => queueMicrotask(() => { if (isOn(theme)) waiting.abort(); }));
-    try { await clock.wait(patience, AbortSignal.any([waiting.signal, signal])); } finally { workspace.offref(change); }
-    return isOn(theme);
   };
 
   return {
@@ -95,8 +82,7 @@ export function createObsidianThemes({ app, borrowed, clock, emit, signal }: {
     },
     async wear(theme) {
       const before = worn();
-      await switchTheme(borrowed, theme);
-      if (!await comesOn(theme)) {
+      if (!await switchTheme(borrowed, theme)) {
         await switchTheme(borrowed, before ?? "");
         throw new Refusal("failed", words.unworn);
       }

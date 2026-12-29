@@ -17,7 +17,7 @@ Orbit 的外观是 Obsidian 的一个主题，名称为 `Orbit`，而不是插�
 | --- | --- |
 | 写入 `themes/Orbit/` 里缺少或较旧的文件：先 `theme.css`，后 `manifest.json` | 恢复原有内容 |
 | 在这台设备上记下本人自己的主题 | 收回写入的文件 |
-| 换上主题，并等到 Obsidian 加载完成 | 换回之前的主题，收回写入的文件 |
+| 换上主题，并等到 Obsidian 加载完成，不论这台设备读取要多久 | 换回之前的主题，收回写入的文件 |
 
 如果这个版本的 Obsidian 不允许插件更换主题，文件会保留，拒绝的说明会指出在哪里选择。`own` 换上记下的主题；那个主题已不存在时，换回 Obsidian 自带的外观。
 
@@ -44,6 +44,6 @@ node Obsidian/orbit/test/ui/look/measure.ts --numbers
 
 ## 测试
 
-`npm test -- modules/ui/look` 在模拟的 Obsidian 主题上运行这个操作，让每一步都失败一次，也让 Obsidian 在每一步之后结束一次。`node Obsidian/orbit/test/modules/ui/look.app.check.ts` 在隔离的 Obsidian 里分几部分走一遍：`first`、`start`、`own`、`refused`、`looks-en` 和 `looks-zh`。
+`npm test -- modules/ui/look` 在模拟的 Obsidian 主题上运行这个操作，让每一步都失败一次，也让 Obsidian 在每一步之后结束一次。`node Obsidian/orbit/test/modules/ui/look.app.check.ts` 在隔离的 Obsidian 里分几部分走一遍，各部分列在 `appParts` 中；`updated` 显示从没有这个选择的旧版 Orbit 更新后看到的首页。
 
 外观在 macOS、Windows、Linux、平板和手机上的做法相同。Windows、Linux 和真实手机尚未试过。

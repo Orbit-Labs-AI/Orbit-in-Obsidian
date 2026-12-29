@@ -243,7 +243,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
-    offer<Themes>(themes, createObsidianThemes({ app, borrowed, clock: time, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
+    offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),

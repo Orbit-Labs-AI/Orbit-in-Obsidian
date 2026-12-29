@@ -17,7 +17,7 @@ Orbit's look is a theme of Obsidian with the name `Orbit`, not a style of the pl
 | --- | --- |
 | Write what is missing or older in `themes/Orbit/`: `theme.css`, then `manifest.json` | What was there before is put back |
 | Remember the person's own theme on this device | The files are taken back |
-| Put the theme on, and wait until Obsidian has loaded it | The theme from before is on again, the files are taken back |
+| Put the theme on, and wait until Obsidian has loaded it, however long this device takes to read it | The theme from before is on again, the files are taken back |
 
 If this version of Obsidian doesn't let a plugin change the theme, the files stay and the refusal says where to choose it. `own` puts the remembered theme on, or Obsidian's own look if that theme is gone.
 
@@ -44,6 +44,6 @@ The last two need Chrome and an installed Obsidian. `record.ts` notes where Obsi
 
 ## Tests
 
-`npm test -- modules/ui/look` runs the operation on a stand-in of Obsidian's themes and lets every step fail and every step be the last one before Obsidian ends. `node Obsidian/orbit/test/modules/ui/look.app.check.ts` walks through it in an isolated Obsidian, in parts: `first`, `start`, `own`, `refused`, `looks-en` and `looks-zh`.
+`npm test -- modules/ui/look` runs the operation on a stand-in of Obsidian's themes and lets every step fail and every step be the last one before Obsidian ends. `node Obsidian/orbit/test/modules/ui/look.app.check.ts` walks through it in an isolated Obsidian; its parts are in `appParts`, and `updated` shows what somebody sees whose Orbit is older than the choice.
 
 The look works the same on macOS, Windows, Linux, tablets and phones. Windows, Linux and real phones have not been tried yet.

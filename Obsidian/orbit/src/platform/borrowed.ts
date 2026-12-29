@@ -5,6 +5,8 @@ export interface CustomCssApi {
   readonly loadedTheme?: string;
   setTheme(name: string): void;
   readThemes(): Promise<void> | void;
+  /** Ends when the window wears the theme that was named, or when Obsidian has held it back. */
+  loadTheme(): Promise<void>;
 }
 
 export interface VaultConfigApi {
@@ -52,7 +54,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export const BORROWED: readonly BorrowedEntry[] = [
   {
     id: "customCss",
-    path: "app.customCss.{theme,setTheme,readThemes}",
+    path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",
     feature: "ui.look",
     desktopOnly: false,
     missing: {
@@ -61,7 +63,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     },
     read(app) {
       const css = asRecord(asRecord(app)?.["customCss"]);
-      if (!css || typeof css["theme"] !== "string" || typeof css["setTheme"] !== "function" || typeof css["readThemes"] !== "function") return;
+      if (!css || typeof css["theme"] !== "string" || ["setTheme", "readThemes", "loadTheme"].some(name => typeof css[name] !== "function")) return;
       return css as unknown as CustomCssApi;
     },
   },
@@ -204,7 +206,8 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
   };
 }
 
-export async function switchTheme(report: BorrowedReport, name: string): Promise<void> {
+/** Answers whether the window wears the theme now, however long this device takes to read it. */
+export async function switchTheme(report: BorrowedReport, name: string): Promise<boolean> {
   const api = report.get("customCss");
   if (!api) throw new Refusal("off", report.explain("customCss"));
   try {
@@ -214,4 +217,5 @@ export async function switchTheme(report: BorrowedReport, name: string): Promise
     report.disable("customCss");
     throw new Refusal("off", report.explain("customCss"));
   }
+  return api.loadTheme().then(() => api.loadedTheme === undefined || api.loadedTheme === name, () => false);
 }

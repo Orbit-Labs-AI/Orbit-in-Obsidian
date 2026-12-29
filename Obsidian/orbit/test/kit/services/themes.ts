@@ -3,7 +3,7 @@ import type { Clock } from "../../../src/kernel/index.ts";
 
 type Heard = { readonly name: string; readonly hear: (what?: string) => void };
 
-/** What of Obsidian 1.16.2 has to do with themes: its settings folder, its configuration and `customCss`, which loads a theme a tenth of a second after it was named. */
+/** What of Obsidian 1.16.2 has to do with themes: its settings folder, its configuration and `customCss`, which reads and loads one thing after the other, and a theme by itself a tenth of a second after it was named. */
 export class ObsidianThemes {
   readonly files = new Map<string, string>();
   readonly folders = new Set<string>([".obsidian"]);
@@ -14,11 +14,14 @@ export class ObsidianThemes {
   before: (step: string) => void | Promise<void> = () => {};
   /** Themes that Obsidian holds back, as a company can order. */
   held = new Set<string>();
+  /** How long this device takes to read a theme from its disk. */
+  reading = 0;
   readonly #heard = new Set<Heard>();
   readonly #clock: Pick<Clock, "wait">;
   #installed = new Set<string>();
   #shown = "";
   #turn = 0;
+  #last: Promise<void> = Promise.resolve();
 
   constructor(clock: Pick<Clock, "wait">) { this.#clock = clock; }
 
@@ -28,28 +31,34 @@ export class ObsidianThemes {
 
   readonly customCss = {
     theme: "", loadedTheme: "",
-    readThemes: async () => {
+    readThemes: () => this.#inTurn(async () => {
       const nameOf = (text: string) => { try { return (JSON.parse(text) as { name?: unknown }).name; } catch { return undefined; } };
       this.#installed = new Set([...this.folders].flatMap(folder => {
         const name = /^\.obsidian\/themes\/([^/]+)$/.exec(folder)?.[1], said = this.files.get(folder + "/manifest.json");
         return name && said && this.files.has(folder + "/theme.css") && nameOf(said) === name ? [name] : [];
       }));
-    },
+    }),
+    loadTheme: () => this.#inTurn(async () => {
+      const { theme } = this.customCss, name = this.held.has(theme) || !this.#installed.has(theme) ? "" : theme;
+      if (name && this.reading) await this.#pause(this.reading);
+      const sheet = name && (this.files.get(`.obsidian/themes/${name}/theme.css`) ?? "");
+      if (sheet !== this.#shown) { this.#shown = sheet; this.trigger("css-change"); }
+      this.customCss.loadedTheme = name;
+    }),
     setTheme: (name: string) => {
       this.done.push("theme " + name);
       this.customCss.theme = name;
       if (this.config["cssTheme"] !== name) { this.config["cssTheme"] = name; this.trigger("config-changed", "cssTheme"); }
-      void this.#load();
+      void this.#soon();
     },
   };
 
-  async #load(): Promise<void> {
+  readonly #pause = (ms: number) => this.#clock.wait(ms, new AbortController().signal);
+  #inTurn(work: () => Promise<void>): Promise<void> { return this.#last = this.#last.then(work, work); }
+  async #soon(): Promise<void> {
     const turn = ++this.#turn;
-    await this.#clock.wait(100, new AbortController().signal);
-    if (turn !== this.#turn) return;
-    const { theme } = this.customCss, name = this.held.has(theme) || !this.#installed.has(theme) ? "" : theme, sheet = name && this.files.get(`.obsidian/themes/${name}/theme.css`)!;
-    if (sheet !== this.#shown) { this.#shown = sheet; this.trigger("css-change"); }
-    this.customCss.loadedTheme = name;
+    await this.#pause(100);
+    if (turn === this.#turn) await this.customCss.loadTheme();
   }
 
   trigger(name: string, what?: string): void { for (const one of [...this.#heard]) if (one.name === name) one.hear(what); }
@@ -58,7 +67,7 @@ export class ObsidianThemes {
     offref: (one: Heard) => { this.#heard.delete(one); },
   };
   /** The configuration of another device has arrived. */
-  arrives(theme: string): void { this.config["cssTheme"] = this.customCss.theme = theme; this.trigger("config-changed", "cssTheme"); void this.#load(); }
+  arrives(theme: string): void { this.config["cssTheme"] = this.customCss.theme = theme; this.trigger("config-changed", "cssTheme"); void this.#soon(); }
 
   install(name: string, sheet = `/* ${name} */`): void {
     this.folders.add(".obsidian/themes").add(`.obsidian/themes/${name}`);
@@ -74,7 +83,7 @@ export class ObsidianThemes {
     next.customCss.theme = String(this.config["cssTheme"] ?? "");
     return next;
   }
-  async start(): Promise<void> { await this.customCss.readThemes(); await this.#load(); }
+  async start(): Promise<void> { await this.customCss.readThemes(); await this.customCss.loadTheme(); }
 
   async #change(step: string, work: () => void): Promise<void> {
     await this.before(step);

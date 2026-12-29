@@ -30,7 +30,7 @@ async function device({ own = "", prepare, without }: Setting = {}) {
     if (without) delete obsidian.app.customCss;
     await world.finish(obsidian.start());
     const home = { host: { life: { ended: true } } }, ui = { host: { home, report: (error: unknown) => { reported.push(error); } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal) };
-    const service = createObsidianThemes({ app: obsidian.app, borrowed: probeBorrowed(obsidian.app, { desktop: false }), clock: mac.clock, emit: (signal, theme) => { bridge.emit(signal, theme); }, signal: life.signal }), bridge = createSignalBridge();
+    const service = createObsidianThemes({ app: obsidian.app, borrowed: probeBorrowed(obsidian.app, { desktop: false }), emit: (signal, theme) => { bridge.emit(signal, theme); }, signal: life.signal }), bridge = createSignalBridge();
     orbit = await world.finish(Orbit.open(mac.host(), [bridge.module, ...mac.modules], { ...mac.setup(), services: [offer(themes, service), offer(surroundings, { get dark() { return dark; } } as Surroundings), offer(screens, { for: () => ui as unknown as Screens })] }));
     await world.finish(orbit.part(bridge.module.of.id).start());
     orbit.me.items(startsWithOrbit, () => {});
@@ -150,6 +150,15 @@ test("Obsidian may end at any step: the next start finds the window as it was, o
     await one.set("orbit");
     assert.deepEqual([one.obsidian.shown, one.obsidian.files.get(manifest)], [carried["theme.css"], carried["manifest.json"]], `step ${at}, torn: ${torn}`);
   }
+});
+
+test("a phone may take its time to read the theme: the look is on when the answer comes", { tags: ["ui.look"] }, async () => {
+  const { obsidian, set } = await device({ own: "Minimal" });
+  obsidian.reading = 20_000;
+  assert.deepEqual(await set("orbit"), { before: "own", theme: "Minimal", kept: [] });
+  assert.equal(obsidian.shown, carried["theme.css"]);
+  assert.deepEqual(await set("own"), { before: "orbit", theme: "Orbit", kept: [] });
+  assert.equal(obsidian.shown, "/* Minimal */");
 });
 
 test("a theme that Obsidian holds back is taken off again and leaves nothing behind", { tags: ["ui.look"] }, async () => {
