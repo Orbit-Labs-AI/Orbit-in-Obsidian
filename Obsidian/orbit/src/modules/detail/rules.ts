@@ -1,0 +1,100 @@
+import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
+import type { Key, Name, Type } from "../../kernel/index.ts";
+import { samePerson, type Stamped } from "../../shared/author.ts";
+
+const holds = (one: { readonly for?: Workspace }, workspace: Workspace) => (one.for ?? workspace) === workspace;
+export const hasValue = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && value.length === 0);
+
+export function sentenceOf(data: ItemData, values: Values, workspace: Workspace): Sentence {
+  return data.sentences.find(one => holds(one, workspace) && (one.has ?? []).every(name => hasValue(values[name])))!;
+}
+export const nameOfField = (field: FieldData, workspace: Workspace): Name => workspace === "solo" && field.alone || field.name;
+
+export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: Stamped } }, person: string, workspace: string): boolean => samePerson(row.$.made, person) && row.workspace === workspace;
+
+export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<string> {
+  const { by, states } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
+  const fields = Object.entries(data.fields).filter(([name, field]) => holds(field, workspace) && !["rows", "advanced"].includes(field.in) && name in inputs).map(([name]) => name);
+  return new Set([...fields, ...states ? [states.field] : []]);
+}
+export function fitting(data: ItemData, workspace: Workspace, values: Values, restored = false): { readonly values: Values; readonly unfit: readonly string[] } {
+  const takes = takenByNew(data, workspace), { states } = data.creates!;
+  const fits = (name: string, value: unknown): boolean => {
+    if (!takes.has(name)) return false;
+    if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
+    const field = data.fields[name]!;
+    return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
+  };
+  const given = Object.entries(values).filter(([, value]) => value !== null && value !== undefined), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
+  return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
+}
+
+export type Control = "line" | "long" | "choice" | "switch" | "number" | "day" | "one" | "many" | "words";
+export function controlOf(type: Type<any>): Control {
+  if (type.merges === "words") return "long";
+  if (type.merges === "each") return type.of?.json["type"] === "string" && !type.of.keys ? "words" : "many";
+  if (type.options) return "choice";
+  if (type.keys) return "one";
+  if (type.json["format"] === "date") return "day";
+  if (type.json["type"] === "boolean") return "switch";
+  if (type.json["type"] === "number" || type.json["type"] === "integer") return "number";
+  if (type.json["type"] === "string" && !type.json["enum"]) return "line";
+  if (type.of) return controlOf(type.of);
+  throw new TypeError("no control changes a value of this type");
+}
+
+export interface Arranged {
+  readonly sentence: Sentence;
+  readonly facts: readonly string[];
+  readonly main: readonly string[];
+  readonly beside: readonly string[];
+  readonly advanced: readonly string[];
+  readonly add: readonly string[];
+}
+export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace): Arranged {
+  const sentence = sentenceOf(data, values, workspace), said = new Set(placesOf(sentence.words.en));
+  const facts: string[] = [], advanced: string[] = [], add: string[] = [], main: string[] = [], beside: string[] = [];
+  for (const [name, field] of Object.entries(data.fields)) {
+    if (!holds(field, workspace) || said.has(name) || ["title", "path", "text", "rows"].includes(field.in)) continue;
+    if (field.in === "advanced") advanced.push(name);
+    else if (hasValue(values[name]) || field.shown === "always" || (values[name] === null && !field.write && field.empty)) facts.push(name);
+    else if (field.write && may(name)) add.push(name);
+  }
+  const inOrder = Object.entries(parts).filter(([, part]) => holds(part, workspace)).sort(([a, x], [b, y]) => x.order - y.order || (a < b ? -1 : 1));
+  for (const [name, part] of inOrder) {
+    if (filled.has(name) || part.empty) (part.place === "main" ? main : beside).push(name);
+    else if (part.add && may(name)) add.push(name);
+  }
+  return { sentence, facts, main, beside, advanced, add };
+}
+
+export function ticked(text: string, { line, words, checked }: { readonly line: number; readonly words: string; readonly checked: boolean }): string | null {
+  const lines = text.split("\n"), found = /^((?:\s|>)*(?:[-*+]|\d{1,9}[.)])\s+\[)[^\]](\].*)$/s.exec(lines[line] ?? "");
+  if (!found || !found[2]!.includes(words)) return null;
+  lines[line] = `${found[1]}${checked ? "x" : " "}${found[2]}`;
+  return lines.join("\n");
+}
+
+export interface Trail { readonly among: readonly Key[]; readonly anchor: Key }
+export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
+  const at = among.indexOf(anchor);
+  return at < 0 ? null : among[at + step] ?? null;
+}
+
+export type Command = "next" | "previous" | "up" | "down" | "back" | "step" | "actions" | "undo";
+export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean; readonly prevented?: boolean }
+export function commandOf({ key, alt, mod, shift, composing, prevented }: Press, inside: "page" | "row" | "text" | "blank"): Command | null {
+  if (prevented || composing || shift || inside === "text") return null;
+  if (inside === "blank") return mod && !alt && key === "Enter" ? "step" : null;
+  if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
+  if (!alt || mod) return null;
+  if (key === "ArrowLeft") return "back";
+  return key === "ArrowDown" ? inside === "row" ? "down" : "next" : key === "ArrowUp" ? inside === "row" ? "up" : "previous" : null;
+}
+
+export function changed(list: readonly unknown[], { add = [], remove = [] }: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] }): readonly unknown[] {
+  const members = new Map(list.map(one => [JSON.stringify(one), one]));
+  for (const one of remove) members.delete(JSON.stringify(one));
+  for (const one of add) if (!members.has(JSON.stringify(one))) members.set(JSON.stringify(one), one);
+  return [...members.values()];
+}

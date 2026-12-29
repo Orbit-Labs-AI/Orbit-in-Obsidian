@@ -1,0 +1,216 @@
+import type { Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
+import type { ProjectKey as Project } from "../contracts/project.ts";
+import { rankKey } from "./rank.ts";
+import { readGraph, type GraphRead, type GraphTask } from "./graph/read.ts";
+
+type Tie = Prerequisite;
+type Day = NonNullable<Task["start"]>;
+type Other = { readonly title: string; readonly state: "open" | "finished" | "canceled" };
+type Row = Place & Pick<Task, "title" | "status" | "rank" | "start" | "due" | "prerequisites" | "related">
+  & Partial<Pick<Task, "$" | "archived">>;
+const state = {
+  todo: "open", backlog: "open", "in-progress": "running", "in-review": "running", done: "done", canceled: "dropped",
+} as const satisfies Record<Task["status"], GraphTask["state"]>;
+
+interface Options<P extends Place = Place> {
+  readonly today: string;
+  readonly deleted?: (key: Key) => P | undefined;
+  readonly other?: (key: string) => Other | undefined;
+}
+function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
+  const list = map.get(at);
+  if (list) list.push(key);
+  else map.set(at, [key]);
+}
+
+export const closed = (row: Pick<Row, "status">) => row.status === "done" || row.status === "canceled";
+
+const SHOWN_LEFT = 5;
+
+export function stayedInTrash(rows: readonly { readonly title: string }[]) {
+  const shown = rows.slice(0, SHOWN_LEFT), rest = rows.length - shown.length;
+  const zhNames = shown.map(one => `“${one.title}”`).join("、"), enNames = shown.map(one => `“${one.title}”`).join(", ");
+  const names = {
+    zh: rest > 0 ? `${zhNames}和另外 ${rest} 项` : zhNames,
+    en: rest > 0 ? `${enNames} and ${rest} more` : enNames,
+  } as const;
+  const places = shown.map((_, at) => `“{t${at}}”`), values: Record<string, string | number> = Object.fromEntries(shown.map((one, at) => [`t${at}`, one.title]));
+  if (rest > 0) values["rest"] = rest;
+  const zh = rest > 0 ? `${places.join("、")}和另外 {rest} 项` : places.join("、");
+  const en = rest > 0 ? `${places.join(", ")} and {rest} more` : places.join(", ");
+  const ask = {
+    words: {
+      zh: `${zh}不能一起恢复，会留在回收站。`,
+      en: `${en} can’t come back with it and ${rows.length === 1 ? "stays" : "stay"} in the trash.`,
+    },
+    with: values,
+  } as const;
+  return { names, ask };
+}
+
+export class TaskIndex<T extends Row, P extends Place = Place> {
+  readonly rows = new Map<Key, T>();
+  readonly children = new Map<Key, Key[]>();
+  readonly dependents = new Map<Tie, Key[]>();
+  readonly related = new Map<Tie, Set<Tie>>();
+  readonly circles = new Map<Key, Key[]>();
+  readonly missing = new Map<Key, Key>();
+  readonly #parent = new Map<Key, Key>();
+  readonly #project = new Map<Key, Project>();
+  readonly #gone = new Map<Key, P | undefined>();
+  readonly #options: Options<P>;
+  readonly #openBelow = new Set<Key>();
+  readonly #conflicts = new Set<Key>();
+  #read?: GraphRead;
+  #ready?: Set<string>;
+  #next?: Set<string>;
+
+  constructor(rows: Iterable<T>, options: Options<P>) {
+    this.#options = options;
+    for (const row of rows) {
+      const prior = this.rows.get(row.key);
+      if (prior) {
+        const a = JSON.stringify(prior), b = JSON.stringify(row);
+        if (a !== b) this.#conflicts.add(row.key);
+        if (a <= b) continue;
+      }
+      this.rows.set(row.key, row);
+    }
+    const settled = new Set<Key>();
+    for (const row of this.rows.values()) {
+      for (const key of row.prerequisites) add(this.dependents, key, row.key);
+      for (const key of row.related) {
+        this.#tie(key, row.key);
+        this.#tie(row.key, key);
+      }
+      if (!settled.has(row.key)) this.#place(row, settled);
+      const parent = this.#parent.get(row.key);
+      if (parent && this.rows.has(parent)) add(this.children, parent, row.key);
+      if (!row.archived && !closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
+    }
+  }
+
+  #tie(a: Tie, b: Tie) {
+    const set = this.related.get(a);
+    if (set) set.add(b);
+    else this.related.set(a, new Set([b]));
+  }
+
+  #deleted(key: Key) {
+    if (!this.#gone.has(key)) this.#gone.set(key, this.#options.deleted?.(key));
+    return this.#gone.get(key);
+  }
+
+  #place(row: Place, settled: Set<Key>) {
+    const path: Place[] = [];
+    let at: Place | undefined = row;
+    while (at && !settled.has(at.key)) {
+      settled.add(at.key);
+      path.push(at);
+      at = at.parent ? this.rows.get(at.parent) ?? this.#deleted(at.parent) : undefined;
+    }
+    const start = at && path.findIndex(one => one.key === at!.key);
+    let cut: Key | undefined, stood: Project | null = null;
+    if (start !== undefined && start >= 0) {
+      const circle = path.slice(start).map(one => one.key).sort();
+      cut = circle[0];
+      const live = circle.filter(key => this.rows.has(key));
+      for (const key of live) this.circles.set(key, live);
+      const pivot = path.findIndex(one => one.key === cut);
+      const from = [...path.slice(pivot), ...path.slice(start, pivot)].find(one => one.project ?? one.beforeMove);
+      stood = from ? from.project ?? from.beforeMove : null;
+      path.splice(start, 0, ...path.splice(pivot + 1));
+    }
+    while (path.length) {
+      const { key, parent, project } = path.pop()!;
+      const up = key === cut ? null : parent;
+      const known = up && this.rows.has(up);
+      const above = up && (known ? up : this.#parent.get(up));
+      if (above) this.#parent.set(key, above);
+      if (up && !known) {
+        const missing = this.#gone.get(up) ? this.missing.get(up) : up;
+        if (missing) this.missing.set(key, missing);
+      }
+      const effective = project ?? (key === cut ? stood : up && this.#project.get(up));
+      if (effective) this.#project.set(key, effective);
+    }
+  }
+
+  gone(): P[] {
+    for (const key of this.dependents.keys()) if (key.startsWith("task:") && !this.rows.has(key as Key)) this.#deleted(key as Key);
+    return [...this.#gone.values()].filter(one => one !== undefined);
+  }
+
+  goneAbove(key: Key): P | undefined {
+    const parent = this.rows.get(key)?.parent;
+    return parent && !this.rows.has(parent) ? this.#deleted(parent) : undefined;
+  }
+
+  parents(key: Key): Key[] {
+    const path: Key[] = [];
+    for (let up = this.#parent.get(key); up; up = this.#parent.get(up)) path.push(up);
+    return path.reverse();
+  }
+
+  project(key: Key) { return this.#project.get(key) ?? null; }
+  openBelow(key: Key) { return this.#openBelow.has(key); }
+
+  omitted(keys: readonly Key[]) {
+    const seen = new Set(keys), queue = [...keys], open: Key[] = [];
+    for (const at of queue) for (const child of this.children.get(at) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      const row = this.rows.get(child)!;
+      if (!row.archived && !closed(row)) open.push(child);
+      if (this.openBelow(child)) queue.push(child);
+    }
+    return open.sort();
+  }
+
+  get graph(): GraphRead {
+    if (this.#read) return this.#read;
+    const nodes: GraphTask[] = [], deleted = new Set<string>();
+    for (const key of this.dependents.keys()) {
+      if (key.startsWith("task:")) {
+        if (!this.rows.has(key as Key) && this.#deleted(key as Key)) deleted.add(key);
+      } else {
+        const tie = this.#options.other?.(key);
+        if (tie) nodes.push({ id: key, state: tie.state === "open" ? "open" : tie.state === "finished" ? "done" : "dropped", planned: false });
+      }
+    }
+    for (const row of this.rows.values()) {
+      const { key, status, start, due, rank, prerequisites } = row;
+      const parent = this.#parent.get(key) ?? this.missing.get(key);
+      nodes.push({
+        id: key, rank: rankKey(rank, key), prerequisites,
+        state: row.archived ? "dropped" : state[status],
+        planned: status === "todo",
+        conflicted: this.#conflicts.has(key) || this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
+        ...(start && { start }), ...(due && { due }), ...(parent && { parent }),
+      });
+    }
+    return this.#read = readGraph(nodes, { today: this.#options.today, deleted });
+  }
+
+  get ready(): ReadonlySet<string> { return this.#ready ??= new Set(this.graph.ready); }
+  get next(): ReadonlySet<string> { return this.#next ??= new Set(this.graph.next().map(row => row.id)); }
+
+  waiting(key: Key): Waiting[] {
+    const read = this.graph.task(key), result: Waiting[] = [];
+    if (!read) return result;
+    const seen = new Set<Key[]>();
+    for (const { id, reason, inheritedFrom } of read.waitingFor) {
+      const through = (inheritedFrom ?? null) as Key | null;
+      const circle = this.circles.get(id as Key);
+      if (circle && seen.has(circle)) continue;
+      if (circle) seen.add(circle);
+      const item = this.rows.get(id as Key) ?? this.#options.other?.(id);
+      if (circle || reason === "cycle") result.push({ on: "circle", tasks: (circle ?? [id as Key]).slice(0, 20) });
+      else if (!item || reason === "conflicted" || reason === "unknownState") result.push({ on: "not-here", through });
+      else result.push({ on: "prerequisite", key: id as Tie, title: item.title, through });
+    }
+    const start = read.waitingUntil;
+    if (start) result.push({ on: "start", day: start.day as Day, through: (start.inheritedFrom ?? null) as Key | null });
+    return result;
+  }
+}

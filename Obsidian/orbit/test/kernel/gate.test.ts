@@ -1,0 +1,216 @@
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert";
+import { test } from "node:test";
+import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
+import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
+import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
+import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { modules } from "../kit/world/modules/index.ts";
+import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
+import { toolsOf } from "../kit/world/platform/tools.ts";
+import { Hub } from "../kit/world/carriers.ts";
+import { Device, World } from "../kit/world/world.ts";
+
+const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
+const start = async (seed: number, more: readonly Module[] = []): Promise<{ world: World; mac: Device; orbit: Orbit }> => {
+  const world = new World(seed), mac = new Device(world, [...modules, ...more], "ada");
+  return { world, mac, orbit: await mac.open() };
+};
+function line(orbit: Orbit, via: string): { ask(message: object): void; answers: Answer[] } {
+  const answers: Answer[] = [], port: Port = { onmessage: null, postMessage: message => { answers.push(structuredClone(message) as Answer); } };
+  serve(orbit, orbit.as({ person: "ada" }, via), port);
+  return { ask: message => port.onmessage!({ data: structuredClone(message) }), answers };
+}
+
+test("the window, the command line and an agent's tool come through one gate and leave the same act", async () => {
+  const { world, orbit } = await start(1);
+  const input = { title: "Write the plan", due: "2027-01-15" };
+  await world.finish(orbit.me.call(createTask, input));
+  const cli = line(orbit, "cli");
+  cli.ask({ id: 1, call: "tasks.create", input });
+  await world.run();
+  const agent = orbit.as({ person: "ada", agent: { id: "alphaino", model: "opus" } }, "agent"), tool = toolsOf(orbit, agent).find(one => one.name === "tasks_create")!;
+  await world.finish(tool.execute("call-1", input));
+  const acts = (await world.finish(collect(orbit))).filter(act => act.op === "tasks.create");
+  strictEqual(acts.length, 3);
+  const core = acts.map(act => act.do.map(change => [change.in, change.set]));
+  deepStrictEqual(core[1], core[0]); deepStrictEqual(core[2], core[0]);
+  deepStrictEqual(acts.map(act => [act.via, act.by.agent?.id]), [["window", undefined], ["cli", undefined], ["agent", "alphaino"]]);
+
+  for (const wrong of [{ title: 7 }, { titel: "x" }, {}, { title: "x", due: "tomorrow" }]) {
+    await rejects(world.finish(orbit.me.call(createTask, wrong as any)), reason("invalid"));
+    cli.ask({ id: 2, call: "tasks.create", input: wrong });
+    await world.run();
+    const said = cli.answers.at(-1) as any;
+    strictEqual(said.refused.reason, "invalid");
+    const told = await world.finish(tool.execute(`bad-${JSON.stringify(wrong)}`, wrong));
+    strictEqual(told.text, `invalid: ${said.refused.message}`, "all of them hear the same sentence");
+  }
+});
+
+async function collect(orbit: Orbit) { const acts = []; for await (const some of orbit.store.log.all()) acts.push(...some); return acts.sort((a, b) => a.n - b.n); }
+
+test("only the person in the window does what only a person may do", async () => {
+  const { world, orbit } = await start(2), agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
+  const { out: { id } } = await world.finish(agent.call(createTask, { title: "Work" }));
+  await world.finish(agent.call(changeTask, { id, status: "done" }));
+  for (const other of [agent, orbit.as({ person: "ada" }, "cli"), orbit.as({ person: "ada" }, "follow:x.y"), orbit.as({ person: "ada", agent: { id: "x" } }, "window")]) await rejects(world.finish(other.call(acceptTask, { id })), reason("person"));
+  ok(!toolsOf(orbit, agent).some(tool => tool.name === "tasks_accept"), "it is not even offered");
+  await world.finish(orbit.me.call(acceptTask, { id }));
+  strictEqual(orbit.store.table(tasks).get(id)?.accepted, "ada");
+});
+
+test("a repeated call does nothing twice: at once, later, after a restart, and on a second device", async () => {
+  const { world, mac, orbit } = await start(3), call = { title: "Once" }, key = "k1";
+  const [first, second] = await world.finish(Promise.all([orbit.me.call(createTask, call, { key }), orbit.me.call(createTask, call, { key })]));
+  deepStrictEqual([first!.out, second!.again], [second!.out, true]);
+  const third = await world.finish(orbit.me.call(createTask, call, { key }));
+  deepStrictEqual([third.out, third.act, third.again], [first!.out, first!.act, true]);
+  await rejects(world.finish(orbit.me.call(createTask, { title: "Other" }, { key })), reason("reused"));
+  mac.cut("power");
+  await mac.open();
+  strictEqual((await world.finish(mac.orbit.me.call(createTask, call, { key }))).act, first!.act);
+  strictEqual((await world.finish(mac.orbit.as({ person: "ada", agent: { id: "a" } }, "agent").call(createTask, call, { key }))).again, undefined, "a key belongs to its caller");
+
+  const mini = new Device(world, modules, "ada"), hub = new Hub(world);
+  await mini.open();
+  strictEqual((await world.finish(mini.orbit.me.call(createTask, call, { key }))).out.id, first!.out.id, "the same key makes the same record while the devices are apart");
+  for (const device of [mac, mini, mac, mini]) { await world.finish(hub.meet(device, "sync")); await world.finish(device.orbit.still()); }
+  for (const { orbit: { store } } of [mac, mini]) {
+    strictEqual([...store.table(tasks).all()].filter(task => task.id === first!.out.id).length, 1);
+    deepStrictEqual(store.table(tasks).rivals(first!.out.id), [], "equal values are no conflict");
+  }
+});
+
+test("a dry run shows what would change and changes nothing", async () => {
+  const { world, orbit } = await start(4), { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Root" }));
+  for (let i = 0; i < 30; i++) await world.finish(orbit.me.call(createTask, { title: `Leaf ${i}`, parent: id }));
+  const before = orbit.store.state(), files = [...orbit.store.log.files.keys()].length;
+  const { would, act, out } = await world.finish(orbit.me.call(moveBranch, { id, due: "2027-05-01" }, { dry: true }));
+  deepStrictEqual([would?.length, act, out.moved], [31, undefined, 31]);
+  deepStrictEqual([orbit.store.state(), orbit.store.log.files.size], [before, files]);
+
+  const { act: moved } = await world.finish(orbit.me.call(moveBranch, { id, due: "2027-05-01" }));
+  const wrote = (await world.finish(collect(orbit))).find(one => one.act === moved)!;
+  deepStrictEqual(wrote.do, would, "the dry run told the truth, and thirty-one records are one act");
+  await world.finish(orbit.me.call(undo, { act: moved! }));
+  strictEqual(orbit.store.state().length > 0 && [...orbit.store.table(tasks).all()].every(task => task.due === null), true, "one step takes all of it back");
+});
+
+test("a change names what the person saw; only that is compared", { tags: ["store.atomic-staging"] }, async () => {
+  const { world, orbit } = await start(5), { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Seen" }));
+  const ben = orbit.as({ person: "ben" }, "window");
+  await world.finish(ben.call(changeTask, { id, title: "Changed by Ben" }));
+  await rejects(world.finish(orbit.me.call(changeTask, { id, title: "Mine" }, { expect: { [`tasks/${id}`]: { title: "Seen" } } })), error => {
+    const [change] = (error as Refusal).detail as any[];
+    deepStrictEqual([change.field, change.saw, change.now, change.by.person], ["title", "Seen", "Changed by Ben", "ben"]);
+    return reason("stale")(error);
+  });
+  await world.finish(orbit.me.call(changeTask, { id, status: "doing" }, { expect: { [`tasks/${id}`]: { status: "open" } } }));
+  strictEqual(orbit.store.table(tasks).get(id)?.status, "doing");
+});
+
+test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", async () => {
+  const { world, orbit } = await start(6), { me } = orbit, say = <T>(work: PromiseLike<T>): Promise<T> => world.finish(work);
+  const { out: { id } } = await say(me.call(postComment, { on: "page:x", text: "Fix it" }));
+  const { act, out: { task } } = await say(me.call(commentToTask, { id }));
+  await say(me.call(undo, { act: act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(task), orbit.store.table(comments).get(id)?.task], [undefined, null]);
+
+  const { out: { id: one } } = await say(me.call(createTask, { title: "A", body: "Long text", people: ["ben"] }));
+  const { act: changed } = await say(me.call(changeTask, { id: one, title: "B", people: ["cy"], due: "2027-01-01" }));
+  await say(me.call(changeTask, { id: one, title: "C" }));
+  deepStrictEqual((await say(me.call(undo, { act: changed! }))).out, { undone: 3, kept: [`tasks/${one}/title`] });
+  const now = orbit.store.table(tasks).get(one)!;
+  deepStrictEqual([now.title, now.people, now.due], ["C", ["ben"], null]);
+  strictEqual((await say(me.call(undo, { act: changed! }))).out.undone, 0);
+
+  const before = JSON.stringify([now.title, now.people, now.status]);
+  const { act: gone } = await say(me.call(deleteTask, { id: one }));
+  strictEqual(orbit.store.table(tasks).fate(one), "deleted");
+  const { act: back } = await say(me.call(undo, { act: gone! }));
+  const again = orbit.store.table(tasks).get(one)!;
+  strictEqual(JSON.stringify([again.title, again.people, again.status]), before);
+  strictEqual((await say(orbit.store.archive.text(tasks, one, "body"))).text, "Long text");
+  ok(back);
+});
+
+test("a call can be watched and stopped; stopped before its decision it leaves nothing", async () => {
+  const { world, mac, orbit } = await start(7), text = `<title>Plain</title><meta property="og:title" content="A &amp; B"><meta name="description" content='It says "hello"'>`;
+  mac.web = async (_, signal) => { await world.pause(50); signal.throwIfAborted(); return text; };
+  {
+    const steps: string[] = [], call = orbit.me.call(fetchCard, { url: "https://example.org/a" });
+    void (async () => { for await (const step of call) steps.push(step); })();
+    const { out: { id } } = await world.finish(call);
+    deepStrictEqual(steps, ["asking", "reading"]);
+    const card = orbit.store.table(cards).get(id)!;
+    deepStrictEqual([card.title, card.about], ["A & B", "It says \"hello\""]);
+
+    const files = orbit.store.log.files.size;
+    for (const how of ["signal", "cancel", "switch"] as const) {
+      const stop = new AbortController(), other = orbit.me.call(fetchCard, { url: `https://example.org/${how}` }, { signal: stop.signal });
+      const ended = other.then(() => "done", error => (error as Refusal).reason);
+      await world.run(world.now + 10);
+      if (how === "signal") stop.abort(); else if (how === "cancel") other.cancel(); else void orbit.me.call(switchModule, { module: "cards", on: false, for: "person" }, { press: orbit.press() }).then(() => undefined, () => undefined);
+      strictEqual(await world.finish(ended), how === "switch" ? "off" : "cancelled");
+    }
+    strictEqual(orbit.store.log.files.size, files + 1, "only the switch itself was written");
+  }
+});
+
+test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", { tags: ["ops.request-errors"] }, async () => {
+  const things = collection({ id: "things", feature: "things.add", key: { id: text(40) }, fields: { name: text(20) } }), bad = (name: string) => operation({ name: `things.${name}`, does: name === "reads" ? "read" as const : "write" as const, words: { en: name, zh: name }, input: shape({}) });
+  const operations = { waits: bad("waits"), steals: bad("steals"), throws: bad("throws"), reads: bad("reads"), keeps: bad("keeps") };
+  const part = contract({ id: "things", words: { en: "Things", zh: "东西" }, collections: [things], reads: [tasks], operations });
+  let kept: any;
+  const { world, orbit } = await start(8, [{ of: part, load: async () => ({ default: implement(part, () => ({ operations: {
+    waits: { do: (async (tx: any) => { tx.create(things, { name: "a" }); }) as any },
+    steals: { do: tx => { tx.create(tasks, { title: "x", status: "open", people: [], waitsFor: [] }); } },
+    throws: { do: tx => { tx.create(things, { name: "b" }); throw new TypeError("oops"); } },
+    reads: { do: tx => { tx.create(things, { name: "c" }); } },
+    keeps: { do: tx => { kept = tx; } },
+  } })) }) }]);
+  for (const one of [operations.waits, operations.steals, operations.throws, operations.reads]) await rejects(world.finish(orbit.me.call(one, {})), reason("failed"));
+  await world.finish(orbit.me.call(operations.keeps, {}));
+  let refused: unknown;
+  try { kept.create(things, { name: "late" }); } catch (error) { refused = error; }
+  strictEqual((refused as Refusal).reason, "failed");
+  strictEqual([...orbit.store.table(things).all()].length, 0);
+  strictEqual(orbit.store.log.files.size, 0);
+});
+
+test("rights are asked before every act with what it would change, and if they cannot be asked nothing is written", async () => {
+  const asked: string[] = [], guard = contract({ id: "access", words: { en: "Rights", zh: "权限" }, guards: true, reads: [tasks] });
+  let broken = false;
+  const { world, orbit } = await start(9, [{ of: guard, load: async () => { if (broken) throw new Error("rules cannot be read"); return { default: implement(guard, () => ({ may: ({ by, operation: { id: name }, changes }) => {
+    asked.push(`${name}:${changes?.length ?? "?"}`);
+    if (by.person !== "ada" && changes?.some(change => change.in === "tasks" && "title" in change.set)) throw new Refusal("forbidden", "only Ada names tasks");
+  } })) }; } }]);
+  const ben = orbit.as({ person: "ben" }, "window");
+  const { out: { id }, act } = await world.finish(orbit.me.call(createTask, { title: "Hers" }));
+  await world.finish(ben.call(changeTask, { id, status: "doing" }));
+  await rejects(world.finish(ben.call(changeTask, { id, title: "His" })), reason("forbidden"));
+  await rejects(world.finish(ben.call(postComment, { on: "x", text: "y" }).then(({ out }) => ben.call(commentToTask, out))), reason("forbidden"), "also inside another operation");
+  await world.finish(orbit.me.call(changeTask, { id, title: "Second name" }));
+  strictEqual(orbit.store.table(tasks).get(id)?.title, "Second name");
+  ok(asked.includes("tasks.change:1") && act);
+
+  broken = true;
+  const other = await start(10, [{ of: guard, load: async () => { throw new Error("rules cannot be read"); } }]);
+  await rejects(other.world.finish(other.orbit.me.call(createTask, { title: "x" })), reason("forbidden"));
+  await other.world.finish(other.orbit.me.call(switchModule, { module: "access", on: false, for: "person" }, { press: other.orbit.press() }));
+  await other.world.finish(other.orbit.still());
+  await other.world.finish(other.orbit.me.call(createTask, { title: "x" }));
+});
+
+test("a setting is checked by its declaration, travels as a record and has a normal value", async () => {
+  const { world, orbit } = await start(11), rows: number[] = [], end = new AbortController();
+  const { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Finished" }));
+  await world.finish(orbit.me.call(changeTask, { id, status: "done" }));
+  await rejects(world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "maybe" }, for: "person" })), reason("invalid"));
+  await world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "yes" }, for: "person" }));
+  void orbit.show("tasks.board", { show: (all: unknown[]) => rows.push(all.length) }, end.signal);
+  await world.run();
+  deepStrictEqual(rows, [1]);
+  end.abort();
+  deepStrictEqual((await world.finish(orbit.me.call(findTasks, { words: "FIN" }))).out, { found: [id] });
+});
