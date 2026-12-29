@@ -1,10 +1,9 @@
 import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
-import { Refusal, type Draw, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
+import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
   AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import type { belongsTo } from "../../shared/model/profiles.ts";
 import { onlyPayer } from "./next.ts";
 import { money, pays } from "./words.ts";
 
@@ -39,19 +38,19 @@ const rank = ({ blocked, provider }: Option, mine: ReadonlySet<string>) => !bloc
 const priceOf = ({ price, dearest }: Pick<Option, "price" | "dearest">): Words => !dearest.read && !dearest.written ? { zh: "价格未知", en: "price unknown" }
   : { zh: `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元`, en: `about $${price.read} to read and $${price.written} to write a million tokens` };
 
-type Owned = ReturnType<typeof belongsTo>;
+type Approvals = (look: Look) => readonly Rec<typeof consents>[];
 const purposeOf = (screen: Screen) => (screen.input as { work?: Work } | null)?.work ?? "answers";
 type Continue = (work: Work) => Promise<void>;
 
 const PickModel = component({
-  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<Continue>(), owns: s.own<Owned>() }, ...quiet,
+  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<Continue>(), approvals: s.own<Approvals>() }, ...quiet,
 }, ui => {
-  const { screen, stay, goOn, owns } = ui.props.peek(), work = purposeOf(screen), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
+  const { screen, stay, goOn, approvals } = ui.props.peek(), work = purposeOf(screen), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
   const levelFor = ({ levels }: Option) => levels.find(one => one === level.peek()) ?? levels.find(one => one === "medium") ?? levels[0] ?? "";
   const pick = (one: Option) => { level.value = levelFor(one); picked.value = one.model; };
   const mine = derived(() => accounts.value && new Set(accounts.value.filter(one => one.state === "ready").map(one => one.provider)));
   const all = derived(() => { const own = mine.value; return own ? listed.value.toSorted((a, b) => rank(a, own) - rank(b, own)) : []; });
-  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => [...stay.all(consents)].some(row => owns(row) && row.account === account && row.notice)));
+  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => approvals(stay).some(row => row.account === account)));
   let begun = false;
   const loaded = state(false);
   /** Who chooses for the first time finds the usual model of his own account marked. */
@@ -114,9 +113,9 @@ function limitsOf({ work, answer, month: { limit } }: Terms): Words {
 }
 
 const ReadTerms = component({
-  id: "model-terms", name: ["同意发送", "Agree to send"], purpose: ["说清内容发给谁、由谁付费、多少钱，然后才能同意；也在这里收回同意。", "Says who receives what, who pays and at which price before one agrees; the yes is taken back here too."], props: { ...parts, owns: s.own<Owned>() }, ...quiet,
+  id: "model-terms", name: ["同意发送", "Agree to send"], purpose: ["说清内容发给谁、由谁付费、多少钱，然后才能同意；也在这里收回同意。", "Says who receives what, who pays and at which price before one agrees; the yes is taken back here too."], props: { ...parts, approvals: s.own<Approvals>() }, ...quiet,
 }, ui => {
-  const { screen, stay, owns } = ui.props.peek(), now = state<Of<typeof status.output> | null>(null), plan = state<{ readonly notice: string; readonly seal: string } | null>(null), before = state<Words | null>(null), { act, trouble } = trying(ui);
+  const { screen, stay, approvals } = ui.props.peek(), now = state<Of<typeof status.output> | null>(null), plan = state<{ readonly notice: string; readonly seal: string } | null>(null), before = state<Words | null>(null), { act, trouble } = trying(ui);
   const work = purposeOf(screen);
   const inputOf = ({ work, account, model, notice }: Terms) => ({ work, account, model, notice });
   const prepare = (terms: Terms) => act(async () => {
@@ -129,7 +128,7 @@ const ReadTerms = component({
     const { terms } = answer;
     if (!terms) return;
     if (asks() && plan.peek()?.notice !== terms.notice) ui.life.after(0, () => { void prepare(terms); });
-    const old = [...stay.all(consents)].find(one => owns(one) && one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === work && one.notice && one.notice !== terms.notice);
+    const old = approvals(stay).find(one => one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === work && one.notice !== terms.notice);
     before.value = old?.read?.disclosure ?? null;
   }, () => { trouble.value = failed; }));
   const agree = (terms: Terms, event: Event) => act(async () => {
@@ -189,6 +188,6 @@ const MonthUse = component({
   };
 });
 
-export const picker = (goOn: Continue, owns: Owned): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn, owns })); };
-export const reader = (owns: Owned): Draw => (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay, owns })); };
+export const picker = (goOn: Continue, approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn, approvals })); };
+export const reader = (approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay, approvals })); };
 export const spendingView: Draw = (screen, stay) => { mount(screen, stay, () => h(MonthUse, { screen, stay })); };

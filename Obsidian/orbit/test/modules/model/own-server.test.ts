@@ -47,7 +47,7 @@ test("changing members on a shared device hides the previous member's server, pa
   await rejects(it.press(checkServer, { server }), code("gone"));
   await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
   await rejects(it.remove(server), code("gone"));
-  ok(!(await it.press(listModels, {})).out.models.some(m => m.provider === server));
+  ok(!(await it.world.finish(it.here.orbit.me.call(listModels, {}))).out.models.some(model => model.provider === server));
   strictEqual((await it.ask()).choice, null);
   strictEqual((await it.ask({ work: "vectors" })).choice, null);
   deepStrictEqual((await it.press(listModels, { work: "vectors" })).out.models, []);

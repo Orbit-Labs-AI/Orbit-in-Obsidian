@@ -203,7 +203,7 @@ test("another member on a shared device does not inherit a connected Pi DeviceAc
   await here.close();
   await startAs("bob");
   const bobProc = access.processes(fake.service).for({
-    by: { person: "bob" }, module: "agent", signal: life.signal, via: "window", pressed: false, takePress: () => false,
+    by: { person: "bob" }, module: "agent", signal: life.signal, via: "window", pressed: false,
   });
   await assert.rejects(async () => {
     const h = bobProc.open({ program: "/opt/bin/pi", args: ["--agent-dir", "~/.orbit-pi-12345678901234567890", "--mode", "rpc"] }, life.signal);

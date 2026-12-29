@@ -17,8 +17,8 @@ interface Option {
 }
 
 const hosted = {
-  vectors: { id: "gemini-embedding-2", name: "Gemini Embedding 2", api: "google-embeddings", window: 8_192, input: 0.20 },
-  ranking: { id: "gemini-decision-1", name: "Gemini Decision 1", api: "google-decisions", window: 262_144, input: 0.10 },
+  vectors: { id: "gemini-embedding-2", name: "Gemini Embedding 2", api: "google-embeddings", contextWindow: 8_192, input: 0.20 },
+  ranking: { id: "gemini-decision-1", name: "Gemini Decision 1", api: "google-decisions", contextWindow: 262_144, input: 0.10 },
 } as const;
 
 const bytes = new TextEncoder();
@@ -27,25 +27,25 @@ function matchesBatch(body: Part, id: string): boolean {
     && body.requests.every(row => only(row, ["model", "content", "outputDimensionality"]) && row.model === "models/" + id
       && row.outputDimensionality === 768 && only(row.content, ["parts"]) && Array.isArray(row.content.parts)
       && row.content.parts.length === 1 && only(row.content.parts[0], ["text"]) && typeof row.content.parts[0].text === "string"
-      && bytes.encode(row.content.parts[0].text).length <= hosted.vectors.window);
+      && bytes.encode(row.content.parts[0].text).length <= hosted.vectors.contextWindow);
 }
 
 function matchesDecision(body: Part, id: string): boolean {
   if (!only(body, ["model", "input", "questions"]) || body.model !== id || typeof body.input !== "string" || !isPart(body.questions)) return false;
-  if (bytes.encode(body.input).length > hosted.ranking.window) return false;
+  if (bytes.encode(body.input).length > hosted.ranking.contextWindow) return false;
   const questions = Object.entries(body.questions);
   return questions.length > 0 && questions.length <= 20 && questions.every(([key, value], index) => key === "find" + index
     && only(value, ["type", "instructions"]) && value.type === "noul" && typeof value.instructions === "string");
 }
 
 function googleOption(work: SearchWork): Option {
-  const { id, name, api, window, input } = hosted[work];
+  const { id, name, api, contextWindow, input } = hosted[work];
   const path = work === "vectors" ? "models/" + id + ":batchEmbedContents" : "decisions";
   const fits = work === "vectors" ? matchesBatch : matchesDecision;
   return {
     providerName: google.name,
     model: { provider: google.provider, id, name, api, input: ["text"], reasoning: false, supportedThinkingLevels: [],
-      maxTokens: 0, contextWindow: window, cost: { input, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      maxTokens: 0, contextWindow, cost: { input, output: 0, cacheRead: 0, cacheWrite: 0 } },
     route: {
       provider: google.provider, name: google.name, api, whole: true, methods: ["api-key"], headers: [], query: "",
       address: () => new URL("/v1beta/" + path, google.address(id)).href, least: () => 0,

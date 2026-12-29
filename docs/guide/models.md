@@ -8,13 +8,13 @@ Orbit works with your notes before any model is connected. When you want Alphain
 
 Use this section when adding a model account for the first time or replacing a key.
 
-Press **Connect an account**, choose a **Provider**, enter an **Account name**, paste your **API key**, and press **Connect**. You can add several accounts at one provider and choose which one pays. Only the member who added an account or local model server can use it on this device. Never paste a sign-in code, token or subscription login into a key field.
+Press **Connect an account**, choose a **Provider**, enter an **Account name**, paste your **API key**, and press **Connect**. You can add several accounts at one provider and choose which one pays. On this device you can use only the accounts and local model servers you added. Never paste a sign-in code, token or subscription login into a key field.
 
 Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. Replacing a key ends the old key and any earlier permission to send through it.
 
-**Use a Pi subscription on a computer.** Install Pi 1.12 or later. Under **Other agent programs**, press **Check again**. Under **Add a Pi subscription**, choose **ChatGPT (Codex)**, **GitHub Copilot** or **Google AI Ultra**. Run the command shown for your profile in a terminal. Sign in with Pi, then press **Check sign-in** in Orbit. Read the notice, press **Connect**, and choose a model when asking `@Pi`. This does not sign AlphainO in or pass it a token.
+Use a Pi subscription on a computer. Install Pi 1.12 or later. Under Other agent programs, press Check again. Under Add a Pi subscription, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra. Run the command shown for your profile in a terminal. Sign in with Pi, then press Check sign-in in Orbit. Read the notice, press **Connect**, and choose a model when asking `@Pi`. This does not sign AlphainO in or pass it a token.
 
-Each profile uses its own Pi directory outside the vault, separate from your usual Pi settings. You can add a second profile at the same provider. **Select and check** switches profiles and requires a new agreement. To sign out, run the logout command shown for that profile and check again. **Disconnect** stops Orbit from using Pi without signing you out. A missing sign-in never triggers a switch to an API key.
+Each profile uses its own Pi directory outside the vault, separate from your usual Pi settings. You can add a second profile at the same provider. Select and check switches profiles and requires a new agreement. To sign out, run the logout command shown for that profile and check again. Disconnect stops Orbit from using Pi without signing you out. A missing sign-in never triggers a switch to an API key.
 
 ## Choose model and thinking level
 
@@ -26,7 +26,7 @@ If the model offers more than one **Thinking level**, pick one in that window or
 
 To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
 
-**Search models require a computer.** Connect a Google API account or a server of your own to choose a model for **Semantic search** and another for **Result ranking**. Review each use separately. Google receives eligible passages and queries for semantic search, or your query and up to 20 excerpts for ranking. On its free tier Google may use this content to improve its products. Switching the paying account stops a pending search. **Turn off** withdraws permission for that use alone. Choosing the model again requires your approval.
+Search models require a computer. Connect a Google API account or a server of your own to choose a model for semantic search and another for result ranking. Review each use separately. Google receives eligible passages and queries for semantic search, or your query and up to 20 excerpts for ranking. On its free tier Google may use this content to improve its products. Switching the paying account stops a pending search. **Turn off** withdraws permission for that use alone. Choosing the model again requires your approval.
 
 ## Know what leaves this device
 

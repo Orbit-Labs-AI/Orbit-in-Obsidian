@@ -4,7 +4,7 @@ import { choiceFor, choices, choose, chooseAccount, consents, createConsent, lis
 import { connected, connecting } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { surroundings } from "../../contracts/services.ts";
-import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Tx, type Words } from "../../kernel/index.ts";
+import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
 import { spendingView, reader, picker } from "./dialogs.ts";
@@ -38,10 +38,6 @@ interface LoadedSupply {
 export default implement(modelModule, async context => {
   const mine = belongsTo(context), owner = digest(JSON.stringify([context.device, ownerId(context)]));
   const paying = (look: Look) => [...look.all(payers)].filter(mine), ownServers = (look: Look) => [...look.all(servers)].filter(mine);
-  const myConsents = (look: Look) => [...look.all(consents)].filter(mine);
-  const revoke = (tx: Tx, matches: (row: Rec<typeof consents>) => boolean) => {
-    for (const row of myConsents(tx)) if (row.notice && matches(row)) tx.change(consents, row.key, { notice: "" });
-  };
   const choiceKeyOf = (work: Work) => `${choiceFor(work)}-${owner}` as const;
   const choiceRow = (look: Look, work: Work = "answers") => {
     const own = look.get(choices, choiceKeyOf(work));
@@ -51,6 +47,12 @@ export default implement(modelModule, async context => {
     const prefix = `${choiceFor(work)}-`;
     return [...look.all(choices)].find(row => mine(row) && row.key.startsWith(prefix));
   };
+  const approvals = (look: Look) => [...look.all(consents)].filter(row => {
+    if (!mine(row) || !row.notice) return false;
+    if (!row.work || row.work === "answers") return true;
+    const selected = choiceRow(look, row.work);
+    return selected?.model === row.model && selected.$.last.n < row.$.last.n;
+  });
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
   let person: Stay | undefined;
@@ -152,7 +154,7 @@ export default implement(modelModule, async context => {
     if ("why" in plan) return { terms: null, plan: null, blocked: plan };
     const { problem, ...month } = monthFrom(look, all);
     const terms = termsOf(plan, month, choiceRow(look, work)?.$.revision);
-    return { terms, plan, blocked: withheld(terms, myConsents(look), seal, problem) };
+    return { terms, plan, blocked: withheld(terms, approvals(look), seal, problem) };
   };
   let keys: Keys | undefined;
   const { door, reserve, settle, spent, used } = doorOf(context, { keys: () => keys, known: need, stands, choiceRow });
@@ -195,7 +197,6 @@ export default implement(modelModule, async context => {
         do(tx, { work: asked, model, level }, { all, catalogue }) {
           const work = asked ?? "answers", current = choiceRow(tx, work);
           const back = { ...asked && { work }, model: current?.model ?? null, ...current?.level && { level: current.level } };
-          if (work !== "answers" && current?.model && current.model !== model) revoke(tx, row => row.work === work && row.model === current.model);
           if (model === null) {
             if (level !== undefined) return refuse("level", choose.refuses.level);
             if (current) tx.change(choices, current.key, { model: null, level: null, name: "" });
@@ -244,10 +245,12 @@ export default implement(modelModule, async context => {
       reserveRequest: reserve,
       settleRequest: settle,
       deleteConsent(tx, { account, work }) {
-        revoke(tx, row => row.account === account && (!work || (row.work ?? "answers") === work));
+        for (const row of [...tx.all(consents)]) {
+          if (mine(row) && row.account === account && row.notice && (!work || (row.work ?? "answers") === work)) tx.change(consents, row.key, { notice: "" });
+        }
       },
     },
-    gives: { "model.accounts": drawAccounts(ownServers), "model.pick": picker(goOn, mine), "model.terms": reader(mine), "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door), "model.vectors": vectorMaker(() => door),

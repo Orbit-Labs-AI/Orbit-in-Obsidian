@@ -171,7 +171,7 @@ export const choose = operation({
     if (work && work !== "answers") return model === null ? (language === "zh" ? `不再用模型${what}` : `Use no model for this: ${what}`) : language === "zh" ? `用 ${model} ${what}` : `Choose ${model} for this: ${what}`;
     return model === null ? (language === "zh" ? "取消模型选择" : "Clear the model choice") : language === "zh" ? `选择模型 ${model}` : `Choose ${model}`;
   },
-  writes: [writes(choices, { create: true, fields: ["model", "name", "level"] }), writes(consents, { fields: ["notice"] })],
+  writes: [writes(choices, { create: true, fields: ["model", "name", "level"] })],
   refuses: {
     unready, gone: { zh: "这个模型不在目录里。", en: "This model isn't in the list." },
     level: { zh: "请选择这个模型提供的思考档位。", en: "Choose a thinking level that this model offers." },
