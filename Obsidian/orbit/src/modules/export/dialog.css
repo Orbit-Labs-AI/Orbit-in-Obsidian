@@ -276,6 +276,42 @@
     color: var(--orbit-soft);
   }
 
+  .orbit-export-link-previews {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-inline-size: 360px;
+    max-block-size: 260px;
+    overflow: auto;
+  }
+
+  .orbit-export-link-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-block-end: 8px;
+    border-block-end: 1px solid var(--orbit-line);
+  }
+
+  .orbit-export-link-item:last-child {
+    padding-block-end: 0;
+    border-block-end: none;
+  }
+
+  .orbit-export-link-path {
+    font-size: var(--orbit-side);
+    font-weight: 600;
+    color: var(--orbit-ink);
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-export-link-excerpt,
+  .orbit-export-link-more {
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
+    overflow-wrap: anywhere;
+  }
+
   @container orbit-export (inline-size < 700px) {
     .orbit-export-md {
       grid-template-columns: minmax(0, 1fr);

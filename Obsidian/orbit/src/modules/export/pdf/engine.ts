@@ -24,7 +24,7 @@ import {
   type PageGeometry,
 } from "./layout.ts";
 import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
-import { applyPageLinks, resolvePageLinks, type PageLink, type RenderedDocEntry } from "./links.ts";
+import { applyPageLinks, headingKey, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -87,6 +87,8 @@ export class PrintDocument {
   geom: PageGeometry | null = null;
   docs: RenderedDocEntry[] = [];
   private links: PageLink[] = [];
+  private embeddedEl: HTMLElement | null = null;
+  private embeddedTargets = new Map<string, EmbeddedLinkTarget>();
   callouts: HTMLElement[] = [];
   private patches: FontPatch[] = [];
   private baseFont = "sans-serif";
@@ -449,6 +451,70 @@ export class PrintDocument {
     return this.links.filter(link => link.path && (separate ? link.elsewhere : !link.fragment)).length;
   }
 
+  vaultLinkPaths(separate: boolean): readonly string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const link of this.links) {
+      if (!link.path || !(separate ? link.elsewhere : !link.fragment) || seen.has(link.path)) continue;
+      seen.add(link.path);
+      out.push(link.path);
+    }
+    return out;
+  }
+
+  private async syncEmbeddedLinks(enable: boolean): Promise<void> {
+    if (!enable) {
+      this.embeddedEl?.remove();
+      this.embeddedEl = null;
+      this.embeddedTargets.clear();
+      return;
+    }
+    if (this.embeddedEl || !this.doc || !this.root) return;
+    const paths = this.vaultLinkPaths(false).filter(path => /\.md$/i.test(path)).slice(0, 20);
+    if (!paths.length) return;
+    const section = this.el(null, "section", "orbit-pdf-linked-previews");
+    section.style.cssText = "margin-top:24px;padding-top:16px;border-top:1px solid var(--background-modifier-border)";
+    let rendered = 0;
+    for (const [index, path] of paths.entries()) {
+      const name = path.split("/").at(-1) || path;
+      const basename = name.replace(/\.md$/i, "");
+      let md: string;
+      try {
+        md = await this.host.readNoteMarkdown({ kind: "note", path, basename, extension: "md" });
+      } catch {
+        continue;
+      }
+      if (this.dead()) return;
+      const id = "pe-linked-" + index;
+      const article = this.el(section, "article", "orbit-pdf-linked-note", { id, "data-linked-path": path });
+      article.style.cssText = "margin-bottom:18px;padding:12px 14px;border-left:2px solid var(--background-modifier-border)";
+      const titleEl = this.el(article, "div", "orbit-pdf-linked-title");
+      titleEl.style.cssText = "font-weight:600;margin-bottom:6px";
+      titleEl.textContent = basename + " (" + path + ")";
+      const body = this.el(article, "div", "markdown-preview-sizer markdown-preview-section");
+      try {
+        await this.host.renderMarkdown(md, body, path, this.lifetime);
+      } catch {
+        body.textContent = md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+      }
+      if (this.dead()) return;
+      const headings = new Map<string, string>();
+      let hIndex = 0;
+      for (const heading of qsa(body, "h1,h2,h3,h4,h5,h6")) {
+        const key = headingKey(heading.getAttribute("data-heading") || heading.textContent);
+        if (!heading.id) heading.id = id + "-h-" + hIndex++;
+        if (key && !headings.has(key)) headings.set(key, heading.id);
+      }
+      for (const nested of qsa<HTMLAnchorElement>(body, "a.internal-link")) nested.removeAttribute("href");
+      this.embeddedTargets.set(path, { start: id, headings });
+      rendered += 1;
+    }
+    if (rendered > 0 && !this.dead()) {
+      this.root.appendChild(section);
+      this.embeddedEl = section;
+    }
+  }
+
   async apply(settings: PdfSettings): Promise<void> {
     if (this.dead() || !this.doc || !this.win) return;
     const root = this.root!;
@@ -506,7 +572,9 @@ export class PrintDocument {
     }
 
     this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
-    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName());
+    await this.syncEmbeddedLinks(settings.internalLinks === "embed");
+    if (this.dead()) return;
+    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName(), this.embeddedTargets);
 
     const geom = computeGeometry(settings, this.noteW);
     const targetWidth = Math.max(100, Math.round(geom.layoutWidth));
@@ -635,6 +703,8 @@ export class PrintDocument {
     this.geom = null;
     this.docs = [];
     this.links = [];
+    this.embeddedEl = null;
+    this.embeddedTargets.clear();
     this.callouts = [];
     this.patches = [];
   }

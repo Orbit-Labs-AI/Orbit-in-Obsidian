@@ -67,17 +67,17 @@ async function liveText(context: Context, op: Live, turn: Speaker, path: string,
   const input = { file: path, at: nameOf(tree, candidates[0]!), since: version };
   if (!turn.may(op, input).yes) return null;
   const answer = Promise.withResolvers<string | null>();
-  const cancel = () => answer.reject(turn.signal.reason);
   turn.signal.throwIfAborted();
+  const watch = AbortSignal.any([turn.signal]);
+  watch.onabort = () => answer.reject(turn.signal.reason);
   const stop = context.answer(op, input, output => answer.resolve(output.markdown),
     error => error instanceof Refusal ? answer.resolve(null) : answer.reject(error));
-  turn.signal.addEventListener("abort", cancel, { once: true });
   try {
     const body = await answer.promise;
     return body && !body.includes(localDay(context.now())) ? localDay(context.now()) + "\n\n" + body : body;
   } finally {
     stop();
-    turn.signal.removeEventListener("abort", cancel);
+    watch.onabort = null;
   }
 }
 

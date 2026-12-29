@@ -27,7 +27,7 @@ export type PdfMarginPreset = "normal" | "narrow" | "wide" | "none" | "custom";
 export type PdfZoomMode = "manual" | "match";
 export type PdfThemeMode = "light" | "dark" | "app";
 export type PdfBreakBefore = "none" | "h1" | "h2" | "hr";
-export type PdfInternalLinksMode = "obsidian" | "plain";
+export type PdfInternalLinksMode = "obsidian" | "plain" | "path" | "embed";
 export type PdfMultiMode = "merge" | "separate";
 
 export interface PdfSettings {
@@ -232,7 +232,7 @@ const PDF_ENUMS: Readonly<Partial<Record<keyof PdfSettings, ReadonlySet<string>>
   zoomMode: new Set<PdfZoomMode>(["manual", "match"]),
   theme: new Set<PdfThemeMode>(["light", "dark", "app"]),
   breakBefore: new Set<PdfBreakBefore>(["none", "h1", "h2", "hr"]),
-  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain"]),
+  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain", "path", "embed"]),
   multiMode: new Set<PdfMultiMode>(["merge", "separate"]),
 };
 

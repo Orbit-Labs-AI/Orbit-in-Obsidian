@@ -34,7 +34,7 @@ PDF exports can keep readers moving inside the file, while links to outside note
 
 **Bookmarks from headings** starts on and creates a sidebar outline from your headings. Links to headings in the same note, footnotes, and other notes merged into the same PDF keep working inside the file.
 
-Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the choices says that links carry the name of the vault and the paths of notes. Press **text only** in it before saving a file that leaves your vault.
+Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the choices warns that links carry the name of the vault and the paths of notes. From that line you can **preview linked notes**, switch to **text only** or **path text**, or include their preview with **embedded preview**. Word and Markdown always turn links to notes outside the export into plain text.
 
 ## Choose where the file goes
 

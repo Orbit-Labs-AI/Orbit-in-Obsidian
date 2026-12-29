@@ -69,8 +69,8 @@ export interface ExportRunDeps {
 
 const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readonly en: string }>> = {
   "no-printing": {
-    zh: "这台设备不支持 PDF 打印导出，可改用 Word 文档。",
-    en: "PDF printing is unavailable on this device; choose Word document instead.",
+    zh: "这台设备不支持 PDF 打印导出，可改用 Word 或 Markdown。",
+    en: "PDF printing is unavailable on this device; choose Word or Markdown instead.",
   },
   "no-note": {
     zh: "列表中存在找不到的笔记。",
@@ -81,8 +81,8 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
     en: "Invalid page range syntax.",
   },
   "unsupported-format": {
-    zh: "暂不支持该导出格式，当前请选择 PDF 或 Word 文档。",
-    en: "This export format is not supported yet; choose PDF or Word document.",
+    zh: "暂不支持该导出格式，当前请选择 PDF、Word 或 Markdown。",
+    en: "This export format is not supported yet; choose PDF, Word or Markdown.",
   },
   "word-in-use": {
     zh: "文件可能正在 Word 中打开。请关闭文件或换个名称保存。",

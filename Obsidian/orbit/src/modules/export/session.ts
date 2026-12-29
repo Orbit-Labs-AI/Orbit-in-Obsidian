@@ -55,6 +55,7 @@ export class ExportSession {
   readonly failed = state<Words | null>(null);
   readonly doing = state<Words | null>(null);
   readonly vaultLinks = state(0);
+  readonly vaultLinkPaths = state<readonly string[]>([]);
   /** Whether the look at Word shows the document to its end. */
   readonly whole = state(true);
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
@@ -68,7 +69,7 @@ export class ExportSession {
   #job: { readonly theme: string; readonly print: PrintDocument } | null = null;
   #work: Promise<void> | null = null;
   #mdBundledKey: string | null = null;
-  #mdAbort: AbortController | null = null;
+  #mdAttempt: Life | null = null;
 
   constructor(module: ExportModule, life: Life, files: readonly ExportNoteRef[], title: string, format: Format) {
     this.#module = module;
@@ -87,7 +88,7 @@ export class ExportSession {
       this.mdProperties.value,
       this.mdIncludeEmbeds.value,
     ]));
-    life.own(() => { this.#drop(); this.#mdAbort?.abort(); });
+    life.own(() => { this.#drop(); this.#mdAttempt?.end(); });
     const key = derived(() => settingsKey(this.options.now.value));
     life.effect(() => { if (key.value !== this.printed.peek()?.key && this.#filled) return life.after(SETTLES_MS, () => { this.draw(); }); });
     life.effect(() => { this.#choose(); });
@@ -98,7 +99,7 @@ export class ExportSession {
       this.failed.value = null;
       if (isWord && !this.look.peek()) this.draw();
       if (isMarkdown && nextMd !== this.#mdBundledKey) {
-        if (lastMdKey !== null && lastMdKey !== nextMd) this.#mdAbort?.abort();
+        if (lastMdKey !== null && lastMdKey !== nextMd) this.#mdAttempt?.end();
         lastMdKey = nextMd;
         this.draw();
       }
@@ -189,15 +190,13 @@ export class ExportSession {
         reader, as, several, properties,
         ...includeEmbeds ? {} : { includeEmbeds: false },
       };
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      this.#mdAbort = controller;
-      if (this.#life.signal.aborted) controller.abort();
-      else this.#life.signal.addEventListener("abort", abort, { once: true });
+      this.#mdAttempt?.end();
+      const attempt = this.#life.child();
+      this.#mdAttempt = attempt;
       try {
-        const bundle = await make(this.files, this.title, choices, { signal: controller.signal, onProgress() {} });
-        if (this.#life.ended || this.format.peek() !== "md") return;
-        if (key !== this.#mdKey.peek()) continue;
+        const bundle = await make(this.files, this.title, choices, { signal: attempt.signal, onProgress() {} });
+        if (this.#life.ended || this.format.peek() !== "md") { attempt.end(); return; }
+        if (key !== this.#mdKey.peek()) { attempt.end(); continue; }
         if (!properties.length) {
           const found = bundle.stays.filter(s => s.kind === "property").flatMap(s => s.what).filter(name => name && name !== "---");
           if (found.length) {
@@ -212,11 +211,10 @@ export class ExportSession {
         this.mdBundle.value = bundle;
         return;
       } catch (error) {
-        if (controller.signal.aborted && !this.#life.ended && key !== this.#mdKey.peek()) continue;
+        attempt.end();
+        if (this.#mdAttempt === attempt) this.#mdAttempt = null;
+        if (attempt.ended && !this.#life.ended && key !== this.#mdKey.peek()) continue;
         throw error;
-      } finally {
-        this.#life.signal.removeEventListener("abort", abort);
-        if (this.#mdAbort === controller) this.#mdAbort = null;
       }
     }
   }
@@ -274,6 +272,7 @@ export class ExportSession {
         const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
         this.vaultLinks.value = print.vaultLinks(this.separate);
+        this.vaultLinkPaths.value = print.vaultLinkPaths?.(this.separate) ?? [];
         if (info) { this.#filled = preview; this.printed.value = { key, bytes, info }; }
       } catch (error) {
         this.#drop();

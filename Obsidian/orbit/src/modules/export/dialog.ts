@@ -35,9 +35,16 @@ const words = {
   changed: ["改过 {count} 项，可以{reset}。", "{count} of these have been changed; {reset}."],
   reset: ["恢复默认", "Reset them"],
   resets: ["改过的选项", "Changed choices"],
-  links: ["链接会带上仓库名称和笔记路径，可以改为{plain}。", "Links carry the name of the vault and the paths of notes; you can keep the {plain}."],
+  links: ["链接会带上仓库名称和笔记路径，可以改为{plain}、{path}或{embed}。", "Links carry the name of the vault and the paths of notes; you can keep the {plain}, {path} or {embed}."],
+  linksPreview: ["链接会带上仓库名称和笔记路径，可{preview}，或改为{plain}、{path}、{embed}。", "Links carry the name of the vault and the paths of notes; {preview}, or use {plain}, {path} or {embed}."],
+  linksEmbedded: ["已将链接笔记的预览嵌入 PDF，可改为{plain}或{path}。", "Linked note previews are embedded in the PDF; switch to {plain} or {path}."],
   linksName: ["指向其他笔记的链接", "Links to other notes"],
   plain: ["仅保留文字", "text only"],
+  pathText: ["路径文字", "path text"],
+  embedPreview: ["嵌入预览", "embedded preview"],
+  previewLinks: ["预览链接内容", "preview linked notes"],
+  linkUnreadable: ["无法读取这篇笔记。", "Could not read this note."],
+  moreLinks: ["另外还有 {count} 篇链接笔记。", "{count} more linked notes."],
   rare: ["不常用的选择", "Choices that are rarely needed"],
   changes: ["Word 中有 {count} 处不同", "{things} in Word"],
   goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
@@ -119,13 +126,71 @@ function folds(session: ExportSession, module: ExportModule): readonly Fold[] {
   ];
 }
 
+function previewLinkedNotes(paths: readonly string[], module: ExportModule, zh: boolean): Child {
+  return h(Native, {
+    key: "linked-preview",
+    mount: (element, life) => {
+      const doc = element.ownerDocument;
+      element.classList.add("orbit-export-link-previews");
+      const shown = paths.slice(0, 12);
+      const items = shown.map(path => {
+        const row = doc.createElement("div");
+        row.className = "orbit orbit-export-link-item";
+        const head = doc.createElement("div");
+        head.className = "orbit orbit-export-link-path";
+        head.textContent = path;
+        const body = doc.createElement("div");
+        body.className = "orbit orbit-export-link-excerpt";
+        body.textContent = "…";
+        row.append(head, body);
+        element.append(row);
+        return { path, body };
+      });
+      if (paths.length > shown.length) {
+        const moreEl = doc.createElement("div");
+        moreEl.className = "orbit orbit-export-link-more";
+        const extra = paths.length - shown.length;
+        moreEl.textContent = (zh ? words.moreLinks[0] : words.moreLinks[1]).replace("{count}", String(extra));
+        element.append(moreEl);
+      }
+      void Promise.all(items.map(async ({ path, body }) => {
+        try {
+          const basename = (path.split("/").at(-1) || path).replace(/\.md$/i, "");
+          const ref = module.adapter.getNoteByPath(path) ?? { kind: "note" as const, path, basename, extension: "md" };
+          const raw = await module.adapter.readNoteMarkdown(ref);
+          if (life.signal.aborted) return;
+          const clean = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").replace(/\s+/g, " ").trim();
+          body.textContent = clean.length > 220 ? clean.slice(0, 220) + "…" : (clean || path);
+        } catch {
+          if (life.signal.aborted) return;
+          body.textContent = zh ? words.linkUnreadable[0] : words.linkUnreadable[1];
+        }
+      }));
+    },
+  });
+}
+
 /** What a person should know before the file leaves, each with the word that changes it. */
-function told({ options, isWord, isMarkdown, vaultLinks }: ExportSession): Child {
-  const count = options.changed.value, plain = options.text("internalLinks");
+function told(session: ExportSession, module: ExportModule): Child {
+  const { options, isWord, isMarkdown, vaultLinks, vaultLinkPaths } = session;
+  const count = options.changed.value, mode = options.text("internalLinks");
   if (isWord || isMarkdown) return null;
+  const plainWord = word("plain", words.linksName, { turn: () => { mode.value = "plain"; } }, words.plain);
+  const pathWord = word("path", words.linksName, { turn: () => { mode.value = "path"; } }, words.pathText);
+  const embedWord = word("embed", words.linksName, { turn: () => { mode.value = "embed"; } }, words.embedPreview);
+  const paths = vaultLinkPaths.value;
+  const zh = module.ui.host.language.value === "zh";
   return [
     count > 0 && sentence(words.changed, { count: asWritten(String(count)), reset: word("reset", words.resets, { turn: () => { options.reset(); } }, words.reset) }, "side"),
-    plain.value === "obsidian" && vaultLinks.value > 0 && sentence(words.links, { plain: word("plain", words.linksName, { turn: () => { plain.value = "plain"; } }, words.plain) }, "side"),
+    mode.value === "obsidian" && vaultLinks.value > 0 && (paths.length > 0
+      ? sentence(words.linksPreview, {
+          preview: word("preview-links", words.linksName, { slip: () => previewLinkedNotes(paths, module, zh) }, words.previewLinks),
+          plain: plainWord,
+          path: pathWord,
+          embed: embedWord,
+        }, "side")
+      : sentence(words.links, { plain: plainWord, path: pathWord, embed: embedWord }, "side")),
+    mode.value === "embed" && vaultLinks.value > 0 && sentence(words.linksEmbedded, { plain: plainWord, path: pathWord }, "side"),
   ];
 }
 
@@ -144,7 +209,7 @@ export function openSession(module: ExportModule, files: readonly ExportNoteRef[
         facts(session, module),
         preview(session, module),
         rare.length > 0 && h(Disclosure, { key: "rare", label: words.rare, place: session.isMarkdown ? "export.markdown" : session.isWord ? "export.word" : "export.pdf", folds: rare }),
-        told(session),
+        told(session, module),
       ];
     },
     save: { label: words.save, run: () => session.save(), refuse: () => session.refuse(), stops: true },

@@ -324,4 +324,49 @@ describe("the standalone PDF print engine", () => {
       world.dispose();
     }
   });
+
+  it("supports path text and embedded previews for external vault links and restores link markup cleanly on mode changes", { tags: ["export.pdf-links"] }, async () => {
+    const files = {
+      "Notes/Page.md": "# Page\nBody",
+      "Notes/Other.md": "# Other\n\n## Details\nEmbedded details with [[Third]].\n",
+      "Notes/Third.md": "# Third\n",
+    };
+    const { world, job, page } = await mountedNote(
+      '<p><a class="internal-link" id="bare" data-href="Other">Other</a> '
+      + '<a class="internal-link" id="alias" data-href="Other#Details"><code>see details</code></a></p>',
+      files,
+    );
+    try {
+      job.prepare();
+      assert.deepEqual(job.vaultLinkPaths(false), ["Notes/Other.md"]);
+
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "path" }));
+      assert.equal(page.querySelector("#bare")!.getAttribute("href"), null);
+      assert.equal(page.querySelector("#bare")!.textContent, "Notes/Other.md");
+      assert.equal(page.querySelector("#alias")!.getAttribute("href"), null);
+      assert.equal(page.querySelector("#alias")!.textContent, "see details (Notes/Other.md#Details)");
+      assert.equal(job.root!.querySelector(".orbit-pdf-linked-previews"), null);
+
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "embed" }));
+      assert.equal(page.querySelector("#alias code")?.textContent, "see details");
+      const preview = job.root!.querySelector<HTMLElement>('.orbit-pdf-linked-previews [data-linked-path="Notes/Other.md"]');
+      assert.ok(preview, "embedded preview section renders linked note");
+      assert.ok(preview.textContent?.includes("Embedded details"));
+      assert.equal(page.querySelector("#bare")!.getAttribute("href"), "#" + preview.id);
+      const aliasHref = page.querySelector("#alias")!.getAttribute("href");
+      assert.ok(aliasHref && aliasHref.startsWith("#" + preview.id));
+      for (const nested of preview.querySelectorAll("a.internal-link")) {
+        assert.equal(nested.getAttribute("href"), null);
+      }
+
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "plain" }));
+      assert.equal(job.root!.querySelector(".orbit-pdf-linked-previews"), null);
+      assert.equal(page.querySelector("#bare")!.getAttribute("href"), null);
+      assert.equal(page.querySelector("#bare")!.textContent, "Other");
+      assert.equal(page.querySelector("#alias code")?.textContent, "see details");
+    } finally {
+      job.destroy();
+      world.dispose();
+    }
+  });
 });

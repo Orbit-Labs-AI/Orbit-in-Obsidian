@@ -76,7 +76,7 @@ export const more: readonly Group[] = [
     { key: "fontSize", name: ["正文字号", "Text size"], choices: { 0: ["与笔记相同", "Same as the note"], ...Object.fromEntries([12, 13, 14, 15, 16, 17, 18, 20].map(size => [size, [`${size} 像素`, `${size} px`] as const])) } },
   ] },
   { id: "links", title: ["链接和保存", "Links and saving"], lines: [
-    { key: "internalLinks", name: ["指向其他笔记的链接", "Links to other notes"], choices: { obsidian: ["在 Obsidian 中打开", "Open in Obsidian"], plain: ["仅保留文字", "Text only"] } },
+    { key: "internalLinks", name: ["指向其他笔记的链接", "Links to other notes"], choices: { obsidian: ["在 Obsidian 中打开", "Open in Obsidian"], plain: ["仅保留文字", "Text only"], path: ["路径文字", "Path text"], embed: ["嵌入链接笔记预览", "Embed linked notes"] } },
     { key: "usePrintStyles", name: ["主题的打印样式", "Print styles of the theme"], note: ["加上主题和 CSS 片段专为打印准备的样式。", "Adds what the theme and your snippets keep for printing."] },
     after,
   ] },
