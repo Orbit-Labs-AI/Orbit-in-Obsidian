@@ -496,4 +496,30 @@ export const columns: readonly Proof[] = [
     }));
     assert.ok(fullAfter.c < full.c - 10 && fullAfter.b > full.b + 10, `Shift+ArrowLeft with zero spare narrows c into b: ${JSON.stringify([full, fullAfter])}`);
   } },
+  { name: "Enter or Space after another device relocates a lifted card ends the interrupted drop instead of opening detail", async run({ screen }) {
+    await screen.run(() => {
+      const list = orbit.state<readonly Row[]>([{ id: "1", lane: "a" }, { id: "2", lane: "b" }]);
+      const log: string[] = [];
+      orbit.stand("board", () => orbit.columns<Row>({
+        label: ["看板", "Board"], place: "relocated-drop", empty: ["空", "Empty"], rows: list.value,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "c", name: ["丙", "C"] }],
+        onMove: (r, to) => { log.push(`move ${r.id} to ${to}`); },
+        onOpen: r => { log.push(`open ${r.id}`); },
+      }), "height:420px;width:900px;overflow:auto");
+      Object.assign(window, { held: { rows: list, log } });
+    });
+    await screen.rest(80);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" ");
+    await screen.key("ArrowRight");
+    await screen.run(() => { held.rows.value = [{ id: "1", lane: "c" }, { id: "2", lane: "b" }]; });
+    await screen.rest(60);
+    await screen.key("Enter");
+    await screen.rest(50);
+    assert.deepEqual([await screen.run(log), await screen.run(said), await screen.run(laneOf, "1")], [[], "没有移动", "c"], "interrupted drop Enter must not open detail");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(log), ["open 1"], "a subsequent intentional Enter still opens detail");
+  } },
 ];
