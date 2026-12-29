@@ -91,17 +91,19 @@ test("deleted on one device and finished on another before both met: the other s
   for (const one of [alice, bob]) deepStrictEqual([one.get(key), (await trash(one)).tasks.map(row => row.key)], [undefined, [key]]);
 });
 
-test("an agent reads the trash and deletes or restores only after a yes, and never what its person may not", async () => {
+test("an agent can move a task to the trash and restore it directly, but only with its person’s rights", async () => {
   const { all: [alice, bob], meet } = await people("gh-alice", "gh-bob"), { out: { tasks: [key] } } = await alice!.me(createTask, { title: "Print the book" });
   await meet();
-  await rejects(alice!.agent(deleteTask, { tasks: [key] }, saw(alice!, key)));
-  ok(alice!.get(key));
-  await rejects(bob!.yes(deleteTask, { tasks: [key] }, "delete", saw(bob!, key)), only("not-allowed"));
-  await alice!.yes(deleteTask, { tasks: [key] }, "delete", saw(alice!, key));
+  await rejects(bob!.agent(deleteTask, { tasks: [key] }, saw(bob!, key)), only("not-allowed"));
+  await alice!.agent(deleteTask, { tasks: [key] }, saw(alice!, key));
+  strictEqual(alice!.get(key), undefined);
+  await meet();
   const { out } = await alice!.agent(listDeleted, {});
   deepStrictEqual(out.tasks.map((row: { key: string; by: unknown }) => [row.key, row.by]), [[key, { person: "gh-alice", agent: "alphaino" }]]);
-  await rejects(alice!.agent(restoreTask, { tasks: [key] }, { expect: out.tasks[0].revision }));
-  strictEqual(alice!.get(key), undefined);
+  await rejects(bob!.agent(restoreTask, { tasks: [key] }, { expect: bob!.orbit.store.table(tasks).revision(key) }), only("not-allowed"));
+  await alice!.agent(restoreTask, { tasks: [key] }, { expect: out.tasks[0].revision });
+  await meet();
+  for (const one of [alice!, bob!]) strictEqual(one.get(key).title, "Print the book");
 });
 
 test("a family that was deleted together stays together: a page ends between families, the parent comes first, and nothing is lost or shown twice", async () => {

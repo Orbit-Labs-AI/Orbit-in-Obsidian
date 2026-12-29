@@ -5,7 +5,39 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
+import { rememberUndo } from "../../shared/markdown/text.ts";
+import type { Change } from "../../shared/markdown/tree.ts";
+import type { InternalApp } from "../rich-field/internals.ts";
 import { caretLayer } from "./caret.ts";
+
+const formatting = ["toggle-checklist-status", "toggle-bullet-list", "toggle-numbered-list", "toggle-blockquote", "toggle-comments"];
+let formattingIn: EditorView | undefined;
+
+export function trackNoteCommands(app: InternalApp) {
+  const restore: (() => void)[] = [];
+  for (const name of formatting) {
+    const id = "editor:" + name;
+    const commands = new Set([app.commands?.commands?.[id], app.commands?.editorCommands?.[id]]);
+    for (const command of commands) {
+      if (!command) continue;
+      const callbacks = command as unknown as Record<string, unknown>;
+      for (const key of ["editorCallback", "editorCheckCallback", "callback", "checkCallback"]) {
+        const run = callbacks[key];
+        if (typeof run !== "function") continue;
+        const wrapped = function (this: unknown, ...args: unknown[]) {
+          const check = key === "editorCheckCallback" || key === "checkCallback";
+          const editor = (key.startsWith("editor") ? args[check ? 1 : 0] : app.workspace.activeEditor?.editor) as { cm?: EditorView } | undefined;
+          const before = formattingIn;
+          formattingIn = check && args[0] ? undefined : editor?.cm;
+          try { return Reflect.apply(run, this, args); } finally { formattingIn = before; }
+        };
+        callbacks[key] = wrapped;
+        restore.push(() => { if (callbacks[key] === wrapped) callbacks[key] = run; });
+      }
+    }
+  }
+  return () => { for (const undo of restore) undo(); };
+}
 
 const KEPT = 10_000;
 const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror", "orbit.withdraw"];
@@ -17,11 +49,18 @@ const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.
 export interface Edited { readonly doc: Text; readonly changes: ChangeSet | null; readonly isExact: boolean; readonly answers: readonly Growing["mount"][]; readonly count: number; before: Edited | null }
 const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, answers: [], count: 0, before: null });
 
+const original = StateEffect.define<readonly Change[]>({ map: () => undefined });
+const lineEnds = invertedEffects.of(tr => tr.effects.filter(effect => effect.is(original)));
+
 const edited = StateField.define<Edited>({
   create: ({ doc }) => start(doc),
   update(last, tr) {
-    const isExact = EXACT.some(event => tr.isUserEvent(event));
+    const isExact = EXACT.some(event => tr.isUserEvent(event)) || (
+      formattingIn?.state === tr.startState && !tr.annotation(Transaction.userEvent)
+      && !tr.annotation(Transaction.remote) && tr.annotation(Transaction.addToHistory) !== false
+    );
     if (!tr.docChanged || (!isExact && tr.newDoc.eq(tr.startState.doc))) return last;
+    if (tr.isUserEvent("undo")) for (const effect of tr.effects) if (effect.is(original)) rememberUndo(tr.newDoc, effect.value);
     const from = last.count < KEPT ? last : start(tr.startState.doc);
     return { doc: tr.newDoc, changes: tr.changes, isExact, answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
   },
@@ -146,11 +185,11 @@ export function noteEditorLife(pane: Pane) {
 const arrivals = ViewPlugin.define(noteEditorLife);
 
 /** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
-export const asOneStep = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
-  ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.write", annotations: isolateHistory.of("full") });
+export const asOneStep = (changes: TransactionSpec["changes"], ends?: string, undo?: readonly Change[]): TransactionSpec =>
+  ({ ...(changes && { changes }), effects: [...(ends === undefined ? [] : [hide.of(ends)]), ...(undo ? [original.of(undo)] : [])], userEvent: "orbit.write", annotations: isolateHistory.of("full") });
 /** Without a step of undo: in further editors of the note, and for what Orbit writes by itself. */
 export const asMirror = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
   ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited, answers, deletions, arrivals, caretLayer];
+export const noteLayer: Extension = [edited, answers, deletions, lineEnds, arrivals, caretLayer];
