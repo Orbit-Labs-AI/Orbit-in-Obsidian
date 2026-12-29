@@ -9,7 +9,7 @@ One entry, one page for each kind, found in one's own words.
 | Module | `config` |
 | Needs | [`runtime`](runtime.md), [`store`](store.md) |
 | Availability | Always on |
-| Platforms | 16 not stated |
+| Platforms | 14 all, 2 different ([details](platforms.md)) |
 
 ## Commands
 
@@ -103,6 +103,71 @@ Opens Orbit in Obsidian in Obsidian's settings, at a page or a setting if one is
 
 No output.
 
+### Revert to team appearance (`config.revert-appearance`)
+
+Clears local appearance overrides and follows the team appearance again.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `config.own-appearance` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+No output.
+
+### Save device appearance overrides (`config.save-appearance-state`)
+
+Saves this device's personal appearance overrides on top of team appearance.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `config.own-appearance` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `overrides` | `json` | No | — |
+| `base` | `json` | No | — |
+| `saved` | `json` | No | — |
+| `hotkeysBase` | `json` | No | — |
+
+#### Answer
+
+No output.
+
+### Share an Obsidian settings file (`config.share-obsidian`)
+
+Shares a scrubbed Obsidian settings file, theme, or snippet with the team.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation; Team space; Maintainer |
+| Feature | `config.obsidian-shared` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 240)` | Yes | — |
+| `content` | `string (<= 500000)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 240)` | Yes | — |
+| `removed` | `array<string (<= 200)> (<= 1000)` | Yes | — |
+
 ### Change settings (`config.update`)
 
 Change settings
@@ -119,6 +184,7 @@ Change settings
 | --- | --- | --- | --- |
 | `set` | `record<string, json>` | Yes | — |
 | `for` | `enum: team \| person \| device` | Yes | — |
+| `lock` | `boolean` | No | — |
 
 #### Answer
 

@@ -7,9 +7,9 @@ Turns a note into good-looking PDF, Word and Markdown, with live parts frozen.
 | Property | Value |
 | --- | --- |
 | Module | `export` |
-| Needs | `component`, [`docmodel`](docmodel.md) |
+| Needs | [`component`](component.md), [`docmodel`](docmodel.md) |
 | Availability | Always on |
-| Platforms | 7 all, 13 different ([details](platforms.md)) |
+| Platforms | 3 all, 14 different ([details](platforms.md)) |
 
 ## Commands
 

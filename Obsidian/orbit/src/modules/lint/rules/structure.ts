@@ -65,7 +65,7 @@ function table(tree: MarkdownTree, block: Extract<Block, { kind: "table" }>): No
   const title = sample(tree.source(block.children[0]!));
   return { rule: "lint.table-cells", from, to,
     says: { en: `The rows in “${title}” have different numbers of cells.`, zh: `表格“${title}”各行的单元格数量不同。` },
-    repairs: total > 1_000_000 ? [] : [repair(`Fill empty cells up to ${width} columns`, `补空单元格至 ${width} 列`, add)] };
+    repairs: total > 1_000_000 ? [] : [repair(`Fill empty cells up to ${width} ${width === 1 ? "column" : "columns"}`, `补空单元格至 ${width} 列`, add)] };
 }
 
 function headings(tree: MarkdownTree): NoteFinding[] {
