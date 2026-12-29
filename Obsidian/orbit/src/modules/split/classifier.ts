@@ -2,7 +2,7 @@ import type {
   AgentItemKind, ClassificationReason, FileSection, GlobRule, KindReason, NoteMeta, PlaceEntry,
 } from "../../contracts/split.ts";
 import { parentOf } from "../../shared/paths.ts";
-import { globRuleToLine, parseKindRules, parseRules, ruleMatch, type CompiledRuleSet } from "./rules.ts";
+import { compileRules, ruleMatch, type CompiledRuleSet } from "./rules.ts";
 
 export const TAG_KINDS: readonly (readonly [string, AgentItemKind])[] = [
   ["orbit/log", "record"],
@@ -96,10 +96,10 @@ export class Classifier {
   #slots = new Map<string, CacheSlot>();
   #vaultPlaces = new Map<string, PlaceEntry>();
   #devicePlaces = new Map<string, PlaceEntry>();
-  #vaultSectionRules: CompiledRuleSet = parseRules([]);
-  #deviceSectionRules: CompiledRuleSet = parseRules([]);
-  #vaultKindRules: CompiledRuleSet = parseKindRules([]);
-  #deviceKindRules: CompiledRuleSet = parseKindRules([]);
+  #vaultSectionRules: CompiledRuleSet = compileRules([]);
+  #deviceSectionRules: CompiledRuleSet = compileRules([]);
+  #vaultKindRules: CompiledRuleSet = compileRules([]);
+  #deviceKindRules: CompiledRuleSet = compileRules([]);
 
   #options: ClassifierOptions;
 
@@ -126,12 +126,10 @@ export class Classifier {
     for (const [path, entry] of Object.entries(input.devicePlaces)) {
       this.#devicePlaces.set(path.toLowerCase(), entry);
     }
-    const vaultLines = input.vaultPatterns.map(globRuleToLine);
-    const deviceLines = input.devicePatterns.map(globRuleToLine);
-    this.#vaultSectionRules = parseRules(vaultLines);
-    this.#deviceSectionRules = parseRules(deviceLines);
-    this.#vaultKindRules = parseKindRules(vaultLines);
-    this.#deviceKindRules = parseKindRules(deviceLines);
+    this.#vaultSectionRules = compileRules(input.vaultPatterns);
+    this.#deviceSectionRules = compileRules(input.devicePatterns);
+    this.#vaultKindRules = compileRules(input.vaultPatterns, true);
+    this.#deviceKindRules = compileRules(input.devicePatterns, true);
     this.invalidate();
   }
 

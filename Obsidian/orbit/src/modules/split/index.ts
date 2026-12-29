@@ -443,9 +443,8 @@ export default implement(splitModule, async context => {
       },
 
       scopePane(tx, { pane, folder }) {
-        const rec = engine.ensureDeviceState(tx);
-        tx.change(deviceState, context.device, { scope: { ...rec.scope, [pane]: folder } });
-        engine.markDirty();
+        engine.ensureDeviceState(tx);
+        tx.change(deviceState, context.device, { scope: { [pane]: folder } });
         return { pane, folder };
       },
 
@@ -461,19 +460,17 @@ export default implement(splitModule, async context => {
         if (nextVisible) current.add(key);
         else current.delete(key);
         tx.change(deviceState, context.device, { reveals: [...current] });
-        engine.markDirty();
         return { visible: nextVisible };
       },
 
       togglePane(tx, { pane, collapsed, weight }) {
         const rec = engine.ensureDeviceState(tx);
-        const nextCollapsed = collapsed ?? !rec.collapsed[pane];
-        const nextWeights = weight !== undefined ? { ...rec.weights, [pane]: weight } : rec.weights;
+        const current = Boolean(rec.collapsed[pane]);
+        const nextCollapsed = collapsed ?? (weight === undefined ? !current : current);
         tx.change(deviceState, context.device, {
-          collapsed: { ...rec.collapsed, [pane]: nextCollapsed },
-          weights: nextWeights,
+          collapsed: { [pane]: nextCollapsed },
+          ...(weight !== undefined && { weights: { [pane]: weight } }),
         });
-        engine.markDirty();
         return { pane, collapsed: nextCollapsed };
       },
 
@@ -481,7 +478,6 @@ export default implement(splitModule, async context => {
         const rec = engine.ensureDeviceState(tx);
         const next = unified ?? !rec.unified;
         tx.change(deviceState, context.device, { unified: next });
-        engine.markDirty();
         return { unified: next };
       },
 
@@ -528,26 +524,18 @@ export default implement(splitModule, async context => {
           const rank = new Map(order.map((id, i) => [id, i]));
           next = next.map(p => ({ ...p, order: rank.get(p.id) ?? p.order }));
           next.sort((a, b) => a.order - b.order);
-        } else if (action === "hide" && pane) {
-          next = next.map(p => p.id === pane ? { ...p, hidden: true, catchAll: false } : p);
+        } else if ((action === "hide" || action === "remove") && pane) {
+          next = action === "remove" ? next.filter(p => p.id !== pane)
+            : next.map(p => p.id === pane ? { ...p, hidden: true, catchAll: false } : p);
           if (!canKeepCatchAll(next, localHidden)) {
             throw new Refusal("last-catch-all", splitModule.operations.updatePane.refuses!["last-catch-all"]!);
           }
           if (!next.some(p => p.section === "human" && !p.hidden && p.catchAll)) {
-            const firstHuman = next.find(p => p.section === "human" && !p.hidden);
-            if (firstHuman) firstHuman.catchAll = true;
+            const first = next.find(p => p.section === "human" && !p.hidden);
+            if (first) first.catchAll = true;
           }
         } else if (action === "show" && pane) {
           next = next.map(p => p.id === pane ? { ...p, hidden: false } : p);
-        } else if (action === "remove" && pane) {
-          next = next.filter(p => p.id !== pane);
-          if (!canKeepCatchAll(next, localHidden)) {
-            throw new Refusal("last-catch-all", splitModule.operations.updatePane.refuses!["last-catch-all"]!);
-          }
-          if (!next.some(p => p.section === "human" && !p.hidden && p.catchAll)) {
-            const firstHuman = next.find(p => p.section === "human" && !p.hidden);
-            if (firstHuman) firstHuman.catchAll = true;
-          }
         } else if (action === "set-catch-all" && pane) {
           const target = next.find(p => p.id === pane && p.section === "human" && !p.hidden && !localHidden[p.id]);
           if (!target) {

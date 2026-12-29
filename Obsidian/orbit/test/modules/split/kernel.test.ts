@@ -634,3 +634,14 @@ test("repeated New note or New folder creates a fresh item without overwriting a
   await second.world.finish(second.orbit.me.call(createInPane, { kind: "folder", folder: "Notes" }));
   assert.deepEqual(created, ["Notes/Untitled 1"]);
 });
+
+test("a height adjustment cannot fold an expanded pane or unfold one the person collapsed", async () => {
+  const { world, orbit } = await openSplit();
+  for (const collapsed of [false, true]) {
+    await world.finish(orbit.me.call(togglePane, { pane: "upper", collapsed }));
+    await world.finish(orbit.me.call(togglePane, { pane: "upper", weight: 42 }));
+    const { panes } = (await world.finish(orbit.me.call(listPanes, {}))).out;
+    assert.equal(panes.find(row => row.pane.id === "upper")?.collapsed, collapsed);
+    assert.equal([...orbit.me.all(deviceState)][0]?.weights["upper"], 42);
+  }
+});

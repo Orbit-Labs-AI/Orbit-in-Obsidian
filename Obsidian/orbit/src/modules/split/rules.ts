@@ -17,121 +17,29 @@ export interface RuleTargetItem {
 export interface CompiledRule {
   readonly index: number;
   readonly text: string;
-  readonly source: "vault" | "device" | null;
-  readonly line: number | null;
-  readonly negated: boolean;
   readonly anchored: boolean;
   readonly foldersOnly: boolean;
-  readonly literal: string | null;
   readonly glob: CompiledGlob;
   readonly section?: FileSection;
   readonly kind?: AgentItemKind | null;
-  readonly prefix?: AgentItemKind;
 }
 
+type Exact = { file?: CompiledRule; dir: CompiledRule };
 export interface CompiledRuleSet {
-  readonly rules: readonly CompiledRule[];
-  readonly pathMap: ReadonlyMap<string, { file: CompiledRule | null; dir: CompiledRule | null }>;
-  readonly nameMap: ReadonlyMap<string, { file: CompiledRule | null; dir: CompiledRule | null }>;
-  readonly other: readonly CompiledRule[];
+  readonly paths: Map<string, Exact>;
+  readonly names: Map<string, Exact>;
+  readonly patterns: CompiledRule[];
 }
 
-export type RuleInputLine = string | { readonly text: string; readonly source?: "vault" | "device" | null; readonly line?: number | null };
-
-const DATE_CACHE = new Map<string, string | null>();
-
-export function splitLines(text: string): string[] {
-  const lines = String(text ?? "").split(/\r?\n/);
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
-}
-
-export function conflictSides<T extends RuleInputLine>(lines: readonly T[]): T[] {
+export function conflictSides(lines: readonly string[]): string[] {
   let inAncestor = false;
-  return lines.filter(entry => {
-    const raw = typeof entry === "string" ? entry : entry.text;
-    const trimmed = String(raw ?? "").trim();
+  return lines.filter(line => {
+    const trimmed = line.trim();
     if (!CONFLICT_MARKER.test(trimmed)) return !inAncestor;
     inAncestor = trimmed.startsWith("|||||||");
     return false;
   });
 }
-
-export function parsePatternSpec(rawPattern: string): {
-  readonly pattern: string;
-  readonly negated: boolean;
-  readonly anchored: boolean;
-  readonly foldersOnly: boolean;
-  readonly glob: CompiledGlob;
-} | null {
-  let s = rawPattern.trim();
-  const negated = s[0] === "!";
-  if (negated) s = s.slice(1).trim();
-  if (!s || isRegexPattern(s)) return null;
-  const foldersOnly = s.endsWith("/");
-  s = s.replace(/\/+$/, "");
-  const anchored = s.includes("/");
-  s = s.replace(/^\/+/, "");
-  if (!s || isRegexPattern(s)) return null;
-  const glob = compileGlob(s, anchored);
-  return { pattern: s, negated, anchored, foldersOnly, glob };
-}
-
-export function compileRuleList(rules: readonly CompiledRule[]): CompiledRuleSet {
-  const pathMap = new Map<string, { file: CompiledRule | null; dir: CompiledRule | null }>();
-  const nameMap = new Map<string, { file: CompiledRule | null; dir: CompiledRule | null }>();
-  const other: CompiledRule[] = [];
-
-  const put = (map: Map<string, { file: CompiledRule | null; dir: CompiledRule | null }>, key: string, rule: CompiledRule) => {
-    let entry = map.get(key);
-    if (!entry) {
-      entry = { file: null, dir: null };
-      map.set(key, entry);
-    }
-    entry.dir = rule;
-    if (!rule.foldersOnly) entry.file = rule;
-  };
-
-  for (const rule of rules) {
-    if (rule.glob.literal !== null) put(pathMap, rule.glob.literal, rule);
-    else if (rule.glob.exactName !== null) put(nameMap, rule.glob.exactName, rule);
-    else other.push(rule);
-  }
-  other.reverse();
-  return { rules, pathMap, nameMap, other };
-}
-
-function parseRuleListInternal(lines: readonly RuleInputLine[], isKind: boolean): CompiledRuleSet {
-  const out: CompiledRule[] = [];
-  for (const entry of conflictSides(lines)) {
-    const text = String(typeof entry === "string" ? entry : entry.text ?? "").trim();
-    if (!text || text[0] === "#" || CONFLICT_MARKER.test(text)) continue;
-    const match = KIND_LINE.exec(text);
-    if (isKind ? !match : Boolean(match)) continue;
-    const rawPat = isKind ? match![2]! : text;
-    const parsed = parsePatternSpec(rawPat);
-    if (!parsed) continue;
-    const source = typeof entry === "string" ? null : entry.source ?? null;
-    const line = typeof entry === "string" ? null : entry.line ?? null;
-    const prefix = isKind ? (match![1]!.toLowerCase() as AgentItemKind) : undefined;
-    out.push({
-      index: out.length,
-      text,
-      source,
-      line,
-      negated: parsed.negated,
-      anchored: parsed.anchored,
-      foldersOnly: parsed.foldersOnly,
-      literal: parsed.glob.literal,
-      glob: parsed.glob,
-      ...(isKind ? { kind: parsed.negated ? null : prefix!, prefix: prefix! } : { section: parsed.negated ? "human" : "agent" }),
-    });
-  }
-  return compileRuleList(out);
-}
-
-export const parseRules = (lines: readonly RuleInputLine[]): CompiledRuleSet => parseRuleListInternal(lines, false);
-export const parseKindRules = (lines: readonly RuleInputLine[]): CompiledRuleSet => parseRuleListInternal(lines, true);
 
 export function globRuleToLine(rule: GlobRule): string {
   const neg = rule.negated ? "!" : "";
@@ -175,55 +83,57 @@ export function validateGlobRules(rules: readonly GlobRule[]): { readonly ok: tr
   return { ok: true };
 }
 
-function matchSingleRule(rule: CompiledRule, item: RuleTargetItem, low: { p?: string; n?: string }): boolean {
-  if (rule.foldersOnly && !item.folder) return false;
-  if (rule.anchored) {
-    const lp = (low.p ??= item.lowerPath ?? item.path.toLowerCase());
-    return matchGlob(rule.glob, item.path, lp);
-  }
-  const ln = (low.n ??= item.lowerName ?? item.name.toLowerCase());
-  return matchGlob(rule.glob, item.name, ln);
-}
-
-export function ruleMatch(compiled: CompiledRuleSet, item: RuleTargetItem, skipPath: string | null = null): CompiledRule | null {
-  if (!compiled.rules.length) return null;
-  const low: { p?: string; n?: string } = {};
-  if (item.lowerPath !== undefined) low.p = item.lowerPath;
-  if (item.lowerName !== undefined) low.n = item.lowerName;
-  if (skipPath === null) {
-    let best: CompiledRule | null = null;
-    let bestIndex = -1;
-    const pick = (entry: { file: CompiledRule | null; dir: CompiledRule | null } | undefined) => {
-      const hit = entry ? (item.folder ? entry.dir : entry.file) : null;
-      if (hit && hit.index > bestIndex) {
-        best = hit;
-        bestIndex = hit.index;
-      }
+export function compileRules(rules: readonly GlobRule[], kinds = false): CompiledRuleSet {
+  const set: CompiledRuleSet = { paths: new Map(), names: new Map(), patterns: [] };
+  rules.forEach((rule, index) => {
+    const { pattern, target, foldersOnly } = rule;
+    const isSection = target === "agent" || target === "human";
+    if (kinds === isSection || isRegexPattern(pattern)) return;
+    const anchored = pattern.includes("/");
+    const glob = compileGlob(pattern.replace(/^\/+/, ""), anchored);
+    const compiled: CompiledRule = {
+      index, text: globRuleToLine(rule), anchored, foldersOnly, glob,
+      ...(isSection ? { section: rule.negated ? "human" : target } : { kind: target === "clear-kind" || rule.negated ? null : target }),
     };
-    if (compiled.pathMap.size) pick(compiled.pathMap.get((low.p ??= item.lowerPath ?? item.path.toLowerCase())));
-    if (compiled.nameMap.size) pick(compiled.nameMap.get((low.n ??= item.lowerName ?? item.name.toLowerCase())));
-    for (const rule of compiled.other) {
-      if (rule.index <= bestIndex) break;
-      if (matchSingleRule(rule, item, low)) return rule;
+    const key = glob.literal ?? glob.exactName;
+    if (key === null) set.patterns.push(compiled);
+    else {
+      const map = anchored ? set.paths : set.names;
+      const file = foldersOnly ? map.get(key)?.file : compiled;
+      map.set(key, file ? { file, dir: compiled } : { dir: compiled });
     }
-    return best;
-  }
-  const skip = skipPath.toLowerCase();
-  for (let i = compiled.rules.length - 1; i >= 0; i -= 1) {
-    const rule = compiled.rules[i]!;
-    if (rule.literal !== skip && matchSingleRule(rule, item, low)) return rule;
-  }
-  return null;
+  });
+  set.patterns.reverse();
+  return set;
 }
 
-export function ruleSection(compiled: CompiledRuleSet, item: RuleTargetItem, skipPath: string | null = null): FileSection | null {
-  const match = ruleMatch(compiled, item, skipPath);
-  return match?.literal ? (match.section ?? null) : (item.legacySection ?? match?.section ?? null);
+export function parseRules(lines: readonly string[]): CompiledRuleSet {
+  return compileRules(conflictSides(lines).flatMap(line => {
+    const parsed = lineToGlobRule(line);
+    return parsed.ok ? [parsed.rule] : [];
+  }));
 }
 
-export function ruleKind(compiled: CompiledRuleSet, item: RuleTargetItem): AgentItemKind | null | undefined {
-  return ruleMatch(compiled, item)?.kind;
+export function ruleMatch(set: CompiledRuleSet, item: RuleTargetItem): CompiledRule | undefined {
+  const path = item.lowerPath ?? item.path.toLowerCase(), name = item.lowerName ?? item.name.toLowerCase();
+  const key = item.folder ? "dir" : "file";
+  const byPath = set.paths.get(path)?.[key], byName = set.names.get(name)?.[key];
+  const best = byPath && (!byName || byPath.index > byName.index) ? byPath : byName;
+  for (const rule of set.patterns) {
+    if (best && rule.index < best.index) break;
+    if (rule.foldersOnly && !item.folder) continue;
+    const target = rule.anchored ? path : name;
+    if (matchGlob(rule.glob, target, target)) return rule;
+  }
+  return best;
 }
+
+export function ruleSection(compiled: CompiledRuleSet, item: RuleTargetItem): FileSection | null {
+  const match = ruleMatch(compiled, item);
+  return match?.glob.literal ? match.section ?? null : item.legacySection ?? match?.section ?? null;
+}
+
+const DATE_CACHE = new Map<string, string | null>();
 
 export function dateKey(name: string): string | null {
   const s = typeof name === "string" ? name : String(name ?? "");
