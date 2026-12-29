@@ -17,7 +17,7 @@ Open **Find in settings** from the command palette, go to **Agents**, and look u
 - Set **Answer length** to **As needed**, **Short**, or **Thorough**. This is guidance for AlphainO; what you ask for in a question comes first.
 - Write **Instructions for AlphainO** for private chats.
 
-AlphainO reads the latest version of what you asked about right before the request leaves, and continues from saved state if Orbit restarts while it is working. If a run reads a private record, Orbit keeps that answer out of shared places until you decide yourself.
+AlphainO reads the latest version of what you asked about right before the request leaves. If Orbit closes while it is working, the words written so far stay, and it goes on only when you choose to. If a run reads a private record, Orbit keeps that answer out of shared places until you decide yourself.
 
 When you choose memories for a private summary, AlphainO reads the selected sentences in order, without their details or source quotes. The limits you set on memories still apply. Shared questions do not include this selection.
 
