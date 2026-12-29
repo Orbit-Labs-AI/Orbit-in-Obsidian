@@ -3,7 +3,7 @@ param(
   [string]$Vault = '',
   [string]$Version = 'latest',
   [switch]$Pre,
-  [string]$Edition = 'team',
+  [string]$Edition = 'orbit',
   [switch]$WithNetwork,
   [string]$Offline = '',
   [switch]$DryRun,
@@ -18,6 +18,14 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Editions = [ordered]@{
+  orbit = [ordered]@{
+    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    Product = 'Orbit in Obsidian'
+    TagPrefix = 'orbit-v'
+    Plugins = @('orbit')
+    Refuses = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-personal', 'orbit-pdf')
+    Other = ''
+  }
   team = [ordered]@{
     Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
     Product = 'Orbit in Obsidian Team'
@@ -36,14 +44,6 @@ $Editions = [ordered]@{
     Refuses = @('orbit-identity', 'orbit-sync', 'orbit-decisions', 'orbit-comments')
     Other = 'team'
     RefusesEnabled = @('orbit')
-  }
-  orbit = [ordered]@{
-    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
-    Product = 'Orbit in Obsidian'
-    TagPrefix = 'orbit-v'
-    Plugins = @('orbit')
-    Refuses = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-personal', 'orbit-pdf')
-    Other = ''
   }
 }
 $PinnedRelease = ''
@@ -228,7 +228,7 @@ function Team-Reason([string]$v) {
 function Assert-OrbitNoEnabledLegacy([string[]]$enabled) {
   foreach ($id in $enabled) {
     if ($Refuses -ccontains $id -or $id.StartsWith('orbit-collab-')) {
-      Stop-Install "This vault has legacy Orbit plugin $id enabled: this version is for a new vault and the old plugins keep working. Nothing was changed."
+      Stop-Install "This vault has legacy Orbit plugin $id enabled: use a new vault or disable all legacy Orbit plugins in your test vault, quit Obsidian and retry. Nothing was changed."
     }
   }
 }
@@ -567,18 +567,22 @@ try {
   $Repo = $info.Repo
   $Product = $info.Product
   $TagPrefix = $info.TagPrefix
-  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } elseif ($Edition -eq 'orbit') { ' For a legacy single-archive release without per-plugin SHA256SUMS, unpack it manually or use a verified release with SHA256SUMS.' } else { '' }
+  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } elseif ($Edition -eq 'orbit') { ' Use the Orbit package with SHA256SUMS, not a legacy single-archive release.' } else { '' }
   $Plugins = if (-not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
   $Refuses = @($info.Refuses)
   $RefusesEnabled = if ($info.Contains('RefusesEnabled')) { @($info.RefusesEnabled) } else { @() }
   $OtherEdition = $info.Other
   $OtherProduct = if ($OtherEdition) { $Editions[$OtherEdition].Product } else { '' }
   if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = $PinnedRelease.Substring($TagPrefix.Length) }
-  if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
+  if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.24, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
   if ($ApiBase -ne $ApiDefault -or $WebBase -ne $WebDefault) { Say "Orbit installer: using the release addresses $ApiBase and $WebBase (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)." }
   if (-not $Offline -and -not $Uninstall -and -not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { Stop-Install 'curl.exe is required (it comes with Windows 10 1803 and later).' }
 
+  if ($Edition -eq 'orbit' -and -not $Uninstall) {
+    Say 'Orbit in Obsidian is one plugin with PDF export. Team spaces require Git.'
+    Say 'Use a new, empty test vault for development builds. The installer leaves Orbit/ and Orbit-Ob/ untouched.'
+  }
   $target = Select-Vault
   $vaultPath = $target.Path
   $configDir = P $vaultPath '.obsidian'
@@ -589,18 +593,15 @@ try {
   Assert-Vault
   if ($teamReason) {
     if ($Uninstall) {
-      Stop-U (
-        "This is a team vault ($teamReason): Orbit Sync shares its plugins with the whole team, " +
-        "so the installer removes nothing here; a maintainer changes the team's plugins for everyone."
-      )
+      Stop-U "This is a team vault ($teamReason): the installer removes nothing here. Ask a maintainer to manage the team's plugins."
     }
     if (-not $TeamVault) {
       Stop-Install (
-        "This is a team vault ($teamReason): Orbit Sync brings the team's plugins and keeps every device on the team's build. " +
-        "Nothing was changed. A maintainer who means to replace the team's builds here passes -TeamVault."
+        "This is a team vault ($teamReason): changing plugins here may affect other members. " +
+        "Nothing was changed. A maintainer can pass -TeamVault to proceed."
       )
     }
-    Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault; Orbit Sync will share these builds and the plugin list with the team."
+    Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault. Check the plugin versions on every device."
   }
   $work = P ([System.IO.Path]::GetTempPath()) ('orbit-install-' + [guid]::NewGuid().ToString('N')); Mkdir $work; $backup = P $work 'backup'
 
@@ -718,8 +719,8 @@ try {
     if ($DryRun) { Say 'Dry run: every archive was verified; nothing was changed.' }
     else {
       $addedCount = Invoke-Changes
-      Say "Installed $($plan.Count) plugins of $Product; $addedCount newly enabled. Settings already in the vault were kept."
-      Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $Product guide then opens and takes you through the first steps."
+      Say "Installed $Product. Plugins: $($plan.Count) total, $addedCount newly enabled. Existing settings were kept."
+      Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins."
     }
   }
 } catch [InstallStop] {
