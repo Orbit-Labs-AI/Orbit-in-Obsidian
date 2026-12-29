@@ -25,7 +25,7 @@ type Act = {
   readonly blocked?: Words;
   readonly onPress: (from: From) => unknown;
 };
-/** What stands in the line above the content, with its word where there is room and as a sign where there is less. `section` and `order` say where it goes in More when even that is too much. */
+/** What stands in the line above the content: a sign that says its name to whoever comes near. `section` and `order` say where it goes in More when even that is too much. */
 export type Tool = Pick<Act, "label" | "onPress"> & { readonly id: string; readonly icon: string; readonly blocked?: Words | undefined; readonly count?: number | undefined; readonly note?: Words | undefined; readonly keys?: string | undefined };
 
 const visibleBar = (win: Win, bar: Element) => {
@@ -34,7 +34,7 @@ const visibleBar = (win: Win, bar: Element) => {
   return !cs || (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) !== 0);
 };
 
-const FOLDS = { search: 1, words: 2, tools: 3, act: 4, seek: 5 } as const;
+const FOLDS = { search: 1, tools: 2, act: 3, seek: 4 } as const;
 /** And in the second one: the signs of the views, the counts that are not chosen, the words of the views, the views. */
 const TURNS = { signs: 1, counts: 2, names: 3, views: 4 } as const;
 class Searches {
@@ -58,7 +58,7 @@ export function find(within: Element) {
 export const Page = component({
   id: "page",
   name: ["页面", "Page"],
-  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。变窄时先收起搜索框，再隐藏工具名称，最后把工具移进“更多”。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. As space runs out, search folds to an icon, then tools lose their labels and finally move into More."],
+  purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。工具平时只有图标，指针靠近、键盘聚焦或长按时说出名称。变窄时搜索改为铺满一行，再把工具移进“更多”。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. Tools rest as icons and say their names to a pointer, the keyboard or a held finger. As space runs out, search opens over the whole line, then the tools move into More."],
   props: {
     title: s.words(),
     back: s.optional(s.own<{ readonly label: Words; readonly onPress: () => void }>()),
@@ -108,6 +108,7 @@ export const Page = component({
     named.add(views);
     hint(ui.ground, ui.life, views, {
       at: target => (pointed = target.closest(".orbit-segmented-option")) as HTMLElement | null,
+      soon: true,
       text: () => turn() === TURNS.names ? pointed?.querySelector(".orbit-segmented-name")?.textContent ?? null : null,
     });
   };

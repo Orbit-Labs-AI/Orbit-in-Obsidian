@@ -18,7 +18,7 @@ const page = (place: string, rows: typeof TASKS, filtered = false, margin?: Chil
   title: ["全部任务", "All tasks"], views,
   turns: [{ id: "board", label: ["看板", "Board"], icon: "square-kanban", current: true, onPress: () => {} }, { id: "decision", label: ["决策", "Decisions"], icon: "scale", onPress: () => {} }],
   act: { label: ["新建任务", "New task"], icon: "plus", tone: "main", onPress: () => {} },
-  tools: [{ id: "filter", icon: "list-filter", label: ["筛选", "Filter"], onPress: () => {} }],
+  tools: [{ id: "filter", icon: "list-filter", label: ["筛选", "Filter"], onPress: () => {} }, { id: "display", icon: "sliders-horizontal", label: ["显示", "Display"], onPress: () => {} }, { id: "inbox", icon: "inbox", label: ["收件箱", "Inbox"], count: 3, onPress: () => {} }],
   more: [{ id: "trash", icon: "trash-2", label: ["回收站", "Trash"], onPress: () => {} }],
   find: { label: ["搜索任务", "Search tasks"], value: search },
   counts: [

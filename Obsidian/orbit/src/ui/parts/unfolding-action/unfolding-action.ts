@@ -54,7 +54,7 @@ export const UnfoldingAction = component({
     if (told || !button.current) return;
     told = true;
     hint(ui.ground, ui.life, button.current, {
-      turn,
+      turn, soon: true,
       text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || words === "icon" || side.peek() === "none" ? ui.say(label) : null; },
       side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
     });

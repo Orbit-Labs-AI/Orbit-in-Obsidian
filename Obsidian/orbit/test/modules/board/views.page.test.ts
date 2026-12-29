@@ -310,7 +310,7 @@ describe("saved board views in Chrome on the real kernel", () => {
     deepStrictEqual(wrong, [])
   })
 
-  test("a long view name keeps the tool labels when search folds into a button before opening over the line", { tags: ["board.search"] }, () => stand({ lang: "en", view: { layout: "list" } }, async screen => {
+  test("a long view name stays whole and the tools stay signs when search folds into a button before opening over the line", { tags: ["board.search"] }, () => stand({ lang: "en", view: { layout: "list" } }, async screen => {
     const name = "Summer launch review"
     const key = await screen.run((name: string) => board.seedView({ name, view: { layout: "list" }, shared: false }), name)
     await screen.run((start: string) => board.show({ start }), key)
@@ -335,9 +335,9 @@ describe("saved board views in Chrome on the real kernel", () => {
         const seek = document.querySelector(".orbit-page-seek button")!.getBoundingClientRect()
         const labels = [...document.querySelectorAll(".orbit-page-tool .orbit-unfolding-action-words")]
         title.focus()
-        return { fits: words.scrollWidth <= words.clientWidth + 1, labeled: labels.length > 0 && labels.every(one => getComputedStyle(one).position === "static"), button: seek.width > 0 && title.getBoundingClientRect().right <= seek.left }
+        return { fits: words.scrollWidth <= words.clientWidth + 1, signs: labels.length > 0 && labels.every(one => getComputedStyle(one).position === "absolute"), button: seek.width > 0 && title.getBoundingClientRect().right <= seek.left }
       }, width)
-      deepStrictEqual(rest, { fits: true, labeled: true, button: fold === 1 }, `at ${width}px`)
+      deepStrictEqual(rest, { fits: true, signs: true, button: fold === 1 }, `at ${width}px`)
       await screen.key("Tab")
       if (fold === 1) {
         ok(await screen.run(() => document.activeElement?.matches(".orbit-page-seek button")))
@@ -427,7 +427,7 @@ describe("saved board views in Chrome on the real kernel", () => {
     await screen.run(() => document.querySelector<HTMLElement>(".orbit-page-title button")!.focus())
     await screen.key("/")
     await screen.type("鸟")
-    await until(screen, "active search with no room for a separate magnifier", () => document.querySelector('.orbit-page-top[data-fold="5"]') && document.querySelector(".orbit-page-searched")?.textContent?.includes("鸟"))
+    await until(screen, "active search with no room for a separate magnifier", () => document.querySelector('.orbit-page-top[data-fold="4"]') && document.querySelector(".orbit-page-searched")?.textContent?.includes("鸟"))
     await screen.click(await screen.at(".orbit-page-find > button"))
     await until(screen, "the visible query has focus instead of the clipped title", () => document.activeElement?.matches(".orbit-page-searched > button") && !document.querySelector("[data-finding]"))
   }))

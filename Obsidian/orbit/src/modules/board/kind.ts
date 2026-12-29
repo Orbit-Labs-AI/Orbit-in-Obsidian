@@ -2,7 +2,7 @@ import { boardLimits, kinds, layouts, listBoard, taskKind, type BoardAnswer, typ
 import { items as itemPages, openItem, openNew, type ItemData } from "../../contracts/detail.ts"
 import { Refusal, type Item as Contributed, type Json, type Look, type Screen, type Stay } from "../../kernel/index.ts"
 import { localDay } from "../../shared/day.ts"
-import { asWritten, columns, component, derived, EmptyState, fill, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Life, type Line, type Screens, type Sort, type Surface, type Words } from "../../ui/index.ts"
+import { asWritten, columns, component, derived, EmptyState, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Life, type Line, type Screens, type Sort, type Surface, type Words } from "../../ui/index.ts"
 import { Toggle } from "./view/find.ts"
 import { boardRows, tally } from "./rows/rows.ts"
 import { startOf, type Saved, type ViewContext } from "./views.ts"
@@ -16,7 +16,6 @@ const pair = (name: Name): Words => [name.zh, name.en]
 const fold = (words: string) => words.normalize("NFKC").toLowerCase()
 const words = {
   tasks: ["任务", "Tasks"],
-  board: ["{kind}看板", "{kind} board"],
   search: ["搜索", "Search"],
   layout: ["布局", "Layout"],
   empty: ["这里还没有条目", "Nothing here yet"],
@@ -166,9 +165,6 @@ function formatValue(value: Value | readonly Value[] | undefined, labels?: Reado
   return mapped !== undefined ? mapped : String(scalar)
 }
 
-/** Decisions have a page of their own as well; here they stand on the board. */
-const boardOf = (kind: Words): Words => fill(words.board, { kind })
-
 export function kindSwitchLines(
   current: string,
   registered: readonly { readonly data: KindData; readonly openCount?: number | undefined }[],
@@ -176,10 +172,11 @@ export function kindSwitchLines(
 ): Line[] {
   const out: Line[] = []
   const add = (of: string, name: Words, icon: string, note: Words | undefined) => {
-    out.push({ id: "board.kind." + of, label: boardOf(name), icon, current: current === of, section: "change", order: out.length + 1, ...(note ? { note } : {}), onPress: () => onSelectKind(of) })
+    out.push({ id: "board.kind." + of, label: name, icon, current: current === of, section: "change", order: out.length + 1, ...(note ? { note } : {}), onPress: () => onSelectKind(of) })
   }
   if (current !== "task") add("task", words.tasks, "square-kanban", undefined)
   for (const { data, openCount } of registered) {
+    if (data.page && data.of !== current) continue
     const note: Words | undefined = openCount !== undefined && openCount > 0 ? [String(openCount), String(openCount)] : undefined
     add(data.of, pair(data.name), data.icon, note)
   }
@@ -285,8 +282,8 @@ export const KindBoard = component({
   life.effect(() => {
     const entry = active.value
     const title = missingView.value
-      ? (entry ? boardOf(pair(entry.data.name)) : words.tasks)
-      : viewTitle.value ? asWritten(viewTitle.value) : entry ? boardOf(pair(entry.data.name)) : words.tasks
+      ? (entry ? pair(entry.data.name) : words.tasks)
+      : viewTitle.value ? asWritten(viewTitle.value) : entry ? pair(entry.data.name) : words.tasks
     surface.screen.title(title[surface.ground.host.language.value === "zh" ? 0 : 1])
   })
   life.own(() => { stopWatch?.() })
@@ -314,7 +311,7 @@ export const KindBoard = component({
     )
     if (missingView.value) {
       const firstLayout = Object.keys(data.views)[0] ?? "list"
-      return h(Page, { title: boardOf(pair(data.name)), turns }, h(EmptyState, {
+      return h(Page, { title: pair(data.name), turns }, h(EmptyState, {
         reason: words.viewGone,
         primary: {
           label: words.showAll,
@@ -416,7 +413,7 @@ export const KindBoard = component({
         ? columns<KRow>({ ...entries, lanes: groups.map((g): Lane => ({ id: g.id, name: g.name })), lane: row => String(row.group ?? "") })
         : list<KRow>(entries)
     return h(Page, {
-      title: viewTitle.value ? asWritten(viewTitle.value) : boardOf(pair(data.name)),
+      title: viewTitle.value ? asWritten(viewTitle.value) : pair(data.name),
       turns,
       wide: asked.layout === "columns",
       find: { label: words.search, value: search },
