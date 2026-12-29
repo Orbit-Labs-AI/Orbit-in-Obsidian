@@ -71,6 +71,7 @@ export class TeamRights {
   }
 
   admit(act: Act, change: Change, role: TeamWrite["role"], table: Table): boolean {
+    if (this.#order().personal.has(act.act) && personalRow({ role, change })) return true;
     const after = this.#after(act);
     this.#latest.set(act.act, after !== undefined && later(after, act.at) ? after : act.at);
     const key = change.in + "/" + change.id;
