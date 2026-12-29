@@ -164,6 +164,7 @@ export const stays = [
   { kind: "operation", id: "identity.join", gate: "never", zone: "talk", rule: "rights", why: "Only a person may choose the identity they use to join a team." },
   { kind: "operation", id: "identity.remove-device", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently revokes a device signing key across trusted devices." },
   { kind: "operation", id: "identity.renew-device", gate: "never", zone: "talk", rule: "irreversible", why: "Replaces this device signing key and resets device trust." },
+  { kind: "operation", id: "identity.take-folder", gate: "never", zone: "talk", rule: "rights", why: "Only a person may claim an existing folder as their own." },
   { kind: "operation", id: "identity.trust-device", gate: "never", zone: "talk", rule: "rights", why: "Grants another device trust to wake local agents and sign authorship." },
   { kind: "operation", id: "identity.update-agent", gate: "never", zone: "talk", rule: "rights", why: "Enables remote waking of an agent on this device." },
   { kind: "operation", id: "inbox.take-over", gate: "never", zone: "talk", rule: "rights", why: "One-time device takeover importing dev.23 inbox marks for the person; only a person may run the takeover writer." },
