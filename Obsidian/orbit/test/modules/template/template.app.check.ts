@@ -72,7 +72,8 @@ await walk(session, hand, "template", ready, [
     await fill("Title of new note", "Public report");
     await hand.until("the owner can preview the resolved include", secret => document.querySelector(".orbit-dialog")?.textContent?.includes(secret), secret);
     await hand.press("try the shared destination", "New note");
-    await hand.until("the dialog asks for a private destination", () => document.querySelector(".orbit-dialog")?.textContent?.includes("The template or an included note is not shared."));
+    await hand.until("the dialog asks for a private destination", () => document.querySelector(".orbit-dialog .orbit-alert-bar")?.textContent?.includes("The template or an included note is not shared."));
+    await hand.run(() => document.querySelector(".orbit-dialog .orbit-alert-bar")!.scrollIntoView({ block: "center" }));
     await missing("Public report.md");
     assert.equal(await read("Private/Diary.md"), secret);
     assert.equal(await read("Templates/Crew report.md"), restricted);

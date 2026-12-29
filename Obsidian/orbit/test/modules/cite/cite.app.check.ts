@@ -22,11 +22,15 @@ const closed = () => hand.until("the dialog closed", () => !document.querySelect
 const library = ".workspace-leaf-content[data-type='orbit-cite.references'] .orbit-page";
 const row = (scope: string, title: string) => [...document.querySelectorAll<HTMLElement>(scope + " [role=row][data-id]")].find(el => el.innerText.includes(title));
 const field = ".orbit-dialog .orbit-text-field input";
+const replace = async (text: string) => {
+  await hand.run(() => (document.activeElement as HTMLInputElement).select());
+  await hand.type(text);
+};
 const saveTitle = async (before: string, title: string) => {
   await hand.until("the reference title is editable", (field, before) => document.querySelector<HTMLInputElement>(field)?.value === before, field, before);
   await hand.reach("title", field => document.querySelector(field), field);
-  await hand.key("a", "KeyA", 65, 4);
-  await hand.type(title);
+  await replace(title);
+  if (!before) await hand.picture("new-reference");
   await hand.press("save the reference", "Save");
   await closed();
   await hand.until("the saved title appears in the library", row, library, title);
@@ -80,8 +84,7 @@ await walk(session, hand, "cite", ready, [
     await hand.searchPage();
     await hand.type("zzzzzz");
     await hand.until("no reference matches", scope => document.querySelector(scope)?.textContent?.includes("No matching references"), library);
-    await hand.key("a", "KeyA", 65, 4);
-    await hand.type("currents");
+    await replace("currents");
     await hand.reach("open the search result", row, library, original);
     await saveTitle(original, corrected);
     await hand.picture("corrected");
@@ -95,7 +98,7 @@ await walk(session, hand, "cite", ready, [
     await command("open-cite");
     await hand.until("the private note offers its reference", row, ".orbit-dialog", secret);
     await hand.picture("private-picker");
-    await hand.key("Escape", "Escape", 27);
+    await hand.reach("close the private picker", () => document.querySelector(".orbit-dialog-controls > button"));
     await closed();
     await open("Ferry.md");
     await command("open-cite");
