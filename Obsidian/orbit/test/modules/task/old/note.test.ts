@@ -116,8 +116,64 @@ test("a Git conflict around or in the properties gives both sides, and the narro
     const page = readNote(note, text, "team"), { tasks, remarks } = settle([page, naming(page.boxes[0]!.former)]);
     assert.deepEqual(page.tasks.map(one => one.title), ["Ours", "Theirs"]);
     assert.deepEqual([tasks.find(one => one.id === uuid(5))!.status, remarks.find(one => one.id === uuid(5) && one.is === "version")!.words!.includes("Theirs")], ["in-progress", true]);
-    assert.equal(tasks.find(one => one.kind === "line")!.permission, "owner");
+    assert.deepEqual([...page.tasks, tasks.find(one => one.kind === "line")!].map(one => one.permission), ["owner", "owner", "owner"]);
   }
+});
+
+test("only the common rights of resolved people apply to the note and its linked checkbox", () => {
+  const body = `- [ ] Draft ^orbit-${uuid(8)}\n`, task = ["orbit_kind: document-task", `orbit_document_id: ${uuid(5)}`, "Owner: maya"];
+  const a = ['"orbit_permission" : participants', "orbit_assignees: [Lin Wei, bea]", "orbit_editors: [maya, bea]"], b = ["orbit_permission: team", "'orbit_assignees': [linwei, yu]", "orbit_editors : [maya, yu]"];
+  for (const rows of [[...a, ...b], [...a, "<<<<<<< ours", "=======", ...b, ">>>>>>> theirs"], ["<<<<<<< ours", ...a, "=======", ...b, ">>>>>>> theirs"]]) {
+    const text = front(...task, ...rows) + body, page = readNote(note, text, "team", undefined, rosterOf(members));
+    const { tasks } = settle([page, naming(uuid(8))]);
+    for (const id of [uuid(5), uuid(8)]) {
+      const one = tasks.find(row => row.id === id);
+      assert.deepEqual([one?.permission, one?.owner, one?.assignees, one?.editors], ["participants", "maya", ["linwei"], ["maya"]]);
+    }
+    assert.ok(page.remarks.some(one => one.path === note && one.words === text));
+  }
+});
+
+test("a linked line keeps only assignees inherited on both sides of a heading conflict", () => {
+  const text = front("Owner: maya", "orbit_permission: participants") + `<<<<<<< ours\n# @bea\n=======\n# @yu\n>>>>>>> theirs\n- [ ] Draft ^orbit-${uuid(8)}\n`;
+  const page = readNote(note, text, "team"), { tasks } = settle([page, naming(uuid(8))]);
+  assert.deepEqual(tasks.find(one => one.id === uuid(8))?.assignees, []);
+  assert.ok(page.remarks.some(one => one.words === text));
+});
+
+test("quoted or padded permission names cannot make a linked line editable by the team", () => {
+  for (const prop of ['"orbit_permission": owner', '"orbit_permission":owner', "'orbit_permission': owner", "orbit_permission : owner", "orbit_permission: null", "orbit_permission: [team]"]) {
+    const text = front("Owner: maya", prop) + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+    const { tasks } = settle([readNote(note, text, "team"), naming(uuid(8))]);
+    assert.equal(tasks.find(one => one.id === uuid(8))?.permission, "owner", prop);
+  }
+});
+
+test("a disputed owner cannot pass a note or its checkbox to the maker", () => {
+  for (const rows of [["Owner: maya", "'Owner' : bea"], ["<<<<<<< ours", "Owner: maya", "=======", "Owner: bea", ">>>>>>> theirs"]]) {
+    const text = front("orbit_kind: task", `orbit_id: ${uuid(8)}`, "orbit_permission: owner", ...rows) + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+    const page = readNote(note, text, "team"), { tasks } = settle([page, naming(uuid(8))]);
+    assert.deepEqual(tasks.map(one => one.id), [uuid(1)]);
+    assert.ok(page.remarks.some(one => one.is === "damaged" && one.path === note && one.words === text));
+  }
+});
+
+test("a conflicting duplicate identity leaves the good copy and the open reference alone", () => {
+  for (const edition of ["team", "personal"] as const) {
+    const key = edition === "team" ? "orbit_document_id" : "orbit_id", copy = "Docs/Plan (Conflict 2026-09-02).md";
+    const rows = ["orbit_kind: document-task", `${key}: ${uuid(5)}`], text = front(...rows, `"${key}" : ${uuid(6)}`, "orbit_status: done") + "Words\n";
+    const good = readNote(note, front(...rows, "orbit_status: todo"), edition), bad = readNote(copy, text, edition);
+    const { tasks } = settle([good, bad, naming(uuid(6))]);
+    assert.deepEqual(tasks.map(one => [one.id, one.status, one.blockedBy]), [[uuid(1), "todo", [uuid(6)]], [uuid(5), "todo", []]]);
+    assert.ok(bad.remarks.some(one => one.is === "damaged" && one.path === copy && one.words === text));
+  }
+});
+
+test("a duplicate task ID cannot return through its checkbox, but a sibling can", () => {
+  const text = front("orbit_kind: task", `orbit_id: ${uuid(5)}`, `orbit_id: ${uuid(6)}`) + `- [x] Draft ^orbit-${uuid(6)}\n- [ ] Check ^orbit-${uuid(7)}\n`;
+  const page = readNote(note, text, "team"), { tasks } = settle([page, naming(uuid(6), uuid(7))]);
+  assert.deepEqual(tasks.map(one => one.id), [uuid(1), uuid(7)]);
+  assert.deepEqual(page.remarks.map(one => [one.is, one.words]), [["damaged", text]]);
 });
 
 test("signs in quotes, comments behind a value and numbers are read as dev.23 reads them", () => {
