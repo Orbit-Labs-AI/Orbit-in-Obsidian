@@ -11,16 +11,14 @@ import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
-import { act, Shelf, type Note, type ToastSpec } from "./shelf.ts";
+import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
 
-/** Said aloud once; after that it would only stand in the page a second time for a screen reader. */
-const SAID_MS = 3_000;
 /** In a narrow window more than one would cover what the member is doing. */
 const NARROW_PX = 600;
 const mostIn = (win: Win) => roomOf(win).width < NARROW_PX ? 1 : 3;
 
 const words = {
-  close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"], failed: ["“{what}”没有完成，可以再试一次。", "“{what}” did not work. You can try again."], waiting: ["还有 {count} 条，等这几条消失后出现", "{count} more, shown when these are gone"],
+  close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"], waiting: ["还有 {count} 条，等这几条消失后出现", "{count} more, shown when these are gone"],
 } satisfies Record<string, Words>;
 
 export const Toast = component({
@@ -44,29 +42,28 @@ export const Toast = component({
     many: ["同时有好几条，一条也不丢", "Several at once, and none is lost"],
   },
 }, ui => {
-  const { shelf, ground } = ui.props.peek(), { life } = ui, said = state(""), stack = createRef<HTMLElement>();
+  const { shelf, ground } = ui.props.peek(), { life } = ui, plain = state(true), stack = createRef<HTMLElement>();
   let back: HTMLElement | null = null;
-  life.effect(() => {
-    const note = shelf.notes.value.at(-1), words = note && ui.say(note.spec.text);
-    if (!words) return;
-    const soon = life.frame(() => { said.value = words; }), later = life.after(SAID_MS, () => { said.value = ""; });
-    return () => { soon(); later(); };
-  });
-  if (ui.props.peek().place === "corner") {
-    let waits: End | null = null;
-    const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon), { cap, most } = shelf.stand;
-    const ask = () => {
-      if (!stack.current) return;
-      const { fits, fronts } = settleIn(stack.current, ground), next = fits < Math.min(shelf.notes.peek().length, cap.peek()) ? fits : cap.peek();
+  const corner = ui.props.peek().place === "corner";
+  let waits: End | null = null;
+  const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon), { cap, most } = shelf.stand;
+  const ask = () => {
+    if (!stack.current) return;
+    if (corner) {
+      const { fits, fronts, bars } = settleIn(stack.current, ground);
       changes.watch(fronts);
-      if (next === most.peek()) return;
-      most.value = next;
-      shelf.settle();
-    };
+      plain.value = fronts.every(front => bars.includes(front));
+      most.value = fits < Math.min(shelf.notes.peek().length, cap.peek()) ? fits : cap.peek();
+    }
+    shelf.hold("dialog", isCovered(ground));
+  };
+  ui.drawn(ask);
+  /** What goes from under a pointer hears nothing of its leaving. */
+  life.own(() => { for (const why of ["pointer", "focus", "dialog"] as const) shelf.hold(why, false); });
+  if (corner) {
     const win = ground.win.peek(), { visualViewport } = win;
     for (const type of ["resize", "scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
     if (visualViewport) for (const type of ["resize", "scroll"]) life.on(visualViewport as EventTarget, type, soon);
-    ui.drawn(ask);
   }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };
@@ -91,10 +88,10 @@ export const Toast = component({
     return act(note, async () => { await note.spec.action!.onPress({ ...from, ground, life: ui.host.life }); if (note.shelf === shelf) close(note); }, error => ui.host.report(error));
   };
   const draw = (note: Note, waits: boolean) => {
-    const { spec: { text, tone, action }, times, failed, busy, id } = note, sign = failed.value ? "crit" : tone ?? "ink", name = ui.id(`text-${id}`);
-    return createElement("div", { ...ui.at("card", { tone: sign, note: id, waits }), key: id, role: sign === "crit" ? "alert" : "group", "aria-labelledby": name },
-      sign !== "ink" && createElement(Icon, { name: "circle-alert" }),
-      createElement("p", { ...ui.at("text"), id: name }, failed.value ? ui.say(fill(words.failed, { what: action!.label })) : ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
+    const { spec: { action }, times, busy, id } = note, { text, tone } = saying(note), name = ui.id(`text-${id}`);
+    return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
+      tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
+      createElement("p", { ...ui.at("text"), id: name }, ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
@@ -102,8 +99,8 @@ export const Toast = component({
   return ({ place }) => {
     const notes = shelf.notes.value, most = shelf.stand.most.value, waiting = notes.length - most, shown = notes.slice(-shelf.stand.cap.value);
     return createElement("div", { ...ui.at(undefined, { place }), ref: stack, onPointerEnter: () => shelf.hold("pointer", true), onPointerLeave: () => shelf.hold("pointer", false), onFocusIn: come, onFocusOut: go },
-      createElement("span", { class: "orbit", role: "status", "data-unseen": "" }, said.value),
-      waiting > 0 && most > 0 && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
+      ["status", "alert"].map(role => createElement("span", { class: "orbit", key: role, role, "data-unseen": "" }, shelf.said.value.filter(({ tone }) => (tone === "crit") === (role === "alert")).map(({ text }) => ui.say(text)).join(" "))),
+      waiting > 0 && most > 0 && plain.value && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
       shown.map((note, index) => draw(note, index < shown.length - most)));
   };
 });

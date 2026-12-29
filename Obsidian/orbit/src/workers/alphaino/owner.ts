@@ -10,6 +10,16 @@ type Host = {
   own(name: string, use: (owned: boolean) => Promise<void>): Promise<void>;
 };
 
+function validProviders(providers: unknown): providers is readonly string[] {
+  if (!Array.isArray(providers)) return false;
+  for (let index = 0; index < providers.length; index++) {
+    if (!Object.hasOwn(providers, index)) return false;
+    const id = providers[index];
+    if (typeof id !== "string" || id.length === 0 || id !== id.trim()) return false;
+  }
+  return true;
+}
+
 export function createWorker(host: Host) {
   let started = false;
   let session: Session | undefined;
@@ -22,6 +32,7 @@ export function createWorker(host: Host) {
   function close() {
     stopping = true;
     stop();
+    if (!started) host.send({ kind: "closed" });
   }
 
   function enqueue(work: () => Promise<void>, finishOnClose = false) {
@@ -62,7 +73,7 @@ export function createWorker(host: Host) {
     if (!message || typeof message !== "object") return host.send({ kind: "refused", reason: "invalid" });
     if (message.kind === "list") {
       const { providers } = message;
-      if (providers !== undefined && !(Array.isArray(providers) && providers.every(id => typeof id === "string" && id.trim()))) {
+      if (providers !== undefined && !validProviders(providers)) {
         return host.send({ kind: "refused", reason: "invalid" });
       }
       host.send({ kind: "catalogue", ...list(providers) });

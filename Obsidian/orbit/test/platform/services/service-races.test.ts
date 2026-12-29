@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "obsidian";
-import { contract, implement, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
+import { contract, implement, Orbit, Refusal, type Module, files, filesChanged, leaving, type Files, type FileChange } from "../../../src/kernel/index.ts";
 import { probeBorrowed } from "../../../src/platform/borrowed.ts";
-import { files, filesChanged, leaving, printing, type Files, type FileChange } from "../../../src/platform/services/contract.ts";
+import { printing } from "../../../src/contracts/services.ts";
 import { createObsidianSurroundings } from "../../../src/platform/services/surroundings.ts";
 import { createFakeProcesses, createFakeWorkers, createTestServices, MemoryFiles } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";

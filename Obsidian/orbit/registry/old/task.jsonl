@@ -1,0 +1,61 @@
+{"old":"discuss/task.submit-acceptance","to":"task.acceptance"}
+{"old":"identity/mention.document-assignment","to":"task.note-assignment"}
+{"old":"identity/mention.inline-assignment","to":"task.checkbox-signs","why":"The names in a line were read twice, once by the Board and once by mentions; who does a task is its assignee."}
+{"old":"identity/task.pick-assignees","to":"task.people"}
+{"old":"kernel/task.bridge-change","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
+{"old":"kernel/task.bridge-history","to":"task.history"}
+{"old":"kernel/task.bridge-links","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
+{"old":"kernel/task.bridge-read","to":"task.query"}
+{"old":"work/graph.followers","to":"task.followers"}
+{"old":"work/graph.many-at-once","to":"task.many-at-once"}
+{"old":"work/graph.parent","to":"task.parent"}
+{"old":"work/graph.prerequisites","to":"task.prerequisites"}
+{"old":"work/graph.progress","to":"task.progress"}
+{"old":"work/graph.refusals","to":"task.refusals"}
+{"old":"work/graph.related","to":"task.related"}
+{"old":"work/task.acceptance","to":"task.acceptance"}
+{"old":"work/task.agent-create","to":"task.create"}
+{"old":"work/task.agent-link-page","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
+{"old":"work/task.agent-update","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
+{"old":"work/task.archive","to":"task.archive"}
+{"old":"work/task.author-stays","to":"task.author-stays"}
+{"old":"work/task.change-queue","to":"task.change-queue"}
+{"old":"work/task.checkbox","to":"task.checkbox"}
+{"old":"work/task.checkbox-repeat","to":"task.checkbox-repeat"}
+{"old":"work/task.checkbox-signs","to":"task.checkbox-signs","why":"The names in a line were read twice, once by the Board and once by mentions; who does a task is its assignee."}
+{"old":"work/task.comments-copy","to":"task.comments-copy"}
+{"old":"work/task.conflict","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
+{"old":"work/task.copy-link","to":"task.copy-link"}
+{"old":"work/task.create","to":"task.create"}
+{"old":"work/task.create-in-group","to":"task.create-in-group"}
+{"old":"work/task.cycle","to":"task.repeat","why":"The word cycle stood there and repeated nothing; words that were no repetition become a tag."}
+{"old":"work/task.db-copy","why":"Gone since dev.23; the folder holds only the records of notes."}
+{"old":"work/task.default-due","why":"It invents a deadline that nobody chose and that then reminds and turns red."}
+{"old":"work/task.delete","to":"task.delete"}
+{"old":"work/task.description","to":"task.description"}
+{"old":"work/task.destination","why":"Nobody chooses a file for a task any more; the form shows where the task belongs instead."}
+{"old":"work/task.document-task","to":"task.document-task"}
+{"old":"work/task.documents","to":"task.documents"}
+{"old":"work/task.documents-follow","to":"task.documents-follow"}
+{"old":"work/task.due","to":"task.due"}
+{"old":"work/task.edit","to":"task.edit","why":"The form, the requests of agents, their links to notes and the repair of conflicting versions were separate ways to change one task."}
+{"old":"work/task.editors","to":"task.permission","why":"The three levels and the list of further editors were two settings for one question."}
+{"old":"work/task.follows-page","to":"task.follows-page"}
+{"old":"work/task.hand-edit","to":"task.hand-edit"}
+{"old":"work/task.history","to":"task.history"}
+{"old":"work/task.labels","to":"task.tags"}
+{"old":"work/task.list-merge","to":"task.list-merge"}
+{"old":"work/task.member-page","to":"task.readable-copy","why":"Tasks move into the unified event store while the Markdown note remains as a readable copy, with closed tasks still leaving the copy after 30 days."}
+{"old":"work/task.open-source","to":"task.open-source"}
+{"old":"work/task.optimistic","to":"task.optimistic"}
+{"old":"work/task.page-untouched","to":"task.minimal-rewrite"}
+{"old":"work/task.people","to":"task.people"}
+{"old":"work/task.permission","to":"task.permission","why":"The three levels and the list of further editors were two settings for one question."}
+{"old":"work/task.priority","to":"task.priority"}
+{"old":"work/task.project","to":"task.project","why":"A free text, a binding and a folder were three things called project; the task now names the one project."}
+{"old":"work/task.query","to":"task.query"}
+{"old":"work/task.record","to":"task.record"}
+{"old":"work/task.refusal-reasons","to":"task.refusal-reasons"}
+{"old":"work/task.safe-write","to":"task.safe-write"}
+{"old":"work/task.status","to":"task.status"}
+{"old":"work/task.unfinished-code","to":"task.close-fence"}

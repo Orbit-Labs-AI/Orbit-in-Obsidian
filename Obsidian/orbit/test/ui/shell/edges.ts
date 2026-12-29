@@ -6,8 +6,8 @@ const read = { feature: "edges.main", what, does: "read", agent: "may" } as cons
 const named = (id: string, zh: string, en: string) => ({ ...read, id, name: { zh, en } });
 const nothing = shape({});
 
-type Seen = { drawn: string[]; did: string[]; denied: string[] };
-export const seen = (): Seen => (globalThis as unknown as { orbitEdges: Seen }).orbitEdges ??= { drawn: [], did: [], denied: [] };
+type Seen = { drawn: string[]; did: string[]; denied: string[]; early: string[] };
+export const seen = (): Seen => (globalThis as unknown as { orbitEdges: Seen }).orbitEdges ??= { drawn: [], did: [], denied: [], early: [] };
 const says = (id: string, zh: string, en: string) => ({ [id]: (screen: Screen, stay: Stay) => {
   seen().drawn.push(id + ":" + JSON.stringify(screen.input ?? null));
   mount(screen, stay, () => sentence(["{what}在这里。", "{what} stands here."], { what: [zh, en] }));
@@ -22,8 +22,9 @@ const crewAct = operation({ ...named("edges.crew-act", "团队操作", "Crew act
 const mark = operation({ ...named("edges.mark", "标记这篇笔记", "Mark this note"), input: shape({ path: text(400), loud: flag() }) });
 const edges = contract({
   id: "edges", name: { zh: "边界", en: "Edges" }, operations: { guarded, needy, crewAct, mark },
-  gives: [...[guarded, needy, crewAct].flatMap(one => [command(one), way("ribbon", one, { icon: "star" })]),
-    way("menu", mark, { at: "file", input: { loud: true } })],
+  gives: [...[guarded, needy, crewAct].flatMap(one => [command(one, one === guarded ? { hotkey: "Mod+Shift+J" } : {}), way("ribbon", one, { icon: "star" })]),
+    way("menu", mark, { at: "file", input: { loud: true } }), command(mark, { needs: "note", hotkey: "Mod+Shift+K", input: { loud: true } }),
+    way("menu", mark, { id: "edges.mark-desk", name: { zh: "在桌面上标记", en: "Mark at the desk" }, at: "file", input: { loud: true }, when: { module: { id: "desk" } } })],
 });
 const edgesModule: Module = { of: edges, load: async () => ({ default: implement(edges, () => ({
   operations: {
@@ -39,11 +40,16 @@ const itemsModule: Module = { of: items, load: async () => ({ default: implement
 })) }) };
 
 const keeper = contract({ id: "keeper", name: { zh: "守卫", en: "Keeper" }, guards: true });
-const keeperModule: Module = { of: keeper, load: async () => ({ default: implement(keeper, () => ({ guard: {
+const tabs = () => { seen().early.push(...[...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title, .view-header-title, .orbit-empty-state-reason, .orbit-failed-state")].map(one => one.innerText || one.textContent!)); };
+const keeperModule: Module = { of: keeper, load: async () => {
+  tabs();
+  await new Promise(done => setTimeout(done, 200));
+  tabs();
+  return { default: implement(keeper, () => ({ guard: {
   may: ({ operation, input }) => seen().denied.some(one => one === operation.id || one === operation.id + ":" + (input as { path?: string } | undefined)?.path)
     ? { yes: false, code: "not-allowed", says: { zh: "守卫不允许。", en: "The keeper does not allow this." } } : { yes: true },
   sees: () => true,
-} })) }) };
+} })) }; } };
 
 const place = (id: string, zh: string, en: string, when: NonNullable<Module["of"]["when"]>, needs: readonly Module["of"][] = []) => {
   const shown = view({ id: id + ".view", feature: "edges.place", name: { zh, en }, icon: "monitor", place: "main" });
@@ -60,4 +66,11 @@ export const pocket = place("pocket", "口袋工具", "Pocket tool", { device: "
 export const crew = place("crew", "团队板", "Crew board", { workspace: "team" });
 export const onDesk = place("ondesk", "桌面附件", "Desk extra", {}, [desk.of]);
 
-export const edgeModules: readonly Module[] = [edgesModule, itemsModule, keeperModule, desk, pocket, crew, onDesk];
+const besideView = view({ id: "beside.view", feature: "edges.place", name: { zh: "团队旁边", en: "Beside the crew" }, icon: "users", place: "main", input: shape({ id: text(40) }), when: { module: { id: "crew" } } });
+const besideBlock = fence({ id: "beside.fence", feature: "edges.place", name: { zh: "团队旁边", en: "Beside the crew" }, icon: "users", fence: "orbit-beside", when: { module: { id: "crew" } } });
+const beside = contract({ id: "beside", name: { zh: "旁边", en: "Beside" }, gives: [besideView, besideBlock] });
+const besideModule: Module = { of: beside, load: async () => ({ default: implement(beside, () => ({ gives: {
+  ...says("beside.view", "团队旁边", "Beside the crew"), "beside.fence": (_: string, screen: Screen, stay: Stay) => says("beside.fence", "团队旁边", "Beside the crew")["beside.fence"]!(screen, stay),
+} as never })) }) };
+
+export const edgeModules: readonly Module[] = [edgesModule, itemsModule, keeperModule, desk, pocket, crew, onDesk, besideModule];
