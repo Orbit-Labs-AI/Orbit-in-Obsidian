@@ -72,13 +72,13 @@ test("a large checkpoint lets a later edit finish between slices without folding
 
 test("an imported image records a stamp once and restores the source after a local edit", { tags: ["store.late-files", "store.device-caches"] }, async () => {
   const d = await open(1), source = { from: "team/articles", place: "a.md" };
-  const taken = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "old", stage: "draft", point: "from source" } }));
+  const taken = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "old", stage: "draft", point: "from source" } }, undefined, privateProof));
   await decide(d, tx => tx.change(article, id, { title: "changed here" }));
   await d.save();
   const image = [...d.local.data].find(([file]) => file.startsWith("kernel/article.notes."))![1];
   assert.equal(image.split(`"act":"${taken!.act}"`).length - 1, 1);
   const warm = await open(2, { local: d.local.fork(), disk: d.disk.fork() });
-  const next = await decide(warm, tx => tx.takeOver(article, id, { ...source, previous: taken!.do[0]!.old!.sum, values: { title: "changed there", stage: "ready" } }));
+  const next = await decide(warm, tx => tx.takeOver(article, id, { ...source, previous: taken!.do[0]!.old!.sum, values: { title: "changed there", stage: "ready" } }, undefined, privateProof));
   assert.equal(next!.do[0]!.over!["title"]![0], taken!.act);
   assert.equal(warm.store.table(article).rivals(id).length, 1);
 });

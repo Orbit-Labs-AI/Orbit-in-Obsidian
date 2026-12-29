@@ -74,6 +74,7 @@
 @import "./shared.css";
 @import "./contrast.css";
 @import "./shell/shell.css";
+@import "./shell/paste-strip.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
 @import "../modules/alphaino/page/page.css";
@@ -81,12 +82,14 @@
 @import "../modules/export/dialog.css";
 @import "../modules/identity/styles.css";
 @import "../modules/layout/styles.css";
+@import "../modules/property/fields.css";
 @import "../modules/review/styles.css";
 @import "../modules/search/styles.css";
 @import "../modules/review/ask-dialog.css";
 @import "../modules/review/panes.css";
 @import "../modules/diagram/styles.css";
 @import "../modules/split/sidebar.css";
+@import "../modules/card/draw/card.css";
 @import "../modules/cite/styles.css";
 @import "../modules/mention/buttons.css";
 @import "../modules/system/reader/styles.css";

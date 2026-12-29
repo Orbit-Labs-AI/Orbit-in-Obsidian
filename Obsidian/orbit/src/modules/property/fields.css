@@ -1,0 +1,30 @@
+@layer orbit.parts {
+  .metadata-property-value:has(> .orbit-property-place) > :not(.orbit-property-place) {
+    display: none !important;
+  }
+
+  .metadata-property-value > .orbit-property-place {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .view-header-title-container > .orbit-property-place {
+    flex: none;
+    margin-inline-start: 4px;
+  }
+
+  .orbit-property-place > .orbit-root {
+    --orbit-text: calc(var(--font-text-size) * 0.875);
+    block-size: auto;
+  }
+
+  .view-header-title-container > .orbit-property-place > .orbit-root {
+    container-type: normal;
+  }
+
+  @media (hover: hover) {
+    .orbit-property-place > .orbit-root {
+      --orbit-target: max(calc(var(--input-height) + 2px), calc(var(--orbit-text) * 1.5 + 8px));
+    }
+  }
+}

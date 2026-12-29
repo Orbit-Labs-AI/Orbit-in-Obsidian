@@ -1,6 +1,6 @@
 import { boardLink, createMemberNote } from "../../contracts/board.ts"
 import { tasks as taskRecords } from "../../contracts/task.ts"
-import { files, Refusal, type Context, type Eye, type Files } from "../../kernel/index.ts"
+import { files, Refusal, type Context, type Eye, type Files, type Speaker } from "../../kernel/index.ts"
 import { foldVaultPathKey, normalizeVaultPath, portableFileName } from "../../shared/path.ts"
 import { closed } from "../../shared/tasks.ts"
 import { linkAddress } from "../../ui/index.ts"
@@ -29,7 +29,7 @@ function existingFolded(vault: Files): Set<string> {
 export async function runCreateMemberNote(
   context: Pick<Context, "workspace" | "use">,
   input: { readonly person: string; readonly name?: string | undefined; readonly folder?: string | undefined },
-  eye: Eye,
+  eye: Eye & Pick<Speaker, "may">,
 ): Promise<{ readonly path: string; readonly link: string }> {
   if (context.workspace.kind !== "team") {
     throw new Refusal("team-only", createMemberNote.refuses!["team-only"]!)
@@ -69,6 +69,8 @@ export async function runCreateMemberNote(
     const candidate = folder ? folder + "/" + stem + ".md" : stem + ".md"
     const key = foldVaultPathKey(candidate)
     if (folded.has(key)) continue
+    const may = eye.may(createMemberNote, { ...input, folder })
+    if (!may.yes) throw new Refusal(may.code, may.says)
     const ok = await vault.write(candidate, null, markdown)
     if (ok) return { path: candidate, link }
     folded.add(key)

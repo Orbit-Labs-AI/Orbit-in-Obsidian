@@ -1,5 +1,6 @@
 import type { BorrowedReport } from "../borrowed.ts";
 import type { Printing } from "../../contracts/services.ts";
+import { createMobilePrinting, probeMobilePdf, type MobilePdfPort } from "../mobile-pdf.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 export function requirePdf(data: Uint8Array): Uint8Array {
@@ -20,8 +21,15 @@ export async function createObsidianPrinting(options: {
   readonly desktop: boolean;
   readonly borrowed: BorrowedReport;
   readonly signal: AbortSignal;
+  readonly platform?: object | null | undefined;
+  readonly mobilePdf?: MobilePdfPort | null;
 }): Promise<PrintingController | undefined> {
-  if (!options.desktop || !options.borrowed.has("electronPrint")) return undefined;
-  const mod = await import("../desktop/printing.ts");
-  return mod.createDesktopPrinting({ signal: options.signal });
+  if (options.desktop) {
+    if (!options.borrowed.has("electronPrint")) return undefined;
+    const mod = await import("../desktop/printing.ts");
+    return mod.createDesktopPrinting({ signal: options.signal });
+  }
+  const port = options.mobilePdf !== undefined ? options.mobilePdf : probeMobilePdf({ platform: options.platform });
+  if (!port) return undefined;
+  return createMobilePrinting({ port, signal: options.signal });
 }

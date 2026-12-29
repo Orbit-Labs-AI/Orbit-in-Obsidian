@@ -230,7 +230,7 @@ test("transitions are collab.js pullTransitions; first look is no news; activity
   assert.ok(gift);
   assert.equal(gift.data.tells, tellNews);
   const source = gift.code ?? await h.settle(gift.load());
-  const ask = { before: null, until: null, record: null, visit: null, most: 50 };
+  const ask = { before: null, until: null, record: null, visit: null, most: 50, git: false };
   const page = await source.read(h.orbit.me, ask);
   assert.deepEqual(page.lines.map(l => l.event), ["forge.merged", "forge.changes", "forge.approved"]);
   assert.ok(page.lines.every(l => l.concerns === true && l.by === null && l.from === "outside"));

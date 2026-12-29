@@ -4,6 +4,7 @@ import { placeAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment, deleteComment, deleteThread, replyTo, threads, visibleComment } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import { taskModules } from "../task/fixture.ts";
 import { Device } from "../../kit/world/world.ts";
 import { about, aboutLine, harbour, NOTE, taskIn } from "../alphaino/harbour.ts";
 
@@ -18,7 +19,7 @@ for (const how of ["comment", "thread", "synced comment", "new reply"]) test(`wh
   const seal = await lab.sealed(sent);
   if (!note) await lab.soon(me.call(replyTo, { thread, after: comment, text: ASK, comment: asking }));
   const hub = new Hub(lab.world);
-  const second = how === "synced comment" && new Device(lab.world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }], me.me);
+  const second = how === "synced comment" && new Device(lab.world, [...taskModules, { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }], me.me);
   if (second) {
     await second.open();
     await lab.soon(second.orbit.part("comment").start());

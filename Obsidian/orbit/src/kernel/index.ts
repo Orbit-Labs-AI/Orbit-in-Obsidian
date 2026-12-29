@@ -19,6 +19,6 @@ export { sameValue, SettingLoop, type LoopChange, type LoopCommit, type LoopPlan
 export { byPerson, checked, day, each, either, flag, json, key, list, long, maybe, moment, named, number, one, orNull, privateFile, reasons, Refusal, set, shape, text, whole } from "./store/schema.ts";
 export type { ByPerson, Checked, Day, Each, Fields, Json, JsonSchema, Key, Language, ListChange, Long, LongText, Maybe, Mistake, Moment, Name, Named, Of, Reason, Shape, Solid, Type, Words } from "./store/schema.ts";
 export { patch } from "./store/record.ts";
-export type { About, AnyCollection, Archive, Difference, Fate, FieldOf, Health, KeyOf, Look, OldRecord, Open, Patch, Revision } from "./store/record.ts";
+export type { About, AnyCollection, Archive, Difference, Fate, FieldOf, Health, KeyOf, Look, OldRecord, Open, Past, PastAsk, Patch, Revision } from "./store/record.ts";
 export type { Tx } from "./store/tx.ts";
 export type { Jobs as Work, Lane } from "./work.ts";

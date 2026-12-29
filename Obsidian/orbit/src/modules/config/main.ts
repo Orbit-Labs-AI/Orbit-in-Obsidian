@@ -3,6 +3,7 @@ import { maintainers } from "../../contracts/maintainers.ts";
 import { config, obsidianSettings, settingsTab } from "../../contracts/config.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { screens } from "../../ui/index.ts";
+import { drawSettingRow } from "./rows.ts";
 import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "./obsidian-shared.ts";
 import { search } from "./search.ts";
 import { begun, finished, firstStart } from "./start.ts";
@@ -39,6 +40,10 @@ export default implement(config, context => {
     gives: {
       "config.shared": drawSharedPart(me),
       "config.revert-appearance": drawRevertAppearancePart(me),
+      "config.setting-rows": {
+        explain: of => stay.explain(of),
+        draw: (of, options) => drawSettingRow(ui.host, stay, of, options?.feature ?? of.name, undefined, options?.onChanged),
+      },
     },
   };
 });

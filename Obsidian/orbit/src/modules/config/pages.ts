@@ -53,6 +53,7 @@ export const PAGES: readonly Page[] = [
       topic(["layout.status-bar-entries"], "状态栏条目", "status bar items"),
       topic(["config.keep-own-appearance"], "这台设备的外观", "this device's own appearance"),
       topic(["calendar.holidays"], "法定节假日标记", "public holiday markers"),
+      topic(["compose.leave"], "移走内容后原处留下什么", "what stays after moving text"),
       topic(["detail.open-notes"], "从条目打开的笔记用哪个标签页", "which tab a note opens in")
     ],
     "lead": words("设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。", "Set the interface language, window appearance, default due date of new tasks, and note text width. They affect display and defaults only and never change your notes.")
@@ -193,14 +194,28 @@ export const PAGES: readonly Page[] = [
           "scope": "device"
         }),
       {
+        "id": "reviews",
+        "level": "advanced",
+        "module": "review",
+        "name": {
+          "zh": "审阅",
+          "en": "Reviews"
+        }
+      },
+      {
         "id": "citations",
         "level": "advanced",
         "module": "cite",
         "name": { zh: "文献引用", en: "Citations" }
       },
       advanced("card-look", { zh: "链接卡片外观", en: "Link card appearance" },
-        words("设置链接卡片的显示视图、尺寸、配色以及 X 帖子的展示内容。", "Set where link cards appear, their size and color scheme, and what X post cards show."), {
+        words("设置链接卡片的显示视图、尺寸与配色。", "Set where link cards appear, their size and color scheme."), {
           "as": "lines",
+          "module": "card"
+        }),
+      advanced("card-x", { zh: "X 帖子卡片显示的内容", en: "What cards of X posts show" },
+        words("选择是否显示视频、引用和互动数据。", "Choose whether to show videos, quotes and engagement counts."), {
+          "as": "checks",
           "module": "card"
         }),
       advanced("card-load", { zh: "链接卡片加载与缓存", en: "Link card loading and cache" },
@@ -220,6 +235,7 @@ export const PAGES: readonly Page[] = [
     ],
     "advanced": [
       comments,
+      topic(["review.free-properties"], "哪些属性不影响审阅", "properties that can change after approval"),
       topic(["card."], "链接卡片外观", "link card appearance"),
       topic(["cite."], "文献引用", "citations"),
       diagrams,
@@ -257,9 +273,9 @@ export const PAGES: readonly Page[] = [
     ],
     "advanced": [
       topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours"),
-      topic(["calendar.reminders-in"], "我的提醒放在哪里", "where my reminders stand")
+      topic(["calendar.reminder-count"], "状态栏里的提醒数量", "the reminder count in the status bar")
     ],
-    "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与提醒处理位置。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, grouping intervals, and where reminders appear. Changing these settings never deletes Inbox items.")
+    "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与状态栏提醒数量。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, grouping intervals, and whether to show the reminder count. Changing these settings never deletes Inbox items.")
   },
   {
     "id": "agents",
@@ -422,6 +438,7 @@ export const PAGES: readonly Page[] = [
     "icon": "wrench",
     "name": { zh: "维护", en: "Maintenance" },
     "what": [
+      topic(["property.maintenance"], "整理笔记属性", "tidying note properties"),
       topic(["system.", "store."], "Orbit 版本、记录、存储与本机诊断", "Orbit's version, records, storage and device diagnostics"),
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : []),
       topic(["forge.maintenance"], "GitHub 本机副本", "GitHub device copies")
@@ -430,6 +447,7 @@ export const PAGES: readonly Page[] = [
       "system.state",
       "system.build",
       "store.state",
+      "property.maintenance",
       "forge.maintenance"
     ],
     "tells": "system.state",

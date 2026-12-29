@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
 import { surroundings, surroundingsChanged, themes, type Surroundings } from "../../../src/contracts/services.ts";
 import { lookPart, looks, setLook, uiModule } from "../../../src/contracts/ui.ts";
-import { digest, offer, Orbit, settingsParts, type Line, type Refusal } from "../../../src/kernel/index.ts";
+import { digest, offer, Orbit, settingsParts, type Line, type LineWord, type Refusal } from "../../../src/kernel/index.ts";
 import { carried, due } from "../../../src/modules/ui/files.ts";
 import { samples, sheet, version } from "../../../src/modules/ui/theme.ts";
 import { probeBorrowed } from "../../../src/platform/borrowed.ts";
@@ -55,16 +55,14 @@ async function device({ own = "", prepare, without }: Setting = {}) {
     },
   };
 }
-function appearance(lines: readonly Line[]) {
-  const [row, notice] = lines;
-  assert.ok(row?.kind === "row" && "choose" in row.control);
-  assert.deepEqual(row.name, lookPart.name);
-  const { now, offer, choose } = row.control;
-  return { now, offer, choose, selected: choose.find(item => item.id === now)?.words, note: notice?.kind === "says" ? notice.says : undefined };
-}
+const says = (lines: readonly Line[]) => lines.map(line => {
+  assert.equal(line.kind, "says");
+  const { says, places } = line as Extract<Line, { kind: "says" }>, word = places["look"] as Extract<LineWord, { choose: unknown }> | undefined, now = word?.choose.find(({ id }) => id === word.now)?.words;
+  return { says: { zh: says.zh.replace("{look}", `{${now?.zh}}`), en: says.en.replace("{look}", `{${now?.en}}`) }, offer: word?.offer, choose: word?.choose };
+});
 type Pair = { readonly zh: string; readonly en: string };
 /** The words of the register of the settings. */
-const register = JSON.parse(readFileSync(new URL("../../../scripts/settings/parts.jsonl", import.meta.url), "utf8").split("\n").find(line => line.includes('"ui.look"'))!) as { readonly name: Pair; readonly captions: Record<"plain" | "theme" | "orbit", Pair>; readonly notes: { readonly kept: Pair } };
+const register = JSON.parse(readFileSync(new URL("../../../scripts/settings/parts.jsonl", import.meta.url), "utf8").split("\n").find(line => line.includes('"ui.look"'))!) as { readonly name: Pair; readonly says: Record<"plain" | "theme" | "orbit", Pair>; readonly captions: Record<"plain" | "theme" | "orbit", Pair>; readonly notes: { readonly kept: Pair } };
 const named = ({ zh, en }: Pair, text: string, english = text) => ({ zh: zh.replace("<text>", text), en: en.replace("<text>", english) });
 
 test("Orbit's look goes on whole, and one's own theme comes back as it was", { tags: ["ui.look"] }, async () => {
@@ -235,7 +233,7 @@ test("a theme picked in Obsidian holds, and the way back leads to the one that w
   assert.equal(one.obsidian.shown, "/* Things */");
 });
 
-test("the settings say what the window wears, whoever changed it, and mark Orbit's look only where nothing was chosen", { tags: ["ui.look"] }, async () => {
+test("the settings say what the window wears, whoever changed it, and never mark Orbit's look unasked", { tags: ["ui.look"] }, async () => {
   const shown = async (one: Awaited<ReturnType<typeof device>>) => {
     const seen: (readonly Line[])[] = [];
     let part!: { load(): Promise<unknown> };
@@ -244,35 +242,32 @@ test("the settings say what the window wears, whoever changed it, and mark Orbit
     const draw = await one.world.finish(part.load()) as (stay: unknown, show: (lines: readonly Line[]) => void) => () => void;
     const stop = draw(one.orbit.me, lines => { seen.push(lines); });
     await one.world.run();
-    return { now: () => appearance(seen.at(-1)!), times: () => seen.length, stop };
+    return { now: () => says(seen.at(-1)!), times: () => seen.length, stop };
   };
+  assert.equal((lookPart.data as { readonly first?: number }).first, undefined);
   const plain = await device(), row = await shown(plain);
-  const seen = () => {
-    const { now, selected, offer } = row.now();
-    return [now, selected, offer];
-  };
-  assert.deepEqual(seen(), ["own", { zh: "Obsidian", en: "Obsidian" }, "orbit"]);
-  assert.deepEqual(row.now().choose.map(({ sample, caption }) => [sample, caption]), [["now", register.captions.plain], [samples.light, register.captions.orbit]]);
+  const seen = () => row.now().map(({ says, offer }) => [says, offer]);
+  assert.deepEqual(seen(), [[register.says.plain, undefined]]);
+  assert.deepEqual(row.now()[0]!.choose!.map(({ sample, caption }) => [sample, caption]), [["now", register.captions.plain], [samples.light, register.captions.orbit]]);
   assert.deepEqual(lookPart.name, register.name);
   plain.turnDark();
   await plain.world.run();
-  assert.deepEqual(row.now().choose[1]!.sample, samples.dark);
+  assert.deepEqual(row.now()[0]!.choose![1]!.sample, samples.dark);
   await plain.set("orbit");
-  const wearingOrbit = ["orbit", { zh: "Orbit", en: "Orbit" }, undefined];
-  assert.deepEqual(seen(), wearingOrbit);
+  assert.deepEqual(seen(), [[register.says.orbit, undefined]]);
   plain.obsidian.install("Things");
   await plain.world.finish(plain.obsidian.customCss.readThemes());
   plain.obsidian.customCss.setTheme("Things");
   await plain.world.run();
-  assert.deepEqual(seen(), ["own", { zh: "Things", en: "Things" }, undefined]);
+  assert.deepEqual(seen(), [[named(register.says.theme, "Things"), undefined]]);
   await plain.set("orbit");
-  assert.deepEqual(row.now().choose[0]!.caption, named(register.captions.theme, "Things"), "the way back is called by its name");
+  assert.deepEqual(row.now()[0]!.choose![0]!.caption, named(register.captions.theme, "Things"), "the way back is called by its name");
   const { customCss } = plain.obsidian;
   customCss.setTheme("");
   await plain.world.run(plain.world.now + 20);
   customCss.setTheme("Orbit");
   await plain.world.run();
-  assert.deepEqual(seen(), wearingOrbit, "there and back before Obsidian has loaded anything");
+  assert.deepEqual(seen(), [[register.says.orbit, undefined]], "there and back before Obsidian has loaded anything");
   row.stop();
   const times = row.times();
   await plain.set("own");
@@ -280,18 +275,15 @@ test("the settings say what the window wears, whoever changed it, and mark Orbit
 
   for (const [key, value] of [["accentColor", "#2f7d4f"], ["enabledCssSnippets", ["mine"]]] as const) {
     const one = await shown(await device({ prepare: obsidian => { obsidian.config[key] = value; } }));
-    assert.equal(one.now().offer, undefined, key);
-    if (key === "accentColor") assert.equal((one.now().choose[1]!.sample as Record<string, string>)["--interactive-accent"], value, "one's own accent counts in every look");
+    assert.equal(one.now()[0]!.offer, undefined, key);
+    if (key === "accentColor") assert.equal((one.now()[0]!.choose![1]!.sample as Record<string, string>)["--interactive-accent"], value, "one's own accent counts in every look");
   }
   const changed = await device({ prepare: obsidian => { obsidian.install("Orbit", "a {}"); obsidian.config["cssTheme"] = "Orbit"; obsidian.customCss.theme = "Orbit"; } });
-  assert.deepEqual((await shown(changed)).now().note, named(register.notes.kept, "theme.css、manifest.json", "theme.css and manifest.json"));
+  assert.deepEqual((await shown(changed)).now()[1]!.says, named(register.notes.kept, "theme.css、manifest.json", "theme.css and manifest.json"));
 });
 
-test("an agent changes the look without a prompt, and the previous theme can be restored", { tags: ["ui.look"] }, async () => {
-  const { world, orbit, service } = await device({ own: "Minimal" }), agent = orbit.as({ person: "ada", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
-  const changed = await world.finish(agent.call(setLook, { look: "orbit" }));
-  assert.equal(service.worn, "Orbit");
-  assert.equal(changed.out.before, "own");
-  await world.finish(orbit.me.call(setLook, { look: changed.out.before }));
-  assert.equal(service.worn, "Minimal");
+test("an agent asks before it changes the look", { tags: ["ui.look"] }, async () => {
+  const { world, orbit, obsidian } = await device({ own: "Minimal" }), agent = orbit.as({ person: "ada", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
+  await assert.rejects(world.finish(agent.call(setLook, { look: "orbit" })), { code: "ask-first" });
+  assert.deepEqual(obsidian.done, []);
 });

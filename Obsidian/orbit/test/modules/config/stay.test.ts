@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { test } from "node:test";
 import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, setting, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ModuleState, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
@@ -17,7 +17,7 @@ import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
-const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
+const register = allSettings();
 const extra = [...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 const drop = new Set([...extra, ...teamModules].map(({ of }) => of.id));
 const modules = [...own.filter(({ of }) => !drop.has(of.id)), ...extra];
@@ -29,7 +29,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo", files?: Obs
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
   const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
-  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(kind === "team" && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
+  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
   return { world, orbit, disk: mac.disk, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
@@ -90,6 +90,7 @@ test("the real config module applies delivered app settings through the host por
 
 test("the team has one member root for Identity and Split View and one template for weekly folders", { tags: ["config.member-folders", "identity.member-folders"] }, async t => {
   const { world, orbit, opened, pages } = await open("ada", "team");
+  orbit.setRole("maintainer");
   t.after(() => world.finish(orbit.close()));
   const solo = await open();
   t.after(() => solo.world.finish(solo.orbit.close()));
@@ -137,6 +138,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
 
 for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain", "config.unified-settings"] }, async () => {
   const { world, orbit } = await open(person, kind), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  if (kind === "team") orbit.setRole("maintainer");
   const from = () => { const { value, from, team } = explained(orbit.me, width as never); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
   assert.deepEqual(from(), [true, "normal", undefined]);

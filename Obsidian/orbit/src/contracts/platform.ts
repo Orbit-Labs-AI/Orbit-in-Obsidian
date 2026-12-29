@@ -15,7 +15,7 @@ type ServiceName = {
   [K in keyof typeof services]: (typeof services)[K] extends Service ? K : never
 }[keyof typeof services];
 
-type Capability = ServiceName | "web" | "files" | "pages" | "disk" | "local" | "wake" | "git" | "cli" | "unknown" | "link";
+type Capability = ServiceName | "web" | "files" | "noteLinks" | "pages" | "disk" | "local" | "wake" | "git" | "cli" | "unknown" | "link";
 
 export interface PlatformException {
   readonly kind: "another way" | "no";
@@ -82,11 +82,12 @@ export const platformSupport = {
       zh: "如果无法选择文件位置，请将副本保存到仓库，再从那里分享。",
     } } },
   },
+  pdf: { feature: "search.files", name: { en: "Read a PDF", zh: "读取 PDF" }, platforms: "all" },
   printing: {
     feature: "export.pdf-engine", name: { en: "Print to PDF", zh: "打印为 PDF" },
     platforms: { mobile: { kind: "another way", says: {
-      en: "Use Obsidian’s PDF export on this device.",
-      zh: "在这台设备上使用 Obsidian 自带的 PDF 导出功能。",
+      en: "Exports a single note as PDF through Obsidian 1.16 or newer without bookmarks, page ranges, headers and footers, or custom paper sizes.",
+      zh: "在 Obsidian 1.16 及以上版本通过原生打印导出单篇笔记为 PDF，暂不支持书签、页码范围、页眉页脚或自定义纸张。",
     } } },
   },
   net: {
@@ -134,6 +135,7 @@ export const platformSupport = {
   },
   cli: { feature: "host.cli-request", name: { en: "Command line", zh: "命令行" }, platforms: desktopCommand },
   unknown: { feature: "host.unknown-outcome", name: { en: "Check a late reply", zh: "核对延迟回复" }, platforms: desktopCommand },
+  release: { feature: "metrics.overview", name: { en: "Orbit version", zh: "Orbit 版本" }, platforms: "all" },
   link: { feature: "host.uri-open", name: { en: "Open an Orbit link", zh: "打开 Orbit 链接" }, platforms: "all" },
 } as const satisfies Record<Capability, Support>;
 

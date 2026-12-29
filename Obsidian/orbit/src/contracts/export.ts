@@ -1,6 +1,8 @@
 import { collection, command, contract, files, flag, give, json, list, maybe, one, operation, point, service, setting, shape, text, way, writes, type Json, type Words } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
-import { clipboard, noteLinks } from "./services.ts";
+import { registeredFiles } from "./document.ts";
+import { clipboard } from "./services.ts";
+import { noteLinks } from "./lifecycle.ts";
 
 const cssLimit = 20_000;
 
@@ -12,7 +14,6 @@ export const replaceBuiltinPdf = setting({
   for: "device",
   level: "main",
   agent: "may",
-  when: { device: "computer" },
   name: { zh: "替换自带 PDF 导出", en: "Replace built-in PDF export" },
   what: { zh: "让这台设备上的“导出为 PDF”命令打开 Orbit 的导出弹窗，以支持纸张版式、字体、页眉页脚与书签设置。停用后恢复使用 Obsidian 自带的 PDF 导出。", en: "Routes “Export to PDF” on this device to Orbit's export dialog, adding layout, font, header, footer, and bookmark options. Disable to use Obsidian's built-in PDF export instead." },
   words: [
@@ -36,7 +37,6 @@ export const pdfCustomCss = setting({
   for: "person",
   level: "advanced",
   agent: "may",
-  when: { device: "computer" },
   name: { zh: "PDF 导出附加样式", en: "Extra CSS for PDF export" },
   what: { zh: "添加仅在导出 PDF 时生效的自定义 CSS 规则，加载顺序位于 Orbit 默认打印样式之后。不影响 Obsidian 编辑器内的界面或笔记显示。", en: "Custom CSS rules applied after Orbit's built-in print styles when exporting PDFs. Affects exported files only and never alters Obsidian's interface." },
   words: [
@@ -64,7 +64,7 @@ export const openExport = operation({
   input: shape({
     path: maybe(text(4_000, { zh: "一篇笔记或一个文件夹", en: "A note or a folder" })),
     paths: maybe(list(text(4_000), 20_000, { zh: "多篇笔记或多个文件夹", en: "Several notes or folders" })),
-    format: maybe(one({ pdf: { zh: "PDF", en: "PDF" }, docx: { zh: "Word 文档", en: "Word document" } }, { zh: "打开时选中的格式", en: "The format that is chosen at first" })),
+    format: maybe(one({ pdf: { zh: "PDF", en: "PDF" }, docx: { zh: "Word 文档", en: "Word document" }, md: { zh: "Markdown", en: "Markdown" } }, { zh: "打开时选中的格式", en: "The format that is chosen at first" })),
     quick: maybe(flag({ zh: "不打开弹窗，按上次的选项导出 PDF", en: "Without the dialog: a PDF with the last options" })),
   }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
@@ -118,7 +118,9 @@ export const getMarkdown = operation({
     notes: list(text(1_100), 5_000, { zh: "文字被一起带上的其他笔记", en: "Other notes whose words are in it" }),
     addresses: list(text(4_000), 10_000, { zh: "文中出现的网址", en: "Web addresses that stand in it" }),
   }),
-  refuses: { gone: { zh: "笔记中已没有这个位置。", en: "The place is no longer in the note." }, "no-note": noNote },
+  refuses: { gone: { zh: "笔记中已没有这个位置。", en: "The place is no longer in the note." }, "no-note": noNote,
+    unsafe: { zh: "无法确认导出内容可以分享，已停止导出。", en: "Orbit could not verify what would leave the vault. Nothing was exported." },
+  },
   example: { input: { file: "Guide/Harbour.md", reader: "github" } },
 });
 
@@ -132,7 +134,7 @@ export const copyMarkdown = operation({
     left: list(text(40), 40, { zh: "哪几类内容没有带上", en: "Which kinds were left out" }),
   }),
   says: ({ path }, language) => language === "zh" ? `把“${path}”复制为 Markdown` : `Copy "${path}" as Markdown`,
-  refuses: { "no-note": noNote },
+  refuses: getMarkdown.refuses,
   example: { input: { path: "Guide/Harbour.md" } },
 });
 
@@ -157,13 +159,18 @@ export const exportModule = contract({
   what: { zh: "把笔记变成好看的 PDF、Word 和 Markdown，会变化的部分固定为导出时的样子。", en: "Turns a note into good-looking PDF, Word and Markdown, with live parts frozen." },
   settings: [pdfCustomCss, replaceBuiltinPdf],
   collections: [exportMemory],
-  operations: { openExport, rememberExport },
+  reads: [registeredFiles],
+  operations: { ...markdownOperations, openExport, rememberExport },
   gives: [
+    markdownWays[0],
+    markdownWays[1],
+    markdownWays[2],
     way("menu", openExport, { id: "export.file", name: entry, at: "file", only: ["note", "folder"], icon, group: "copy" }),
     way("menu", openExport, { id: "export.files", name: entry, at: "files", only: ["note", "folder"], icon, group: "copy" }),
     command(openExport, { icon, needs: "note", replaces: ["personal/orbit-pdf/command/export"] }),
     way("ribbon", openExport, { id: "export.ribbon", icon, needs: "note" }),
     command(openExport, { id: "export.run", name: { zh: "按上次的选项导出这篇笔记", en: "Export this note as last time" }, input: { quick: true }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/quick-export"] }),
+    markdownWays[3],
     command(openExport, { id: "export.run-word", name: { zh: "将这篇笔记导出为 Word", en: "Export this note to Word" }, input: { format: "docx" }, icon, needs: "note" }),
     give(startsWithOrbit, { id: "export.start", feature: "export.pdf-replace", data: null }),
   ],

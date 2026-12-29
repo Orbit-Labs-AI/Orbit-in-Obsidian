@@ -39,7 +39,9 @@ export function releaseVersion(tag) {
     throw new Error(`Expected a unified Orbit tag starting with ${ORBIT_TAG_PREFIX}`);
   }
   const version = tag.slice(ORBIT_TAG_PREFIX.length);
-  orbitVersion(version);
+  if (!isOrbitVersion(version)) {
+    throw new Error(`Expected a unified Orbit version tag like ${ORBIT_TAG_PREFIX}0.1.0 or ${ORBIT_TAG_PREFIX}0.1.0-dev.24`);
+  }
   return version;
 }
 

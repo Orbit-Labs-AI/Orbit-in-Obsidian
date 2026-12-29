@@ -158,7 +158,7 @@ test("editor.composer: an answer never confirms words that came after its write,
 test("editor.composer: words that the disk refused go again when the field is left, without another key", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "refused"];
   let held = 0;
-  const writings = new Writings(store, clock, () => { held++; return () => { held--; }; });
+  const writings = new Writings(store, clock, undefined, () => { held++; return () => { held--; }; });
   const { writing, leave } = writings.take(key);
   store.failPuts("device full");
   writing.text = "Last words";

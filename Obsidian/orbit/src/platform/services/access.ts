@@ -2,10 +2,10 @@ import { deviceAccess, type Net, type NetOpening, type NetRequest, type ProcessC
 import { accounts } from "../../contracts/auth.ts";
 import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
+import { isPiCheck, piFolder, probes, programKinds } from "../../contracts/crew.ts";
 import { checkServer, consents, reserveRequest, servers, status } from "../../contracts/model.ts";
-import { belongsTo } from "../../shared/model/profiles.ts";
-import { probes } from "../../contracts/crew.ts";
-import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
+import { deviceSettings, digest, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
+import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
 type Bound<T> = { for(who: ServiceCall): T };
@@ -129,9 +129,23 @@ export class DeviceAccess {
     }
     const agent = orbit.parts().find(part => part.id === "agent");
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
+    const mine = belongsTo({ me: orbit.person, device: orbit.store.device, linked: orbit.store.log.linked });
+    const owner = digest(JSON.stringify([orbit.store.device, ownerId({ me: orbit.person, linked: orbit.store.log.linked })]));
+    const kinds = Object.keys(programKinds);
+    const ownKeys = new Set(kinds.map(kind => `program:${kind}-${owner}`));
+    const legacyKinds = new Map(kinds.filter(kind => kind !== "pi").map(kind => [`program:${kind}`, `program:${kind}-${owner}`]));
     if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
+      const shadowed = new Set<string>();
+      for (const row of rows) {
+        if (typeof row.program === "string" && ownKeys.has(row.program) && mine(row)) shadowed.add(row.program);
+      }
       const next = new Set<string>();
-      for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
+      for (const row of rows) {
+        if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row) || typeof row.program !== "string") continue;
+        const scoped = legacyKinds.get(row.program);
+        if (!ownKeys.has(row.program) && (!scoped || shadowed.has(scoped))) continue;
+        next.add(row.executable);
+      }
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
       for (const path of next) this.preference("program:" + path, true);
       this.#programs = next;
@@ -311,8 +325,10 @@ export class DeviceAccess {
             gitOnly = gh;
             return service.run(command, AbortSignal.any([signal, this.#forgeSignIn.signal]));
           }
-          const probe = Object.values(probes).some(args => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]))
-            && !command.env && !command.input && !command.cwd;
+          const { args } = command, scoped = args[0] === "--agent-dir" && piFolder(args[1] ?? "");
+          const matches = (expected: readonly string[], at = 0) => args.length === expected.length + at && expected.every((word, i) => args[i + at] === word);
+          const probe = !command.env && !command.input && !command.cwd && (matches(probes.version)
+            || scoped && matches(probes.models, 2) || isPiCheck(args));
           return service.run(command, scope(command.program, stop, probe));
         },
         open: (command, stop) => service.open(command, scope(command.program, stop, false)),

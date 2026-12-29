@@ -2,7 +2,7 @@ import {
   DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries,
   type LayoutHost, type RenderedStatusEntry, type StatusBarOptions,
 } from "../../contracts/layout.ts";
-import { statusItems, type Item, type StatusData, type Stay } from "../../kernel/index.ts";
+import { statusItems, type Item, type StatusData, type Stay, type Way } from "../../kernel/index.ts";
 import type { Screens } from "../host.ts";
 import type { Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -93,7 +93,11 @@ function mountBar(context: Stay, host: LayoutHost, ui: Screens, options: () => S
         const width = options()?.actionFor(id);
         if (width) { width.open(at, event); return; }
         const target = live.get(id)?.item.data.opens;
-        if (target?.kind === "view" || target?.kind === "dialog") await ui.open(target as Parameters<Screens["open"]>[0]);
+        if (!target) return;
+        if (target.kind === "command") {
+          const { invokes, input } = target.data as Way;
+          await ui.stay(context.signal).call(invokes, input ?? {}, { press: ui.pressed(event) });
+        } else if (target.kind === "view" || target.kind === "dialog") await ui.open(target as Parameters<Screens["open"]>[0]);
       } catch (error) { ui.host.report(error, ui.here); }
     })();
   };

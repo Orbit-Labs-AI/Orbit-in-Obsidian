@@ -1,15 +1,36 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { archiveProject, createProject, deleteProject, getProject, listProjects, projectModule, projects, restoreProject, setPeople, updateProject, type Project, type ProjectKey } from "../../../src/contracts/project.ts";
+import { archiveProject, createProject, deleteProject, getProject, listProjects, projects, restoreProject, setPeople, updateProject, type Project, type ProjectKey } from "../../../src/contracts/project.ts";
 import { createTask, getTask, listTasks, type TaskKey } from "../../../src/contracts/task.ts";
-import { Device as Team, people } from "../task/fixture.ts";
+import { Device as Team, detail, editor, people, project } from "../task/fixture.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import { undo } from "../../../src/kernel/index.ts";
+import { open } from "./fixture.ts";
 
-const module = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
+const loaded = [project, detail, editor];
+
+for (const action of ["rename", "archive", "delete"] as const) {
+  test(`a member cannot undo another lead's project ${action}`, { tags: ["project.record", "project.end"] }, async t => {
+    const { call, orbit, me, world, device } = await open({ team: true, person: "gh-alice" });
+    t.after(() => device.close());
+    const { out: { project } } = await call(createProject, { name: "Plan A" });
+    const bob = orbit.as({ person: "gh-bob" }, "window");
+    await assert.rejects(world.finish(bob.call(updateProject, { project, set: { name: "Bob" } }, { press: orbit.press() })), { code: "not-allowed" });
+    const { act } = action === "rename" ? await call(updateProject, { project, set: { name: "Plan B" } })
+      : action === "archive" ? await call(archiveProject, { project })
+      : await call(deleteProject, { project }, { expect: [me.get(projects, project)!.$.revision] });
+    await assert.rejects(world.finish(bob.call(undo, { act: act! }, { press: orbit.press() })), { code: "not-allowed" });
+    const row = me.get(projects, project);
+    assert.equal(action === "rename" ? row?.name : action === "archive" ? row?.archived : Boolean(row), action === "rename" ? "Plan B" : action === "archive");
+    await call(undo, { act: act! });
+    assert.equal(me.get(projects, project)?.name, "Plan A");
+    assert.equal(me.get(projects, project)?.archived, false);
+  });
+}
 
 test("a project may have several repository names, compared without case but displayed as written", async () => {
-  const world = new World(), device = new Device(world, [module], "ada");
+  const world = new World(), device = new Device(world, loaded, "ada");
   const { me } = await device.open();
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide", repositories: ["Orbit/Tools", "Orbit/Docs"] }));
   const repos = async () => (await world.finish(me.call(getProject, { project }))).out.repositories;
@@ -24,7 +45,7 @@ test("a project may have several repository names, compared without case but dis
 });
 
 test("the key survives changes of name and archive; a current name takes priority over a former one", async () => {
-  const world = new World(), device = new Device(world, [module], "ada");
+  const world = new World(), device = new Device(world, loaded, "ada");
   const { me } = await device.open();
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Spring Guide" }));
   await assert.rejects(world.finish(me.call(createProject, { name: "Ｓpring  Guide" })), { code: "name-taken" });
@@ -50,7 +71,7 @@ test("the key survives changes of name and archive; a current name takes priorit
 
 test("offline projects with the same name do not combine, even beside a name with a numeric suffix", async () => {
   const world = new World(9), hub = new Hub(world);
-  const devices = [new Device(world, [module], "ada"), new Device(world, [module], "bob")];
+  const devices = [new Device(world, loaded, "ada"), new Device(world, loaded, "bob")];
   for (const device of devices) {
     const orbit = await device.open();
     await world.finish(orbit.me.call(createProject, { name: "Guide" }));
@@ -67,7 +88,7 @@ test("offline projects with the same name do not combine, even beside a name wit
 
 test("an agent creates freely alone; naming its owner as a team project lead requires one confirmation", async () => {
   const world = new World();
-  const team = new Team(world, [module], "gh-ada");
+  const team = new Team(world, loaded, "gh-ada");
   const orbit = await team.open(), { me } = orbit;
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide", note: "file:unknown", files: ["file:other"] }));
   const read = (await world.finish(me.call(getProject, { project }))).out;
@@ -92,7 +113,7 @@ test("an agent creates freely alone; naming its owner as a team project lead req
   assert.equal(me.get(projects, out.project)?.name, "Handbook");
   await assert.rejects(world.finish(agent.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision })), { code: "not-allowed" });
   await team.close();
-  const solo = new Device(world, [module], "ada");
+  const solo = new Device(world, loaded, "ada");
   const local = await solo.open();
   const ownAgent = local.as({ person: "ada", agent: { id: "alpha" } }, "agent");
   const created = await world.finish(ownAgent.call(createProject, { name: "Manual" }));
@@ -101,7 +122,7 @@ test("an agent creates freely alone; naming its owner as a team project lead req
 });
 
 test("lead and members are stored as who they mean, so every device of a person and every teammate reads the same", async () => {
-  const world = new World(), hub = new Hub(world), devices = ["gh-ada", "gh-ada", "gh-bob"].map(name => new Team(world, [module], name));
+  const world = new World(), hub = new Hub(world), devices = ["gh-ada", "gh-ada", "gh-bob"].map(name => new Team(world, loaded, name));
   for (const device of devices) { await device.open(); await world.finish(device.orbit.part("project").start()); }
   const [ada, phone] = devices as [Team, Team], { me } = ada.orbit;
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide" }));
@@ -125,7 +146,7 @@ test("lead and members are stored as who they mean, so every device of a person 
 
 test("a team device cannot claim an identically named local lead on another device", async () => {
   const world = new World(), hub = new Hub(world);
-  const a = new Team(world, [module], "me"), b = new Team(world, [module], "me");
+  const a = new Team(world, loaded, "me"), b = new Team(world, loaded, "me");
   await a.open();
   await b.open();
   const { out: { project } } = await world.finish(a.orbit.me.call(createProject, { name: "Guide" }));
@@ -141,7 +162,7 @@ test("a team device cannot claim an identically named local lead on another devi
 
 test("padded names are refused and re-adding a team member replaces legacy raw me", async () => {
   const world = new World(), hub = new Hub(world);
-  const a = new Team(world, [module], "gh-ada"), phone = new Team(world, [module], "gh-ada");
+  const a = new Team(world, loaded, "gh-ada"), phone = new Team(world, loaded, "gh-ada");
   await a.open();
   await phone.open();
   await world.finish(phone.orbit.part("project").start());
@@ -163,7 +184,7 @@ test("padded names are refused and re-adding a team member replaces legacy raw m
 });
 
 test("an imported project without a known author never grants maker rights to its importer", async () => {
-  const world = new World(), team = new Team(world, [module], "gh-bob");
+  const world = new World(), team = new Team(world, loaded, "gh-bob");
   const orbit = await team.open();
   await world.finish(orbit.part("project").start());
   const project = "project:old-unknown" as ProjectKey;
@@ -186,6 +207,7 @@ async function projectPair(t: TestContext, second = "gh-ada") {
 for (const kind of ["git", "sync"] as const) {
   test(`${kind}: offline project edits merge, stale updates fail and conflicting names survive on both devices`, { tags: ["project.fresh-table"] }, async t => {
     const { both, meet } = await projectPair(t), [laptop, phone] = both;
+    for (const at of both) at.orbit.setRole("maintainer");
     const { out: { project } } = await laptop.me(createProject, { name: "Guide", about: "The harbour", repositories: ["Orbit/Docs", "Orbit/Old"] });
     const row = (at: typeof laptop): Project => at.orbit.me.get(projects, project)!;
     await meet([0, 1], kind);

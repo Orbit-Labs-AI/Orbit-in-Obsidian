@@ -63,8 +63,8 @@ export interface Surface<Sc extends KernelScreen = KernelScreen, St extends Kern
   watch<T>(subscribe: (show: (value: T) => void) => Stop, initial: T): Live<T>;
   /** Subscribes to rows of a collection; a function question re-subscribes when reactive inputs change. */
   live<Row = unknown, Q = unknown>(of: unknown, question?: Q | (() => Q)): Live<readonly Row[]>;
-  /** Subscribes to a read operation's answer; a function input re-subscribes and drops stale responses. */
-  answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I)): AnswerState<O>;
+  /** Subscribes to a read operation's answer; a function input re-subscribes and drops stale responses. While it gives null nothing is asked. */
+  answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I | null)): AnswerState<O>;
   /** Reads a declared setting now and follows changes to it. */
   setting<T>(of: { readonly normal: T }): Live<T>;
   /** Checks whether an operation may run now and re-evaluates whenever rights, modules, or workspace state change. */
@@ -170,7 +170,7 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
       return rows;
     },
 
-    answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I)): AnswerState<O> {
+    answer<O = unknown, I = unknown>(operation: unknown, input: I | (() => I | null)): AnswerState<O> {
       const value = signal<O | undefined>(undefined), error = signal<unknown>(null), ready = signal(false);
       if (life.ended || !stay.answer) return { value, error, ready };
       const subscribe = stay.answer.bind(stay);
@@ -184,8 +184,15 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
         return () => { active = false; stop(); };
       };
       if (typeof input === "function") {
-        const ask = input as () => I;
-        life.effect(() => run(ask()));
+        const ask = input as () => I | null;
+        life.effect(() => {
+          const given = ask();
+          if (given !== null) return run(given);
+          value.value = undefined;
+          error.value = null;
+          ready.value = true;
+          return undefined;
+        });
       } else {
         life.own(run(input));
       }

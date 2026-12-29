@@ -3,7 +3,7 @@ import { component, derived, state, together, type Child, type Live, type State,
 import { drag } from "../../drag.ts";
 import { drawCell, entryProps, isNothing, type Cell, type Entries, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
-import { folding } from "../../folds.ts";
+import { foldingAt } from "../../folds.ts";
 import { isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { named } from "../../named.ts";
@@ -195,7 +195,7 @@ export const Columns = component({
     headed: ["长的列有小标题", "Headings in a long column"], sized: ["列宽自己定", "Columns as wide as one wants"], refused: ["不能移到那里，并说明原因", "It cannot go there, with the reason"], narrow: ["窄处一次一列", "One column at a time in a narrow place"], long: ["几千项", "Thousands of items"], empty: ["没有内容", "Nothing there"],
   },
 }, ui => {
-  const { life, ground, host } = ui, { folds, set } = folding(host, ui.props.peek().place);
+  const { life, ground, host } = ui, { folds, set } = foldingAt(host, () => ui.props.value.place);
   const root = createRef<HTMLElement>(), tabs = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
   const moving = state<{ readonly id: string; readonly from: string; readonly fromBand?: string | null; readonly to: string | null; readonly toBand?: string | null; readonly x: number; readonly y: number } | null>(null);
   let lastChosenId: string | null = null;

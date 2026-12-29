@@ -32,7 +32,14 @@
     inline-size: 1.3em;
     block-size: 1.3em;
     margin-inline-end: 0.28em;
+    fill: currentColor;
     vertical-align: -0.28em;
+  }
+
+  .orbit-person-mark-orbit > ellipse {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
   }
 
   .orbit-person-mark-more {

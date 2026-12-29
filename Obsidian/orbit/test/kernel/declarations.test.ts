@@ -93,6 +93,33 @@ const decide = operation({ id: "reviews.approve", name, what: name, feature: "re
   input: shape({ id: key("review") }), writes: [writes(reviews, { only: { status: ["approved"] } })], says: input => input.id });
 const overdue = operation({ id: "reviews.mark-overdue", name, what: name, feature: "review.ask", does: "write", agent: "may",
   input: shape({ id: key("review") }), writes: [writes(reviews, { only: { status: ["overdue"] } })], says: input => input.id });
+test("an unavailable team writer never shadows a solo writer of the same field, and no unavailable or person-only field is granted", async t => {
+  const assign = operation({
+    id: "reviews.assign", name, what: name, feature: "review.ask", does: "write", agent: "may", when: { workspace: "team" },
+    input: shape({ id: key("review") }), writes: [writes(reviews, { fields: ["owner"], only: { due: ["team"] } })], says: () => "Assign",
+  });
+  const create = operation({
+    id: "reviews.create", name, what: name, feature: "review.ask", does: "write", agent: "may",
+    input: shape({ due: text(50), status: text(30) }), output: shape({ id: key("review") }),
+    writes: [writes(reviews, { create: true, fields: ["owner"] })], says: () => "Request",
+  });
+  const of = contract({ id: "reviews", name, what: name, collections: [reviews], operations: { assign, create, decide } });
+  const start = implement(of, () => ({ operations: {
+    assign(tx, { id }) { tx.change(reviews, id, { owner: tx.by.person, due: "team" }); },
+    decide(tx, { id }) { tx.change(reviews, id, { status: "approved" }); },
+    create(tx, input) { return { id: tx.create(reviews, { owner: tx.by.person, ...input }) }; },
+  } }));
+  const world = new World(106), device = new Device(world, [{ of, load: async () => ({ default: start }) }], "bob");
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const agent = orbit.as({ person: "bob", agent: { id: "helper" } }, "agent");
+  const { out } = await world.finish(agent.call(create, { due: "", status: "waiting" }));
+  strictEqual(orbit.me.get(reviews, out.id)?.owner, "bob");
+  await rejects(world.finish(agent.call(create, { due: "team", status: "waiting" })), { code: "off" });
+  await rejects(world.finish(agent.call(create, { due: "", status: "approved" })), { code: "person-only" });
+  strictEqual([...orbit.me.all(reviews)].length, 1);
+});
+
 const requested = event({ id: "reviews.requested", name, feature: "review.ask", of: reviews, is: "created" });
 const reminders = setting({ id: "reviews.notify", name, what: name, feature: "review.ask", for: "person", level: "main", type: flag(), agent: "asks", normal: true });
 const request = contract({ id: "reviews", name, what: name, collections: [reviews], operations: { ask, decide, overdue }, settings: [reminders],

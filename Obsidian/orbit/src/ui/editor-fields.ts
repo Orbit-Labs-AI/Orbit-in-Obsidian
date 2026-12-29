@@ -32,7 +32,8 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
-import { DeviceWords } from "./unsent.ts";
+import { DeviceWords, finishWrites } from "./unsent.ts";
+import { vaultKeep } from "./obsidian.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
 import { Component, look, MarkdownView, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
@@ -46,6 +47,7 @@ export interface EditorServiceOptions {
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly registerEditorExtension?: (extension: NoteExtension) => void;
   readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
+  readonly pasting?: NoteExtension;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -129,7 +131,10 @@ export function createEditorServices(
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
-      const writings = new Writings(runtime.store, runtime.clock, runtime.holdDraft);
+      const writings = new Writings(runtime.store, runtime.clock, {
+        person: runtime.actor().id,
+        keep: vaultKeep(app, error => options.report?.("editor.drafts", error)),
+      }, runtime.holdDraft);
       const drafts = new DeviceWords(runtime.store, runtime.clock), detach = drafts.attach(app);
       ready = drafts.ready.catch(error => report("editor.drafts", error, "editor"));
       moduleOf = runtime.moduleOf;
@@ -179,6 +184,7 @@ export function createEditorServices(
         triggers: triggerSuggest.all,
         writings,
         clock: runtime.clock,
+        ...(options.pasting ? { pasting: options.pasting } : {}),
         ...(options.merge ? { merge: options.merge } : {}),
         ...(options.banner ? { banner: options.banner } : {}),
         ...(options.button ? { button: options.button } : {}),
@@ -276,9 +282,9 @@ export function createEditorServices(
         syncNoteMarks,
         syncNotePanels,
         focusPanel: () => noteHost.focusPanel(),
-        flush: async () => { await Promise.all([writings.flush(), drafts.flush()]); },
+        flush: () => finishWrites([writings.flush(), drafts.flush()]),
         forgetDraft: key => drafts.forget(key),
-        syncDrafts: () => drafts.sync(),
+        syncDrafts: () => drafts.sync().catch(error => report("editor.drafts", error, "editor")),
         isOpen: key => writings.isOpen(key) || drafts.writing(key),
         status: () => {
           const found = look(app, calls.language);

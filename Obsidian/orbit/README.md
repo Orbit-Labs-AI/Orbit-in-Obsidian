@@ -24,7 +24,9 @@ The [importer](src/modules/transfer/records/index.ts) resumes from the log. Late
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device. If Orbit cannot tell whether a note is shared, it names the note when possible and explains which rules apply: a private folder or a Git ignore rule keeps it private. Nothing is sent.
+
+Only the comment window can keep or release a selection. Closing an empty comment releases it. If you have started writing, the passages stay with your draft on this device after a restart. Agents cannot use your selection. They can still cite passages they have read and act on comments within their existing rights. Delete moves a discussion to the trash without asking again. Undo brings back the whole thread.
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
@@ -50,6 +52,12 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Reports and task history
+
+Before you Accept, read the report beside the button. After Send back, the reason appears in the same place. Read all opens that entry in History, where you can also scroll through earlier edits and use Take this value to restore a single field.
+
+For an agent, `task.get` returns the current report or reason in `said`. If there are no visible words it returns `null`. A shortened report marks the answer `partial`; use `detail.list-changes` to read the full entry.
+
 ## Team votes
 
 In a team, `decision.create` saves a draft. The owner can name voters and a tie-breaker, set a deadline and quorum, allow write-ins and choose one or several answers. With no list of voters, everyone can vote. Without a named tie-breaker, the owner breaks ties. The majority option requires more than half the ballots for a single winner. Start the vote with `decision.start`.
@@ -71,6 +79,25 @@ Agents create without a repeat and ask before setting or ending one. Call `task.
 ## Reviews in a solo workspace
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
+
+## Statistics
+
+Open **Statistics** and choose a number below the chart to follow it over the last 7, 30, 90 or 365 days. Use the info button to see what counts. Select a day to see its figures; select it again or press Escape to return to the period. Open the summary below the chart for daily details. Under **More**, choose **Copy as CSV** or “All numbers”. The latter opens the full grid, where “Customize” lets you rearrange or hide items.
+
+“All numbers” includes writing sources, active folders and keywords. Select a folder bar to show it in the file list. Under “Customize”, add active hours, related folders or the activity score. Hours and keywords cover this device only. The score shows participation, with the daily limits and points beside it.
+
+The page and agents use [`metrics.list`](src/contracts/metrics.ts). For a weekly comparison, ask for `days: 7` and the metrics `metrics.words` and `task.done`. The preceding week appears only when it is covered. A blank cell or `null` means no measurement. Pass on `coverage.says` with the result. A note edited on several days counts once for the period. The team total excludes private records.
+
+In a team, choose “Everyone” in the period sentence to switch to “Me”. Only a maintainer can allow member comparisons in team settings. When allowed, you can select a name or add the member comparison under “Customize”. The team activity score averages each person’s score from their first recorded day. Your active hours stay on your device. Turning off “My writing counts for the team” keeps future writing counts private.
+## Note properties
+
+In the command palette, choose “Tidy the properties of this note”. Orbit changes old names such as `created` to `added` without changing the date. If a property occurs twice, Orbit leaves the note unchanged and offers to open it at the duplicate line.
+
+To preview a folder or the whole vault, open Orbit’s settings and choose “Tidy the properties of notes…” under “Maintenance”. Under “Advanced” you can select a folder and see earlier runs. Orbit preselects only tags already described elsewhere and unused in note text, queries or Bases. Custom properties stay unless you select them. Only team maintainers can tidy a batch in a shared workspace. Orbit skips excluded folders, the archive and templates.
+
+“Stop” pauses a run. When you reopen the window, choose “Go on” or “Undo”. If the app quits unexpectedly, Orbit tries once to finish the run on restart. The command “Undo property tidying…” opens the history on this device. Orbit keeps up to 50 runs, including those taken over from Personal. It leaves a note alone if it has since changed or been tidied again.
+
+Under “Files”, choose the properties Orbit maintains. In a solo workspace, Orbit updates the date only on notes with properties and never adds people. In a team, Orbit records the author and date after a lasting edit to the body. Returning to the original text takes back only what Orbit wrote. You can also select authors and reviewers in the note. Transferring ownership changes who can hand the note on, so Orbit asks before you give it to someone else.
 
 ## Interface language
 
@@ -136,6 +163,8 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 [Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
 
+When both devices edit the same passage, open **Sync** and choose “Review 1 conflict” to [compare the versions](../../docs/guide/two-versions.md).
+
 ## Task comments
 
 In a solo workspace, open a saved task and write under **Comments**. **Comment** starts a thread. To ask AlphainO, pick it from the `@` list before posting. Its reply appears in that thread. Choose "All threads" to read another discussion or start one. Unsent drafts stay on this device. Discussions on deleted or imported tasks are read-only. Team workspaces do not yet accept task comments.
@@ -158,6 +187,8 @@ Each first start sees the same notes without tasks. In `exercise`, `board` and `
 Collect three rounds of separate idle receipts, in legacy, candidate, bare order. `--mode combine file1.json file2.json …` checks that the runs belong together, then reports the range and median. Use the closed bare receipt for the open-board comparison too. In JSON, `overBare` checks each candidate run against its own round’s baseline, `absolute` checks a raw value and `worst` is the largest of those differences or values. `--check` exits unsuccessfully if a measured limit fails or there are too few observations for a verdict. The normal production build still enforces its individual file limits.
 
 Use a machine reservation for each measurement. If another job interferes, the command stops with a failure status and writes the clean observations so far plus `rejected` in JSON. The contaminated observation is never included. A missing sample is not zero. Compare medians and ranges only for the same mode, duration, machine and input digest. A smaller build or a faster launch can reflect missing work.
+[Project bindings](../../docs/guide/projects.md) require shared folders. In a team, only maintainers can change the repositories. Agents need confirmation, and unresolved destinations cannot be used for publishing.
+
 [GitHub in a project](src/modules/forge/README.md) explains how to read issues and pull requests, use a device copy and connect an item to a task.
 
 ## Where code goes

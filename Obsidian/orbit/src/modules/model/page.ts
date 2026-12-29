@@ -3,10 +3,12 @@ import { openSettings } from "../../contracts/config.ts";
 import {
   choose, chooseAccount, choosing, listAccounts, listModels, listUsage, localInfo, localSearch, longestAnswer, manageLocal, monthLimit, reading, spending, status,
 } from "../../contracts/model.ts";
-import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
+import type { AnyOperation, Line, LineWord, Lines, Look, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
+import type { Server } from "./own.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { money } from "./words.ts";
 import { modelSize, type LocalPanel } from "./dialogs.ts";
+import { localId } from "./local.ts";
 
 /** So many ways stand side by side at the state; the others are at their accounts. */
 const FEW = 3;
@@ -20,6 +22,7 @@ export interface Known {
 }
 type Payer = Known["payers"]["accounts"][number];
 
+const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>>): Line => ({ kind: "says", id, says: { zh, en }, places });
 const called = (name: string): Words => ({ zh: name, en: name });
 const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: { zh: "连接账号", en: "Connect an account" }, icon: "plus" });
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
@@ -103,8 +106,8 @@ function modelRows({ now: { choice, terms, blocked }, payers, models, usage }: K
     now: used.account, name: { zh: "付费账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })),
   } : { words: called(used.label) });
   if (terms && blocked?.why !== "consent") row("model.receives", { zh: "内容发送给", en: "Who receives what you ask" }, {
-    zh: "你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发送给这个服务商。可以随时查看发送条件，或收回同意。",
-    en: "Your questions, and the notes and pictures that AlphainO reads to answer them, go to this provider. You can read the terms or take your consent back at any time.",
+    zh: terms.here ? "你的问题和相关内容由这台设备处理。" : "你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发送给这个服务商。可以随时查看发送条件，或收回同意。",
+    en: terms.here ? "This device processes your questions and their context." : "Your questions, and the notes and pictures that AlphainO reads to answer them, go to this provider. You can read the terms or take your consent back at any time.",
   }, { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } });
   if (usage.lines.length) row("model.spent", { zh: "本月用量", en: "Use of this month" }, {
     zh: "Orbit 按公开价格估算的费用，只包括这台设备。实际费用以服务商的账单为准。",
@@ -143,6 +146,27 @@ export function linesOf(known: Known): readonly Line[] {
   ];
 }
 
+type SearchWork = "vectors" | "ranking";
+export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
+  const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
+  const input = { work }, id = "model." + work;
+  const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
+  if (!choice) return { kind: "act", id, act: select };
+  const model = { words: called(choice.name), act: select };
+  const off = { words: { zh: "停用", en: "Turn off" }, act: { by: choose, input: { work, model: null } } };
+  if (!terms || blocked && blocked.why !== "consent") {
+    const limit = blocked?.why === "month-limit" ? settingOf(monthLimit) : null, exit = limit ? "{limit} · {off}" : "{off}";
+    return say(id, `${zh}：{model}。{reason} ${exit}`, `${en}: {model}. {reason} ${exit}`, {
+      model, reason: { words: blocked!.says }, ...limit && { limit: { words: limit.name!, act: limit } }, off,
+    });
+  }
+  const review = blocked?.why === "consent" ? { zh: "待授权", en: "Review before sending" }
+    : terms.here ? { zh: "本机处理", en: "On this device" } : { zh: "查看发送范围", en: "Review data sharing" };
+  return say(id, `${zh}：{model} · {review} · {off}`, `${en}: {model} · {review} · {off}`, {
+    model, review: { words: review, act: { opens: reading, input, name: review } }, off,
+  });
+}
+
 function localLine(panel: LocalPanel): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
@@ -163,12 +187,28 @@ function localLine(panel: LocalPanel): Line {
   return { kind: "item", id: "model.local-search", icon: "search", name, beside, acts };
 }
 
-export const drawAccounts = (panel?: LocalPanel): Lines => (stay: Stay, show) => {
+export const drawAccounts = (ownServers: (look: Look) => readonly Server[], panel?: LocalPanel): Lines => (stay: Stay, show) => {
   const known: Partial<Record<keyof Known, unknown>> = {}, all = { now: status, kept: listKept, payers: listAccounts, models: listModels, usage: listUsage } satisfies Record<keyof Known, AnyOperation>;
   const names = Object.keys(all) as (keyof Known)[];
+  const search = new Map<SearchWork, Out<typeof status>>();
   const draw = () => {
-    if (names.every(one => one in known)) show([...linesOf(known as unknown as Known), ...panel ? [localLine(panel)] : []]);
+    if (!names.every(one => one in known)) return;
+    const ready = known as unknown as Known, lines = linesOf(ready);
+    const google = ready.payers.accounts.some(one => one.provider === "google");
+    const controls = (["vectors", "ranking"] as const).flatMap(work => {
+      const now = search.get(work);
+      if (!now || now.blocked?.why === "not-on-phone") return [];
+      if (now.blocked?.why === "local-only" && !now.choice) return [];
+      const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
+      const option = now.choice?.model === localId ? { ...now, choice: null } : now;
+      return google || own || option.choice ? [searchAction(work, option)] : [];
+    });
+    show([...lines, ...panel ? [localLine(panel)] : [], ...controls]);
   };
+  for (const work of ["vectors", "ranking"] as const) stay.answer(status, { work }, value => {
+    search.set(work, value);
+    draw();
+  });
   const unread = (why: unknown) => {
     show([{ kind: "state", id: "model.unread", tone: "warn", name: { zh: "暂时读不到模型和账号", en: "Models and accounts can't be read now" }, says: (why as { readonly says?: Words } | null)?.says ?? { zh: "请关闭设置后重新打开。", en: "Close the settings and open them again." } }]);
   };

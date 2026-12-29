@@ -2,26 +2,24 @@
   .orbit-failed-state {
     display: grid;
     justify-items: start;
-    gap: 10px;
+    gap: 8px;
     padding: 24px 0;
-    max-inline-size: 52ch;
+    max-inline-size: 48ch;
     overflow-wrap: anywhere;
   }
 
   .orbit-failed-state[data-density="inline"] {
     padding: 8px 0;
-    gap: 8px;
     max-inline-size: 100%;
   }
 
   .orbit-failed-state-head {
     display: flex;
-    align-items: flex-start;
+    align-items: start;
     gap: 8px;
   }
 
   .orbit-failed-state-mark {
-    display: inline-flex;
     flex: none;
     margin-block-start: 0.2em;
     color: var(--orbit-crit);
@@ -31,49 +29,46 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: 8px 12px;
+    margin-block-start: 4px;
   }
 
   .orbit-failed-state-details {
+    display: grid;
+    gap: 4px;
     inline-size: 100%;
+    margin-block-start: 4px;
     border-top: 1px solid var(--orbit-line);
-    padding-block-start: 6px;
+    padding-top: 4px;
   }
 
   .orbit-failed-state-toggle {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 6px;
+    justify-self: start;
+    gap: 4px;
     min-block-size: var(--orbit-target);
-    padding-inline: 4px 8px;
+    padding-inline: 2px 8px;
     border-radius: var(--orbit-round);
-    color: var(--orbit-here);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    outline-offset: -2px;
     cursor: pointer;
   }
 
-  .orbit-failed-state-panel {
-    margin-block-start: 6px;
-    display: grid;
-    gap: 4px;
-  }
-
-  .orbit-failed-state-copy {
-    display: flex;
-    justify-content: flex-start;
+  .orbit-failed-state-copy > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
+    outline-offset: -2px;
   }
 
   .orbit-failed-state-raw {
-    margin: 0;
-    padding: 8px 10px;
+    margin-block-end: 8px;
+    padding: 8px 12px;
     max-block-size: 160px;
     overflow: auto;
     border-radius: var(--orbit-round);
     background: var(--orbit-near);
-    color: var(--orbit-ink);
-    font-family: var(--font-monospace);
-    font-size: var(--orbit-small);
-    line-height: 1.5;
+    font: var(--orbit-small)/1.5 var(--font-monospace);
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 }

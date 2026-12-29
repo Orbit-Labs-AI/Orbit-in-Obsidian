@@ -39,23 +39,35 @@
     margin: 0;
   }
 
+  .orbit-note-top .orbit-action-row > .orbit-sentence-pattern[data-size="side"] {
+    flex: 1;
+    max-inline-size: max-content;
+  }
+
+  .orbit-note-top .orbit-item-link {
+    color: inherit;
+    outline: none;
+  }
+
+  .orbit-note-top .orbit-sentence-pattern:has(:focus-visible) {
+    border-radius: 4px;
+    outline: 2px solid var(--orbit-focus);
+    outline-offset: 1px;
+  }
+
   .orbit-note-top .orbit-action-row > .orbit-native {
     flex: none;
     inline-size: 0;
   }
 
-  .orbit-note-top .orbit-action-row > .orbit-state-mark,
-  .orbit-note-top .orbit-action-row-end,
-  .orbit-note-top .orbit-action-row:has(> .orbit-sentence-pattern[data-size="side"]) > .orbit-sentence-pattern:not([data-size]) {
+  .orbit-note-top .orbit-action-row > :is(.orbit-state-mark, .orbit-action-row-end) {
     flex: none;
   }
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
+    grid-template: 1fr / auto minmax(0, 1fr) auto;
     gap: 0 8px;
-    min-block-size: 44px;
   }
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-sentence-pattern {
@@ -64,12 +76,9 @@
     line-height: 1.35;
   }
 
-  .orbit-note-top[data-orbit-narrow] .orbit-action-row > :is(.orbit-state-mark, .orbit-action-row-end) {
-    grid-row: 1 / span 2;
-  }
-
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-action-row-end {
-    grid-column: 3;
+    grid-area: 1 / 3 / span 2;
+    inset-block-end: 0;
   }
 
   /* On a phone Obsidian's own bars lie over the top of a note. There the line is a card above the bar at the bottom, near the thumb, and it is away while one writes. */
@@ -89,6 +98,6 @@
   }
 
   .orbit-dialog .orbit-diff {
-    margin-block: 10px 12px;
+    margin-block: 10px;
   }
 }

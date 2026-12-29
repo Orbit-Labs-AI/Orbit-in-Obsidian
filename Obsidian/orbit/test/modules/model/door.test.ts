@@ -661,7 +661,7 @@ test("what never left or was turned away costs nothing, and no reply repeats the
 test("a model without a known price is sent only after words that say so, counts its tokens, and leaves the month alone", { tags: ["model.cost-limit", "model.disclosure"] }, async t => {
   const it = await open(t, { model: "google/gemma-4-31b-it", month: 1, longest: 2_000 });
   deepStrictEqual(it.terms.dearest, { read: 0, written: 0 });
-  match(it.terms.disclosure.en, /Orbit knows no price for it, so the limit for a month doesn't cover it/);
+  match(it.terms.disclosure.en, /price.*not included in the monthly estimate/);
   const one = await it.begun();
   await answered(it, one, id => known(id, { written: 1_200 }));
   await answered(it, one, unknown);

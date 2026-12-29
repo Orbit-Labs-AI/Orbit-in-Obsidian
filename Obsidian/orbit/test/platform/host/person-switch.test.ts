@@ -1,7 +1,16 @@
 import { strict as assert } from "node:assert";
 import { registerHooks } from "node:module";
 import { after, before, test, type TestContext } from "node:test";
+import { beginStart, type Lines, type PartData } from "../../../src/contracts/config.ts";
 import { getIdentity, identityModule, identityReads, listDevices, renewDevice, update, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { createTask, listTasks, tasks as taskRecords } from "../../../src/contracts/task.ts";
+import { lookPart } from "../../../src/contracts/ui.ts";
+import { Tasks } from "../../../src/modules/board/tasks.ts";
+import { begun, firstStart } from "../../../src/modules/config/start.ts";
+import type { Screens } from "../../../src/ui/index.ts";
+import { createStandinStay } from "../../modules/config/standin.ts";
+import { taskModules } from "../../modules/task/fixture.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { collection, contract, flag, implement, key, leaving, operation, shape, text, writes, type Module, type Orbit } from "../../../src/kernel/index.ts";
 import { pageSays } from "../../../src/modules/identity/page.ts";
 import { phone } from "../../../src/platform/host/disk.ts";
@@ -319,7 +328,7 @@ interface SeatHarness {
 async function openSeat(
   t: TestContext,
   adapter: ReturnType<typeof memoryVault>,
-  opts: { appId?: string; tablet?: boolean; config?: Record<string, unknown>; onAskIdentity?: (p: PendingIdentity) => void } = {},
+  opts: { appId?: string; tablet?: boolean; config?: Record<string, unknown>; onAskIdentity?: (p: PendingIdentity) => void; extraModules?: readonly Module[] } = {},
 ): Promise<SeatHarness> {
   const { start } = await import("../../../src/platform/host/start.ts");
   const { app, emit } = makeFakeApp(adapter, opts);
@@ -338,7 +347,7 @@ async function openSeat(
     restartDone = (async () => {
       if (previous) await previous.close();
       if (closed || serial !== myTurn) return;
-      currentWindow = start(app, coreModules, {}, words => { said.push(words.en); }, {
+      currentWindow = start(app, [...coreModules, ...opts.extraModules ?? []], {}, words => { said.push(words.en); }, {
         version: "0.1.0-dev.24",
         language: () => "en",
         device: hostDevice({ isIosApp: true, isTablet: !!opts.tablet }), clock: createFakeClock(),
@@ -1169,4 +1178,97 @@ test("#8304/#8496 askMove auto-accept: moved vault continues with previous devic
   assert.equal(await moved.getDraft("comment/m"), "Ada moved draft", "Moved vault kept original drafts");
   assert.ok(moved.said.some(line => /Continued with your previous device and drafts/.test(line)));
   assert.ok(moved.said.every(line => !line.includes("/Users/secret")), "Notice never contains a raw filesystem path");
+});
+
+test("core-85: clearing solo local storage recovers person ID and Today tasks without reopening first-start during unclaimed recovery", { tags: ["identity.devices", "board.today", "config.first-start"] }, async t => {
+  stubEnv(t);
+  const vault = memoryVault();
+  const profile = memoryProfile(t);
+  const opts = { appId: "vault-core-85", extraModules: [...taskModules] };
+
+  const first = await openSeat(t, vault, opts);
+  const adaId = first.orbit.person;
+  const firstDevice = (await first.orbit.me.call(getIdentity, {})).out.device;
+  await first.orbit.part("task").start();
+  await first.orbit.me.call(createTask, { title: "Core 6009 saved 0ms before SIGKILL" }, { press: first.orbit.press() });
+  await first.orbit.me.call(createTask, { title: "Android background kill check" }, { press: first.orbit.press() });
+  await first.orbit.still();
+  const beforeToday = new Tasks([...first.orbit.me.all(taskRecords)], {
+    look: first.orbit.me,
+    me: first.orbit.person,
+    device: first.orbit.store.device,
+    workspace: "solo",
+    today: "2026-12-29",
+  });
+  assert.deepEqual(beforeToday.items.map(item => [item.title, item.today]).sort((a, b) => a[0]!.localeCompare(b[0]!)), [
+    ["Android background kill check", "ready"],
+    ["Core 6009 saved 0ms before SIGKILL", "ready"],
+  ]);
+  await first.close();
+
+  profile.rows.clear();
+  const recovered = await openSeat(t, vault, opts);
+  assert.equal(recovered.orbit.person, "unclaimed");
+  assert.deepEqual(recovered.pending?.candidates.map(person => person.id), [adaId]);
+
+  const env = domHost();
+  t.after(() => env.dispose());
+  const code: Lines = (_, show) => show([{ kind: "says", id: lookPart.id, says: { zh: "外观", en: "Look" }, places: {} }]);
+  const markedPart: PartData = { ...(lookPart.data as PartData), first: 20 };
+  const unclaimedStay = createStandinStay({
+    parts: [{ module: "ui", id: lookPart.id, data: markedPart, code, load: async () => code }],
+  });
+  const unclaimedCalls: string[] = [];
+  const unclaimedMe = Object.create(recovered.orbit.me, {
+    call: {
+      value: async (op: { id: string }) => {
+        unclaimedCalls.push(op.id);
+        return { out: { show: true, again: false, settings: [lookPart.id] } };
+      },
+    },
+  });
+  const ui = { host: env.host, lines: () => [] } as unknown as Screens;
+  await firstStart(ui, unclaimedMe, unclaimedStay.stay, unclaimedStay.stay.form);
+  assert.deepEqual(unclaimedCalls, []);
+  assert.equal(env.dom.document.querySelectorAll("[role=dialog]").length, 0);
+
+  await recovered.pending!.choose(adaId);
+  await recovered.restartDone;
+  assert.equal(recovered.orbit.person, adaId);
+  assert.notEqual(recovered.running.host.device.id, firstDevice);
+  await recovered.orbit.part("task").start();
+  await recovered.orbit.caughtUp();
+  await recovered.orbit.still();
+
+  const listed = (await recovered.orbit.me.call(listTasks, { in: "all" })).out.tasks.map(row => row.title).sort();
+  assert.deepEqual(listed, ["Android background kill check", "Core 6009 saved 0ms before SIGKILL"]);
+  const afterToday = new Tasks([...recovered.orbit.me.all(taskRecords)], {
+    look: recovered.orbit.me,
+    me: recovered.orbit.person,
+    device: recovered.orbit.store.device,
+    workspace: "solo",
+    today: "2026-12-29",
+  });
+  assert.deepEqual(afterToday.items.map(item => [item.title, item.today]).sort((a, b) => a[0]!.localeCompare(b[0]!)), [
+    ["Android background kill check", "ready"],
+    ["Core 6009 saved 0ms before SIGKILL", "ready"],
+  ]);
+  assert.ok(afterToday.items.every(item => item.concerns.includes(adaId)));
+
+  const postAdoptStay = createStandinStay({ parts: [] });
+  const postAdoptResults: boolean[] = [];
+  const postAdoptMe = Object.create(recovered.orbit.me, {
+    call: {
+      value: async (op: { id: string }, input: { settings: readonly string[] }) => {
+        assert.equal(op.id, beginStart.id);
+        const out = begun({ get: () => undefined, change() {}, create() {} } as never, input);
+        postAdoptResults.push(out.show);
+        return { out };
+      },
+    },
+  });
+  await firstStart(ui, postAdoptMe, postAdoptStay.stay, postAdoptStay.stay.form);
+  assert.deepEqual(postAdoptResults, [false]);
+  assert.equal(env.dom.document.querySelectorAll("[role=dialog]").length, 0);
+  await recovered.close();
 });

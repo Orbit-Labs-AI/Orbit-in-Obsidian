@@ -14,6 +14,7 @@ import { guideHost } from "./contracts/system-guide.ts";
 import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramHost } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
+import { release } from "./contracts/services.ts";
 import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
@@ -400,17 +401,20 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/system-guide.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { createGuideHost }, { noteLayer, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { createGuideHost }, { noteLayer, onNoteEditor, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
       const shell = this.shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
+      const withTypes: Plugin & { registerPropertyType?(name: string, kind: string): void } = active;
       const services = await createHostServices({
         app: this.app, language: current,
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
         pages: () => this.#pages?.service,
+        watchEditors: refresh => onNoteEditor(refresh, refresh),
         registerEditorExtension: extension => active.registerEditorExtension(extension),
+        ...(typeof withTypes.registerPropertyType === "function" && { registerPropertyType: (name: string, kind: string) => withTypes.registerPropertyType!(name, kind) }),
       });
       if (this.#closing) {
         await services.dispose();
@@ -440,6 +444,7 @@ export default class OrbitPlugin extends Plugin {
         language,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
+        pasting: shell.pastingExtension,
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
@@ -465,7 +470,7 @@ export default class OrbitPlugin extends Plugin {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
       });
-      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
+      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {

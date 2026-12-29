@@ -190,8 +190,8 @@ export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string | readonly string[]; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
-  /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
-  readonly needs?: "note";
+  /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
+  readonly needs?: "note" | "link";
   readonly readOld?: (params: Readonly<Record<string, string>>, workspace: "solo" | "team") => Readonly<Record<string, string>> | null;
   /** In the menu of a file or of several: offered only if one of them is such a thing. */
   readonly only?: readonly ("note" | "folder" | "other")[];
@@ -246,7 +246,7 @@ export interface Pane {
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
 export type RequestVia = "window" | "note" | "agent";
 export type Origin =
-  | { readonly is: "typed" }
+  | { readonly is: "typed"; readonly pasted?: true; readonly history?: true }
   | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
@@ -329,6 +329,7 @@ export interface Contract {
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
+  readonly writeReads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;
   readonly events?: readonly Event<any>[];

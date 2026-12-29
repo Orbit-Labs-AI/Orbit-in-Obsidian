@@ -1521,8 +1521,9 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
-  auditWorkflow("windows-app.yml", appWorkflow, 1, 2, 10, 1);
+  auditWorkflow("windows-app.yml", appWorkflow, 1, 3, 10, 2);
   assert.match(appWorkflow, /- name: Run packaged app checks\n        timeout-minutes: 8\n/);
+  assert.match(appWorkflow, /windows-app\.mjs\n      - name: Run the installer on synthetic vaults\n        if: matrix\.shard == 1\n        timeout-minutes: \d+\n        shell: bash\n        run: node Obsidian\/orbit\/test\/e2e\/installer-app\.mjs "\$RUNNER_TEMP\/orbit"\n      - name: Run packaged app checks\n/);
   assert.match(appWorkflow, /^on:\n  workflow_call:\n    inputs:\n      artifact_name:\n        required: true\n        type: string\n\n/m);
   assert.match(appWorkflow, /actions\/download-artifact@[a-f0-9]{40}[^\n]*\n        with:\n          name: \$\{\{ inputs\.artifact_name \}\}/);
   assert.match(packageWorkflow, /outputs:\n      artifact_name: \$\{\{ steps\.stage\.outputs\.artifact_name \}\}/);

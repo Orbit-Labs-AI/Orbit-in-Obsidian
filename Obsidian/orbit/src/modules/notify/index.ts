@@ -9,6 +9,7 @@ import { screens } from "../../ui/index.ts";
 import { check } from "./check.ts";
 import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
+import { personalReports } from "./old.ts";
 import { pace, restUntil } from "./pace.ts";
 import { messages, refusal, tell } from "./tell.ts";
 
@@ -67,7 +68,7 @@ export default implement(notifyModule, context => {
       const one = waitingMatter(context, entry, identity);
       if (one) consider(one, entry.read || !known.has(entry.source), entry);
     }
-    if (daily) consider(daily, false);
+    if (daily) consider(daily, front);
     if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
     const activity = news(), now = context.now(), minutes = context.setting(groupMinutes);
     const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();
@@ -155,6 +156,7 @@ export default implement(notifyModule, context => {
       },
     },
     gives: {
+      "notify.personal-reports": personalReports,
       "notify.test": tests.lines,
       "notify.mobile-banners": (_, show) => show([{ kind: "says", id: "notify.mobile", says: banners.missing, places: {} }]),
     },

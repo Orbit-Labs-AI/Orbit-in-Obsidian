@@ -79,6 +79,9 @@ export default implement(componentModule, context => {
     operations: { ...operations, ...presses.operations },
     gives: {
       "component.notes": given => { notes.set(given); presses.take(given); },
+      "component.old-access": (text, screen, stay) => {
+        mountBlock({ text, fence: "orbit-access", screen, stay, context, registry, questions, presses, onMount: trackMountedBlock });
+      },
       "component.old-choice": (text, screen, stay) => {
         mountBlock({ text, fence: "orbit-choice", screen, stay, context, registry, questions, presses, onMount: trackMountedBlock });
       },

@@ -13,6 +13,7 @@
     font-size: var(--orbit-text);
     white-space: nowrap;
     cursor: pointer;
+    outline-offset: -2px;
   }
 
   /* A sign alone stays quiet; with its word it is a button like any other. */
@@ -21,10 +22,9 @@
   }
 
   .orbit-unfolding-action:is([data-words="unfold"], [data-words="shown"]):first-child {
-    margin-inline-start: max(-14px, calc(-1 * var(--orbit-inset)));
+    margin-inline-start: max(-14px, -1 * var(--orbit-inset));
   }
 
-  .orbit-unfolding-action[data-words="icon"],
   .orbit-unfolding-action[data-words="icon"] {
     padding-inline: var(--orbit-inset);
   }
@@ -50,7 +50,7 @@
   }
 
   .orbit-unfolding-action[data-blocked]:is(*, :hover) {
-    background: none;
+    --orbit-touched: var(--orbit-ground);
     color: var(--orbit-soft);
   }
 
@@ -59,7 +59,7 @@
   }
 
   .orbit-unfolding-action[data-slow] > .orbit-icon {
-    animation: orbit-turn 900ms linear infinite;
+    animation: orbit-turn 0.9s linear infinite;
   }
 
   @keyframes orbit-turn {
@@ -86,12 +86,12 @@
     .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
       position: absolute;
       inset-block: 0;
-      inset-inline-start: 100%;
+      inset-inline-start: calc(100% - var(--orbit-inset));
       z-index: 1;
       display: flex;
       align-items: center;
-      padding-inline: 4px 12px;
-      border-radius: 0 var(--orbit-round) var(--orbit-round) 0;
+      padding-inline: var(--orbit-gap, 6px) 10px;
+      border-radius: var(--orbit-round);
       background: var(--orbit-touched);
       translate: -100% 0;
       clip-path: inset(0 100% 0 0);
@@ -99,9 +99,8 @@
     }
 
     .orbit-unfolding-action[data-toward="start"]:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
-      inset-inline: auto 100%;
-      padding-inline: 12px 4px;
-      border-radius: var(--orbit-round) 0 0 var(--orbit-round);
+      inset-inline: auto calc(100% - var(--orbit-inset));
+      padding-inline: 10px var(--orbit-gap, 6px);
       translate: none;
       clip-path: inset(0 0 0 100%);
     }
@@ -112,14 +111,15 @@
       transition-delay: 0ms;
     }
 
-    .orbit-unfolding-action[data-words="unfold"][data-toward="end"][data-named] {
-      border-start-end-radius: 0;
-      border-end-end-radius: 0;
+    .orbit-unfolding-action[data-words="unfold"][data-named]:not(:is([data-fold="0"], [data-fold="1"]) .orbit-page-tool > *) > .orbit-unfolding-action-words {
+      --orbit-gap: calc(100% - var(--orbit-inset) + 6px);
+      margin-inline: calc(var(--orbit-inset) - 100%);
+      outline: inherit;
+      outline-offset: -2px;
     }
 
-    .orbit-unfolding-action[data-words="unfold"][data-toward="start"][data-named] {
-      border-start-start-radius: 0;
-      border-end-start-radius: 0;
+    .orbit-unfolding-action[data-named] > .orbit-icon {
+      z-index: 2;
     }
 
     .orbit-unfolding-action[data-words="row"] {
@@ -127,6 +127,7 @@
     }
 
     .orbit-unfolding-action[data-words="row"] > .orbit-unfolding-action-words {
+      --orbit-inset: 0px;
       background: none;
     }
 

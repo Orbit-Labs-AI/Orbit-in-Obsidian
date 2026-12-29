@@ -154,7 +154,7 @@ export class Screen implements Stage, Seat {
       else if (command === "forward") void desk.forward();
       else if (command === "undo") void top.undo(event);
       else if (command === "actions") menu(() => this.pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
-      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
+      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); else this.pages.get(top)?.begin(); }
     }, { capture: true });
   }
   #keyed: Around | null = null;

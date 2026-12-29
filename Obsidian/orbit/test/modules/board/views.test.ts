@@ -12,7 +12,7 @@ import { phoneInboxLine, viewBeside } from "../../../src/modules/board/view/view
 import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { data, type Data } from "./world.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -23,7 +23,7 @@ const beside: readonly Module[] = [
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
 
 async function desk(Kind: typeof Alone = Alone, person = "ada") {
-  const world = new World(7), device = new Kind(world, [projectMod, taskMod, ...beside, board], person), orbit = await device.open()
+  const world = new World(7), device = new Kind(world, [projectMod, anchor, taskMod, ...beside, board], person), orbit = await device.open()
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey
   return { world, device, orbit, me: orbit.me, make }
@@ -33,7 +33,7 @@ async function teamPair() {
   const world = new World(11), hub = new Hub(world)
   const pair: { readonly name: string; readonly device: Member; readonly orbit: Orbit }[] = []
   for (const name of ["ada", "bob"]) {
-    const device = new Member(world, [projectMod, taskMod, ...beside, board], name), orbit = await device.open()
+    const device = new Member(world, [projectMod, anchor, taskMod, ...beside, board], name), orbit = await device.open()
     await world.finish(orbit.part("board").start())
     pair.push({ name, device, orbit })
   }
@@ -289,7 +289,7 @@ test("a visit by a link keeps nothing: neither reading, changing nor going back 
   await lost.close()
 })
 
-test("what was changed a moment before the board is closed is there when it is opened again", { tags: ["board.unsaved-guard"] }, async () => {
+test("what was changed a moment before the board is closed is there when it is opened again", { tags: ["board.unsaved-guard", "board.device-view"] }, async () => {
   const from = await desk(), end = new AbortController(), shown = boardOn(from.orbit, from.me, end.signal, [])
   await from.world.run()
   shown.show("columns")
@@ -315,7 +315,7 @@ test("Today waits for no saved view: its search opens All tasks, and the saved v
   await close()
 })
 
-test("a saved view that has only a filter opens alike on the board and in board.list", async () => {
+test("a saved view that has only a filter opens alike on the board and in board.list", { tags: ["board.list"] }, async () => {
   const from = await desk(), { world, me, make } = from
   for (const priority of ["high", "low"]) await make({ title: priority, priority })
   const key = await saved(from, "High", { filters: { priority: ["high"] } }), { board, close } = await open(from, { start: key }), { out } = await world.finish(me.call(listBoard, { start: key }))
@@ -353,7 +353,7 @@ async function seedDataset(orbit: Orbit, world: World, dataset: Data) {
 }
 
 for (const name of ["ugly", "solo", "broken"] as const) {
-  test(`board.list counts match slow direct counts and paginate cleanly on ${name}.json`, async () => {
+  test(`board.list counts match slow direct counts and paginate cleanly on ${name}.json`, { tags: ["board.list"] }, async () => {
     const dataset = data(name)
     const { world, orbit, me } = await desk(dataset.workspace.solo ? Alone : Member, dataset.workspace.me)
     await seedDataset(orbit, world, dataset)
@@ -394,7 +394,7 @@ for (const name of ["ugly", "solo", "broken"] as const) {
   })
 }
 
-test("what this device remembers of the board is written field by field, and by each person only for himself", async () => {
+test("what this device remembers of the board is written field by field, and by each person only for himself", { tags: ["board.device-view"] }, async () => {
   const { world, me, orbit } = await desk(Member), bob = orbit.as({ person: "bob" }, "window")
   await world.finish(me.call(updateLook, { opened: "all" }))
   await world.finish(me.call(updateLook, { changed: { layout: "columns", fields: [] } }))
@@ -406,7 +406,7 @@ test("what this device remembers of the board is written field by field, and by 
   deepStrictEqual(["ada/view:one", "bob/view:one"].map(place => me.get(looks, place)!.changed), [{ search: "mine" }, { search: "his" }])
 })
 
-test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", async () => {
+test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent", { tags: ["board.list"] }, async () => {
   const { world, ada, bob, sync } = await teamPair()
   const { out: { tasks: [adaTask] } } = await world.finish(ada.orbit.me.call(createTask, {
     title: "Ada task", assignees: [{ to: "person", person: "ada" }],
@@ -453,10 +453,10 @@ test("board.list cuts rows to what the caller may see for Ada, Bob, and an agent
   await rejects(world.finish(bobAgent.call(listBoard, { start: privKey })), code("no-view"))
 })
 
-test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", async () => {
+test("board.list places every task as the board does, also below a deleted one, and never tells a project that its caller may not see", { tags: ["board.list"] }, async () => {
   const world = new World(7), hidden = new Set<string>(), title = { en: "Access", zh: "权限" }, of = contract({ id: "access", name: title, what: title, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => !by.agent || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
-  const device = new Member(world, [projectMod, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
+  const device = new Member(world, [projectMod, anchor, taskMod, ...beside, board, guard], "ada"), orbit = await device.open(), { me } = orbit, agent = orbit.as({ person: "ada", agent: { id: "codex" } }, "agent")
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0]!
   const { out: { project } } = await world.finish(me.call(createProject, { name: "Quiet" })), top = await make({ title: "Top", project }), middle = await make({ title: "Middle", parent: top }), leaf = await make({ title: "Leaf", parent: middle })

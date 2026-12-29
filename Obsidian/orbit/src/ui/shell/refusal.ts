@@ -14,6 +14,7 @@ export type RefusalContext = {
 
 export type RefusalOptions = {
   readonly reload?: (() => unknown) | undefined;
+  readonly show?: (path: string, line: number) => Promise<void>;
 };
 
 const words = {
@@ -44,6 +45,7 @@ const words = {
   failed: ["“{name}”没有启动。", "{name} did not start."],
   again: ["再试一次", "Try again"],
   reload: ["重新加载 Orbit", "Reload Orbit"],
+  there: ["打开到这一行", "Open the note there"],
 } satisfies Record<string, Words>;
 /** The person, or the end of what he looked at, has stopped it: that needs no words. */
 const QUIET = new Set(["cancelled", "stopped", "over"]);
@@ -143,7 +145,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed, options?: 
       return { text: context?.what ? fill(words.actFailed, { what: context.what }) : words.unexpected, tone: "crit", ...action && { action } };
     }
     if (needsConfirmation(error)) return { text: words.confirm, tone: "warn" };
-    const now = orbit(), { module } = error.detail as { readonly module?: string } ?? {};
+    const now = orbit(), { module, stands } = error.detail as { readonly module?: string; readonly stands?: { readonly path: string; readonly line: number } } ?? {};
     if (now && now.parts().some(({ id }) => id === module)) {
       const { of } = now.part(module!), name = pair(of.name ?? { zh: of.id, en: of.id }), lack = error.reason === "off" ? absence(now, of.id) : undefined;
       if (lack) {
@@ -153,7 +155,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed, options?: 
       if (error.reason === "failed") return { text: fill(words.failed, { name }), tone: "warn", action: { label: words.again, onPress: () => retry(now, of.id) } };
     }
     if (isUnsaid(error)) return unsaidSpec(error, now, context, reload);
-    return { text: pair(error.says), tone: "warn" };
+    return { text: pair(error.says), tone: "warn", ...stands && options?.show && { action: { label: words.there, onPress: () => options.show!(stands.path, stands.line) } } };
   };
   return (error: unknown, ground: Ground, context?: RefusalContext) => {
     if (typeof error === "object" && error !== null) {

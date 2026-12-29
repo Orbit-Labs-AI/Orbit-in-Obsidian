@@ -275,13 +275,7 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "reason": "record-not-setting",
     "fate": "Migrated by transfer into explicit project records managed in the Projects view and Settings list."
   },
-  {
-    "edition": "team",
-    "plugin": "orbit-tweet-card",
-    "key": "blurSensitive",
-    "reason": "decided-by-program",
-    "fate": "Discarded; sensitive media in X cards is always blurred until clicked for safety."
-  },
+
   {
     "edition": "team",
     "plugin": "orbit-board",

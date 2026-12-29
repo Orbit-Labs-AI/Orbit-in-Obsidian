@@ -136,6 +136,7 @@ export interface Context extends Watch {
   look(from: Speaker): Look & { readonly requested: RequestVia | undefined; readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
   readonly privateCarried: boolean;
+  readonly linked?: string | undefined;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -272,7 +273,7 @@ export class Orbit {
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
       } else {
         this.#answers.refresh(act, local);
-        if (rights.size && act.do.some(c => rights.has(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
+        if (act.do.some(c => rights.has(c.in) || this.#gate.changesSight(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
       }
       if (!local && act.erase) {
         const notice = { act: act.act, scope: (this.store.privateAct(act.act) ? "private" : "shared") as "private" | "shared", targets: act.erase, at: act.at as Moment };
@@ -290,7 +291,8 @@ export class Orbit {
     this.store.onRewrite = () => { for (const hear of this.#rewriteListeners) void this.work.watch("store.erase-status", () => hear()); };
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#voices.bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     this.#voices = new Voices(person, this.work, act => this.store.origin(act), caller => this.#speaker(caller));
-    this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller));
+    this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller),
+      (owner, act) => !!(owner.by.agent || owner.run?.shared || owner.by.person !== this.person) && this.store.privateEvent(act));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
@@ -992,6 +994,7 @@ export class Orbit {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
       get privateCarried() { return privateFiles.carried; },
+      linked: this.store.log.linked,
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");

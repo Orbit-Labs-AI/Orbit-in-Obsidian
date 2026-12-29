@@ -42,7 +42,7 @@ export type Yes = {
 }
 export type Patched = Yes | No
 
-export interface Guard { readonly owner: string; readonly use: string; regions(tree: MarkdownTree): Iterable<Span> }
+export interface Guard { readonly owner: string; readonly use: string; readonly isSealed?: boolean; regions(tree: MarkdownTree): Iterable<Span> }
 
 /**
  * Kept on this device before the first byte moves, so that the same key can be asked again after a crash.
@@ -89,9 +89,10 @@ export interface PatchRequest {
   readonly key?: string | undefined
   readonly dryRun?: boolean | undefined
   readonly life?: AbortSignal | undefined
-  ask?(): void
+  ask?(before?: string, after?: string): void
 }
 export interface WriteRequest {
+  readonly dryRun?: boolean | undefined
   readonly rawBack?: readonly Change[] | undefined
   readonly check?: CheckNote | undefined
   readonly path: string
@@ -110,6 +111,7 @@ export interface WriteRequest {
   make(tree: MarkdownTree, version: Version): readonly Change[]
 }
 export interface CreateRequest extends Pick<WriteRequest, "path" | "by" | "key" | "module" | "work" | "check"> {
+  readonly raw?: string | undefined
   readonly text: string
   /** Makes the file, or false if one is there. */
   put(path: string, text: string): Promise<boolean>

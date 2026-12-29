@@ -1,29 +1,33 @@
+import { beginStart, start } from "../../contracts/config.ts";
 import { surroundings, surroundingsChanged, themeChanged, themes as host, type ThemeFile } from "../../contracts/services.ts";
 import { lookPart, looks, orbitTheme, setLook, updateLook } from "../../contracts/ui.ts";
-import type { Caller, Context, Language, Line, Lines, Look, Reach, Stay, Words } from "../../kernel/index.ts";
-import { screens, toast } from "../../ui/index.ts";
+import type { Caller, Context, Language, Line, Lines, Look, Reach, Words } from "../../kernel/index.ts";
+import { screens, toast, type Words as LineWords } from "../../ui/index.ts";
 import { due } from "./files.ts";
 import { samples, version } from "./theme.ts";
 
 /** As scripts/settings/parts.jsonl has them: whole sentences, with the word that can be changed in braces. */
 const says = {
-  plain: { zh: "窗口使用 {Obsidian 的外观}。", en: "The window wears {Obsidian's look}." },
+  plain: { zh: "窗口使用 {Obsidian 自带的外观}。", en: "The window wears {Obsidian's own look}." },
   theme: { zh: "窗口使用{主题“<text>”}。", en: "The window wears {the theme “<text>”}." },
-  orbit: { zh: "窗口使用 {Orbit 的外观}。", en: "The window wears {Orbit's look}." },
+  orbit: { zh: "窗口使用 {Orbit 的外观}。", en: "The window wears {Orbit's own look}." },
 } satisfies Record<string, Words>;
-const about: Words = {
-  zh: "选择窗口使用 Obsidian 当前的外观，还是 Orbit 的外观（有浅色和深色）。启用 Orbit 的外观不会删除或覆盖你原有的主题，可以随时换回。",
-  en: "Choose between the current look of Obsidian and that of Orbit, which has a light and a dark side. Using Orbit's look never deletes or overwrites a theme of yours, and you can go back at any time.",
-};
 const captions = {
-  plain: { zh: "Obsidian 的外观", en: "Obsidian's look" },
+  plain: { zh: "Obsidian 自带的外观", en: "Obsidian's own look" },
   theme: { zh: "我的主题“<text>”", en: "My theme “<text>”" },
-  orbit: { zh: "Orbit 的外观", en: "Orbit's look" },
+  orbit: { zh: "Orbit 的外观，有浅色和深色", en: "Orbit's own look, light and dark" },
 } satisfies Record<keyof typeof says, Words>;
 const keptSays: Words = {
   zh: "主题文件夹 Orbit 里的 <text> 是你改过的，更新不会替换它。想用回原来的，请删除这个文件夹，再选一次 Orbit 的外观。",
   en: "You have changed <text> in the theme folder Orbit, so updates leave it alone. To get the original back, delete that folder and choose Orbit's look again.",
 };
+const offerWords = {
+  says: ["Orbit 有一套自己的外观。", "Orbit has a look of its own."],
+  tryIt: ["试试看", "Try it"],
+  applied: ["已换上 Orbit 的外观。", "Orbit's own look is on."],
+  undo: ["撤销", "Undo"],
+  failed: ["更换外观没有完成，可以再试一次。", "Could not change the look. You can try again."],
+} satisfies Record<string, LineWords>;
 const each = ({ zh, en }: Words, change: (words: string, language: Language) => string): Words => ({ zh: change(zh, "zh"), en: change(en, "en") });
 const write = (words: Words, text: string) => each(words, one => one.replace("<text>", () => text));
 const keptWords = (kept: readonly ThemeFile[]) => each(keptSays, (one, language) => one.replace("<text>", kept.join(language === "zh" ? "、" : " and ")));
@@ -38,27 +42,14 @@ export function lookOf(context: Context) {
     const { write, kept } = due(await themes.read(orbitTheme)), missing = Object.keys(write).length > 0;
     return { kept, takeBack: missing ? await themes.write(orbitTheme, write) : undefined };
   };
-  const remember = async (turn: Caller, theme: string) => { if (own(context) !== theme) await turn.call(updateLook, { own: theme }); };
+  const remember = async (turn: Caller, theme: string, always = false) => { if (always || own(context) !== theme) await turn.call(updateLook, { own: theme }); };
 
-  let person: Stay | undefined;
-  const changed = (before: "orbit" | "own") => {
-    const after = themes.worn;
-    toast(ui.host.home, {
-      key: "ui.set-look", text: before === "own" ? ["已换成 Orbit 的外观。", "Switched to Orbit’s look."] : ["已换回自己的主题。", "Switched back to your theme."],
-      action: { label: ["撤销", "Undo"], onPress: async ({ event }) => {
-        if (themes.worn !== after || context.signal.aborted) return;
-        const press = ui.pressed(event);
-        await (person ??= ui.stay(context.signal)).call(setLook, { look: before }, press ? { press } : undefined);
-      } },
-    });
-  };
   const set: Reach<{ readonly look: "orbit" | "own" }, { before: "orbit" | "own"; theme: string; kept: readonly ThemeFile[] }, never> = {
     run: ({ look }, turn) => oneByOne(async () => {
       const { worn } = themes, theme = worn ?? "", before = theme === orbitTheme ? "orbit" : "own";
       if (look === "own") {
         const mine = own(turn);
         if (before === "orbit" || worn === null) await themes.wear(await themes.has(mine) ? mine : "");
-        if (before !== look) changed(before);
         return { before, theme, kept: [] };
       }
       const { kept, takeBack } = await renew();
@@ -69,7 +60,6 @@ export function lookOf(context: Context) {
         if ((error as { code?: string }).code !== "off") await takeBack?.();
         throw error;
       }
-      if (before !== look) changed(before);
       return { before, theme, kept };
     }, turn),
   };
@@ -86,20 +76,61 @@ export function lookOf(context: Context) {
   };
   /** Nobody waits for this work, so what goes wrong in it is said in the window. */
   const quietly = (work: (turn: Caller) => Promise<void>, from?: Caller) => oneByOne(work, from).catch((error: unknown) => { if (!context.signal.aborted) ui.host.report(error, ui.host.home); });
+  const startedBefore = async (turn: Caller): Promise<boolean> => {
+    if (!turn.may(beginStart, { settings: [] }).yes) return false;
+    const { out } = await turn.call(beginStart, { settings: [] });
+    return out.again || Boolean(context.get(start, "here"));
+  };
+  const runLook = async (look: "orbit" | "own", event: unknown, ground: typeof ui.host.home) => {
+    const step = new AbortController();
+    const signal = AbortSignal.any([context.signal, step.signal]);
+    try {
+      const press = ui.pressed?.(event);
+      return await ui.stay(signal).call(setLook, { look }, press ? { press } : undefined);
+    } catch (error) {
+      const says = (error as { readonly says?: Words }).says;
+      if (!says) ui.host.report(error, ground);
+      toast(ui.host.home, { key: "ui.look.offer", text: says ? [says.zh, says.en] : offerWords.failed, tone: "crit" });
+      return null;
+    } finally {
+      step.abort();
+    }
+  };
+  const offer = () => {
+    toast(ui.host.home, {
+      key: "ui.look.offer",
+      text: offerWords.says,
+      action: {
+        label: offerWords.tryIt,
+        onPress: async from => {
+          const applied = await runLook("orbit", from.event, from.ground);
+          if (!applied || applied.out.before === "orbit") return;
+          toast(ui.host.home, {
+            key: "ui.look.offer",
+            text: offerWords.applied,
+            action: {
+              label: offerWords.undo,
+              onPress: async undoFrom => { await runLook("own", undoFrom.event, undoFrom.ground); },
+            },
+          });
+        },
+      },
+    });
+  };
 
   const lines: Lines = (_, show) => {
     const end = new AbortController(), stay = ui.stay(end.signal);
     let kept: readonly ThemeFile[] = [];
     const draw = () => {
-      const { worn, chosen, accent } = themes, wearsOurs = worn === orbitTheme, name = wearsOurs ? own(stay) : worn ?? "";
-      const mine = name ? "theme" : "plain";
-      const look: Line = { kind: "row", id: "ui.look", name: lookPart.name, what: about, control: {
-        now: wearsOurs ? "orbit" : "own", name: lookPart.name, ...!wearsOurs && !chosen && { offer: "orbit" },
+      const { worn, accent } = themes, wearsOurs = worn === orbitTheme, name = wearsOurs ? own(stay) : worn ?? "";
+      const mine = name ? "theme" : "plain", sentence = write(says[wearsOurs ? "orbit" : mine], name);
+      const look: Line = { kind: "says", id: "ui.look", says: each(sentence, one => one.replace(/\{.*\}/, "{look}")), places: { look: {
+        now: wearsOurs ? "orbit" : "own", name: lookPart.name,
         choose: [
-          { id: "own", words: name ? { zh: name, en: name } : { zh: "Obsidian", en: "Obsidian" }, caption: write(captions[mine], name), act: { by: setLook, input: { look: "own" } }, ...!wearsOurs && { sample: "now" } },
-          { id: "orbit", words: { zh: "Orbit", en: "Orbit" }, caption: captions.orbit, act: { by: setLook, input: { look: "orbit" } }, sample: { ...samples[around.dark ? "dark" : "light"], ...accent && { "--interactive-accent": accent } } },
+          { id: "own", words: wordOf(write(says[mine], name)), caption: write(captions[mine], name), act: { by: setLook, input: { look: "own" } }, ...!wearsOurs && { sample: "now" } },
+          { id: "orbit", words: wordOf(says.orbit), caption: captions.orbit, act: { by: setLook, input: { look: "orbit" } }, sample: { ...samples[around.dark ? "dark" : "light"], ...accent && { "--interactive-accent": accent } } },
         ],
-      } };
+      } } };
       show(kept.length ? [look, { kind: "says", id: "ui.look-kept", says: keptWords(kept), places: {} }] : [look]);
     };
     const follow = () => {
@@ -120,8 +151,16 @@ export function lookOf(context: Context) {
     begin() {
       context.hear(themeChanged, (_, turn) => quietly(settle, turn));
       context.work.once("begin", "soon", () => quietly(async turn => {
-        const { worn } = themes;
-        if (worn !== null && worn !== orbitTheme) await remember(turn, worn); else await settle(turn);
+        const { worn } = themes, had = Boolean(context.get(looks, "here"));
+        if (worn === null) return;
+        if (worn === orbitTheme) {
+          if (!had) await remember(turn, "", true);
+          await settle(turn);
+          return;
+        }
+        const seenBefore = had || await startedBefore(turn);
+        await remember(turn, worn, !seenBefore);
+        if (!seenBefore && !context.signal.aborted) offer();
       }));
     },
   };

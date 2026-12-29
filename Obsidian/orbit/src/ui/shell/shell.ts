@@ -1,5 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, TFolder, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
@@ -20,9 +20,15 @@ import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
 import { fill, pair, type Words } from "../words.ts";
+import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
-import { noteTop, openNote } from "./note.ts";
+import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.ts";
+import { createStandInsExtension } from "../note-layer/stand-ins.ts";
+import { readingStandIns } from "./stand-ins.ts";
+import { StandInRegistry } from "../stand-ins.ts";
+import { openPasteStrip } from "./paste-strip.ts";
+import { dragSelection, noteTop, openNote } from "./note.ts";
 import { renderedMarks } from "../rich-field/rendered.ts";
 import { guardBlock, Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -55,8 +61,8 @@ export class Shell extends Component {
   readonly #contracts: ReadonlyMap<string, Contract>;
   readonly #fences = new Map<Declared, () => void>();
   readonly #offers = computed((): Offers | null => {
-    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
-    return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value, shell = this;
+    return orbit && { orbit, note: this.#note().value?.path ?? null, get link() { return shell.#linkAtCursor(); }, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
@@ -73,6 +79,9 @@ export class Shell extends Component {
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
   readonly #margins: Margins;
+  readonly #standIns: StandInRegistry;
+  readonly #pasting: PastingRegistry;
+  readonly #pastingExtension: ReturnType<typeof createPastingExtension>;
   #attached: AbortController | null = null;
   #pictures: LastPictures | null = null;
   #picturesWait = Promise.withResolvers<LastPictures | null>();
@@ -83,7 +92,13 @@ export class Shell extends Component {
   constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"], reload?: () => unknown) {
     super();
     this.#plugin = plugin;
-    this.#refused = refusals(() => this.#running, this.pressed, { reload });
+    this.#refused = refusals(() => this.#running, this.pressed, {
+      reload,
+      show: async (path, line) => {
+        const before = (await this.#notes.text(path) ?? "").split("\n").slice(0, line), to = before.join("\n").length;
+        await this.#notes.show(path, { from: to - (before.at(-1)?.length ?? 0), to });
+      },
+    });
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
@@ -115,8 +130,19 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
+    this.#standIns = new StandInRegistry(error => this.#pluginHost.report(error));
+    this.#pasting = new PastingRegistry(error => this.#pluginHost.report(error));
+    this.#pastingExtension = createPastingExtension({
+      host: this.#pluginHost,
+      registry: this.#pasting,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? null : null;
+      },
+      openStrip: (_view, place, session, onClosed) => openPasteStrip(this.#pluginHost, place, session, onClosed),
+    });
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
       write: async picture => { await this.#pictures?.write(picture); },
@@ -188,6 +214,21 @@ export class Shell extends Component {
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      async openFolder(path) {
+        const { vault, workspace } = shell.#plugin.app;
+        const folder = path ? vault.getFolderByPath(path) : vault.getRoot();
+        const leaf = workspace.getLeavesOfType("file-explorer")[0];
+        if (!folder || !leaf) return false;
+        await workspace.revealLeaf(leaf);
+        const view = leaf.view as typeof leaf.view & {
+          revealInFolder?(target: TAbstractFile): void;
+          fileItems?: Record<string, { setCollapsed?(closed: boolean): Promise<void> | void }>;
+        };
+        if (!view.revealInFolder) return false;
+        view.revealInFolder(folder);
+        await view.fileItems?.[folder.path]?.setCollapsed?.(false);
+        return true;
+      },
       searchVault: query => searchVault(this.#plugin.app, query),
       stay: until => {
         if (session.life.ended || !shell.#running) throw notReady();
@@ -205,10 +246,18 @@ export class Shell extends Component {
           this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
       },
       lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
+      dragSelection: (label, press, move) => session.life.own(dragSelection(this.#plugin.app, session.host, label, press, move)),
       noteTop: setup => noteTop(this.#plugin.app, session.host, session.life, setup),
       noteMargin: setup => session.life.ended ? () => {} : session.life.own(this.#margins.keep(setup)),
+      standIns: given => {
+        const view = this.#standIns.register(given);
+        return { again: view.again, end: session.life.own(view.end) };
+      },
+      pasting: given => session.life.own(this.#pasting.register(given)),
     };
   }
+
+  get pastingExtension() { return this.#pastingExtension; }
 
   serviceFor() { return offer(screens, this.#screensFor(this.#session)); }
 
@@ -247,9 +296,25 @@ export class Shell extends Component {
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
     this.#plugin.registerEditorExtension([caretSource(editorInfoField), this.#margins.extension]);
-    this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
-    this.#plugin.registerMarkdownPostProcessor((root, context) => {
-      if (context.getSectionInfo(root)) renderedMarks(app, root, true);
+    this.#plugin.registerEditorExtension(this.#pastingExtension);
+    this.#plugin.registerEditorExtension(createStandInsExtension({
+      host: this.host,
+      registry: this.#standIns,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? "" : "";
+      },
+      isLivePreview: state => Boolean(state.field(editorLivePreviewField as never, false)),
+    }));
+    const read = readingStandIns(this.host, this.#standIns, (el, end) => {
+      const child = new MarkdownRenderChild(el);
+      child.onunload = end;
+      return child;
+    });
+    this.#plugin.registerMarkdownPostProcessor((el, context) => {
+      this.#sections.hear(el, context);
+      if (context.getSectionInfo(el)) renderedMarks(app, el, true);
+      read(el, context);
     });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.host.language.value, this.#belongs(declared) === true); };
     life.effect(names);
@@ -272,7 +337,11 @@ export class Shell extends Component {
     };
     this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(menuLines(file instanceof TFolder ? ["folder", "file"] : ["file"], { path: file.path }, [file])), this.host.language, this.#choose)));
     this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(menuLines(["files", "files-multi"], { paths: files.map(({ path }) => path) }, files)), this.host.language, this.#choose)));
-    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.host.language, this.#choose); }));
+    this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
+      if (!file) return;
+      const line = this.#linkLineOf(editor);
+      intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.host.language, this.#choose);
+    }));
   }
   override onunload() {
     this.#unloading = true;
@@ -440,6 +509,20 @@ export class Shell extends Component {
       if (orbit) orbit.report(declared.what.id, error);
       else this.refused(error);
     }));
+  }
+
+  #linkLineOf(editor: Editor): number | null {
+    const lineIndex = editor.getCursor().line;
+    const text = editor.getLine(lineIndex);
+    if (!parseLinkLine(text)) return null;
+    return insideBlock(editor.getValue(), lineIndex) ? null : lineIndex + 1;
+  }
+
+  #linkAtCursor() {
+    const view = this.#plugin.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view?.file || view.getMode() !== "source") return null;
+    const line = this.#linkLineOf(view.editor);
+    return line ? { path: view.file.path, line } : null;
   }
 
   #offersNow(peek = false): Offers | null {

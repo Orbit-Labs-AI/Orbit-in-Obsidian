@@ -13,7 +13,7 @@
 
   .orbit-property-list-name {
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
     overflow-wrap: break-word;
   }
 
@@ -28,30 +28,32 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-property-list-value > .orbit-editable-word {
+    margin-inline-start: calc(-1 * var(--orbit-air));
+  }
+
+  .orbit-property-list-value > .orbit-unfolding-action {
+    margin-block: -4px;
+  }
+
   .orbit-property-list-part {
     display: inline-block;
     max-inline-size: 100%;
-    padding-inline-end: 0.75em;
-  }
-
-  @media (hover: none) {
-    .orbit-property-list-part > .orbit-item-link {
-      display: inline-block;
-      min-block-size: var(--orbit-target);
-    }
+    margin-inline-end: 0.75em;
   }
 
   .orbit-property-list-why {
-    padding-block-start: 0.25em;
+    padding-block-start: 4px;
     color: var(--orbit-soft);
-    font-size: 0.8125em;
+    font-size: var(--orbit-side);
+    line-height: 1.5;
   }
 
   .orbit-property-list[data-along="row"] .orbit-property-list-lines {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0 4px;
+    gap: 4px;
     margin-inline: -8px;
   }
 
@@ -59,20 +61,19 @@
     display: inline-flex;
     align-items: center;
     margin-inline: 0;
+    line-height: inherit;
   }
 
   .orbit-property-list[data-along="row"] .orbit-property-list-line {
-    max-inline-size: 100%;
-  }
-
-  .orbit-property-list[data-along="row"] .orbit-property-list-line:has(> .orbit-unfolding-action) {
     position: relative;
+    max-inline-size: 100%;
+    padding-block: 0;
   }
 
   .orbit-property-list[data-along="row"] .orbit-property-list-line > .orbit-unfolding-action {
     --orbit-target: 24px;
     position: absolute;
-    inset-block-start: calc(100% - 4px);
+    inset-block-start: 100%;
     inset-inline-end: -6px;
     z-index: 1;
     justify-content: center;
@@ -109,7 +110,7 @@
   }
 
   @media (hover: none) {
-    .orbit-property-list-value:has(.orbit-editable-word, .orbit-item-link) {
+    .orbit-property-list-value:has(.orbit-item-link) {
       line-height: 45px;
     }
 
@@ -122,17 +123,10 @@
     }
   }
 
-  @container orbit-property-list (inline-size < 400px) {
-    .orbit-property-list[data-along="row"] :is(.orbit-editable-word, .orbit-property-list-part) {
-      min-block-size: 36px;
-    }
-  }
-
   @container orbit-property-list (inline-size < 24em) {
     .orbit-property-list:not([data-along="row"]) .orbit-property-list-line {
       grid-template-columns: minmax(0, 1fr);
-      row-gap: 4px;
-      padding-block: 4px;
+      padding-block: 4px 8px;
     }
   }
 }

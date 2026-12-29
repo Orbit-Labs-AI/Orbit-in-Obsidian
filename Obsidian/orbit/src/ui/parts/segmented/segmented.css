@@ -2,39 +2,21 @@
   .orbit-segmented {
     display: flex;
     flex-wrap: wrap;
-    column-gap: 20px;
-  }
-
-  .orbit-segmented[data-along="row"] {
-    column-gap: 8px;
+    gap: 4px 8px;
     margin-inline-start: -6px;
   }
 
   /* Two or three in a form: words side by side, the chosen one on the accent as a ground. */
   .orbit-segmented[data-along="well"] {
-    flex-wrap: nowrap;
     justify-content: flex-end;
-    column-gap: 2px;
-  }
-
-  .orbit-segmented[data-along="well"] > .orbit-segmented-option {
-    justify-content: center;
-    min-inline-size: 24px;
-    border-block: 2px solid transparent;
-    border-radius: var(--orbit-round);
-    padding-inline: 10px;
-    background-clip: padding-box;
-    white-space: nowrap;
-  }
-
-  .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"]:is(*, :hover) {
-    background-color: var(--orbit-chosen);
-    color: var(--orbit-here);
-    font-weight: inherit;
+    column-gap: 4px;
+    margin-inline-start: 0;
   }
 
   .orbit-segmented[data-along="column"] {
     display: grid;
+    row-gap: 2px;
+    margin-inline-start: -8px;
   }
 
   .orbit-segmented-option {
@@ -42,45 +24,58 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    max-inline-size: 100%;
     min-block-size: var(--orbit-target);
     color: var(--orbit-soft);
     font-size: var(--orbit-text);
     text-align: start;
     cursor: pointer;
+    outline-offset: 0;
   }
 
   .orbit-segmented-option[aria-checked="true"] {
     font-weight: 600;
   }
 
-  .orbit-segmented-option[data-blocked],
-  .orbit-segmented-option[data-blocked]:hover {
+  .orbit-segmented[data-along] > .orbit-segmented-option[data-blocked]:is(*, :hover) {
     color: var(--orbit-soft);
     cursor: default;
   }
 
-  .orbit-segmented[data-along="row"] > .orbit-segmented-option {
+  .orbit-segmented:is([data-along="row"], [data-along="well"]) > .orbit-segmented-option {
     justify-content: center;
     min-inline-size: 24px;
-    padding-inline: 6px;
+    padding: 4px 6px;
+  }
+
+  .orbit-segmented[data-along="well"] > .orbit-segmented-option {
+    border-block: 2px solid transparent;
+    border-radius: var(--orbit-round);
+    padding-inline: 10px;
+    background-clip: padding-box;
+    font-weight: inherit;
+  }
+
+  @media (forced-colors: none) {
+    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"]:is(*, :hover) {
+      background: var(--orbit-chosen);
+      color: var(--orbit-here);
+    }
   }
 
   .orbit-segmented[data-along="row"] > .orbit-segmented-option::after {
     content: "";
     position: absolute;
     inset-inline: 6px;
-    inset-block-end: 4px;
+    inset-block-end: 2px;
     block-size: 2px;
+    border-radius: 1px;
     background: var(--orbit-here);
     opacity: 0;
     transition: opacity var(--orbit-quick);
   }
 
-  .orbit-segmented[data-along="row"] .orbit-segmented-words {
-    display: inline-block;
-  }
-
-  .orbit-segmented[data-along="row"] .orbit-segmented-name {
+  .orbit-segmented[data-along="row"] :is(.orbit-segmented-words, .orbit-segmented-name) {
     display: inline-block;
     vertical-align: top;
   }
@@ -113,21 +108,13 @@
     padding: 5px 12px 5px 8px;
     border-radius: var(--radius-s);
     color: var(--orbit-ink);
-    font-size: var(--orbit-text);
     line-height: 1.5;
-  }
-
-  .orbit-segmented[data-along="column"] > .orbit-segmented-option[data-blocked],
-  .orbit-segmented[data-along="column"] > .orbit-segmented-option[data-blocked]:hover {
-    color: var(--orbit-soft);
-    background: none;
   }
 
   .orbit-segmented[data-along="pictures"] {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr));
     gap: 12px 16px;
-    margin-inline-start: -6px;
   }
 
   .orbit-segmented[data-along="pictures"] > .orbit-segmented-option {
@@ -168,20 +155,8 @@
   }
 
   @media (hover: none) {
-    .orbit-segmented[data-along="row"] {
-      column-gap: 4px;
-      margin-inline: 0;
-    }
-
-    .orbit-segmented[data-along="row"] > .orbit-segmented-option {
-      justify-content: center;
+    .orbit-segmented:is([data-along="row"], [data-along="well"]) > .orbit-segmented-option {
       min-inline-size: var(--orbit-target);
-      padding-inline: 8px;
-    }
-
-    .orbit-segmented[data-along="row"] > .orbit-segmented-option::after {
-      inset-inline: 8px;
-      inset-block-end: 6px;
     }
   }
 }
