@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import {
   ageDrafts,
   deleteDraft,
@@ -72,13 +73,7 @@ export default implement(editorModule, context => {
   };
 
   let identityNow: IdentityReads | undefined;
-  const stopIdentity = context.items(identityReads, items => {
-    const item = items[0];
-    if (!item) { identityNow = undefined; return; }
-    if (item.code) { identityNow = item.code; return; }
-    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
-  });
-  context.defer(stopIdentity);
+  watchPoint(context, identityReads, code => { identityNow = code; });
   const language = (): "zh" | "en" => (context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh");
   const actor = () => {
     const label = authorLabel(nameAuthor({ person: context.me, device: context.device }, {

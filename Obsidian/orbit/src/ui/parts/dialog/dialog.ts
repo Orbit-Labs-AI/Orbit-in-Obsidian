@@ -2,6 +2,7 @@ import { computed, untracked } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
+import { sheetIn } from "../../frame.ts";
 import { focusDialog, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
@@ -13,7 +14,7 @@ import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 const WIDTH_PX = { small: 420, medium: 640, large: 920, full: 9999 }, LEAST = { width: 300, height: 180 };
-/** Below this width a dialog is a page. */
+/** Below this width a second dialog cannot stand beside the first. */
 export const PAGE_BELOW_PX = 600;
 /** With less room than this for the content, everything scrolls together and only Close and the foot stay. */
 const CONTENT_EM = 20, EDGE_PX = 8, STEP_PX = 16;
@@ -106,7 +107,7 @@ export const Dialog = component({
   const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), heading = createRef<HTMLElement>();
   const answer = createRef<HTMLElement>(), inside = createRef<HTMLElement>(), matters = createRef<HTMLElement>(), foot = createRef<HTMLElement>();
   const key = `place:${place}`, found = host.keep.read(key), kept = isKept(found) ? found : null;
-  const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
+  const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => layer.hands.value.form === "phone");
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` holds the height while the matters change in a window that was as high as its first one. */
@@ -238,7 +239,7 @@ export const Dialog = component({
   let armed = false;
   return ({ title, news, foot: actions, heading: drawn, tools, back, pages }) => {
     if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
-    const { left, top, width: wide } = page.value ? room.value : seen.value;
+    const { left, top, width: wide } = page.value ? sheetIn(room.value, room.value.height, true) : seen.value;
     const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
     const maxH = Math.max(0, room.value.height - 2 * EDGE_PX);
     const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, Math.min(LEAST.height, maxH), maxH);
@@ -250,11 +251,12 @@ export const Dialog = component({
       if (scarce) reason = around.value;
       short = scarce;
     }
+    layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
-      createElement("section", { ...ui.at(undefined, { page: page.value, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
+      createElement("section", { ...ui.at(undefined, { page: page.value, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
           createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
             back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),

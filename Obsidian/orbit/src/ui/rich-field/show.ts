@@ -4,6 +4,7 @@ import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { renderedMarks } from "./rendered.ts";
 import { inDialog } from "./core.ts";
 import { noteOf } from "./field.ts";
+import { renderStrangerMarkdown } from "./strangers.ts";
 import { Component, Keymap, type InternalApp } from "./internals.ts";
 import {
   flattenLineBlocks,
@@ -366,6 +367,7 @@ export class Shown extends Component {
   readonly el: HTMLElement;
   readonly #app: App;
   readonly #shape: Shape;
+  readonly #external: boolean;
   readonly #note: () => string;
   readonly #onTick: ((tick: Tick) => Promise<Ticked>) | undefined;
   #text: string;
@@ -379,6 +381,7 @@ export class Shown extends Component {
     parent: HTMLElement,
     options: {
       readonly text: string;
+      readonly external?: boolean;
       readonly shape?: Shape;
       readonly note: () => string;
       readonly onTick?: (tick: Tick) => Promise<Ticked>;
@@ -387,6 +390,7 @@ export class Shown extends Component {
     super();
     this.#app = app;
     this.#shape = options.shape ?? "short";
+    this.#external = options.external === true;
     this.#note = options.note;
     this.#onTick = options.onTick;
     this.#text = options.text;
@@ -395,7 +399,7 @@ export class Shown extends Component {
     this.el.className = "orbit-shown markdown-rendered";
     this.el.setAttribute("data-shape", this.#shape);
     parent.appendChild(this.el);
-    lively(
+    if (!this.#external) lively(
       app,
       this,
       this.el,
@@ -425,6 +429,12 @@ export class Shown extends Component {
   }
 
   async #render(): Promise<void> {
+    if (this.#external) {
+      if (this.#gone) return;
+      renderStrangerMarkdown(this.el, this.#text);
+      if (this.#shape === "line") flattenLineBlocks(this.el);
+      return;
+    }
     const doc = this.el.ownerDocument;
     const next = doc.createElement("div");
     const old = this.#drawn;
@@ -472,7 +482,8 @@ export function createShow(host: FieldHost, parent: HTMLElement, options: ShowOp
   const shown = new Shown(host.app, parent, {
     text: options.text,
     ...(options.shape ? { shape: options.shape } : {}),
-    note: noteOf(host.app, options.note),
+    note: options.external ? () => "" : noteOf(host.app, options.note),
+    ...(options.external && { external: true }),
     ...(options.onTick ? { onTick: options.onTick } : {}),
   });
   return host.owner.addChild(shown);
