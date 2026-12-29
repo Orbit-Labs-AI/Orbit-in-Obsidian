@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { test } from "node:test";
 import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
@@ -59,13 +60,11 @@ test("looking up task(id).issues across 10,000 tasks with 5,000 issues uses an i
   }));
   const graph = readGraph(tasks, { today: "2026-12-29" });
   assert.equal(graph.issues.length, 5000);
-  const start = performance.now();
+  const steps = countSteps();
   let totalIssues = 0;
   for (let i = 0; i < tasks.length; i++) {
     totalIssues += graph.task(id(i))!.issues.length;
   }
-  const elapsed = performance.now() - start;
-  t.diagnostic(`10,000 task(id) lookups with 5,000 issues: ${elapsed.toFixed(2)} ms`);
+  assertSteps(t, steps() / tasks.length, 90, "one lookup among 5,000 issues");
   assert.equal(totalIssues, 10_000);
-  assert.ok(elapsed < 250, `expected indexed task() lookup under 250 ms, got ${elapsed.toFixed(2)} ms`);
 });
