@@ -732,7 +732,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 4,
     "limit": 1
   },
   {
@@ -764,7 +764,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 4,
     "limit": 1
   },
   {
@@ -788,7 +788,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "bars",
-    "count": 2,
+    "count": 3,
     "limit": 1
   },
   {
@@ -804,7 +804,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "bars",
-    "count": 2,
+    "count": 3,
     "limit": 1
   },
   {
@@ -812,7 +812,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 4,
+    "count": 5,
     "limit": 1
   },
   {
@@ -828,7 +828,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 4,
     "limit": 1
   },
   {
@@ -836,7 +836,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 4,
     "limit": 1
   },
   {
@@ -1156,7 +1156,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "accent",
-    "count": 4,
+    "count": 3,
     "limit": 2
   },
   {
@@ -1408,22 +1408,6 @@
     "limit": 1
   },
   {
-    "page": "gallery/picker#8",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/picker#8",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
     "page": "gallery/plain-field#7",
     "size": "1100x800",
     "owner": "ui",
@@ -1496,62 +1480,6 @@
     "limit": 2
   },
   {
-    "page": "gallery/schedule#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/schedule#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/schedule#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#1",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 1
-  },
-  {
     "page": "gallery/schedule#2",
     "size": "1100x800",
     "owner": "ui",
@@ -1576,76 +1504,12 @@
     "limit": 1
   },
   {
-    "page": "gallery/schedule#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/schedule#2",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 1
-  },
-  {
     "page": "gallery/schedule#3",
     "size": "390x844",
     "owner": "ui",
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
-  },
-  {
-    "page": "gallery/schedule#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/schedule#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#4",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/schedule#5",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
   },
   {
     "page": "gallery/segmented#3",
@@ -1669,30 +1533,6 @@
     "owner": "ui",
     "metric": "accent",
     "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/table#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/table#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/table#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 5,
     "limit": 2
   },
   {
@@ -1820,7 +1660,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 2,
+    "count": 3,
     "limit": 1
   },
   {
