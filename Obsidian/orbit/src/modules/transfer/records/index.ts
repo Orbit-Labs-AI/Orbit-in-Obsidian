@@ -126,7 +126,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           }
           if (batch.size) await flush();
           const field = Object.keys(writer.of.key)[0]!;
-          for (const record of caller.all(writer.of)) {
+          for (const record of caller.all(writer.of, "shared")) {
             await pause();
             const origin = record.$.made.old, id = record[field] as string;
             if (origin?.edition !== store || record.$.private || found.has(id)) continue;

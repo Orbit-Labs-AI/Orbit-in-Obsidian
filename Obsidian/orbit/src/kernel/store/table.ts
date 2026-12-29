@@ -54,7 +54,7 @@ export class Table {
   key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
   history(id: string, from: string) {
     return this.rows.get(id)?.snapshots?.filter(s => s.origin.from === from)
-      .sort((a, b) => created(this.#order.stamp(a.stamp), this.#order.stamp(b.stamp))) ?? [];
+      .sort((a, b) => this.#order.compare(this.#order.stamp(a.stamp), this.#order.stamp(b.stamp))) ?? [];
   }
   source(id: string, snapshot?: Snapshot, tips?: Stamp[]): Table {
     const table = new Table(this.of, this.#order);
@@ -181,7 +181,7 @@ export class Table {
     if (a.stamp.old || b.stamp.old) {
       if (!a.stamp.old || !b.stamp.old) return a.stamp.old ? 1 : -1;
       const order = this.of.oldRights?.[field];
-      if (Array.isArray(order)) return order.indexOf(b.value) - order.indexOf(a.value) || created(a.stamp, b.stamp);
+      if (Array.isArray(order)) return order.indexOf(b.value) - order.indexOf(a.value) || this.#order.compare(a.stamp, b.stamp);
       if (order === "remove" && member) return Number(b.value === null) - Number(a.value === null);
     }
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
@@ -191,10 +191,7 @@ export class Table {
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
-    const all = list.map(head => {
-      const stamp = this.#shown(row!, this.#order.stamp(head.stamp));
-      return stamp === head.stamp ? head : { ...head, stamp };
-    });
+    const all = list.map(head => ({ ...head, stamp: this.#shown(row!, this.#order.stamp(head.stamp)) }));
     all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
     return all;
   }

@@ -818,13 +818,11 @@ export class Gate {
             }
           }
           began = true;
-          const alive = () => { last = this.#host.clock.now(); };
-          const eye = this.look(by, turn, caller.observe);
-          if (active.importing) Object.assign(eye, { importProgress: (count: unknown) => {
-            turn.throwIfAborted();
-            alive();
-            if (operation.progress) call.step(operation.progress.check(count, "progress"));
-          } });
+          const alive = (count?: unknown) => {
+            last = this.#host.clock.now();
+            if (count && operation.progress) call.step(operation.progress.check(count, "progress"));
+          };
+          const eye = { ...this.look(by, turn, caller.observe), ...(active.importing && { importProgress: alive }) };
           const speaker = this.#speak(active, eye, key ?? this.#host.random(16));
           return this.#look(reach.run(input, speaker), call, alive);
         }, () => last);

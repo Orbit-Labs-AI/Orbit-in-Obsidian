@@ -81,7 +81,18 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
         if (!tx.oldSums(of, key, record.from).length) return "no-predecessor";
       }
       let review = false;
-      const result = tx.takeOver(of, key, record, { review: () => { review = true; } });
+      const marks = record.marks && { ...record.marks };
+      const result = tx.takeOver(of, key, marks ? { ...record, marks } : record, (field, next, previous, here, order) => {
+        if (previous && record.marks?.[field] === previous) return false;
+        const rule = of.oldRights?.[field];
+        if (!rule) return true;
+        if (order) return false;
+        const before = here?.value ?? null;
+        if (before !== next) review = true;
+        if (here?.stamp.old && (rule === "remove" ? next === null : rule.indexOf(next) > rule.indexOf(before))) return true;
+        if (marks?.[field]) marks[field] = previous ?? "";
+        return false;
+      });
       if (review) return deleted ? "deleted-here" : result === "taken" ? "taken-review" : "review";
       return deleted && result === "nothing-new" ? "already-deleted" : result;
     },
