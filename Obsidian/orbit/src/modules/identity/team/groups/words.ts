@@ -2,7 +2,6 @@ import type { Words } from "../../../../ui/index.ts";
 
 export const W = {
   title: ["小组", "Groups"],
-  back: ["返回成员", "Back to members"],
   none: ["还没有小组。小组让你用一个 @ 提及几个人。", "No groups yet. A group lets one @ mention several people."],
   make: ["新建小组", "New group"],
   create: ["创建", "Create"],

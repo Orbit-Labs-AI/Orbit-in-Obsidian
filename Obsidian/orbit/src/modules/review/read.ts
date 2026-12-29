@@ -89,7 +89,7 @@ export class Reviews {
   /** What holds of these records, and how they stand for this version, whatever has become of the note. */
   standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null, holds?: (key: string) => boolean) {
     const { me, device } = this.#context, { solo } = this;
-    return this.evaluate(heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), version, holds);
+    return this.evaluate(heldOf(rows, look, identities(solo ? "solo" : "team", me, device, { old: true }), solo), version, holds);
   }
 
   evaluate(held: Held, version: string | null, holds?: (key: string) => boolean) {

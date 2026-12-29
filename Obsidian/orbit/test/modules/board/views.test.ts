@@ -1,6 +1,14 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, looks, ownViews, updateLook, updateView, views, type BoardAnswer, type BoardView } from "../../../src/contracts/board.ts"
+import { boardModule, copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, looks, ownViews, updateLook, updateView, views, type BoardAnswer, type BoardView, type ViewKey } from "../../../src/contracts/board.ts"
+import { privateFolder } from "../../../src/contracts/guard.ts"
+import { surroundings } from "../../../src/contracts/services.ts"
+import { transport, type CarrierState, type HeldWhy, type Transport } from "../../../src/contracts/sync.ts"
+import { start as startTransfer } from "../../../src/contracts/transfer.ts"
+import { files as vaultFiles, offer, updateSettings, type FileInfo, type Files, type Setup } from "../../../src/kernel/index.ts"
+import { modules } from "../../../src/modules/index.ts"
+import { hostDevice } from "../../../src/platform/host/form.ts"
+import { legacyVault } from "../../../src/platform/services/transfer.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
@@ -564,4 +572,92 @@ test("the title says who sees a saved view while it is unchanged, its menu holds
   await world.run()
   deepStrictEqual(acts(), [])
   close()
+})
+
+test("quality-66: original author can rename and delete a migrated dev.23 team board view while non-authors, unauthored views, and team me remain refused", { tags: ["board.shared-views"] }, async t => {
+  const viewId = "sprint-board-1", ev1 = "11111111-1111-4111-8111-111111111111", key = `view:${viewId}` as ViewKey
+  const texts = new Map<string, string>([
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    ["Collaboration/team/members.json", JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }, { id: "bob", label: "Bob" }] })],
+    [`Collaboration/log/events/${ev1}.json`, JSON.stringify({ schema: 1, id: ev1, actor: "ada", at: "2026-09-01T10:00:00.000Z", entity: "view", entityId: viewId, parents: [], patch: { name: "Sprint", shared: true, owner: "ada", layout: "board" } })],
+  ])
+  const vault: Files = {
+    *all(): Iterable<FileInfo> {
+      const folders = new Set<string>()
+      for (const path of texts.keys()) for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) folders.add(path.slice(0, i))
+      for (const path of folders) yield { path, bytes: 0, changed: 1, folder: true }
+      for (const [path, text] of texts) yield { path, bytes: Buffer.byteLength(text), changed: 1, folder: false }
+    },
+    get(path) { return [...this.all()].find(one => one.path === path) },
+    async read(path) { return texts.get(path)! },
+    async bytes(path) { return new TextEncoder().encode(texts.get(path)) },
+    async write(path, seen, text) { if (seen === null && texts.has(path)) return false; texts.set(path, text); return true },
+    async move() { return false },
+    async trash() {},
+  }
+  const fakeApp = {
+    appId: "q66-vault", loadLocalStorage: () => null,
+    vault: {
+      configDir: ".obsidian", getFiles: () => [...texts.keys()].map(path => ({ path })),
+      adapter: {
+        stat: async (path: string) => texts.has(path) ? { type: "file", size: Buffer.byteLength(texts.get(path)!) } : null,
+        read: async (path: string) => texts.get(path)!,
+        exists: async (path: string) => texts.has(path) || [...texts.keys()].some(name => name.startsWith(path + "/")),
+        list: async (path: string) => {
+          const children = [...texts.keys()].filter(name => name.startsWith(path + "/"))
+          const top = (name: string) => name.split("/").slice(0, path.split("/").length + 1).join("/")
+          return { files: children.filter(name => name === top(name)), folders: [...new Set(children.filter(name => name !== top(name)).map(top))] }
+        },
+      },
+    },
+  } as unknown as Parameters<typeof legacyVault>[0]
+  const settled: CarrierState = { phase: "settled", waiting: 0, since: "2026-12-29T10:00:00.000Z", says: null, cause: null }
+  const road: Transport = {
+    state: settled, watch: () => () => {}, held: () => new Map<string, HeldWhy>(), choices: () => null,
+    choose: async () => false, keepBranch: async () => false, followAgain: async () => false,
+    place: () => null, use() {}, nudge() {}, suspend() {}, drained: async () => {}, now: async () => {},
+  }
+  const world = new World()
+  const device = new Alone(world, modules, "gh-ada", { privacy: { git: async () => "excluded" } })
+  device.setup = (): Setup => ({
+    person: "gh-ada", language: () => "en", workspace: { kind: "team", name: "ProbeTeam" }, environment: { device: "computer", role: "maintainer" },
+    services: [
+      offer(vaultFiles, { for: () => vault }),
+      offer(surroundings, { ...hostDevice({ isPhone: false }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: "git" }),
+      offer(transport, road),
+      ...legacyVault(fakeApp, () => ({ me: "gh-ada", team: true })),
+    ],
+  })
+  const orbit = await device.open()
+  t.after(() => device.close())
+  await world.finish(orbit.still())
+  await world.finish(orbit.part("sync").start())
+  await world.finish(orbit.part("guard").start())
+  await world.finish(orbit.part("document").start())
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }))
+  await world.finish(orbit.me.call(updateSettings, { set: { [privateFolder.id]: "Private" }, for: "team" }))
+  await world.finish(orbit.still())
+  await world.finish(orbit.me.call(startTransfer, {}, { press: orbit.press() }))
+  strictEqual(orbit.me.get(views, key)?.name, "Sprint")
+
+  const bob = orbit.as({ person: "gh-bob" }, "window")
+  await rejects(world.finish(bob.call(updateView, { view: key, name: "Bob Hijack" })), code("not-yours"))
+  await world.finish(orbit.me.call(updateView, { view: key, name: "Sprint Renamed" }))
+  strictEqual(orbit.me.get(views, key)?.name, "Sprint Renamed")
+  await world.finish(orbit.me.call(deleteView, { view: key }, { expect: [orbit.me.get(views, key)!.$.revision] }))
+  strictEqual(orbit.me.get(views, key), undefined)
+
+  const unauthored = "view:old-unauthored" as ViewKey, spoofedMe = "view:old-me" as ViewKey
+  const baseSet = { name: "Unauthored", of: "task", shared: true, layout: "list", filters: {} }
+  const sum1 = await orbit.store.hash(["old.json", null, null, null, baseSet])
+  const sum2 = await orbit.store.hash(["old-me.json", null, { person: "me" }, null, { ...baseSet, name: "MeSpoof" }])
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-ada" }, via: "window", op: "board.import-team-views",
+    do: [
+      { in: views.id, id: unauthored, made: true, seen: [], set: baseSet, old: { from: "team:view", place: "old.json", sum: sum1 } },
+      { in: views.id, id: spoofedMe, made: true, seen: [], set: { ...baseSet, name: "MeSpoof" }, old: { from: "team:view", place: "old-me.json", by: { person: "me" }, sum: sum2 } },
+    ],
+  }))
+  await rejects(world.finish(orbit.me.call(updateView, { view: unauthored, name: "Claimed" })), code("not-yours"))
+  await rejects(world.finish(orbit.me.call(updateView, { view: spoofedMe, name: "ClaimedMe" })), code("not-yours"))
 })

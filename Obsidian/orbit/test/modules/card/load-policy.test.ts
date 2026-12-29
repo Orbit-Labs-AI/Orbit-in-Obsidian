@@ -46,7 +46,7 @@ async function reading(t: TestContext, options: {
   const channel = createWeb({
     signal: stop.signal, online: () => true, later: world.later.bind(world),
     ports: options.phone ? { requestUrl: async input => reply(input.url) } : {
-      proxy: async () => "DIRECT", lookup: async () => ["93.184.216.34"], verify: async () => [],
+      proxy: async () => "DIRECT", lookup: async () => ["93.184.216.34"], verify: async () => ({ kind: "public", addresses: ["93.184.216.34"] }),
       send: async hop => reply(hop.url.href),
     },
   });
