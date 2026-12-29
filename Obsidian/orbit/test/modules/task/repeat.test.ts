@@ -135,7 +135,7 @@ test("Two devices finishing on different days still address one successor", asyn
 });
 
 test("An absent due day and an explicit completion anchor both count from the local day of finishing", async () => {
-  for (const [from, due] of [["due", undefined], ["done", "2027-01-01"]] as const) {
+  for (const [from, due] of [["due", null], ["done", "2027-01-01"]] as const) {
     const { alice, key, world } = await two({ due, repeat: { from, rule: { frequency: "daily", interval: 2 } } });
     world.now = new Date(2027, 2, 3, 12).getTime();
     await alice.finish([key]);

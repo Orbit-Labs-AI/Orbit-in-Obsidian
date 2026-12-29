@@ -142,7 +142,7 @@ async function apart() {
 test("a day that two people have set apart from each other is marked on the row, before anything else, until one of them sets it again", async () => {
   const { world, desks, meet, ada, bob, key } = await apart(), at = ({ me }: Orbit, due: Task["due"]) => world.finish(me.call(updateTask, { tasks: [key], set: { due } }, { expect: [me.get(tasks, key)!.$.revision] }))
   const lines = () => desks.map(({ orbit: { me, store } }) => { const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: store.device, workspace: "team", today: "2026-12-29" }); return lineOf({ stay: me, today: { value: "2026-12-29" } } as unknown as Board, items[0]!) })
-  await at(ada.orbit, "2027-01-05")
+  await at(ada.orbit, "2027-01-06")
   await at(bob.orbit, "2027-01-10")
   deepStrictEqual(lines(), [null, null])
   await meet()
