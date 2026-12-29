@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, finishTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, splitTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, createTask, finishTask, getDescription, getTask, limits, listTasks, moveTask, restoreTask, splitTask, submitTask, tasks, updateTask, type TaskProfile } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { only, taskModules, two } from "./fixture.ts";
+import { helper, only, taskModules, two } from "./fixture.ts";
 
-test("solo task rows use the current project name, inherited waits and no team fields", async () => {
+test("solo task rows use the current project name, inherited waits and no team fields", { tags: ["task.project", "task.prerequisites"] }, async () => {
   const world = new World(), device = new Device(world, [...taskModules], "ada");
   const orbit = await device.open(), { me } = orbit;
   const id = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project;
@@ -149,7 +149,7 @@ test("an assignee can pause a task, the submitter can withdraw it and the accept
   }
 });
 
-test("an agent cannot start early by changing the status before checking the date", async () => {
+test("an agent cannot start early by changing the status before checking the date", { tags: ["task.start"] }, async () => {
   const { alice, key } = await two({ start: "2035-03-22" });
   await assert.rejects(alice.agent(updateTask, { tasks: [key], status: "in-progress" }, { expect: alice.get(key).$.revision }), only("waiting"));
   assert.equal(alice.get(key).status, "todo");
@@ -219,3 +219,20 @@ for (const [zone, at, hour] of [["Etc/GMT-8", "2026-12-28T23:00:00Z", 7], ["Etc/
     assert.deepEqual(finished.out.tasks.map(row => row.key), [task]);
     await device.close();
   });
+
+test("#4409: task.get clears task.assign from mayNot when a person or agent assignee may hand back", async () => {
+  for (const assignee of [{ to: "person" as const, person: "gh-bob" }, helper("gh-bob")]) {
+    const { alice, bob, key } = await two({ editing: "asker", assignees: [assignee] });
+    try {
+      const caller = assignee.to === "person" ? bob.me : bob.agent;
+      const before: TaskProfile = (await caller(getTask, { task: key })).out;
+      assert.equal(before.mayNot[assignTask.id], undefined);
+      await caller(assignTask, { tasks: [key], remove: [assignee] }, { expect: bob.get(key).$.revision });
+      const after: TaskProfile = (await caller(getTask, { task: key })).out;
+      assert.ok(after.mayNot[assignTask.id]);
+    } finally {
+      await bob.device.close();
+      await alice.device.close();
+    }
+  }
+});

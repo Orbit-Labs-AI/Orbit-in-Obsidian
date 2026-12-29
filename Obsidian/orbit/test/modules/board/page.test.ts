@@ -61,7 +61,7 @@ class Page {
 }
 
 describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
-  test("Today says why each task stands there; typing goes to the list, and emptying the search comes back", { timeout: 40_000 }, () => stand({ lang: "en" }, async page => {
+  test("Today says why each task stands there; typing goes to the list, and emptying the search comes back", { timeout: 40_000, tags: ["board.today", "board.search"] }, () => stand({ lang: "en" }, async page => {
     const words = await page.text()
     for (const part of ["Today", "Waiting for you", "Overdue", "Go on with", "Waits for you to accept"]) ok(words.includes(part), part)
     await page.screen.click(await page.screen.at("input"))
@@ -120,7 +120,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("it says so", () => document.querySelector(".orbit-foot-line")!.textContent!.includes("Undone"))
   }))
 
-  test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
+  test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
     const name = (id: string) => `${lineOf(page.key(id))} .orbit-columns-name`, middle = async (id: string) => { await page.screen.at(name(id)); await page.screen.rest(200); return page.screen.at(name(id)) }, lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0])
     await page.screen.drag(await middle(id), await lane("in-progress"))
@@ -232,7 +232,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual((await page.get(id)).priority, "low")
   }))
 
-  test("a column keeps the width that a person has pulled it to, also when the board is opened again; an archived card is refused everywhere", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
+  test("a column keeps the width that a person has pulled it to, also when the board is opened again; an archived card is refused everywhere", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
     const wide = () => page.screen.run(() => Math.round(document.querySelector('.orbit-columns-lane[data-lane="todo"]')!.getBoundingClientRect().width)), before = await wide(), edge = await page.screen.at('.orbit-columns-edge[data-line="todo"]')
     await page.screen.drag(edge, { x: edge.x - 40, y: edge.y })
     await page.screen.rest(80)
@@ -302,7 +302,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
 })
 
 describe("measured alone, when no other page takes the processor", () => {
-  test("of 2,000 tasks only what is seen is on the page, a key in the search is answered within two pictures, and one changed task draws one row", { timeout: 55_000 }, t => stand({ data: "2000", team: true, lang: "en", view: { layout: "list" } }, async page => {
+  test("of 2,000 tasks only what is seen is on the page, a key in the search is answered within two pictures, and one changed task draws one row", { timeout: 55_000, tags: ["board.long-lists"] }, t => stand({ data: "2000", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
     const took = await page.screen.run(async () => {

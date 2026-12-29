@@ -1,17 +1,20 @@
 import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
-import { Draft, isDraftField, type Keep } from "../../draft.ts";
+import { isDraftField, type Keep } from "../../draft.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { Icon } from "../../icon.ts";
 import { claimKeys, composing } from "../../layers.ts";
-import type { End } from "../../life.ts";
 import { clamp } from "../../place.ts";
 import { s } from "../../schema.ts";
-import { fill, type Words } from "../../words.ts";
-import { toast } from "../toast/toast.ts";
+import { asWritten, fill, type Words } from "../../words.ts";
+import { Writer, type Unsaved } from "../../writer.ts";
+import { toast, untoast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-const NO_ANSWER_MS = 10_000;
+/** Where the buttons of the field stand whose press gives up what is typed. */
+const DECIDES = ".orbit-field-frame-reset, .orbit-field-frame-changed-acts, .orbit-field-frame-trouble, .orbit-plain-field-clear";
+/** So much of the words that were not stored stands in the message about them; Copy gives them all. */
+const QUOTED = 60;
 
 export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
 
@@ -23,6 +26,15 @@ const decimalsOf = (step: number) => {
 const formatStep = (value: number, step: number) => {
   const d = decimalsOf(step);
   return d > 0 ? Number(value.toFixed(d)).toString() : String(Math.round(value));
+};
+
+/** Where a secret is kept while it is typed. */
+const NOWHERE: Keep = { read: () => null, write: () => true };
+
+/** What a refusal says for people. */
+const saysOf = (error: unknown): Words | undefined => {
+  const { says } = (error ?? {}) as { readonly says?: { readonly zh: string; readonly en: string } };
+  return says && [says.zh, says.en];
 };
 
 export const PlainField = component({
@@ -53,7 +65,7 @@ export const PlainField = component({
     changed: s.optional(s.own<ForeignEdit>()),
     /** Who wrote what is stored now, named when it stands against what is typed. */
     changedBy: s.optional(s.words()),
-    /** Where words wait that were typed and not saved, when the field has gone. Without it they go with the field. */
+    /** Where words wait that were typed and not saved, when the field has gone. Without it they wait as long as `value` is there. */
     keep: s.optional(s.own<Keep>()),
     /** What was taken goes elsewhere, such as into a list, and the field is empty again. */
     clears: s.preset(s.flag(), false),
@@ -70,6 +82,12 @@ export const PlainField = component({
     copyFallback: ["已选中文本，请按 Cmd/Ctrl+C 复制", "Selected; press Cmd/Ctrl+C to copy"],
     saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
     noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
+    refused: ["没能保存“{label}”，输入的“{typed}”还没有存下。", "“{label}” could not be saved; “{typed}” is not stored yet."],
+    refusedFor: ["{says}“{label}”里输入的“{typed}”还没有存下。", "{says} “{typed}” for “{label}” is not stored yet."],
+    silent: ["保存“{label}”一直没有回应，输入的“{typed}”可能还没有存下。", "The save of “{label}” has not answered; “{typed}” may not be stored yet."],
+    overtaken: ["“{label}”刚被别人改过，输入的“{typed}”没有存下。", "Somebody else has just changed “{label}”; “{typed}” is not stored."],
+    unfit: ["输入的“{typed}”不能存为“{label}”。", "“{typed}” can’t be stored as “{label}”."],
+    nothing: ["空白", "nothing"],
     slider: ["{label}滑块", "{label} slider"],
     notNumber: ["请输入有效数字。", "Enter a valid number."],
     tooSmall: ["不能小于 {min}。", "Must be at least {min}."],
@@ -98,54 +116,17 @@ export const PlainField = component({
     slip: ["浮卡里，纠错写在字段下面", "In a slip, with what is wrong below it"],
   },
 }, ui => {
+  type Shown = ReturnType<typeof ui.props.peek>;
   const ids = fieldIds(ui);
   const inputRef = createRef<HTMLInputElement>();
   const areaRef = createRef<HTMLTextAreaElement>();
   const wrapBox = createRef<HTMLDivElement>();
   const revealed = state(false);
   const wrapped = state(true);
-  const initial = ui.props.peek();
-  const waiting: Keep = initial.keep ?? { read: () => null, write: () => true };
-  let boundRef = initial.value;
-  let draft = new Draft("plain", { value: initial.value.peek() }, waiting, ui.host.clock);
-  const field = () => draft.fields.value;
-  let syncing = false;
-  let ended = false;
-  /** He has asked to store while a save was on its way. */
-  let again = false;
-  /** He has given up his words while a save was on its way: what is stored counts then, whatever the answer. */
-  let given = false;
-  const unanswered = state(false);
-  let timer: End | null = null;
-  const cancelTimer = () => { timer?.(); timer = null; };
+  /** A field of a draft is stored with its dialog; every other value has its writer. */
+  const isDrafted = () => { const { onCommit, value } = ui.props.peek(); return !onCommit && isDraftField(value); };
 
-
-  const externalDraft = () => { const p = ui.props.peek(); return !p.onCommit && isDraftField(p.value); };
-  const syncBound = (next: string) => {
-    const bound = ui.props.peek().value;
-    if (bound.peek() === next) return;
-    syncing = true;
-    try { bound.value = next; } finally { syncing = false; }
-  };
-
-  ui.life.effect(() => {
-    const bound = ui.props.value.value;
-    const incoming = bound.value;
-    if (syncing) return;
-    if (bound !== boundRef) {
-      boundRef = bound;
-      again = given = unanswered.value = false;
-      draft = new Draft("plain", { value: incoming }, waiting, ui.host.clock);
-      return;
-    }
-    /** Where every letter is stored at once, what the member reads back when the owner draws again are his own words and no news. */
-    const own = !ui.props.peek().onCommit && incoming === field().peek();
-    if (!externalDraft() && !own) draft.follow({ value: incoming });
-    if (given) field().yield();
-  });
-
-  const localCheck = (raw: string): Words | undefined => {
-    const { kind, min, max, validate } = ui.props.peek();
+  const localCheck = (raw: string, { kind, min, max, validate } = ui.props.peek()): Words | undefined => {
     if (validate) return validate(raw);
     if (kind === "number" || kind === "slider") {
       if (!raw.trim()) return undefined;
@@ -157,103 +138,58 @@ export const PlainField = component({
     return undefined;
   };
 
-  const currentText = () => externalDraft() ? ui.props.peek().value.peek() : field().peek();
-  const hasConflict = () => Boolean(ui.props.peek().changed) || (!externalDraft() && field().overtaken.peek());
-  const hasPendingEdit = () => externalDraft() ? false : field().edit.peek() !== null;
-
-  const writeText = (next: string) => {
-    const { onCommit } = ui.props.peek();
-    if (externalDraft()) {
-      ui.props.peek().value.value = next;
-      return;
-    }
-    draft.failure.value = null;
-    given = false;
-    field().value = next;
-    if (onCommit) {
-      scheduleCommit(next);
-    } else if (!localCheck(next) && !hasConflict()) {
-      syncBound(next);
-    }
+  const about = ({ id }: Writer) => `plain-field:${id}`;
+  /** Nobody sees these words in the field any more, so they are said where the person is now. */
+  const left = (why: Unsaved | null, writer: Writer, { label, keep, kind }: Shown) => {
+    const secret = kind === "secret", { home } = ui.host, at = ui.ground.win.peek().closed ? home : ui.ground, key = about(writer), text = writer.words.peek(), says = why === "refused" && saysOf(writer.failure.peek()?.error);
+    if (!why || why === "unfit" && !text.trim()) return untoast(ui.host, key);
+    const typed = !text.trim() ? ui.words("nothing") : asWritten(secret ? "••••••" : text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text);
+    toast(at, {
+      key, tone: "warn", lasting: !keep, text: fill(ui.words(says ? "refusedFor" : why), { label, typed, ...says && { says } }),
+      ...!secret && { action: { label: ui.words("copy"), onPress: () => at.win.peek().navigator.clipboard.writeText(text) } },
+    });
+    if (secret && why !== "silent") writer.giveUp();
   };
-
-  const giveUp = () => {
-    cancelTimer();
-    if (externalDraft()) return;
-    again = false;
-    given = draft.busy.peek();
-    draft.failure.value = null;
-    field().yield();
+  /** What is typed belongs to the value that it was typed for, with all that was last drawn for that one: `own` stays behind when the field is drawn for another. */
+  const begin = (own: { props: Shown }): Writer | null => {
+    if (isDrafted()) return null;
+    const { value, keep, kind, onCommit, clears } = own.props, { clock, life } = ui.host;
+    const save = async (raw: string) => {
+      await own.props.onCommit!(raw);
+      const { problem } = own.props;
+      if (problem && !clears && value.peek() !== raw) throw new Error(problem[1]);
+    };
+    return Writer.open(value, {
+      ...onCommit && { save }, clears,
+      may: raw => { const { locked, changed } = own.props; return !locked && !changed && !localCheck(raw, own.props); },
+      left: (why, writer) => { left(why, writer, own.props); },
+    }, kind === "secret" ? NOWHERE : keep, { now: () => clock.now(), after: (ms, run) => life.after(ms, run) });
   };
+  let own = { props: ui.props.peek() }, writer = begin(own);
+  /** An input method composes; or the window has lost the focus meanwhile, which ends that with the bare letters in the field: they are no words before the person has come back to them. */
+  let composes: "now" | "cut" | null = null;
+  const whole = () => { composes = null; writer?.whole(); };
+  ui.life.effect(() => {
+    const props = ui.props.value;
+    if (own.props.value === props.value) { own.props = props; return; }
+    writer?.close();
+    composes = null;
+    revealed.value = false;
+    writer = begin(own = { props });
+  });
+  ui.life.own(() => writer?.close());
 
+  const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
+  const type = (next: string, composing = false) => {
+    const { value, debounceMs } = ui.props.peek();
+    if (composing) writer?.compose();
+    if (writer) writer.type(next, debounceMs); else value.value = next;
+    if (composes === "cut" && !composing) whole();
+  };
   const revertToStored = (): boolean => {
-    if (externalDraft()) return false;
-    if (field().edit.peek() === null) return false;
-    cancelTimer();
-    draft.failure.value = null;
-    field().yield();
-    if (!ui.props.peek().onCommit) syncBound(field().stored.peek());
+    if (!writer?.words.edit.peek()) return false;
+    writer.giveUp();
     return true;
-  };
-
-  const commitNow = (explicit = false) => {
-    cancelTimer();
-    const { locked, onCommit, problem } = ui.props.peek();
-    if (locked || externalDraft()) return;
-    const f = field();
-    const raw = f.peek();
-    if (localCheck(raw) || hasConflict()) return;
-    if (!onCommit) {
-      if (f.edit.peek() !== null) {
-        syncBound(raw);
-        f.leave();
-        f.arrive(true);
-      }
-      return;
-    }
-    const saving = draft, busy = saving.busy.peek();
-    if (given || !explicit && !busy && raw === f.stored.peek() && !problem && !draft.failure.peek()) return;
-    if (busy) { again = true; return; }
-    const boundBefore = ui.props.peek().value.peek();
-    let isAsync = false;
-    let syncOk = false;
-    const run = saving.save(async () => {
-      const res = onCommit(raw);
-      if (res && typeof (res as PromiseLike<unknown>).then === "function") {
-        isAsync = true;
-        await res;
-      } else {
-        syncOk = true;
-      }
-    });
-    if (syncOk && !isAsync && !ui.props.peek().clears && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) {
-      syncBound(raw);
-    }
-    const waits = isAsync ? ui.life.after(NO_ANSWER_MS, () => { if (draft === saving) unanswered.value = true; }) : null;
-    void run.then(outcome => {
-      waits?.();
-      if (draft !== saving) return;
-      unanswered.value = false;
-      const taken = outcome === "stored" || outcome === "stored, but newer input waits";
-      if (!ended && ui.props.peek().clears) {
-        if (outcome === "stored") draft.follow({ value: "" });
-      } else if (!ended && taken && isAsync && ui.props.peek().value.peek() === boundBefore && !ui.props.peek().problem) syncBound(raw);
-      if (given) return giveUp();
-      const newer = again && f.peek() !== raw;
-      again = false;
-      if (newer) commitNow(false);
-    });
-  };
-
-  const scheduleCommit = (raw: string) => {
-    const { debounceMs, onCommit, locked } = ui.props.peek();
-    if (locked || !onCommit || debounceMs <= 0) return;
-    cancelTimer();
-    if (localCheck(raw) || hasConflict()) return;
-    timer = ui.life.after(debounceMs, () => {
-      timer = null;
-      commitNow(false);
-    });
   };
 
   claimKeys(ui.ground, ui.life, event => {
@@ -263,19 +199,36 @@ export const PlainField = component({
     return revertToStored();
   });
 
-  let slip: HTMLElement | null = null;
-  /** A button beside the field in its slip, whose press decides about this field, such as "Use default". */
-  const decides = (target: EventTarget | null) => Boolean((target as Element | null)?.closest("button")?.closest("[data-decides]"));
+  /** The button at this place whose press decides about the field: one of its own, or one beside it in its slip, such as "Use default". */
+  const deciding = (target: EventTarget | null): Element | null => {
+    const button = (target as Element | null)?.closest("button:not([aria-disabled])");
+    return button?.closest(wrapBox.current?.contains(button) ? DECIDES : "[data-decides]") ? button : null;
+  };
+  const beside = (target: EventTarget | null) => wrapBox.current?.contains(target as Node | null) ? null : deciding(target);
+  const onFocusOut = (event: FocusEvent) => {
+    const next = event.relatedTarget as Node | null, control = event.target as Element;
+    if (composes && control === control.ownerDocument.activeElement) { composes = "cut"; return; }
+    if (ui.life.ended || next && (wrapBox.current?.contains(next) || deciding(next))) return;
+    if (revealed.peek()) revealed.value = false;
+    whole();
+    writer?.ask();
+  };
 
-  ui.life.own(() => {
-    const active = slip?.ownerDocument.activeElement ?? null;
-    const waits = timer !== null || slip?.contains(active) && decides(active);
-    cancelTimer();
-    if (!ended && waits && !externalDraft() && field().edit.peek() !== null && ui.props.peek().onCommit && !hasConflict()) {
-      commitNow(false);
-    }
-    draft.flush();
-    ended = true;
+  let ground: HTMLElement | null = null, shown: Writer | null = null;
+  ui.drawn(() => {
+    if (writer && writer !== shown) untoast(ui.host, about(writer));
+    shown = writer;
+    if (ground || !wrapBox.current) return;
+    ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
+    let pressed: Element | null = null;
+    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else writer?.release(); };
+    const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(); pressed = null; };
+    ui.life.on(ground, "pointerdown", event => { down(event.target); }, { capture: true });
+    ui.life.on(ground, "keydown", event => { if (event.key === " ") down(event.target); }, { capture: true });
+    for (const type of ["pointerup", "pointercancel"] as const) ui.life.on(ground.ownerDocument, type, up, { capture: true });
+    ui.life.on(ground.ownerDocument, "keyup", event => { if (event.key === " ") up(event); }, { capture: true });
+    ui.life.on(ground, "click", event => { if (beside(event.target)) writer?.giveUp(); }, { capture: true });
+    ui.life.on(ground, "focusout", event => { if (beside(event.target)) onFocusOut(event); });
   });
 
   const stepNumber = (delta: number) => {
@@ -284,7 +237,7 @@ export const PlainField = component({
     const base = Number(currentText());
     const current = Number.isFinite(base) ? base : (min ?? 0);
     const next = clamp(current + delta * (step || 1), min ?? -Infinity, max ?? Infinity);
-    writeText(formatStep(next, step || 1));
+    type(formatStep(next, step || 1));
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -300,7 +253,8 @@ export const PlainField = component({
     if (locked) return;
     if (event.key === "Enter" && kind !== "code") {
       event.preventDefault();
-      commitNow(true);
+      whole();
+      writer?.ask(true);
       return;
     }
     if ((kind === "number" || kind === "slider") && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
@@ -324,56 +278,16 @@ export const PlainField = component({
     }
   };
 
-  const onFocusOut = (event: FocusEvent) => {
-    const next = event.relatedTarget as Node | null;
-    if (next && (wrapBox.current?.contains(next) || slip?.contains(next) && decides(next))) return;
-    if (revealed.peek()) revealed.value = false;
-    if (hasPendingEdit() && !hasConflict()) commitNow(false);
-  };
-
-  ui.drawn(() => {
-    if (slip) return;
-    slip = wrapBox.current?.closest<HTMLElement>(".orbit-layer") ?? null;
-    if (!slip) return;
-    ui.life.on(slip, "click", event => { if (decides(event.target) && !(event.target as Element).closest("[aria-disabled]")) giveUp(); }, { capture: true });
-    ui.life.on(slip, "focusout", event => { if (decides(event.target)) onFocusOut(event); });
-  });
-
   return props => {
     const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
-    const ext = !props.onCommit && isDraftField(value);
-    const f = field();
-    const raw = ext ? value.value : f.value;
-    const localErr = localCheck(raw);
-    const err = localErr ?? problem ?? (!ext && draft.failure.value ? ui.words("saveFailed") : !ext && unanswered.value && raw !== f.stored.value ? ui.words("noAnswer") : undefined);
+    const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
+    const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
+    const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
     const shownChanged: ForeignEdit | undefined = changed
-      ? {
-        ...changed,
-        keep: () => {
-          if (!ext) f.insist();
-          changed.keep();
-        },
-        take: () => {
-          giveUp();
-          changed.take();
-        },
-      }
-      : (!ext && f.overtaken.value
-        ? {
-          who: props.changedBy,
-          value: kind === "secret" ? "••••••" : f.stored.value,
-          keep: () => {
-            f.insist();
-            if (!props.onCommit && !localCheck(f.peek())) syncBound(f.peek());
-            (kind === "code" ? areaRef.current : inputRef.current)?.focus();
-          },
-          take: () => {
-            giveUp();
-            if (!props.onCommit) syncBound(f.stored.peek());
-            (kind === "code" ? areaRef.current : inputRef.current)?.focus();
-          },
-        }
-        : undefined);
+      ? { ...changed, keep: () => { writer?.insist(); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
+      : writer?.words.overtaken.value
+        ? { who: props.changedBy, value: kind === "secret" ? "••••••" : writer.words.stored.value, keep: () => { writer?.insist(); back(); }, take: () => { writer?.giveUp(); back(); } }
+        : undefined;
     const described = describedOf(ids, { note, locked, problem: err });
     const isNum = kind === "number" || kind === "slider";
     const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret" || kind === "code";
@@ -420,7 +334,7 @@ export const PlainField = component({
           "data-first": first ? "" : undefined,
           onInput: (event: InputEvent) => {
             if (locked) return;
-            writeText((event.currentTarget as HTMLTextAreaElement).value);
+            type((event.currentTarget as HTMLTextAreaElement).value, event.isComposing);
           },
           onKeyDown,
         }))
@@ -440,12 +354,12 @@ export const PlainField = component({
             "aria-valuetext": sliderText,
             onInput: (event: InputEvent) => {
               if (locked) return;
-              writeText((event.currentTarget as HTMLInputElement).value);
+              type((event.currentTarget as HTMLInputElement).value);
             },
             onChange: (event: Event) => {
               if (locked) return;
-              writeText((event.currentTarget as HTMLInputElement).value);
-              commitNow(true);
+              type((event.currentTarget as HTMLInputElement).value);
+              writer?.ask();
             },
           })),
         createElement("input", {
@@ -467,22 +381,23 @@ export const PlainField = component({
           "data-first": first ? "" : undefined,
           onInput: (event: InputEvent) => {
             if (locked) return;
-            writeText((event.currentTarget as HTMLInputElement).value);
+            type((event.currentTarget as HTMLInputElement).value, event.isComposing);
           },
           onKeyDown,
         }),
         unit && createElement("span", ui.at("unit"), unitText),
-        clearable && !locked && raw.length > 0 && createElement(UnfoldingAction, {
+        clearable && !locked && raw.length > 0 && createElement("span", ui.at("clear"), createElement(UnfoldingAction, {
           icon: "x",
           label: ui.words("clear"),
           words: "icon",
           toward: "start",
           onPress: () => {
-            writeText("");
-            commitNow(true);
+            type("");
+            writer?.release();
+            writer?.ask();
             inputRef.current?.focus();
           },
-        }),
+        })),
         isSecret && !locked && createElement(UnfoldingAction, {
           icon: revealed.value ? "eye-off" : "eye",
           label: ui.words(revealed.value ? "hide" : "reveal"),
@@ -498,13 +413,15 @@ export const PlainField = component({
       ...ui.at(undefined, { kind }),
       ref: wrapBox,
       onFocusOut,
+      onCompositionStart: () => { composes = "now"; writer?.compose(); },
+      onCompositionEnd: () => { if (composes === "now") whole(); },
     },
     createElement(Field, {
       label, place, note, problem: err, locked, scope, changed: shownChanged,
       onReset: onReset && (() => {
-        giveUp();
+        writer?.giveUp();
         const work = onReset();
-        (kind === "code" ? areaRef.current : inputRef.current)?.focus();
+        back();
         return work;
       }),
       framed: kind !== "code" && kind !== "slider",

@@ -155,7 +155,7 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.equal(keepOwnAppearance.replaces[0].read(false), false);
 });
 
-test("only pages whose modules are installed appear, Agents stays out for noon, and team-only pages stay hidden alone", () => {
+test("only pages whose modules are installed appear, Agents stays out for noon, and team-only pages stay hidden alone", { tags: ["runtime.solo-workspace-mode"] }, () => {
   const settings = loadRegisterSettings([
     "ui.language",
     "layout.text-width-default",
