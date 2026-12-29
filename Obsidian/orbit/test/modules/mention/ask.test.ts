@@ -74,7 +74,7 @@ class Device implements Around, Kept {
   async stop(request: RequestKey) { this.#write("stop", () => this.stopped.add(request)); }
   shares(ask: Ask) { return !this.hidden.has(ask.to.person); }
   terms(): TermsShown { return new Map(); }
-  isShown(_ask: Ask, offer: Offer, _terms: TermsShown) { const same = !this.line || this.line === offer.account; this.line &&= offer.account; return same; }
+  isShown(_ask: Ask, offer: Offer, _terms: TermsShown) { if ("remote" in offer) return false; const same = !this.line || this.line === offer.account; this.line &&= offer.account; return same; }
   outside(tool: string) { return tool === "exa" ? this.exa : null; }
   made(source: Key): Known { return this.loading.sources ? "unsure" : this.sources.has(source) ? "here" : "never"; }
   stands({ words }: Handle) { return words === null || words === this.passage; }

@@ -1,5 +1,5 @@
 import {
-  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, text, writes,
+  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
@@ -23,7 +23,7 @@ const terms = shape({
 export type Terms = Of<typeof terms>;
 
 export const refusals = {
-  "not-trusted": { zh: "目前只能请求自己的 Agent", en: "Only your own agent can be asked for now" },
+  "not-trusted": { zh: "这台设备没有确认这个请求", en: "This device hasn’t authorized the request" },
   "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
   unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
   limit: { zh: "已有一个请求在处理，或额度已用完", en: "Another request is being worked on, or the limit is reached" },
@@ -105,6 +105,7 @@ export const requests = collection({
     until: text(40),
     terms: maybe(terms),
     session: text(80),
+    from: maybe(shape({ person: text(80), device: text(64), key: text(60), letter: text(80) })),
     run: maybe(key("run")),
     answer: maybe(item),
     unread: maybe(replies),
@@ -133,6 +134,22 @@ export const createRequest = operation({
   }),
   writes: [writes(requests, { create: true })],
   refuses: refusals,
+});
+
+export interface Permit {
+  readonly from: NonNullable<RequestRow["from"]>;
+  readonly signal: AbortSignal;
+  valid(): boolean;
+}
+export const permission = point<Record<never, never>, (input: NewRequest) => Permit | undefined>({
+  id: "agent.permission", feature: "agent.rules", name: { zh: "在本机确认的异地请求", en: "Remote requests allowed on this device" },
+});
+
+export const receiveRequest = operation({
+  id: "agent.receive-request", feature: "agent.request", does: "write", silent: true, agent: "may",
+  name: { zh: "接受异地请求", en: "Accept a remote request" },
+  what: { zh: "只接受这台设备已核对并允许的请求。", en: "Accepts only a request verified and allowed on this device." },
+  input: createRequest.input, output: createRequest.output, writes: createRequest.writes, refuses: refusals,
 });
 
 export const stopRequest = operation({
@@ -197,6 +214,10 @@ export const drivers = point<DriverData, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
+export const requestEnded = signal<null>({
+  id: "agent.request-ended", feature: "agent.progress", name: { zh: "请求处理已结束", en: "Request finished" },
+});
+
 export const desk = point<Record<never, never>, { readonly session: string }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
@@ -221,8 +242,9 @@ export const agentModule = contract({
   collections: [answers, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
-  points: [answering, belowAnswer, desk, drivers, requestsView],
+  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
+  signals: [requestEnded],
+  points: [answering, belowAnswer, desk, drivers, permission, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),

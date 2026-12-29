@@ -1,6 +1,7 @@
 import { anchors } from "../../contracts/anchor.ts";
 import { contextModule, privacy } from "../../contracts/context.ts";
 import { noteMoments } from "../../contracts/docmodel.ts";
+import { fileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Item, type Key, type Point, type Words } from "../../kernel/index.ts";
 import { discussions, recordOf } from "./format.ts";
 import { isCurrent, pack, type Moments } from "./pack.ts";
@@ -12,7 +13,7 @@ export default implement(contextModule, async context => {
     context.items(point, now => { all = now; ready(() => all); });
   });
   /** Nothing is read before it is known who judges what is private and who knows the notes. */
-  const [classifiers, moments, engines] = await Promise.all([given(privacy), given(noteMoments), given(anchors)]);
+  const [classifiers, moments, engines, registers] = await Promise.all([given(privacy), given(noteMoments), given(anchors), given(fileRegister)]);
   async function first<T>(all: () => readonly Item<unknown, T>[], off: Words): Promise<T> {
     const [one] = all();
     if (!one) throw new Refusal("off", off);
@@ -30,18 +31,22 @@ export default implement(contextModule, async context => {
     };
   }
 
+  function shared(path: string): boolean {
+    return registers()[0]?.code?.privacy(path, context) === "shared";
+  }
   async function classified(key: Key, path?: string): Promise<boolean> {
-    let shared = false;
-    for (const item of classifiers()) {
+    const teamNote = !!path && context.workspace.kind === "team";
+    const checks = classifiers();
+    if (teamNote && !checks.length) return true;
+    for (const item of checks) {
       try {
         const visibility = await (item.code ?? await item.load()).classify(key, path);
-        if (visibility === "private") return true;
-        if (visibility === "shared") shared = true;
+        if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
       } catch {
         return true;
       }
     }
-    return !!path && !shared && context.workspace.kind === "team";
+    return false;
   }
 
   return {
@@ -50,7 +55,7 @@ export default implement(contextModule, async context => {
       recordPrivacy: ({ keys }, eye) => keys.map(key => recordOf(eye, key)?.$.private ?? null),
     },
     gives: {
-      "context.pack": { pack: (as, ask, limit, takes) => pack(context, as, ask, limit, classified, notesNow, takes), isCurrent },
+      "context.pack": { pack: (as, ask, limit, takes) => pack(context, as, ask, limit, { classify: classified, shared }, notesNow, takes), isCurrent },
     },
   };
 });

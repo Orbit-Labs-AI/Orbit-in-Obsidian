@@ -76,6 +76,7 @@ export class Program implements Driver {
     await this.#last;
     signal.throwIfAborted();
     const answers = await this.#answers();
+    const sent = this.#context.get(requests, handoff.request)?.from ? new Set<string>() : undefined;
     let draft = undefined as Draft | undefined;
     const ended = await this.#ask(handoff, async me => {
       const reading = await read();
@@ -86,7 +87,9 @@ export class Program implements Driver {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }),
         leaves: () => {
           if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
-          if (draft) draft.read(sentOf(packet)); else draft = answers.begin(handoff, sentOf(packet));
+          const included = sentOf(packet);
+          if (sent) for (const source of included.sources) sent.add(source.address);
+          if (draft) draft.read(included); else draft = answers.begin(handoff, included);
           return true;
         },
       };
@@ -94,9 +97,11 @@ export class Program implements Driver {
     if ("why" in ended) return ended.why;
     if (!draft) return "no-answer";
     draft.say(ended.text);
-    await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
+    const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
-    return draft.finish();
+    if (!sent) return draft.finish();
+    if (latest) for (const source of latest.packet.sources) if (!source.private) sent.delete(source.address);
+    return draft.finish(() => sent.size === 0 && !!latest && isConfirmed(ask, latest) && latest.isCurrent());
   }
 
   async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {

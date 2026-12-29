@@ -107,6 +107,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly shape?: Shape;
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
+  readonly asksAgents?: boolean;
   readonly base?: Base;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
@@ -172,6 +173,7 @@ export interface Asking<T = unknown> {
   readonly note: string;
   readonly where: "note" | Shape;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly inside: readonly T[];
   readonly signal: AbortSignal;
 }
