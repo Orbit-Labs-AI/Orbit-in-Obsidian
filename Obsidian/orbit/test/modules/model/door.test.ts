@@ -511,6 +511,8 @@ test("what never left or was turned away costs nothing, and no reply repeats the
   for (const [name, before, reason, counted] of [
     ["offline", (it: Opened) => { it.web.setOnline(false); }, "offline", 0],
     ["switched off", (it: Opened) => { it.web.setEnabled(false); }, "net-off", 0],
+    ["without a connection", (it: Opened) => { it.web.setHandler(async () => { throw Object.assign(new Error("no route"), { sent: false }); }); }, "unreachable", 0],
+    ["cut off on its way", (it: Opened) => { it.web.setHandler(async () => { throw new Error("reset"); }); }, "broken", 1],
     ["busy", (it: Opened) => { it.providers.refuse(429); }, "used-up", 0],
     ["refused", (it: Opened) => { it.providers.refuse(400); }, "refused", 0],
     ...[408, 409, 425, 499, 500, 503].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),
