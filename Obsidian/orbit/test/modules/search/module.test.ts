@@ -3,11 +3,10 @@ import { test } from "node:test";
 import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
 import { noteScope } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchModule, searchStatus } from "../../../src/contracts/search.ts";
+import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchStatus } from "../../../src/contracts/search.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { agentEntry, contract, implement, offer, undo, updateSettings, type Context } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
-import searchImpl from "../../../src/modules/search/index.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import type { FromIndex, ToIndex } from "../../../src/shared/search/types.ts";
 import { placesOf } from "../../../src/workers/index/excerpt.ts";
@@ -59,11 +58,13 @@ async function setup(withScope = true, team = false) {
       await this.kit.dispose();
     }
   }
+  for (const id of ["lifecycle", "search"]) {
+    assert.equal(appModules.filter(module => module.of.id === id).length, 1, `the application registers ${id} exactly once`);
+  }
   const modules = [
     ...appModules.map(module => withScope || module.of.id !== "document" ? module : {
       ...module, of: { ...module.of, gives: module.of.gives?.filter(one => !("to" in one) || one.to !== noteScope) ?? [] },
     }),
-    { of: searchModule, load: async () => ({ default: searchImpl }) },
     { of: agentContract, load: async () => ({ default: implement(agentContract, context => { agents = context; return {}; }) }) },
   ];
   const device = new SearchDevice(world, modules, "ada", team ? { privacy: { sharedSync: true, tell: words => notices.push(words.en) } } : {});
