@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, win32 } from "node:path";
@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { assertIsolated, prepareProfile } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host, onInterrupt, profileProcesses, stopProcess, type ProcessRow, type QuitReport } from "../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../scripts/build.ts";
+import { removeFolder, removeFolderSync } from "./cleanup.ts";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -130,6 +131,7 @@ export interface OrbitAppOptions {
   tmp?: string;
   deadlineMs?: number;
   seedFiles?: Record<string, string | Buffer>;
+  guide?: boolean;
   log?: (line: string) => void;
 }
 
@@ -179,6 +181,47 @@ function levelDbVarint(value: number): number[] {
   return bytes;
 }
 
+export function guideOffSettings(): string {
+  const body = JSON.stringify({
+    rows: [["system", 0, 0, [0], [["values/system.module-guides", [[0, { value: false }]]]], null, null, null]],
+    stamps: [{ act: "sh2j985agb9l.1", n: 1, at: "2026-12-29T00:00:00.000Z", by: { person: "me" }, device: null }],
+  });
+  return body.slice(0, -1) + `,"sum":"${sha256Of(body).slice(0, 20)}"}`;
+}
+
+export async function seedGuideOffProfile(record: string, mobile: boolean): Promise<string> {
+  const app = (globalThis as unknown as { app: { appId?: string; isMobile?: boolean; vault: { adapter: { getBasePath?: () => string } } } }).app;
+  const folder = mobile ? app.appId : app.vault.adapter.getBasePath?.();
+  if (!folder) return "no-folder";
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("orbit:profile", 1);
+    request.onupgradeneeded = () => { const db = request.result; if (!db.objectStoreNames.contains("local")) db.createObjectStore("local"); };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  try {
+    const existing = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction("local", "readonly").objectStore("local").get("folders/locations");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    const locations = Array.isArray(existing) ? existing as Array<{ folder?: unknown; image?: unknown }> : [];
+    const found = locations.find(item => item && item.folder === folder && typeof item.image === "string");
+    const image = found?.image as string | undefined ?? [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("local", "readwrite");
+      if (!found) tx.objectStore("local").put([...locations, { folder, image }], "folders/locations");
+      tx.objectStore("local").put(record, image + "/kernel/device.config.device-settings");
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve();
+    });
+    return found ? "kept" : "seeded";
+  } finally {
+    db.close();
+  }
+}
+
 export function storedRecord(key: string, value: string): Buffer {
   let latin1 = true;
   for (let index = 0; index < value.length; index++) {
@@ -206,8 +249,8 @@ export function verifyCleanQuit(quit: QuitProof): void {
 
 export function removeOnExit(folder: string): () => void {
   const clean = () => {
-    try { rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
-    catch (error) { console.error("Exit cleanup of " + folder + " failed:", error); }
+    const result = removeFolderSync(folder, { timeoutMs: 2_000, delayMs: 50 });
+    if (!result.removed) console.error("Exit cleanup of " + folder + " failed after " + result.attempts + " tries (" + (result.code ?? "unknown") + ")");
   };
   process.on("exit", clean);
   return () => { process.removeListener("exit", clean); };
@@ -425,18 +468,10 @@ async function terminateOwnedPids(pids: Set<number>, waitMs: number): Promise<bo
   const liveNow = () => [...pids].filter(isPidAlive);
   if (liveNow().length === 0) return true;
   for (const pid of liveNow()) {
-    await stopProcess(pid, { force: false, tree: true });
+    await stopProcess(pid, { force: true, tree: true });
   }
   for (const end = Date.now() + waitMs; Date.now() < end && liveNow().length > 0;) {
     await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
-  }
-  if (liveNow().length > 0) {
-    for (const pid of liveNow()) {
-      await stopProcess(pid, { force: true, tree: true });
-    }
-    for (const end = Date.now() + waitMs; Date.now() < end && liveNow().length > 0;) {
-      await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
-    }
   }
   return liveNow().length === 0;
 }
@@ -453,6 +488,7 @@ export class OrbitAppSession {
   readonly #lease: ProfileLease;
   readonly #deadlineAt: number;
   readonly #log: (line: string) => void;
+  readonly #guide: boolean;
   readonly #quits: QuitProof[] = [];
   readonly #removeInterrupt: () => void;
 
@@ -474,9 +510,11 @@ export class OrbitAppSession {
     lease: ProfileLease;
     build: BuildRecord;
     deadlineAt: number;
+    guide?: boolean;
     log: (line: string) => void;
   }) {
     this.name = params.name;
+    this.#guide = params.guide === true;
     this.root = params.root;
     this.vault = params.vault;
     this.userdata = params.userdata;
@@ -545,6 +583,7 @@ export class OrbitAppSession {
       const enableOrbit = options.enableOrbit ?? false;
       const pluginTimeout = Math.max(5_000, Math.min(45_000, this.assertWithinDeadline("plugin load")));
       if (enableOrbit) {
+        if (!this.#guide) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
         const trust = await host.eval(() => {
           const { app } = globalThis as unknown as ObsidianWindowShape;
           return { given: app.plugins.isEnabled(), key: "enable-plugin-" + app.appId };
@@ -637,6 +676,12 @@ export class OrbitAppSession {
     throw new Error("Obsidian did not write " + key + " to its profile");
   }
 
+  async seedGuideOff(options: { mobile?: boolean } = {}): Promise<void> {
+    if (this.#guide) return;
+    const result = await this.host.eval(seedGuideOffProfile, guideOffSettings(), options.mobile === true);
+    if (result !== "seeded" && result !== "kept") throw new Error("Guide settings were not seeded: " + result);
+  }
+
   async crash(): Promise<QuitProof> {
     const pid = this.host.pid;
     assert.ok(pid > 0, "Refusing to crash an Obsidian session without a positive pid");
@@ -661,20 +706,34 @@ export class OrbitAppSession {
     const pid = host.pid;
     const port = host.device.port;
     if (pid > 0) this.#ownedPids.add(pid);
-    for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
+    try {
+      for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
+    } catch (error) {
+      console.error("Could not list profile processes before quit: " + (error instanceof Error ? error.message : String(error)));
+    }
 
     let report: QuitReport;
     try {
       report = await host.quit();
+    } catch (error) {
+      console.error("Obsidian quit failed: " + (error instanceof Error ? error.message : String(error)));
+      report = { name: this.name, pid, how: "quit-failed", gone: false, portClosed: false };
     } finally {
       this.#host = null;
       this.#launched = false;
     }
 
     const ownedPidsGone = await terminateOwnedPids(this.#ownedPids, 5_000);
-    const remainingRows = await profileProcesses(this.userdata);
+    let remainingRows: ProcessRow[] = [];
+    let listed = true;
+    try {
+      remainingRows = await profileProcesses(this.userdata);
+    } catch (error) {
+      listed = false;
+      console.error("Could not list profile processes after quit: " + (error instanceof Error ? error.message : String(error)));
+    }
     const portClosed = report.portClosed && !(await isPortOpen(port));
-    const gone = report.gone && ownedPidsGone && remainingRows.length === 0 && !isPidAlive(pid);
+    const gone = listed && report.gone && ownedPidsGone && remainingRows.length === 0 && !isPidAlive(pid);
     const proof: QuitProof = {
       pid,
       port,
@@ -788,17 +847,33 @@ export class OrbitAppSession {
   async close(): Promise<CleanupProof> {
     this.#removeInterrupt();
     if (this.#launched && this.#host) {
-      await this.quit();
+      try {
+        await this.quit();
+      } catch (error) {
+        console.error("Session quit failed: " + (error instanceof Error ? error.message : String(error)));
+      }
     }
     if (!this.#leaseReleased) {
-      this.#leaseReleased = await releaseProfileLease(this.#lease).catch(() => false);
+      this.#leaseReleased = await releaseProfileLease(this.#lease).catch(error => {
+        console.error("Could not release profile lease " + this.#lease.path + ": " + (error instanceof Error ? error.message : String(error)));
+        return false;
+      });
+    }
+    let rows: ProcessRow[] = [];
+    let listed = true;
+    try {
+      rows = await profileProcesses(this.userdata);
+    } catch (error) {
+      listed = false;
+      console.error("Could not list profile processes during close: " + (error instanceof Error ? error.message : String(error)));
     }
     const allPidsGone = this.#quits.every(item => item.gone && item.ownedPidsGone && item.remainingProfilePids === 0)
-      && (await profileProcesses(this.userdata)).length === 0;
+      && listed && rows.length === 0;
     const allPortsClosed = this.#quits.every(item => item.portClosed);
     if (!this.#dirRemoved && allPidsGone) {
-      await rm(this.root, { recursive: true, force: true, maxRetries: 25, retryDelay: 250 });
-      this.#dirRemoved = true;
+      const result = await removeFolder(this.root);
+      if (!result.removed) console.error("Could not remove " + this.root + " after " + result.attempts + " tries (" + (result.code ?? "unknown") + ")");
+      this.#dirRemoved = result.removed;
     }
     const dirGone = !existsSync(this.root);
     this.#closed = true;
@@ -833,24 +908,29 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
     lease = await acquireProfileLease(userdata, runId);
 
     const build = await installProductionBuild(pluginDir, Math.max(5_000, deadlineAt - Date.now()));
-    await writeFile(join(vault, ".obsidian", "app.json"), JSON.stringify({
+    const appJsonPath = join(vault, ".obsidian", "app.json");
+    await writeFile(appJsonPath, JSON.stringify({
       readableLineLength: true,
       promptDelete: false,
       nativeMenus: false,
+      settingsPopoutWindow: false,
       trashOption: "local",
     }, null, 2) + "\n");
     await writeFile(join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2) + "\n");
 
-    if (options.seedFiles) {
-      for (const [relPath, content] of Object.entries(options.seedFiles)) {
-        const target = resolve(vault, relPath);
-        const rel = relative(vault, target);
-        if (rel.startsWith("..") || rel.length === 0) {
-          throw new Error("Refusing seed file outside synthetic vault: " + relPath);
-        }
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, content);
+    for (const [relPath, content] of Object.entries(options.seedFiles ?? {})) {
+      const target = resolve(vault, relPath);
+      const rel = relative(vault, target);
+      if (rel.startsWith("..") || rel.length === 0) {
+        throw new Error("Refusing seed file outside synthetic vault: " + relPath);
       }
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, content);
+    }
+    const seededConfig = JSON.parse(await readFile(appJsonPath, "utf8")) as Record<string, unknown>;
+    if (seededConfig.settingsPopoutWindow !== false) {
+      seededConfig.settingsPopoutWindow = false;
+      await writeFile(appJsonPath, JSON.stringify(seededConfig, null, 2) + "\n");
     }
 
     return new OrbitAppSession({
@@ -863,11 +943,18 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
       lease,
       build,
       deadlineAt,
+      guide: options.guide === true,
       log: options.log ?? (() => {}),
     });
   } catch (error) {
-    if (lease) await releaseProfileLease(lease).catch(() => {});
-    await rm(root, { recursive: true, force: true }).catch(() => {});
+    if (lease) {
+      const held = lease;
+      await releaseProfileLease(held).catch(releaseError => {
+        console.error("Could not release profile lease " + held.path + ": " + (releaseError instanceof Error ? releaseError.message : String(releaseError)));
+      });
+    }
+    const result = await removeFolder(root);
+    if (!result.removed) console.error("Could not remove " + root + " after " + result.attempts + " tries (" + (result.code ?? "unknown") + ")");
     throw error;
   }
 }

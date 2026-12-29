@@ -381,8 +381,9 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     },
     resolveLink(linkpath: string, sourcePath: string): string | null {
       const dir = sourcePath.includes("/") ? sourcePath.slice(0, sourcePath.lastIndexOf("/") + 1) : "";
+      const assets = new Set(Object.keys(opts.word?.assets ?? {}));
       for (const candidate of [linkpath, linkpath + ".md", dir + linkpath, dir + linkpath + ".md"]) {
-        if (files.has(candidate)) return candidate;
+        if (files.has(candidate) || assets.has(candidate)) return candidate;
       }
       return null;
     },

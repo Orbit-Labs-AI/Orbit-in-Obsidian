@@ -1203,6 +1203,13 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   ]);
 });
 
+test("hosted test commands get nine minutes so long shards still write their round report", () => {
+  const source = readFileSync(new URL("./ci.mjs", import.meta.url), "utf8");
+  const declared = /^const commandTimeout = ([0-9_]+);$/m.exec(source);
+  assert.ok(declared, "commandTimeout declared");
+  assert.equal(Number(declared[1].replaceAll("_", "")), 540_000);
+});
+
 test("CLI failures print a clean message without a stack trace", () => {
   const ciScript = fileURLToPath(new URL("./ci.mjs", import.meta.url));
   for (const args of [["HEAD"], ["--phase", "bogus"], ["--phase", "group:bogus"], ["--phase", "group:ui-1", "--mode", "bogus"]]) {
@@ -1493,7 +1500,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     return { actions, jobBlocks };
   }
 
-  const { actions, jobBlocks } = auditWorkflow("verify.yml", workflow, 5, 7);
+  const { actions, jobBlocks } = auditWorkflow("verify.yml", workflow, 5, 7, 10);
   assert.ok(actions.some(ref => ref.startsWith("actions/upload-artifact@")));
   assert.ok(actions.some(ref => ref.startsWith("actions/download-artifact@")));
   assert.doesNotMatch(workflow, /^\s*ref:/m);
@@ -1521,6 +1528,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks["package-tests"], /fail-fast:\s*false/);
   assert.match(jobBlocks["package-tests"], /group:\s*\$\{\{\s*fromJSON\(needs\.fast\.outputs\.test_groups\)\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /runs-on:\s*ubuntu-latest/);
+  assert.match(jobBlocks["package-tests"], /^    timeout-minutes: 10$/m);
   assert.match(jobBlocks["package-tests"], /CI_TEST_GROUP:\s*\$\{\{\s*matrix\.group\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /CI_TEST_MODE:\s*\$\{\{\s*needs\.fast\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
@@ -1573,6 +1581,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(packaged.jobBlocks.installer, /run: node Obsidian\/orbit\/test\/e2e\/installer-app\.mjs "\$RUNNER_TEMP\/orbit"/);
   assert.match(packaged.jobBlocks.installer, /ORBIT_PACKAGE_ONLY: '1'/);
   assert.doesNotMatch(packaged.jobBlocks.app, /ORBIT_PACKAGE_ONLY/);
+  assert.match(packaged.jobBlocks.installer, /if: inputs\.installer_os != '\[\]'/);
   assert.match(packaged.jobBlocks.installer, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_job_timeout\) \}\}/);
   assert.match(packaged.jobBlocks.installer, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_step_timeout\) \}\}/);
   assert.match(packaged.jobBlocks.app, /- name: Run packaged app checks\n        timeout-minutes: \$\{\{ fromJSON\(inputs\.app_step_timeout\) \}\}/);

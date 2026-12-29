@@ -3,11 +3,11 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { AlertBar, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, FootLine, h, LoadingState, menu, mount, Page, pair, popover, sentence, state, toast, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
+import { AlertBar, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, h, LoadingState, menu, mount, Page, pair, popover, state, toast, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { byMemberAllowed } from "./population.ts";
 import { team } from "./team.ts";
-import { front, inFront } from "./front.ts";
+import { figureChoices, front, inFront } from "./front.ts";
 import { isFigure } from "./widgets/figures.ts";
 import { metricsOf, type Source } from "./sources.ts";
 import type { Seen, Widget } from "./widget.ts";
@@ -151,9 +151,12 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, onPress: () => { who.value = id; } }));
     };
     const scopeTool: readonly Tool[] = together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(scopeChoices) }] : [];
+    const shownTiles = () => standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
     const more = (): readonly Line[] => {
       const daily = standing.peek().find(one => one.id === "daily"), rows = daily && tileOf(daily).rows;
+      const others = !grid.peek() && ground.host.hands.value.form === "phone" ? figureChoices(shownTiles(), seenBy, centre) : [];
       return [
+        ...others.map(choice => ({ id: `metrics.figure.${choice.id}`, label: choice.label, icon: "chart-column", onPress: () => { choice.onPress(); } })),
         ...grid.peek() ? [] : [{ id: "metrics.grid", label: words.grid, icon: "layout-dashboard", onPress: () => { grid.value = true; } }],
         { id: "metrics.day", label: words.choose, icon: "calendar", onPress: popover({ title: words.day, head: "heard", draw: close => h(DateSlip, { spec: {
           label: words.day, savedDate: day.peek() ?? "", savedTime: "", savedRepeat: "", today: now.value, withTime: false, withRepeat: false, clearable: false, chineseHolidays: false, cues: [],
@@ -176,19 +179,21 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       ];
     };
     return () => {
-      const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
+      const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = shownTiles();
       const problem = error ? error instanceof Refusal ? pair(error.says) : words.failed : coverage?.history === "failed" ? pair(histories.failed) : null;
       const says = coverage?.says.filter(one => one.zh !== histories.failed.zh) ?? [];
       const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
+      const phone = ground.host.hands.value.form === "phone";
+      const coverageText: Words | undefined = says.length > 0 ? [says.map(one => one.zh).join(""), says.map(one => one.en).join(" ")] : undefined;
+      const notice = !grid.value && !error && coverage?.history === "failed" ? { text: pair(histories.failed), retry: words.again, onPress: retry } : undefined;
       return h(Page, {
-        title: words.title, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
-        news: problem && h(AlertBar, { tone: error ? "crit" : "warn", text: problem, exits: [{ label: words.again, onPress: retry }] }),
-        foot: says.length > 0 && h(FootLine, {}, sentence([says.map(one => one.zh).join(""), says.map(one => one.en).join(" ")], {}, "side")),
+        title: words.title, beside: coverageText, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
+        news: (grid.value || Boolean(error)) && problem && h(AlertBar, { tone: error ? "crit" : "warn", text: problem, exits: [{ label: words.again, onPress: retry }] }),
       },
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value
           ? h(ChartGrid, { key: place.value, label: words.title, place: place.value, tiles: tiles.map(tileOf), arranging, onShown: ids => { shown.value = ids; } })
-          : front(place.value, tiles, seenBy, centre, days.value === "365")));
+          : front(place.value, tiles, seenBy, centre, days.value === "365", { phone, notice })));
     };
   });
 };

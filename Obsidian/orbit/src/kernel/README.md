@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> An agent wrote this guide. It awaits human review.
-
 Import [the kernel API](index.ts), not another module’s implementation. The [reading list and review examples](../../test/kernel/declarations.test.ts) run without Obsidian. Declare the records, operations, settings, events and contributions before loading the implementation. Name dependencies in `needs`. Declare host services in an operation’s `uses` or, for work such as an alarm, in the module contract’s `uses`. Only the usage data module may declare `net` outside an operation. Register cleanup with `context.defer`; dependants stop first.
 
 ## What may change

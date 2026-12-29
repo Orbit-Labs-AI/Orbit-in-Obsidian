@@ -23,6 +23,10 @@ export interface Collection<K extends string = string, N extends string = string
   readonly quiet?: readonly (keyof F & string)[];
   /** Fields whose words hold by who says them: the same value written again is said anew, by its new author. */
   readonly signed?: readonly (keyof F & string)[];
+  /** In a team an act that changes this collection counts only when a device confirmed for its author truly signed it. */
+  readonly proven?: true;
+  /** In a team only a truly signed act counts here. `member`: whoever wrote it, and what it may is judged where the record is used. */
+  readonly teamRight?: "roster" | "maintainer" | "setting" | "member";
   readonly authorOnly?: readonly ("$gone" | keyof F & string)[];
   readonly replaces?: readonly string[];
 }

@@ -8,7 +8,7 @@ import { Touch } from "../../../e2e/touch.ts";
 
 const ESCAPE = ["Escape", "Escape", 27] as const;
 const folder = process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
-const session = await openOrbitApp({ name: "module-onboarding", deadlineMs: 360_000, seedFiles: { "Plan.md": "# Plan\n\nA note to export.\n" } });
+const session = await openOrbitApp({ name: "module-onboarding", deadlineMs: 360_000, guide: true, seedFiles: { "Plan.md": "# Plan\n\nA note to export.\n" } });
 const hand = new Touch(session), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const running = () => !!(window as any).app?.plugins?.plugins?.orbit?.running;
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -82,6 +82,7 @@ const waitCard = async (label = "the coach card") => {
     const layer = document.querySelector<HTMLElement>(".orbit-layer[data-kind='popover']:not([data-leaving])");
     return !!layer && layer.getClientRects().length > 0;
   });
+  await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   return await hand.run(findCard) as NonNullable<ReturnType<typeof findCard>>;
 };
 const noCard = async (label: string, ms = 800) => {
@@ -186,12 +187,16 @@ step("Settings General omits the missing search box, Settings Home rings each ex
   assert.equal(general.target?.isIntro, false, "the ring never lands on the page description");
   await pressCard("Skip this guide");
   await hand.until("the General card has gone", () => !document.querySelector(".orbit-layer[data-kind='popover']:not([data-leaving])"));
-  await hand.until("the skip notice appears with Don't show again", () => {
-    const card = document.querySelector<HTMLElement>(".orbit-toast-card");
-    return Boolean(card?.innerText.includes("Skipped. Guides still appear") && card.innerText.includes("Don't show again"));
+  await hand.until("the skip notice waits while Settings covers every corner", () => {
+    const card = document.querySelector<HTMLElement>(".orbit-toast-card[data-waits]");
+    return Boolean(card?.textContent?.includes("Skipped. Guides still appear") && card.textContent.includes("Don't show again"));
   });
   await hand.run(() => { (window as any).app.setting?.close?.(); });
   await hand.until("settings closed", () => !document.querySelector(".modal.mod-settings"));
+  await hand.until("the skip notice appears with Don't show again", () => {
+    const card = document.querySelector<HTMLElement>(".orbit-toast-card:not([data-waits])");
+    return Boolean(card?.innerText.includes("Skipped. Guides still appear") && card.innerText.includes("Don't show again"));
+  });
 
   await call("system.reset-module-guides");
   await call("config.open");
@@ -394,5 +399,4 @@ step("phone light and dark Board cards stand as a sheet with zero toast overlap,
 
 await walk(session, hand, "module onboarding", async () => {
   await hand.until("Obsidian and Orbit run", running);
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
 }, steps);

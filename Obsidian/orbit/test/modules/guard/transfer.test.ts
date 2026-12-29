@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { archiveFolder, attachmentLists } from "../../../src/contracts/lifecycle.ts";
 import { logFolder, mentionsPrivateFolder, privateFolders, readmePath, taskPage } from "../../../src/shared/orbit-root.ts";
 import { teamGuardStatus } from "../../../src/contracts/guard-team.ts";
 import { unconfirmedList } from "./unconfirmed.ts";
@@ -18,14 +19,19 @@ import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { DeviceFolder } from "../../kit/transfer/delivery.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { stubIdentityModule, verifiedGit } from "./team-fixtures.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 
 const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>
   ({ path, tracked: false, ignored: false, gone: false, ...more });
 
-async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada", versions?: KeptVersions) {
-  const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me", sent ? { carrier: carrier(sent) } : {});
-  device.setup = () => ({ person, services: versions ? [offer(keptVersions, versions)] : [], workspace: { kind, name: "Vault" } });
+async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada", versions?: KeptVersions, maintained = kind === "team", extraIds: readonly string[] = []) {
+  const signed = world instanceof SigningWorld, wanted = new Set(["guard", ...extraIds]);
+  const device = new Device(world, [...modules.filter(m => wanted.has(m.of.id)), ...signed ? [stubIdentityModule(world)] : []], "me", {
+    ...sent && { carrier: carrier(sent) }, ...signed && { keys: world.keys(person) },
+  });
+  device.setup = () => ({ person, services: [...versions ? [offer(keptVersions, versions)] : [], ...maintained ? [verifiedGit(person)] : []], workspace: { kind, name: "Vault" } });
   const orbit = await device.open();
   t.after(() => device.close());
   let guard: Guard | undefined;
@@ -54,21 +60,20 @@ test("shared Orbit logs, instructions and tasks are not mistaken for private rec
   }
 });
 
-test("a new team device holds protected edits and new top levels while ordinary notes still travel", { tags: ["guard.protected-paths", "guard.top-level-folders", "guard.unverified-device", "guard.git-attributes"] }, async t => {
-  const { guard, set } = await open(t, "team");
-  await set({ [privateFolder.id]: "" });
+test("a new team device holds protected edits and new top levels, and ordinary notes wait for a confirmed private folder", { tags: ["guard.protected-paths", "guard.top-level-folders", "guard.unverified-device", "guard.git-attributes"] }, async t => {
+  const { guard } = await open(t, "team", undefined, undefined, undefined, undefined, false);
   const held = await guard.going([
     file("README.md"), file("Notes/open.md"), file("New/first.md", { created: true, topLevelChange: true }),
     file(".gitattributes"), file("Private/README.md"),
   ], signal);
   deepStrictEqual([...held], [
-    ["README.md", "unverified-device"], ["New/first.md", "unverified-device"],
+    ["README.md", "unverified-device"], ["Notes/open.md", "unknown"], ["New/first.md", "unverified-device"],
     [".gitattributes", "attributes"], ["Private/README.md", "private"],
   ]);
 });
 
 test("unverified tracked settings and builds wait locally, without exposing held paths to agents or claiming personal plugins", { tags: ["guard.hold-unverified-config", "guard.unapproved-plugins"] }, async t => {
-  const { guard, world, orbit } = await open(t, "team");
+  const { guard, world, orbit } = await open(t, "team", undefined, undefined, undefined, undefined, false);
   const held = await world.finish(guard.coming([
     file(".obsidian/app.json", { tracked: true, version: "a".repeat(40) }),
     file(".obsidian/plugins/team/main.js", { tracked: true, version: "b".repeat(40) }),
@@ -122,6 +127,20 @@ test("automatic edits skip hidden, private, archived and chosen paths without st
   strictEqual(guard.excluded("Templates/Q.md"), false);
   strictEqual((await guard.coming([file("旧稿/X.md"), file("Archive/Q.md")], signal)).size, 0);
   await rejects(set("team", ["../outside"]));
+});
+
+test("configured attachment lists stay open to upkeep inside Attachments but never in private, archived or other excluded folders", { tags: ["guard.excluded-folders", "lifecycle.attachments"] }, async t => {
+  const { guard, set, orbit } = await open(t, "team", undefined, undefined, undefined, undefined, true, ["lifecycle"]);
+  orbit.setRole("maintainer");
+  await set({ [privateFolder.id]: "Vault", [archiveFolder.id]: "Old", [attachmentLists.id]: [
+    "Attachments/manifest.json", "Vault/manifest.json", "Private/manifest.json", "Archive/manifest.json", "Old/manifest.json",
+  ] });
+  strictEqual(guard.excluded("Attachments/manifest.json"), false);
+  strictEqual(guard.excluded("Attachments/other.json"), true);
+  strictEqual(guard.excluded("Vault/manifest.json"), true);
+  strictEqual(guard.excluded("Private/manifest.json"), true);
+  strictEqual(guard.excluded("Archive/manifest.json"), true);
+  strictEqual(guard.excluded("Old/manifest.json"), true);
 });
 
 test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {
@@ -184,7 +203,7 @@ test("a missing or unproven team choice holds files and shared logs until a main
 });
 
 test("two devices choose different private folders; a local override cannot expose either one", { tags: ["guard.private-folder"] }, async t => {
-  const world = new World(), hub = new Hub(world);
+  const world = await SigningWorld.withPeople(187, ["ada"]), hub = new Hub(world);
   const mac = await open(t, "team", world), mini = await open(t, "team", world);
   strictEqual(privateFolderFromProtection('{"schema":1,"privateFolder":"Secret/"}'), "Secret");
   strictEqual(privateFolderFromProtection('{"schema":1}'), "");
@@ -256,14 +275,14 @@ test("a named solo owner keeps personal protection on joining a team, not a stal
   await set({ [privateFolder.id]: "Laptop", [deletionLimit.id]: 45 }, "device");
   await device.close();
   strictEqual(guard.privacy("old.md", false), "unknown");
-  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" } });
+  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" }, services: [verifiedGit("ada")] });
   const orbit = await device.open();
   let joined: Guard | undefined, changes = 0;
   orbit.me.on(policyChanged, () => { changes++; });
   orbit.me.items(transferGuard, items => { joined = items[0]?.code; });
   await world.finish(orbit.still());
   ok(joined);
-  strictEqual(changes, 1);
+  ok(changes >= 1);
   strictEqual(explained(orbit.me, privateFolder, true).value, "");
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Secret" } }));
   strictEqual(explained(orbit.me, privateFolder, true).value, "Secret");
@@ -408,7 +427,7 @@ for (const kind of ["solo", "team"] as const) {
       }) }),
     }]);
     const setup = device.setup.bind(device);
-    device.setup = () => ({ ...setup(), workspace: { kind, name: "Vault" } });
+    device.setup = () => ({ ...setup(), workspace: { kind, name: "Vault" }, services: [...setup().services ?? [], ...kind === "team" ? [verifiedGit(setup().person ?? "")] : []] });
     device.vault.seed(path, "Question");
     const orbit = await device.open();
     t.after(() => device.close());

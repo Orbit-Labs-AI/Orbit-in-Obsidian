@@ -18,7 +18,7 @@ const HOW: Name = JSON.parse(readFileSync(new URL("../../../../../../docs/guide/
 const OF_A_TEAM = /\b(?:colleague|teammate|team space|sign in|everybody vote)\b|同事|团队|登录|投票/i;
 const TASK = "Count the terns 清点燕鸥", COMMENT = "Which tide was it? 当时是什么潮位？", ESCAPE = ["Escape", "Escape", 27] as const;
 
-const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
+const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, guide: true, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
 const hand = new Touch(session), folder = process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
 const picture = async (name: string) => {
   await new Promise(done => setTimeout(done, 350));
@@ -36,7 +36,11 @@ async function reloaded(change: () => Promise<unknown>) {
   throw new Error("Obsidian did not come back");
 }
 const row = (name: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.getClientRects().length && one.innerText.trim().split("\n").at(-1) === name);
-const press = (label: string, name: string) => hand.reach(label, row, name);
+const press = async (label: string, name: string) => {
+  const visible = (name: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-line[data-kind=row] .orbit-list-name")].some(one => one.getClientRects().length > 0 && one.innerText.trim().split("\n").at(-1) === name);
+  if (!await hand.run(visible, name)) await hand.reach("the folded steps", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure button"));
+  await hand.reach(label, row, name);
+};
 const button = (name: string, within: string) => [...document.querySelectorAll<HTMLElement>(within + " button, " + within + " [role=button]")].find(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name));
 const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.firstChild?.textContent === title);
 /** What the tour marks: the sign itself, the menu of a phone, or the button of the sidebar in which a tablet keeps the signs. */
@@ -57,22 +61,20 @@ const closeAll = async () => {
 
 await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   await hand.until("Obsidian and Orbit run", running);
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   if (language === "zh") await hand.run(() => { localStorage.setItem("language", "zh"); });
   if (form !== "computer") await hand.emulate(form);
   else if (language === "zh") await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
   await hand.run(theme => { (window as any).app.changeTheme(theme); }, form === "phone" ? "obsidian" : "moonstone");
   await hand.until("Orbit and its settings are ready", () => Boolean((window as any).app?.commands?.commands?.["orbit:config.open"]) && Boolean((window as any).app?.setting) && Boolean((window as any).app?.plugins?.plugins?.orbit?.running));
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.still();
     await orbit.me.call(orbit.named("config.open"), { page: "general" });
   });
-  const guideEntry = two("打开指南", "Open the guide");
-  await hand.until("General settings offer the guide", words => [...document.querySelectorAll<HTMLElement>(".modal.mod-settings button, .modal.mod-settings [role='button']")].some(el => el.innerText.trim() === words || el.getAttribute("aria-label") === words), guideEntry);
+  const guideRow = two("指南", "Guide");
+  await hand.until("General settings offer the guide", name => [...document.querySelectorAll<HTMLElement>(".modal.mod-settings .orbit-setting-row, .modal.mod-settings .orbit-setting-state")].some(row => row.getClientRects().length > 0 && row.querySelector<HTMLElement>(".orbit-setting-row-name, .orbit-setting-state-name")?.innerText.trim() === name && row.querySelector("button")), guideRow);
   await picture("1-settings");
-  await hand.reach("the guide in General settings", button, guideEntry, ".modal.mod-settings");
+  await hand.pressRow(guideRow);
   await hand.until("Settings closes and the guide opens", words => !document.querySelector(".modal.mod-settings") && document.body.innerText.includes(words), progress(0));
 }, [
   ["somebody new finds four open steps above the first page of the guide", async () => {

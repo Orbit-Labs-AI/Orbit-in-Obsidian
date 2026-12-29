@@ -2,12 +2,12 @@ import {
   collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { AnyCollection, By, KeyOf, Of, Rec, Revision, Stamp, Watch, Words } from "../kernel/index.ts";
-import { recordRule, recordRules, type Known } from "./access-records.ts";
+import { recordAccess, recordRule, recordRules, type Known } from "./access-records.ts";
 import { placeRules, touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { decisions } from "./decision.ts";
 import { kinds } from "./component.ts";
-import type { Moving, SentChange } from "./guard.ts";
+import type { IncomingHoldInfo, Moving, OutgoingBatch, SentChange } from "./guard.ts";
 import { known } from "./identity.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
@@ -21,12 +21,15 @@ export interface Actor extends By {
   readonly solo: boolean;
   readonly now: number;
   readonly restores: boolean;
+  readonly beginning?: boolean;
+  /** An agent never has the rights of a maintainer. Its person has them, and the gate asks her before anything of this act is written. */
+  readonly proposes?: boolean;
 }
 
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
   const local = by.person === here.me;
   const solo = local && here.workspace.kind === "solo";
-  return { solo, maintains: solo || local && here.role() === "maintainer" };
+  return { solo, maintains: solo || !by.agent && local && here.role() === "maintainer" };
 }
 
 export { recordAccess, recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
@@ -73,7 +76,7 @@ const agentsWords = { may: { zh: "Agent 可以修改", en: "Agents may change it
  * a folder's record gets another `path` when the folder is moved. Who owns a note stands in the note itself (`propertyReads`), never here.
  */
 export const places = collection({
-  id: "access.places", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
+  id: "access.places", teamRight: "member", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
   key: { place: key("place") }, shownAs: "path",
   fields: {
     path: text(1_000, { zh: "文件夹路径；笔记则为上次设置时的路径", en: "The folder; for a note, where it was when this was last set" }),
@@ -131,9 +134,9 @@ const about = shape({
 export type About = Of<typeof about>;
 
 export interface AccessReads {
-  /** At once, for a lock, a list, a button that belongs to no operation. What isn't known yet is a no with the code `not-ready`. */
   may(touch: Touch, by: By): PlaceMay;
-  /** Null as long as the rules aren't read. */
+  sets(path: string, isFolder: boolean, by: By): PlaceMay;
+  nameOf(person: string): Words;
   about(path: string): About | null;
   watch(changed: () => void): () => void;
 }
@@ -251,7 +254,7 @@ export const carryRules = operation({
 });
 
 export const enforceRules = setting({
-  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, when: { workspace: "team", role: "maintainer" },
+  id: "access.enforce-rules", feature: "access.enforce", for: "team", level: "main", agent: "asks", at: "team/rules", order: 10, type: flag(), normal: false, unverified: true, when: { workspace: "team", role: "maintainer" },
   name: { zh: "强制执行编辑规则", en: "Enforce folder edit rules" },
   replaces: [{ key: "team/orbit-identity/setting/access.enforce", read: was => typeof was === "boolean" ? was : undefined }],
   what: { zh: "不让修改时，笔记以只读打开，同步也会拦下越权的修改。", en: "When edits are stopped, such notes open read-only and sync holds back edits against the rules." },
@@ -318,14 +321,73 @@ export interface HeldBack extends Why {
   readonly because: string | null;
 }
 
+export const pushAttestations = collection({
+  id: "access.push-attestations",
+  feature: "access.enforce",
+  name: { zh: "推送作者证明", en: "Push author attestations" },
+  key: { attestation: key("attest") },
+  fields: {
+    base: text(80),
+    files: list(shape({ path: text(1_000), before: orNull(text(80)), after: orNull(text(80)) }), 5_000),
+  },
+});
+export const attestPush = operation({
+  id: "access.attest-push",
+  feature: "access.enforce",
+  does: "write",
+  agent: "may",
+  when: { workspace: "team" },
+  name: { zh: "记录推送作者证明", en: "Record push author attestation" },
+  what: { zh: "推送共享文件前写入由本机密钥签名的作者证明。", en: "Writes a device-signed author attestation before pushing shared files." },
+  input: shape({
+    base: text(80),
+    files: list(shape({ path: text(1_000), before: orNull(text(80)), after: orNull(text(80)) }), 5_000),
+  }),
+  writes: [writes(pushAttestations, { create: true, fields: ["base", "files"] })],
+  says: ({ files }, language) =>
+    language === "zh" ? `记录 ${files.length} 个文件的推送作者证明` : `Record push author attestation for ${files.length} files`,
+});
+export const incomingApprovals = collection({
+  id: "access.incoming-approvals",
+  teamRight: "member",
+  feature: "access.enforce",
+  name: { zh: "已核准的到达修改", en: "Approved incoming changes" },
+  key: { approval: key("approve") },
+  fields: {
+    commit: text(80),
+    path: text(1_000),
+    after: maybe(text(80)),
+    target: text(1_000),
+  },
+});
+export const approveIncoming = operation({
+  id: "access.approve-incoming",
+  feature: "access.enforce",
+  does: "write",
+  agent: "asks",
+  when: { workspace: "team" },
+  name: { zh: "采用到达的修改", en: "Keep an arriving change" },
+  what: { zh: "负责人决定采用被拦下的到达修改，使团队其他设备同步接受这一版本。", en: "Records that whoever looks after a place chose to keep a held incoming change so every device accepts it." },
+  input: shape({
+    entries: list(shape({ commit: text(80), path: text(1_000), after: orNull(text(80)), target: text(1_000) }), 200),
+  }),
+  writes: [writes(incomingApprovals, { create: true, fields: ["commit", "path", "after", "target"] })],
+  says: ({ entries }, language) => {
+    const first = entries[0]?.path ?? "";
+    return language === "zh" ? `采用到达修改“${first}”` : `Keep arriving change "${first}"`;
+  },
+});
+
 export interface Going {
   send(files: readonly Moving[], signal: AbortSignal): Promise<readonly HeldBack[]>;
+  receive?(files: readonly Moving[], signal: AbortSignal): Promise<readonly IncomingHoldInfo[]>;
+  attest?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
+  incomingInfo?(path: string): IncomingHoldInfo | null;
   watch(changed: () => void): () => void;
   readonly audit: ((commit: SentChange) => Promise<void>) | undefined;
 }
 export const goingRule = point<Record<string, never>, Going>({ id: "access.going", feature: "access.commit-hold", eager: true, name: { zh: "哪些修改暂不发出", en: "Which changes wait on this device" } });
 
-/** What arrived against the rules, from an older Orbit or by hand. Only on the devices of maintainers; nothing is undone. */
 export const crossings = collection({
   id: "access.crossings", feature: "access.crossings", place: "device", most: 200, key: { crossing: key("crossing") }, shownAs: "path",
   fields: { path: text(1_000), person: maybe(person), at: maybe(moment()), rule: from, commit: text(80) },
@@ -334,7 +396,7 @@ const crossing = shape({ crossing: key("crossing"), path: text(1_000), person: o
 export const listCrossings = operation({
   id: "access.list-crossings", feature: "access.crossings", does: "read", agent: "may", when: { workspace: "team", role: "maintainer" },
   name: { zh: "列出越过规则的修改", en: "List changes against the rules" },
-  what: { zh: "列出从别处到达、按规则本不该发出的修改。它们没有被撤销。", en: "Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone." },
+  what: { zh: "列出从别处到达、违反编辑规则的修改；可前往同步页对比、退回或采用。", en: "Lists changes that arrived from elsewhere against the edit rules; review, compare, take back or keep them on the Sync page." },
   input: shape({}), output: shape({ rows: list(shape({ ...crossing.fields, revision: text<Revision>(1_600) }), 200) }),
 });
 export const clearCrossings = operation({
@@ -363,8 +425,8 @@ export const accessModule = contract({
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
   events: [ruleChanged, ruleCreated],
-  collections: [crossings, places, editRequests], reads: [known, settings], writeReads: [tasks, decisions], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
-  operations: { askToEdit, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
+  collections: [crossings, incomingApprovals, places, pushAttestations, editRequests], reads: [known, settings], writeReads: [tasks, decisions], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
+  operations: { approveIncoming, askToEdit, attestPush, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
   gives: [
     give(kinds, { id: "access.block", feature: "access.rules-block", order: 68, data: {
       name: "access", icon: "folder-lock", words: { zh: "编辑权限", en: "Edit permissions" }, teamOnly: true,
@@ -373,6 +435,7 @@ export const accessModule = contract({
     } }),
     foldersPart,
     give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
+    { ...recordRule(incomingApprovals, "owner"), id: "access.incoming-approvals" as const },
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", -1),
     protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", -1),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
@@ -383,6 +446,7 @@ export const accessModule = contract({
     give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
     { ...recordRule(places, "owner"), id: "access.places" as const },
     way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    recordRule(pushAttestations, (change, by) => recordAccess(!by.agent && change.is === "create")),
     give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
     recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person
       ? { yes: true }

@@ -16,7 +16,7 @@ const git = async (args: string[], at?: string) => (await run("git", args, { cwd
 
 try {
   await git(["init", "-q", "-b", "main"]);
-  for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"]]) await git(["config", key!, value!]);
+  for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"]]) await git(["config", key!, value!]);
   const drafts = ["# Plan\n\nAlpha line.\n", "# Plan\n\nAlpha line.\nBeta line.\n", "# Plan\n\nAlpha line.\nBeta line.\nGamma line.\n"];
   const tips: string[] = [];
   for (const [index, text] of drafts.entries()) {

@@ -99,7 +99,9 @@ export const Disclosure = component({
     }
     const activeId = currentAt && folds.some(fold => fold.id === currentAt) ? currentAt : null;
     const shown = new Set<string>();
-    let budget = Math.max(0, barWidth - endWidth - MORE_WIDTH - gap);
+    const view = bar.ownerDocument.defaultView!, fs = parseFloat(view.getComputedStyle(bar).fontSize) || 14, finger = typeof view.matchMedia === "function" && view.matchMedia("(hover: none)").matches;
+    const moreWidth = finger ? Math.max(44, fs * 2.6667) : Math.max(MORE_WIDTH, fs * 2.2857);
+    let budget = Math.max(0, barWidth - endWidth - moreWidth - gap);
     if (activeId) {
       const activeFold = folds.find(fold => fold.id === activeId)!;
       shown.add(activeId);
@@ -144,8 +146,10 @@ export const Disclosure = component({
       wired = true;
       ui.life.own(() => { stopWatch?.(); pending?.(); });
     }
+    measure();
     schedule();
   });
+  ui.life.effect(() => { void ui.host.css?.value; measure(); });
 
   return ({ label, folds, open, as }) => {
     const has = (at: Opened) => at === null || folds.some(({ id }) => id === at), led = open?.value, chosen = own.value;

@@ -8,7 +8,7 @@ import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
-  approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
+  approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
   handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
@@ -16,11 +16,38 @@ import {
 
 export { guardReasons, type GuardReason };
 
+export interface IncomingProof {
+  readonly commit: string;
+  readonly parent: string | null;
+  readonly at: number;
+  readonly logTree: string | null;
+  readonly commitBefore: string | null;
+  readonly commitAfter: string | null;
+  readonly sshAuthor: string | null;
+  readonly readLogs: () => Promise<ReadonlyMap<string, string>>;
+}
+export interface IncomingHoldInfo {
+  readonly path: string;
+  readonly because: string | null;
+  readonly author: string | null;
+  readonly commit: string;
+  readonly at: string;
+  readonly rule: string | null;
+  readonly from: string | null;
+  readonly kind: "edit" | "create" | "delete" | "move";
+  readonly after: string | null;
+  readonly group: readonly string[];
+}
+export interface OutgoingBatch {
+  readonly base: string;
+  readonly files: readonly { readonly path: string; readonly before: string | null; readonly after: string | null }[];
+}
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
   previous?: string; from?: string;
   before?: () => Promise<string | null>; after?: () => Promise<string | null>;
+  incoming?: IncomingProof; takingBack?: true; revertsToBase?: true;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -113,6 +140,8 @@ export interface Guard {
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
+  attestOutgoing?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
+  incomingInfo?(path: string): IncomingHoldInfo | null;
   going: Inspect;
   coming: Inspect;
 }
@@ -230,6 +259,7 @@ export const guardModule = contract({
   collections: [approvedBuilds, heldConfig, maintainerRoster, privateMoves, protectedRules, signerPin, teamSigners],
   operations: {
     approvePluginBuild,
+    beginTeam,
     decideDeletions,
     forgetHeldConfig,
     handOverMaintainers,
@@ -253,6 +283,7 @@ export const guardModule = contract({
   points: [maintainers, transferGuard],
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
+    beginTeamDialog,
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
     handOverDialog,
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },

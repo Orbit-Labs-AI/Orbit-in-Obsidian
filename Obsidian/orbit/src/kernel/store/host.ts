@@ -29,6 +29,7 @@ export interface Clock {
 export interface Keys {
   readonly id: string;
   sign(text: string): Promise<string>;
+  authentic?(text: string, seal: Seal & { readonly sig: string }): Promise<boolean>;
   check(text: string, seal: Seal & { readonly sig: string }, act: Act, vouches?: (key: string, device: string, person: string) => boolean): Promise<boolean>;
 }
 
@@ -80,7 +81,7 @@ export function within(disk: Disk, prefix: string): Disk {
 export interface Host {
   readonly profile?: Profile;
   readonly person?: { readonly id: string; readonly name: string };
-  readonly device?: { readonly id: string; renew?(why: "copied"): Promise<void> };
+  readonly device?: { readonly id: string; readonly key?: string | null; renew?(why: "copied"): Promise<void> };
   readonly disk: Disk;
   readonly local: Disk;
   readonly clock: Clock;
@@ -90,6 +91,8 @@ export interface Host {
   readonly carrier?: Carrier;
   readonly privacy?: {
     readonly git?: (() => Promise<"excluded" | "tracked" | "history" | "missing">) | undefined;
+    readonly privateHistory?: (() => Promise<"excluded" | "tracked" | "history" | "missing" | "none" | "unknown">) | undefined;
+    readonly gitBackup?: boolean | (() => boolean) | undefined;
     readonly includeInBackup?: boolean;
     readonly sharedSync?: boolean;
     readonly tell?: (message: Words) => void;

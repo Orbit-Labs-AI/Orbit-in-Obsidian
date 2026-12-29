@@ -27,6 +27,7 @@ export class Side extends Screen implements Seat {
 
   protected override get around(): Around | null { return this.#view.signal.aborted ? null : this.#around; }
   override get roomy(): boolean { return false; }
+  override get open(): boolean { return super.open && (this.ui.visible?.(sideView) ?? true); }
   override places(): readonly [] { return []; }
   override front(): void { void this.ui.open(sideView, (this.#view.input ?? {}) as Json); }
 

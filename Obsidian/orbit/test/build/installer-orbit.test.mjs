@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:https";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -358,7 +358,7 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
   });
 
-  it("defaults to one plugin, protects enabled dev.23 and leaves both data roots intact through install and removal", async t => {
+  it("defaults to one plugin, installs beside enabled dev.23 without touching it, and leaves both data roots intact through install and removal", async t => {
     const { install, root, vault } = createInstaller(t);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: writeOrbitBuild(path.join(root, "build")), edition: "orbit" }).out;
     const target = vault("Upgrade Test", {
@@ -372,33 +372,31 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     });
     seedVaultData(target);
     const args = ["--vault", target, "--yes", "--offline", release];
-    const enabled = tree(target);
-    const blocked = await install(args);
-    assert.equal(blocked.code, 1, blocked.out);
-    assert.match(blocked.out, /legacy Orbit plugin orbit-identity enabled/);
-    assert.deepEqual(tree(target), enabled);
-
-    writeFileSync(path.join(target, ".obsidian", "community-plugins.json"), '["other-plugin"]\n');
     const before = tree(target);
     const added = await install(args);
     assert.equal(added.code, 0, added.out);
     assert.match(added.out, /one plugin with PDF export/i);
     assert.match(added.out, /Team spaces require Git/);
     assert.match(added.out, /Orbit\/ and Orbit-Ob\//);
+    assert.match(added.out, /open the vault in Obsidian/);
+    assert.match(added.out, /choose Switch in the status bar/);
     const installed = tree(target);
     assert.deepEqual(installed.Orbit, before.Orbit);
     assert.deepEqual(installed["Orbit-Ob"], before["Orbit-Ob"]);
     assert.deepEqual(installed[".obsidian"].plugins["orbit-identity"], before[".obsidian"].plugins["orbit-identity"]);
-    assert.deepEqual(JSON.parse(installed[".obsidian"]["community-plugins.json"]), ["other-plugin", "orbit"]);
+    assert.deepEqual(JSON.parse(installed[".obsidian"]["community-plugins.json"]), ["other-plugin", "orbit-identity", "orbit"]);
+    assert.equal(installed[".obsidian"].plugins["orbit"]["main.js"], `// orbit ${LABEL}\n`);
+    assert.equal(installed[".obsidian"].plugins["orbit"]["data.json"], '{"keep":2}\n');
     const removed = await install(["--vault", target, "--yes", "--uninstall"]);
     assert.equal(removed.code, 0, removed.out);
     const after = tree(target);
-    assert.deepEqual(JSON.parse(after[".obsidian"]["community-plugins.json"]), ["other-plugin"]);
+    assert.deepEqual(JSON.parse(after[".obsidian"]["community-plugins.json"]), ["other-plugin", "orbit-identity"]);
+    assert.deepEqual(after[".obsidian"].plugins["orbit-identity"], before[".obsidian"].plugins["orbit-identity"]);
     before[".obsidian"]["community-plugins.json"] = after[".obsidian"]["community-plugins.json"];
     assert.deepEqual(after, before);
   });
 
-  it("Windows install.ps1 mirrors unified orbit edition without takeover, symmetric enabled-orbit guard, orbit.zip, manifest version check, dry-run preview and legacy hint", () => {
+  it("Windows install.ps1 mirrors unified orbit edition, installs beside legacy plugins, leaves a shared list alone, and keeps symmetric enabled-orbit guards, orbit.zip, manifest version check, dry-run preview and legacy hint", () => {
     const ps1 = readFileSync(PS1, "utf8");
     assert.ok(ps1.includes("[string]$Edition = 'orbit',"));
     assert.match(ps1, /one plugin with PDF export\. Team spaces require Git/);
@@ -406,7 +404,21 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     assert.ok(ps1.includes("TagPrefix = 'orbit-v'"));
     assert.ok(ps1.includes("Plugins = @('orbit')"));
     assert.ok(ps1.includes("RefusesEnabled = @('orbit')"));
-    assert.ok(ps1.includes("function Assert-OrbitNoEnabledLegacy"));
+    assert.ok(ps1.includes("function Assert-OrbitSupportedVault"));
+    assert.ok(ps1.includes("function Test-OldSharedList"));
+    assert.ok(ps1.includes("$BuildFiles = @('manifest.json', 'styles.css', 'main.js')"));
+    assert.ok(ps1.includes("Personal 0.0.1 with its old store"));
+    assert.ok(ps1.includes("Orbit Personal"));
+    assert.ok(ps1.includes("Orbit in Obsidian Personal"));
+    assert.ok(ps1.includes("'collaboration'"));
+    assert.ok(ps1.includes("ls-files"));
+    assert.ok(ps1.includes("check-ignore"));
+    assert.ok(ps1.includes("'styles.css', 'manifest.json', 'main.js'"));
+    assert.ok(ps1.includes("Assert-SameFile (P $pluginsDir $id 'main.js')"));
+    assert.ok(ps1.includes("this team shares its plugin list through Orbit Sync"));
+    assert.ok(ps1.includes("choose Switch in the status bar"));
+    assert.equal(ps1.includes("Assert-OrbitNoEnabledLegacy"), false);
+    assert.equal(ps1.includes("legacy Orbit plugin $id enabled"), false);
     assert.equal(ps1.includes("Takeover"), false);
     assert.ok(ps1.includes('$_ -ceq "$id.zip"'));
     assert.ok(ps1.includes("carries manifest version"));
@@ -436,7 +448,7 @@ describe("unified Orbit in Obsidian dev source installer", () => {
     assert.deepEqual(JSON.parse(readFileSync(path.join(config, "community-plugins.json"), "utf8")), ["orbit"]);
   });
 
-  it("uses one read-only plan for dry-run and apply, preserves compact enabled lists, refuses enabled legacy plugins, leaves disabled legacy folders untouched, and enforces symmetric checkout guards", { tags: ["system.install-dev"] }, async t => {
+  it("uses one read-only plan for dry-run and apply, preserves compact enabled lists, installs beside enabled legacy plugins, leaves disabled legacy folders untouched, and enforces symmetric checkout guards", { tags: ["system.install-dev"] }, async t => {
     const { root, vault } = createInstaller(t);
     const buildV1 = writeOrbitBuild(path.join(root, "dev-v1"), LABEL);
     const buildV2 = writeOrbitBuild(path.join(root, "dev-v2"), "0.1.0-dev.25");
@@ -488,16 +500,25 @@ describe("unified Orbit in Obsidian dev source installer", () => {
 
     const enabledLegacyVault = vault("Dev Enabled Legacy", {
       plugins: ["other-plugin", "orbit-identity"],
-      files: { "plugins/orbit-identity/main.js": "// team old\n", "plugins/orbit-identity/data.json": '{"identity":"kept"}\n' },
+      files: {
+        "plugins/orbit-identity/manifest.json": '{"id":"orbit-identity","version":"0.1.0-dev.23"}',
+        "plugins/orbit-identity/main.js": "// team old\n",
+        "plugins/orbit-identity/data.json": '{"identity":"kept"}\n',
+      },
     });
     const enabledLegacyBefore = tree(enabledLegacyVault);
-    for (const extra of [[], ["--dry-run"]]) {
-      await assert.rejects(
-        run("/bin/bash", [ROOT_WRAPPER, "--suite", "orbit", enabledLegacyVault, "--from", buildV1, "--enable", ...extra]),
-        error => /legacy Orbit plugin orbit-identity enabled/.test(error.stderr) && /new vault/.test(error.stderr),
-      );
-      assert.deepEqual(tree(enabledLegacyVault), enabledLegacyBefore);
-    }
+    const legacyDry = await run("/bin/bash", [ROOT_WRAPPER, "--suite", "orbit", enabledLegacyVault, "--from", buildV1, "--enable", "--dry-run"]);
+    assert.match(legacyDry.stdout, /community-plugins\.json: enable orbit/);
+    assert.deepEqual(tree(enabledLegacyVault), enabledLegacyBefore);
+    const enabledLegacyInstall = await run("/bin/bash", [ROOT_WRAPPER, "--suite", "orbit", enabledLegacyVault, "--from", buildV1, "--enable"]);
+    assert.match(enabledLegacyInstall.stdout, /Installed orbit/);
+    assert.match(enabledLegacyInstall.stdout, /choose Switch in the status bar/);
+    assert.deepEqual(tree(path.join(enabledLegacyVault, ".obsidian", "plugins", "orbit-identity")), {
+      "data.json": '{"identity":"kept"}\n',
+      "main.js": "// team old\n",
+      "manifest.json": '{"id":"orbit-identity","version":"0.1.0-dev.23"}',
+    });
+    assert.deepEqual(JSON.parse(readFileSync(path.join(enabledLegacyVault, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
 
     const disabledLegacyVault = vault("Dev Disabled Legacy", {
       plugins: ["other-plugin"],
@@ -543,50 +564,196 @@ describe("unified Orbit in Obsidian dev source installer", () => {
     assert.deepEqual(tree(orbitEnabledVault), orbitEnabledBefore);
   });
 
-  it("a failed active-legacy preflight refuses the upgrade and leaves every vault file byte-identical", async t => {
+  it("refuses unsupported Personal 0.0.1 old stores, unreadable plugin lists and linked folders through install.mjs without touching the vault", async t => {
     const { root, vault } = createInstaller(t);
     const build = writeOrbitBuild(path.join(root, "build"), "0.1.0-dev.25");
-    const target = vault("Upgrade With Active Legacy", {
-      plugins: ["other-plugin", "orbit-identity", "orbit-sync"],
-      files: {
-        "plugins/other-plugin/main.js": "// unrelated\n",
-        "plugins/other-plugin/data.json": '{"custom":42}\n',
-        "plugins/orbit-identity/main.js": "// legacy identity\n",
-        "plugins/orbit-identity/data.json": '{"identity":"kept"}\n',
-        "plugins/orbit-sync/main.js": "// legacy sync\n",
-        "plugins/orbit/main.js": "// old orbit\n",
-        "plugins/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.23" }),
-        "plugins/orbit/styles.css": "/* old */\n",
-        "plugins/orbit/data.json": '{"networkOptIn":true,"keep":"yes"}\n',
-      },
-    });
-    mkdirSync(path.join(target, "Orbit", "private"), { recursive: true });
-    mkdirSync(path.join(target, "Orbit-Ob", "private"), { recursive: true });
-    mkdirSync(path.join(target, "Notes"), { recursive: true });
-    writeFileSync(path.join(target, "Orbit", "private", "records.bin"), Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x0a]));
-    writeFileSync(path.join(target, "Orbit-Ob", "private", "local.bin"), Buffer.from([0xde, 0xad, 0xbe, 0xef]));
-    writeFileSync(path.join(target, "Orbit", "Unrelated.md"), "My own note\n");
-    writeFileSync(path.join(target, "Notes", "note.bin"), Buffer.from([0x80, 0xff, 0x00, 0x01]));
-
+    const installer = path.resolve(installerDir, "../orbit/install.mjs");
     const bytes = folder => {
       const out = {};
       for (const name of readdirSync(folder).sort()) {
         const full = path.join(folder, name);
-        out[name] = statSync(full).isDirectory() ? bytes(full) : readFileSync(full).toString("base64");
+        const st = lstatSync(full);
+        out[name] = st.isSymbolicLink() ? { link: readlinkSync(full) } : st.isDirectory() ? bytes(full) : readFileSync(full).toString("base64");
       }
       return out;
     };
-    const before = bytes(target);
-    const installer = path.resolve(installerDir, "../orbit/install.mjs");
-    for (const extra of [[], ["--dry-run"]]) {
-      await assert.rejects(
-        run(process.execPath, [installer, target, "--from", build, "--replace", "--enable", ...extra]),
-        error => /legacy Orbit plugin orbit-identity enabled/.test(error.stderr)
-          && /for a new vault/.test(error.stderr)
-          && /Nothing was installed/.test(error.stderr),
-      );
-      assert.deepEqual(bytes(target), before);
+
+    for (const [name, rootFiles, files] of [
+      ["Store V1", { "Orbit/store-v1.json": "{}\n" }, { "plugins/orbit-identity/main.js": "// old\n" }],
+      ["Personal V1", { ".orbit-personal-v1": "old\n" }, { "plugins/orbit-personal/manifest.json": '{"id":"orbit-personal","version":"0.0.1"}' }],
+      ["Retired Service", {}, { "plugins/orbit-service/main.js": "// old service\n" }],
+      ["Real Personal Identity", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit Personal", version: "0.0.9" }), "plugins/orbit-identity/main.js": "// old\n" }],
+      ["Real Personal Identity Alt", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.5" }) }],
+      ["Collaboration Store", { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }) }, { "plugins/orbit-identity/main.js": "// old\n" }],
+      ["Collaboration Store Case", { "collaboration/store.json": JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }) }, {}],
+    ]) {
+      const target = vault(name, {
+        plugins: ["other-plugin", "orbit-identity"],
+        files: { ...files, "plugins/orbit-identity/data.json": '{"kept":true}\n' },
+      });
+      for (const [file, text] of Object.entries(rootFiles)) {
+        mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
+        writeFileSync(path.join(target, file), text);
+      }
+      const before = bytes(target);
+      for (const extra of [[], ["--dry-run"]]) {
+        await assert.rejects(
+          run(process.execPath, [installer, target, "--from", build, "--replace", "--enable", ...extra]),
+          error => /Personal 0\.0\.1 with its old store/.test(error.stderr)
+            && /Upgrade to Orbit Personal 0\.0\.9/.test(error.stderr)
+            && /Nothing was installed/.test(error.stderr),
+          name,
+        );
+        assert.deepEqual(bytes(target), before, name);
+      }
     }
+
+    for (const [name, configFile] of [
+      ["Corrupt Identity Manifest", "plugins/orbit-identity/manifest.json"],
+      ["Corrupt Personal Manifest", "plugins/orbit-personal/manifest.json"],
+    ]) {
+      const target = vault(name, { plugins: ["other-plugin"], files: { [configFile]: "{bad\n" } });
+      const before = bytes(target);
+      for (const extra of [[], ["--dry-run"]]) {
+        await assert.rejects(
+          run(process.execPath, [installer, target, "--from", build, "--replace", "--enable", ...extra]),
+          error => /cannot be read as JSON/.test(error.stderr) && /Personal 0\.0\.1/.test(error.stderr) && /Nothing was installed/.test(error.stderr),
+          name,
+        );
+        assert.deepEqual(bytes(target), before, name);
+      }
+    }
+
+    const badList = vault("Unreadable List", {
+      plugins: null,
+      files: { "community-plugins.json": "{not a list\n", "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    const badListBefore = bytes(badList);
+    for (const extra of [["--enable"], []]) {
+      const badListResult = await run(process.execPath, [installer, badList, "--from", build, "--replace", ...extra]).then(() => null, error => error);
+      assert.ok(badListResult, "unreadable list must be refused: " + extra.join(" "));
+      assert.match(badListResult.stderr, /must be a JSON array of plugin IDs/);
+      assert.match(badListResult.stderr, /Nothing was installed/);
+      assert.deepEqual(bytes(badList), badListBefore);
+    }
+
+    const outside = path.join(root, "linked-plugin-outside");
+    mkdirSync(outside);
+    const linked = vault("Linked Plugins", { plugins: ["other-plugin"] });
+    mkdirSync(path.join(linked, ".obsidian", "plugins"));
+    symlinkSync(outside, path.join(linked, ".obsidian", "plugins", "orbit"), "junction");
+    const linkedBefore = bytes(linked);
+    const linkedResult = await run(process.execPath, [installer, linked, "--from", build, "--replace", "--enable"]).then(() => null, error => error);
+    assert.ok(linkedResult, "linked plugin folder must be refused");
+    assert.match(linkedResult.stderr, /symlink|non-directory/);
+    assert.deepEqual(bytes(linked), linkedBefore);
+  });
+
+  it("writes main.js last among program files and community-plugins.json last through install.mjs, refuses corrupt lists without --enable, and guards only team shared lists", { tags: ["system.install-dev"] }, async t => {
+    const { root, vault } = createInstaller(t);
+    const build = writeOrbitBuild(path.join(root, "dev-order"), LABEL);
+    const script = fileURLToPath(new URL("../../install.mjs", import.meta.url));
+    const target = vault("Dev Order Vault", {
+      plugins: ["other-plugin", "orbit-identity"],
+      files: { "plugins/orbit-identity/main.js": "// old\n", "plugins/orbit-identity/data.json": '{"old":1}\n' },
+    });
+    const log = path.join(root, "install-mjs-order.log");
+    const hook = 'import { appendFileSync } from "node:fs"; import files from "node:fs/promises"; import { syncBuiltinESMExports } from "node:module"; const { rename } = files; files.rename = async (...args) => { appendFileSync(process.env.RENAME_LOG, String(args[1]) + "\\n"); return rename(...args); }; syncBuiltinESMExports();';
+    const moved = await run(process.execPath, [script, target, "--from", build, "--enable"], {
+      env: { ...process.env, RENAME_LOG: log, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}` },
+    });
+    assert.match(moved.stdout, /Installed orbit/);
+    assert.match(moved.stdout, /choose Switch in the status bar/);
+    const moves = readFileSync(log, "utf8").split("\n").filter(Boolean).map(file => path.basename(file));
+    assert.deepEqual(moves, ["styles.css", "manifest.json", "main.js", "community-plugins.json"]);
+    assert.deepEqual(tree(path.join(target, ".obsidian", "plugins", "orbit-identity")), {
+      "data.json": '{"old":1}\n',
+      "main.js": "// old\n",
+    });
+    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
+
+    const shared = vault("Dev Shared List", {
+      plugins: ["other-plugin", "orbit-identity"],
+      files: { "plugins/orbit-identity/main.js": "// old\n", "plugins/orbit-identity/data.json": '{"old":1}\n' },
+    });
+    mkdirSync(path.join(shared, ".git"));
+    mkdirSync(path.join(shared, "Tools", "obsidian"), { recursive: true });
+    writeFileSync(path.join(shared, "Tools", "obsidian", "sync.json"), "{}\n");
+    writeFileSync(path.join(shared, ".gitignore"), "# BEGIN Orbit Sync: shared Obsidian files\n.obsidian/*\n!.obsidian/community-plugins.json\n# END Orbit Sync\n");
+    const listBefore = readFileSync(path.join(shared, ".obsidian", "community-plugins.json"));
+    const sharedBefore = tree(shared);
+    const sharedDry = await run(process.execPath, [script, shared, "--from", build, "--enable", "--dry-run"]);
+    assert.match(sharedDry.stdout, /community-plugins\.json: no change \(this team shares its plugin list through Orbit Sync\)/);
+    assert.deepEqual(tree(shared), sharedBefore);
+    const sharedMoved = await run(process.execPath, [script, shared, "--from", build, "--enable"]);
+    assert.match(sharedMoved.stdout, /left unchanged because this team shares its plugin list through Orbit Sync/);
+    assert.match(sharedMoved.stdout, /stop sharing the active plugin list/);
+    assert.ok(readFileSync(path.join(shared, ".obsidian", "community-plugins.json")).equals(listBefore));
+    assert.deepEqual(tree(path.join(shared, ".obsidian", "plugins", "orbit-identity")), sharedBefore[".obsidian"].plugins["orbit-identity"]);
+    assert.equal(readFileSync(path.join(shared, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`);
+
+    const slash = vault("Dev Slash Shared List", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    mkdirSync(path.join(slash, ".git"));
+    mkdirSync(path.join(slash, "Tools", "obsidian"), { recursive: true });
+    writeFileSync(path.join(slash, "Tools", "obsidian", "sync.json"), "{}\n");
+    writeFileSync(path.join(slash, ".gitignore"), ".obsidian/*\n!/.obsidian/community-plugins.json\n");
+    const slashList = readFileSync(path.join(slash, ".obsidian", "community-plugins.json"));
+    const slashRes = await run(process.execPath, [script, slash, "--from", build, "--enable"]);
+    assert.match(slashRes.stdout, /left unchanged because this team shares its plugin list through Orbit Sync/);
+    assert.ok(readFileSync(path.join(slash, ".obsidian", "community-plugins.json")).equals(slashList));
+
+    const gitAvailable = await run("git", ["--version"]).then(() => true, () => false);
+    if (gitAvailable) {
+      const tracked = vault("Dev Tracked Team List", {
+        plugins: ["other-plugin"],
+        files: { "plugins/orbit-identity/main.js": "// old\n" },
+      });
+      mkdirSync(path.join(tracked, "Tools", "obsidian"), { recursive: true });
+      writeFileSync(path.join(tracked, "Tools", "obsidian", "sync.json"), "{}\n");
+      writeFileSync(path.join(tracked, ".gitignore"), ".obsidian\n");
+      await run("git", ["init", "-q"], { cwd: tracked });
+      await run("git", ["add", "-f", ".obsidian/community-plugins.json"], { cwd: tracked });
+      const trackedList = readFileSync(path.join(tracked, ".obsidian", "community-plugins.json"));
+      const trackedRes = await run(process.execPath, [script, tracked, "--from", build, "--enable"]);
+      assert.match(trackedRes.stdout, /left unchanged because this team shares its plugin list through Orbit Sync/);
+      assert.ok(readFileSync(path.join(tracked, ".obsidian", "community-plugins.json")).equals(trackedList));
+    }
+
+    const solo = vault("Dev Solo Git", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    mkdirSync(path.join(solo, ".git"));
+    writeFileSync(path.join(solo, ".gitignore"), ".obsidian\n");
+    const soloRes = await run(process.execPath, [script, solo, "--from", build, "--enable"]);
+    assert.match(soloRes.stdout, /choose Switch in the status bar/);
+    assert.doesNotMatch(soloRes.stdout, /shares its plugin list/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(solo, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const question = vault("Dev Question Pattern", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    mkdirSync(path.join(question, ".git"));
+    mkdirSync(path.join(question, "Tools", "obsidian"), { recursive: true });
+    writeFileSync(path.join(question, "Tools", "obsidian", "sync.json"), "{}\n");
+    writeFileSync(path.join(question, ".gitignore"), "?obsidian/community-plugins.json\n");
+    const questionRes = await run(process.execPath, [script, question, "--from", build, "--enable"]);
+    assert.match(questionRes.stdout, /choose Switch in the status bar/);
+    assert.doesNotMatch(questionRes.stdout, /shares its plugin list/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(question, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const collabFile = vault("Dev Collaboration File", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+    });
+    writeFileSync(path.join(collabFile, "Collaboration"), "not a folder\n");
+    const collabFileRes = await run(process.execPath, [script, collabFile, "--from", build, "--enable"]);
+    assert.match(collabFileRes.stdout, /choose Switch in the status bar/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(collabFile, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
   });
 
   it("aborts and rolls back --suite personal --enable without discarding concurrent community-plugins.json edits", async t => {
@@ -952,11 +1119,10 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
         SYNC_DONE: path.join(root, "done-orbit"),
       },
     });
-    assert.equal(orbitRace.code, 1, orbitRace.out);
-    assert.match(orbitRace.out, /legacy Orbit plugin orbit-sync enabled/);
-    assert.match(orbitRace.out, /Nothing was changed/);
-    assert.equal(existsSync(path.join(orbitTarget, ".obsidian", "plugins", "orbit")), false);
-    assert.deepEqual(JSON.parse(readFileSync(path.join(orbitTarget, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-sync"]);
+    assert.equal(orbitRace.code, 0, orbitRace.out);
+    assert.match(orbitRace.out, /choose Switch in the status bar/);
+    assert.equal(readFileSync(path.join(orbitTarget, ".obsidian", "plugins", "orbit-sync", "main.js"), "utf8"), "// disabled sync\n");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(orbitTarget, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-sync", "orbit"]);
 
     for (const [edition, release] of [["team", teamRelease], ["personal", personalRelease]]) {
       const legacyTarget = vault(`Sync Race ${edition} With Orbit`, { plugins: ["other-plugin"] });
@@ -1113,7 +1279,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.deepEqual(JSON.parse(readFileSync(path.join(postWithoutList, ".obsidian", "community-plugins.json"), "utf8")), ["enabled-by-sync"]);
   });
 
-  it("refuses enabled legacy plugins without takeover, allows disabled legacy folders untouched, enforces symmetric Team/Personal refusal when orbit is enabled, and allows clean Orbit-only uninstall from a mixed vault", { tags: ["system.install-mixed-guard"] }, async t => {
+  it("installs beside enabled legacy plugins without touching them, allows disabled legacy folders untouched, enforces symmetric Team/Personal refusal when orbit is enabled, and allows clean Orbit-only uninstall from a mixed vault", { tags: ["system.install-mixed-guard"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const orbitRelease = packageRelease({ out: path.join(root, "release-orbit"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -1129,16 +1295,23 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
         plugins: ["other-plugin", legacyId],
         files: {
           [`plugins/${legacyId}/main.js`]: "// legacy\n",
+          [`plugins/${legacyId}/manifest.json`]: JSON.stringify({ id: legacyId, version: "0.1.0-dev.23" }),
+          [`plugins/${legacyId}/styles.css`]: "/* legacy */\n",
           [`plugins/${legacyId}/data.json`]: `{"from":"${label}"}\n`,
         },
       });
+      writeFileSync(path.join(target, "Kept.md"), "Kept note\n");
       const before = tree(target);
-      const refused = await install(["--edition", "orbit", "--offline", orbitRelease, "--vault", target, "--yes"]);
-      assert.equal(refused.code, 1, refused.out);
-      assert.match(refused.out, new RegExp(`legacy Orbit plugin ${legacyId} enabled`));
-      assert.match(refused.out, /new vault/);
-      assert.match(refused.out, /Nothing was changed/);
-      assert.deepEqual(tree(target), before);
+      const installed = await install(["--edition", "orbit", "--offline", orbitRelease, "--vault", target, "--yes"]);
+      assert.equal(installed.code, 0, `${label}: ${installed.out}`);
+      assert.match(installed.out, /open the vault in Obsidian/, label);
+      assert.match(installed.out, /choose Switch in the status bar/, label);
+      const after = tree(target);
+      assert.deepEqual(after[".obsidian"].plugins[legacyId], before[".obsidian"].plugins[legacyId], label);
+      assert.equal(after["Kept.md"], "Kept note\n", label);
+      assert.deepEqual(JSON.parse(after[".obsidian"]["community-plugins.json"]), ["other-plugin", legacyId, "orbit"], label);
+      assert.equal(after[".obsidian"].plugins.orbit["main.js"], `// orbit ${LABEL}\n`, label);
+      assert.equal(after[".obsidian"].plugins.orbit["data.json"] ?? null, null, label);
     }
 
     const disabledLegacyVault = vault("Disabled Legacy Folders", {
@@ -1369,11 +1542,14 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
 
     const enabledLegacy = vault("Osascript Enabled Legacy", {
       plugins: ["other-plugin", "orbit-identity"],
-      files: { "plugins/orbit-identity/main.js": "// old\n" },
+      files: { "plugins/orbit-identity/main.js": "// old\n", "plugins/orbit-identity/data.json": '{"old":1}\n' },
     });
-    const refused = await install(["--edition", "orbit", "--offline", release, "--vault", enabledLegacy, "--yes"], { env });
-    assert.equal(refused.code, 1, refused.out);
-    assert.match(refused.out, /legacy Orbit plugin orbit-identity enabled/);
+    const enabledLegacyBefore = tree(enabledLegacy);
+    const beside = await install(["--edition", "orbit", "--offline", release, "--vault", enabledLegacy, "--yes"], { env });
+    assert.equal(beside.code, 0, beside.out);
+    assert.match(beside.out, /choose Switch in the status bar/);
+    assert.deepEqual(tree(path.join(enabledLegacy, ".obsidian", "plugins", "orbit-identity")), enabledLegacyBefore[".obsidian"].plugins["orbit-identity"]);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(enabledLegacy, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
 
     const target = vault("Osascript Disabled Legacy", {
       plugins: ["other-plugin"],
@@ -1393,5 +1569,198 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     const un = await install(["--edition", "orbit", "--uninstall", "--vault", target, "--yes"], { env });
     assert.equal(un.code, 0, un.out);
     assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity"]);
+  });
+
+  it("installs beside enabled Team and Personal plugins without changing them and leaves a shared team list untouched", { tags: ["system.install-mixed-guard"] }, async t => {
+    const { install, root, vault } = createInstaller(t);
+    const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: writeOrbitBuild(path.join(root, "build")), edition: "orbit" }).out;
+    for (const [label, ids] of [["team", ["orbit-identity", "orbit-sync", "orbit-board"]], ["personal", ["orbit-personal", "orbit-board", "orbit-pdf"]]]) {
+      const target = vault(`Beside ${label}`, {
+        plugins: ["other-plugin", ...ids],
+        files: Object.fromEntries(ids.flatMap(id => [
+          [`plugins/${id}/main.js`, `// ${id}\n`],
+          [`plugins/${id}/manifest.json`, JSON.stringify({ id, version: "0.1.0-dev.23" })],
+          [`plugins/${id}/styles.css`, `/* ${id} */\n`],
+          [`plugins/${id}/data.json`, `{"id":"${id}"}\n`],
+        ])),
+      });
+      writeFileSync(path.join(target, "Kept.md"), "Kept note\n");
+      const before = tree(target);
+      const res = await install(["--edition", "orbit", "--offline", release, "--vault", target, "--yes"]);
+      assert.equal(res.code, 0, `${label}: ${res.out}`);
+      assert.match(res.out, /open the vault in Obsidian/, label);
+      assert.match(res.out, /choose Switch in the status bar/, label);
+      const after = tree(target);
+      for (const id of ids) assert.deepEqual(after[".obsidian"].plugins[id], before[".obsidian"].plugins[id], `${label} ${id}`);
+      assert.equal(after["Kept.md"], "Kept note\n");
+      assert.deepEqual(JSON.parse(after[".obsidian"]["community-plugins.json"]), ["other-plugin", ...ids, "orbit"], label);
+      assert.equal(after[".obsidian"].plugins.orbit["main.js"], `// orbit ${LABEL}\n`, label);
+    }
+
+    const shared = vault("Shared Team List", {
+      plugins: ["other-plugin", "orbit-identity"],
+      files: { "plugins/orbit-identity/main.js": "// old\n", "plugins/orbit-identity/data.json": '{"team":1}\n' },
+      marker: "Tools/obsidian/sync.json",
+    });
+    mkdirSync(path.join(shared, ".git"));
+    writeFileSync(path.join(shared, ".gitignore"), "# BEGIN Orbit Sync: shared Obsidian files\n.obsidian/*\n!.obsidian/community-plugins.json\n# END Orbit Sync\n");
+    const listBefore = readFileSync(path.join(shared, ".obsidian", "community-plugins.json"));
+    const sharedBefore = tree(shared);
+    const dry = await install(["--edition", "orbit", "--offline", release, "--vault", shared, "--team-vault", "--dry-run", "--yes"]);
+    assert.equal(dry.code, 0, dry.out);
+    assert.match(dry.out, /community-plugins\.json: no change \(this team shares its plugin list through Orbit Sync\)/);
+    assert.deepEqual(tree(shared), sharedBefore);
+    const sharedRes = await install(["--edition", "orbit", "--offline", release, "--vault", shared, "--team-vault", "--yes"]);
+    assert.equal(sharedRes.code, 0, sharedRes.out);
+    assert.match(sharedRes.out, /left unchanged because this team shares its plugin list through Orbit Sync/);
+    assert.match(sharedRes.out, /stop sharing the active plugin list/);
+    assert.ok(readFileSync(path.join(shared, ".obsidian", "community-plugins.json")).equals(listBefore));
+    assert.deepEqual(tree(path.join(shared, ".obsidian", "plugins", "orbit-identity")), sharedBefore[".obsidian"].plugins["orbit-identity"]);
+    assert.equal(readFileSync(path.join(shared, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`);
+
+    const local = vault("Local Team List", {
+      plugins: ["other-plugin", "orbit-identity"],
+      files: { "plugins/orbit-identity/main.js": "// old\n", "plugins/orbit-identity/data.json": '{"team":1}\n' },
+      marker: "Tools/obsidian/sync.json",
+    });
+    mkdirSync(path.join(local, ".git"));
+    writeFileSync(path.join(local, ".gitignore"), ".obsidian/\n");
+    const localRes = await install(["--edition", "orbit", "--offline", release, "--vault", local, "--team-vault", "--yes"]);
+    assert.equal(localRes.code, 0, localRes.out);
+    assert.match(localRes.out, /choose Switch in the status bar/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(local, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
+
+    const collabFile = vault("Team Collaboration File", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+      marker: "Tools/obsidian/sync.json",
+    });
+    writeFileSync(path.join(collabFile, "Collaboration"), "not a folder\n");
+    const collabFileRes = await install(["--edition", "orbit", "--offline", release, "--vault", collabFile, "--team-vault", "--yes"]);
+    assert.equal(collabFileRes.code, 0, collabFileRes.out);
+    assert.match(collabFileRes.out, /choose Switch in the status bar/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(collabFile, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const slash = vault("Shared Slash Team List", {
+      plugins: ["other-plugin", "orbit-identity"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+      marker: "Tools/obsidian/sync.json",
+    });
+    mkdirSync(path.join(slash, ".git"));
+    writeFileSync(path.join(slash, ".gitignore"), ".obsidian/*\n!/.obsidian/community-plugins.json\n");
+    const slashList = readFileSync(path.join(slash, ".obsidian", "community-plugins.json"));
+    const slashRes = await install(["--edition", "orbit", "--offline", release, "--vault", slash, "--team-vault", "--yes"]);
+    assert.equal(slashRes.code, 0, slashRes.out);
+    assert.match(slashRes.out, /left unchanged because this team shares its plugin list through Orbit Sync/);
+    assert.ok(readFileSync(path.join(slash, ".obsidian", "community-plugins.json")).equals(slashList));
+
+    const override = vault("Team Override Local List", {
+      plugins: ["other-plugin"],
+      files: { "plugins/orbit-identity/main.js": "// old\n" },
+      marker: "Tools/obsidian/sync.json",
+    });
+    mkdirSync(path.join(override, ".git"));
+    writeFileSync(path.join(override, ".gitignore"), "!.obsidian/community-plugins.json\n.obsidian/community-plugins.json\n");
+    const overrideRes = await install(["--edition", "orbit", "--offline", release, "--vault", override, "--team-vault", "--yes"]);
+    assert.equal(overrideRes.code, 0, overrideRes.out);
+    assert.match(overrideRes.out, /choose Switch in the status bar/);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(override, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const gitAvailable = await run("git", ["--version"]).then(() => true, () => false);
+    if (gitAvailable) {
+      const tracked = vault("Tracked Team List", {
+        plugins: ["other-plugin", "orbit-identity"],
+        files: { "plugins/orbit-identity/main.js": "// old\n" },
+        marker: "Tools/obsidian/sync.json",
+      });
+      writeFileSync(path.join(tracked, ".gitignore"), ".obsidian\n");
+      await run("git", ["init", "-q"], { cwd: tracked });
+      await run("git", ["add", "-f", ".obsidian/community-plugins.json"], { cwd: tracked });
+      const trackedList = readFileSync(path.join(tracked, ".obsidian", "community-plugins.json"));
+      const trackedRes = await install(["--edition", "orbit", "--offline", release, "--vault", tracked, "--team-vault", "--yes"]);
+      assert.equal(trackedRes.code, 0, trackedRes.out);
+      assert.match(trackedRes.out, /left unchanged because this team shares its plugin list through Orbit Sync/);
+      assert.ok(readFileSync(path.join(tracked, ".obsidian", "community-plugins.json")).equals(trackedList));
+    }
+  });
+
+  it("still refuses unsupported Personal 0.0.1 stores, unreadable plugin lists and linked folders with an actionable sentence", { tags: ["system.install-mixed-guard"] }, async t => {
+    const { install, root, vault } = createInstaller(t);
+    const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: writeOrbitBuild(path.join(root, "build")), edition: "orbit" }).out;
+    for (const [name, marker] of [["V1 Store", "Orbit/store-v1.json"], ["Personal V1", ".orbit-personal-v1"]]) {
+      const target = vault(name, { plugins: ["other-plugin"] });
+      mkdirSync(path.dirname(path.join(target, marker)), { recursive: true });
+      writeFileSync(path.join(target, marker), "{}\n");
+      const before = tree(target);
+      const res = await install(["--edition", "orbit", "--offline", release, "--vault", target, "--yes"]);
+      assert.notEqual(res.code, 0, res.out);
+      assert.match(res.out, /Personal 0\.0\.1 with its old store/);
+      assert.match(res.out, /Upgrade to Orbit Personal 0\.0\.9/);
+      assert.match(res.out, /Nothing was changed/);
+      assert.deepEqual(tree(target), before);
+    }
+    for (const [name, rootFiles, files] of [
+      ["Real Personal Identity", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit Personal", version: "0.0.9" }) }],
+      ["Real Personal Identity Alt", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.5" }) }],
+      ["Real Personal Store", { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }) }, {}],
+      ["Real Personal Store Case", { "collaboration/store.json": JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }) }, {}],
+    ]) {
+      const target = vault(name, { plugins: ["other-plugin"], files });
+      for (const [file, text] of Object.entries(rootFiles)) {
+        mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
+        writeFileSync(path.join(target, file), text);
+      }
+      const before = tree(target);
+      const res = await install(["--edition", "orbit", "--offline", release, "--vault", target, "--yes"]);
+      assert.notEqual(res.code, 0, `${name}: ${res.out}`);
+      assert.match(res.out, /Personal 0\.0\.1 with its old store/, name);
+      assert.match(res.out, /Upgrade to Orbit Personal 0\.0\.9/, name);
+      assert.match(res.out, /Nothing was changed/, name);
+      assert.deepEqual(tree(target), before, name);
+    }
+    for (const [name, manifest] of [
+      ["Corrupt Personal Manifest", "plugins/orbit-personal/manifest.json"],
+      ["Corrupt Identity Manifest", "plugins/orbit-identity/manifest.json"],
+    ]) {
+      const target = vault(name, { plugins: ["other-plugin"], files: { [manifest]: "{bad\n" } });
+      const before = tree(target);
+      const res = await install(["--edition", "orbit", "--offline", release, "--vault", target, "--yes"]);
+      assert.notEqual(res.code, 0, `${name}: ${res.out}`);
+      assert.match(res.out, /cannot be read as JSON/, name);
+      assert.match(res.out, /Personal 0\.0\.1/, name);
+      assert.match(res.out, /Nothing was changed/, name);
+      assert.deepEqual(tree(target), before, name);
+    }
+    const bad = vault("Bad List", { plugins: null, files: { "community-plugins.json": "{bad\n" } });
+    const badBefore = tree(bad);
+    const badRes = await install(["--edition", "orbit", "--offline", release, "--vault", bad, "--yes"]);
+    assert.notEqual(badRes.code, 0, badRes.out);
+    assert.match(badRes.out, /not a list of plugin IDs/);
+    assert.deepEqual(tree(bad), badBefore);
+    const outside = path.join(root, "outside-folder");
+    mkdirSync(outside);
+    const linked = vault("Linked Plugins Folder", { plugins: ["other-plugin"] });
+    symlinkSync(outside, path.join(linked, ".obsidian", "plugins"), "junction");
+    const linkedBefore = tree(linked);
+    const linkedRes = await install(["--edition", "orbit", "--offline", release, "--vault", linked, "--yes"]);
+    assert.notEqual(linkedRes.code, 0, linkedRes.out);
+    assert.match(linkedRes.out, /symbolic link|is a link/);
+    assert.deepEqual(tree(linked), linkedBefore);
+  });
+
+  it("moves main.js into place last in install.sh so an interrupted install leaves a whole old or new program", { tags: ["system.install-recovery"] }, async t => {
+    const { install, root, vault } = createInstaller(t);
+    const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: writeOrbitBuild(path.join(root, "build")), edition: "orbit" }).out;
+    const bin = path.join(root, "order-bin");
+    mkdirSync(bin);
+    const log = path.join(root, "mv-order.log");
+    writeFileSync(path.join(bin, "mv"), `#!/bin/sh\nfor last in "$@"; do :; done\nprintf '%s\\n' "$last" >> '${log}'\nexec /bin/mv "$@"\n`, { mode: 0o755 });
+    const target = vault("Order Vault", { plugins: ["other-plugin"] });
+    const res = await install(["--edition", "orbit", "--offline", release, "--vault", target, "--yes"], {
+      env: { PATH: bin + path.delimiter + process.env.PATH },
+    });
+    assert.equal(res.code, 0, res.out);
+    const moves = readFileSync(log, "utf8").split("\n").filter(Boolean).map(file => path.basename(file));
+    assert.deepEqual(moves, ["styles.css", "manifest.json", "main.js", "community-plugins.json"]);
   });
 });

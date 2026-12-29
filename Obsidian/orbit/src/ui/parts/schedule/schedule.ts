@@ -1394,7 +1394,7 @@ export const Schedule = component({
             onClick: () => toggleFold(key),
           },
           createElement(Icon, { name: row.folded ? "chevron-right" : "chevron-down" }),
-          createElement("span", ui.at("tree-group-name"), ui.say(row.name)),
+          createElement("span", { ...ui.at("tree-group-name"), title: ui.say(row.name) }, ui.say(row.name)),
           createElement("span", ui.at("count"), row.count)));
       }
       const { entry, depth, hasChildren, folded: isFolded } = row;

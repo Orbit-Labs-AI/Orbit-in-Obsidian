@@ -154,7 +154,7 @@
 
   .orbit-table-path {
     position: absolute;
-    inset-inline: calc(-1 * var(--orbit-gutter)) 0;
+    inset-inline: 0;
     z-index: 4;
   }
 
@@ -190,7 +190,7 @@
       }
 
       .orbit-table-dense[data-picks] .orbit-stem-pick {
-        inset-inline-start: 0;
+        inset-inline-start: calc(var(--orbit-gutter) - 32px);
         inline-size: 14px;
         block-size: 14px;
         inset-block-start: calc(var(--orbit-stem) + (var(--orbit-lead) - 14px) / 2);

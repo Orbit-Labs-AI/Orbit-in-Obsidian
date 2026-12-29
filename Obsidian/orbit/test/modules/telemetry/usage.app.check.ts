@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { compileBundle, receiver, writePlugin } from "../../../scripts/build.ts";
 import { serve } from "../../../server/telemetry/server.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+import { Hand } from "../../e2e/hand.ts";
 import { linesOf, newStore, scratch } from "../../server/telemetry/kit.ts";
 
 test("the first page and Maintenance control the sender and the receipt shows exactly what reached loopback", { timeout: 150_000 }, async t => {
@@ -25,23 +25,40 @@ test("the first page and Maintenance control the sender and the receipt shows ex
   try {
     await session.launch({ enableOrbit: true });
     const resize = (width: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
-    await hand.until("the usage switch on the first page", () => /Sends Orbit's makers.*never contains note text|向开发者发送.*从不包含笔记内容/s.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
+    await hand.until("the usage disclosure on the first page", () => {
+      const sheet = document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? "";
+      return /off by default/i.test(sheet) && /sends its makers/.test(sheet) || sheet.includes("默认关闭") && sheet.includes("会向开发者发送");
+    });
     assert.equal(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.part("telemetry").state), "running");
     await resize(360);
     await hand.picture("first");
-    const zh = await hand.run(() => document.body.innerText.includes("向开发者发送"));
+    const zh = await hand.run(() => document.body.innerText.includes("默认关闭"));
+    const sheet = await hand.run(() => document.querySelector<HTMLElement>(".orbit-setting-sheet")!.innerText);
+    assert.ok(zh
+      ? sheet.includes("会向开发者发送") && sheet.includes("从不包含笔记内容、标题、路径和姓名") && sheet.includes("打开或关闭开关")
+      : /sends its makers/.test(sheet) && /never note text, titles, paths or names/.test(sheet) && /turn it on or off/i.test(sheet));
     const turn = async (on: boolean) => {
       await hand.clickOn(".orbit-setting-sheet [role=switch]");
       await hand.until(on ? "it is on" : "it is off", on => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === String(on), on);
     };
-    if (await hand.run(() => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") !== "true")) await turn(true);
-    await turn(false);
+    assert.equal(await hand.run(() => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked")), "false");
+    await turn(true);
+    await hand.press("back to the default", zh ? "恢复为“关”" : "Back to “Off”");
+    await hand.until("the switch is off again", () => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === "false");
     assert.equal((await linesOf(place.folder)).length, 0);
     await turn(true);
-    await pastFirstPage(hand);
+    await hand.press("start", zh ? "开始使用" : "Start");
+    await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
+    await hand.until("the first page was recorded and the sender began counting", async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const started = orbit.part("config").of.collections.find((one: any) => one.id === "config.start");
+      if (orbit.me.get(started, "here")?.told?.includes("telemetry.send") !== true) return false;
+      await orbit.me.call(orbit.named("telemetry.save"), {});
+      const journal = orbit.part("telemetry").of.collections[0];
+      return (orbit.me.get(journal, "here")?.days.length ?? 0) > 0;
+    });
     await hand.run(async () => {
       const { app } = window as any;
-      app.vault.setConfig("settingsPopoutWindow", false);
       const { orbit } = app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("inbox.list"), {});
       orbit.report("inbox.list", new TypeError("synthetic failure"));
@@ -69,10 +86,14 @@ test("the first page and Maintenance control the sender and the receipt shows ex
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
     });
+    await hand.until("the usage disclosure beside the switch in Settings", (words: string) => document.body.innerText.includes(words), zh ? "从不包含笔记内容、标题、路径和姓名" : "never note text, titles, paths or names");
+    const maintenance = await hand.run(() => document.body.innerText);
+    assert.ok(zh ? maintenance.includes("打开或关闭开关") : /turn it on or off/i.test(maintenance));
     const see = zh ? "看看发送过什么" : "See what was sent";
     await hand.until("the Maintenance action is fully on the page", name => {
       const action = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(row => row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name)?.querySelector("button");
       if (!action) return false;
+      action.scrollIntoView({ block: "center" });
       const { left, right, top, height } = action.getBoundingClientRect();
       return left > 0 && right < innerWidth && action.contains(document.elementFromPoint(right - 5, top + height / 2));
     }, see);
@@ -99,7 +120,7 @@ test("the first page and Maintenance control the sender and the receipt shows ex
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       await hand.until("theme", dark => document.body.classList.contains("theme-dark") === dark, dark);
       await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-      assert.ok(await hand.run(() => [...document.querySelectorAll(".orbit-dialog")].every(el => el.scrollWidth <= el.clientWidth + 1)));
+      assert.ok(await hand.run(() => [...document.querySelectorAll(".orbit-dialog-inside")].every(el => el.scrollWidth <= el.clientWidth + 1)));
       await hand.picture(dark ? "dark" : "light");
     }
     await hand.key("Escape", "Escape", 27);

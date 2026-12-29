@@ -12,6 +12,8 @@ export function lacks(): Name | null {
   return null;
 }
 
+const FRAME_FALLBACK_MS = 200;
+
 export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }, life: AbortSignal, mobile = false): Clock {
   const listeners = new Set<() => void>();
   const frames = new Set<() => void>();
@@ -72,10 +74,22 @@ export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }
       AbortSignal.any([life, signal]).addEventListener("abort", () => listeners.delete(tell), { once: true });
     },
     frame: () => schedule(life, page.hidden ? timeout(0) : done => {
-      const finish = () => { frames.delete(cancel); done(); };
-      const id = requestAnimationFrame(finish);
-      const cancel = () => { cancelAnimationFrame(id); finish(); };
+      let id: number | undefined, fallback: ReturnType<typeof setTimeout> | undefined, settled = false;
+      function finish() {
+        if (settled) return;
+        settled = true;
+        if (fallback !== undefined) { clearTimeout(fallback); fallback = undefined; }
+        frames.delete(cancel);
+        done();
+      }
+      function cancel() {
+        if (settled) return;
+        if (id !== undefined) cancelAnimationFrame(id);
+        finish();
+      }
       frames.add(cancel);
+      id = requestAnimationFrame(finish);
+      if (!settled) fallback = setTimeout(cancel, FRAME_FALLBACK_MS);
       return cancel;
     }),
     idle: () => schedule(life, page.hidden || typeof requestIdleCallback === "undefined" ? timeout(0) : done => {

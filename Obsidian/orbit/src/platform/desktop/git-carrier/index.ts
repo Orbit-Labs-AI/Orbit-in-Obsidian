@@ -11,7 +11,7 @@ import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type ExclusiveCleanup, type NoteHost, type Step } from "./exchange.ts";
 import type { DeviceSummary } from "../../../contracts/transfer.ts";
 import { Folder } from "./folder.ts";
-import { isPrivate, most, neverMoves } from "./left-out.ts";
+import { most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
 import { isKeptCopy } from "./aside.ts";
@@ -405,7 +405,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   carries(path: string, bytes: number): ReturnType<Carrier["carries"]> {
-    const why = neverMoves(path) ?? (isPrivate(path) ? "private" : bytes > most ? "too-large" : null);
+    const why = neverMoves(path) ?? (bytes > most ? "too-large" : null);
     return why ? { yes: false, why, says: heldReasons[why] } : { yes: true };
   }
 
@@ -421,6 +421,12 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   choices(path: string) { return this.#opened?.exchange.choices(path) ?? null; }
+
+  incomingDetails(path: string) { return this.#opened?.exchange.incomingDetails(path) ?? null; }
+
+  compare(path: string, signal: AbortSignal) {
+    return this.#opened ? this.#opened.exchange.compare(path, signal) : Promise.resolve(null);
+  }
 
   async choose(path: string, version: string, action: HeldAction, signal: AbortSignal) {
     await this.#round;

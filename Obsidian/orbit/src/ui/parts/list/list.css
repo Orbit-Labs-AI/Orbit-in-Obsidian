@@ -176,10 +176,21 @@
     margin-block-start: 2px;
   }
 
+  .orbit-list:not([data-slim]) .orbit-list-under {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+
   /* The step of a level is counted in letters, so the smaller size belongs to the words and not to the line that goes in. */
-  .orbit-list-under > .orbit-list-fact {
+  .orbit-list .orbit-list-under > .orbit-list-fact {
     flex: 0 99999 auto;
     min-inline-size: 0;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .orbit-list .orbit-stem-sign {
+    inline-size: max(16px, 1em);
   }
 
   .orbit-list-under > .orbit-list-fact[data-end] {
@@ -262,7 +273,8 @@
     }
 
     @container orbit (inline-size >= 860px) {
-      .orbit-page-body .orbit-list[data-picks] {
+      .orbit-page-body .orbit-list[data-picks],
+      .orbit-page-body .orbit-list.orbit-stems:has(.orbit-checkbox) {
         --orbit-pick: 0px;
       }
 
@@ -275,10 +287,12 @@
     }
   }
 
-  .orbit-list-counts > .orbit-button {
-    min-block-size: 0;
-    padding-block: 0;
-    margin-inline-start: 0;
+  @media (hover: hover) {
+    .orbit-list-counts > .orbit-button {
+      min-block-size: 0;
+      padding-block: 0;
+      margin-inline-start: 0;
+    }
   }
 
   .orbit-list-name > .orbit-stems-tools {

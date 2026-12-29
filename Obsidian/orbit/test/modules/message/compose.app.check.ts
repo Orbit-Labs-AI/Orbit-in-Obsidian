@@ -109,7 +109,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
     const addTitleBtn = [...dlg.querySelectorAll<HTMLElement>("button")].find(b => b.innerText.trim() === "Add a title");
     const titleInputs = [...dlg.querySelectorAll<HTMLInputElement>("input")].filter(i => i.getClientRects().length > 0);
     return {
-      hasReadsLine: text.includes("Reads:"),
+      hasReadsLine: text.includes("Readers:"),
       accentCount: accentButtons.length,
       accentLabels: accentButtons.map(b => b.innerText.trim()),
       askBeforeFoot: Boolean(askSlot && foot && askSlot.nextElementSibling === foot),
@@ -266,6 +266,14 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.reach("pick alphaino", () => document.querySelector(".orbit-picker-list [role=option]"));
   await hand.press("close multi picker", "Done");
   await hand.until("recipient re-selected", () => document.querySelectorAll(".orbit-dialog .orbit-filter-chip").length === 1);
+
+  await hand.reach("leave agent as reader without waking it", () => {
+    return [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-slot='ask'] button")].find(b => b.innerText.includes("keep only the name"));
+  });
+  await hand.until("no model account ask-slot clears after leaving the agent out", () => {
+    const slot = document.querySelector<HTMLElement>(".orbit-dialog [data-slot='ask']");
+    return !slot || slot.innerText.trim() === "";
+  });
 
   await hand.reach("press Send after fixing recipient", () => document.querySelector(".orbit-dialog .orbit-composer-foot button.mod-cta"));
   await waitDialogClosed();

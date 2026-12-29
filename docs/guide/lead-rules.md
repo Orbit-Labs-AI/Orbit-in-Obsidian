@@ -8,7 +8,7 @@ Use folder rules to say who may edit a note. To keep a path protected even when 
 
 Open **Who can edit…** from a folder or note menu. A maintainer can name the people in charge, describe their responsibilities and choose who else can edit. Hover over a path or focus it to see the people and responsibilities inherited from a folder above it.
 
-With **Enforce folder edit rules** off, the notice is a reminder. With it on, a restricted note opens read-only. **Ask to edit** creates a task for the person in charge. A lock still prevents edits even when the team only uses reminders.
+With **Enforce folder edit rules** off, the notice is a reminder. With it on, a restricted note opens read-only and arriving Git changes from someone who was not allowed to edit under the rule that stood at that commit are held on every device without overwriting local text. **Ask to edit** creates a task for the person in charge. A lock still prevents edits even when the team only uses reminders.
 
 When Orbit holds back an edit, it stays on this device. A move and a replacement at its old path wait together. Granting access lets Git sync retry. To use the other version instead, open **Sync** and choose it for the file or the displayed batch. Orbit keeps a local copy first and stops if a version changed.
 
@@ -26,6 +26,8 @@ Team members can [archive, delete and restore files](files.md) where the rules a
 
 Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Mass-deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
+If a synced change to team permissions, approved plugin builds or shared settings does not take effect, open **Team**, then **Advanced**. Orbit shows the name on the record and the item it could not verify. The previous verified value still applies. Check the device and its owner before making the change again. A verified Git roster takes precedence over a synced list.
+
 ## Show the rules in a note
 
 Use an `orbit` code block with `access:` on the first line. Add `under: Finance` to limit the list to that folder. Choose a path to open its permissions. Private rules are omitted. An older `orbit-access` block still accepts the folder on its first line.
@@ -34,7 +36,7 @@ Use an `orbit` code block with `access:` on the first line. Add `under: Finance`
 
 Orbit checks your current rights before it saves a change, including when you undo a change or choose a version after a conflict. Only a maintainer can change the team’s startup list. That role does not let you change someone else’s personal startup list, rename their saved board view, or take back their review decision. If one change is refused, Orbit saves none of the changes in that action.
 
-A maintainer can review incoming Git commits that cross the current edit rules, even when the author’s GitHub login is unknown. Clearing the reviewed entries does not change the files or undo the commits.
+When **Enforce folder edit rules** is on, arriving edits, deletions and moves against the commit-time rule are held on the **Sync** page instead of silently replacing local text. Authorship comes from a device-signed Orbit push attestation or a verified SSH commit signature, never an unverified Git email address; an unknown author is shown as unknown and held where a rule names people. Someone who looks after the place (or a maintainer) can open the **Sync** page to compare both versions and take the change back or keep it in one step. A maintainer can also review the audit list of crossed commits on the **Sync** page; clearing reviewed entries removes only the list items.
 
 Files that were already pushed to Git before being excluded remain in the remote repository until removed from the remote and its history. Stopping sync does not erase earlier copies.
 

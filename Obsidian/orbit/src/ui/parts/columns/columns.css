@@ -374,6 +374,16 @@
     flex-wrap: nowrap;
   }
 
+  .orbit-columns-path .orbit-path-item {
+    min-inline-size: 0;
+  }
+
+  .orbit-columns-path .orbit-path[data-line] .orbit-path-step {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
   .orbit-columns-path .orbit-path-item:first-child:not(:last-child) {
     flex: none;
     max-inline-size: 45%;

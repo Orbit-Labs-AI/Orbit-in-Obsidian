@@ -2,6 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import type { End, Life } from "../../life.ts";
+import { frontsChanged } from "../../layers.ts";
 import { clamp } from "../../place.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -61,7 +62,7 @@ function still({ scroller, text }: MarginLines, change: () => void) {
   if (first && before !== undefined && scroller.scrollTop > 0) scroller.scrollTop += first.getBoundingClientRect().top - before;
 }
 
-const inLayer = (node: Node | null): boolean => node instanceof Element && Boolean(node.closest(".orbit-menu, .orbit-popover"));
+const inLayer = (node: Node | null): boolean => Boolean((node as Element | null)?.closest?.(".orbit-menu, .orbit-popover"));
 
 export const Margin = component({
   id: "margin",
@@ -188,11 +189,15 @@ export const Margin = component({
     return life.after(wait, () => { if (over.peek() && !hasSelection() && ground.clock.now() - lastTypedAt >= TYPE_QUIET_MS) rests.value = true; });
   });
 
+  let openCard: Element | null = null;
+  life.own(() => { if (openCard) frontsChanged(ground); });
   ui.drawn(() => {
     const now = new Map([...root.current?.querySelectorAll<HTMLElement>(":scope > [data-card]") ?? []].map(element => [element.dataset.card!, element] as const));
     for (const [id, element] of drawn) if (now.get(id) !== element) { sizes.delete(element); drawn.delete(id); }
     for (const [id, element] of now) if (!drawn.has(id)) { drawn.set(id, element); if (!asMarks.peek()) sizes.add(element); }
     arrange();
+    const shown = root.current?.querySelector(":scope > .orbit-margin-card[data-open]") ?? null;
+    if (shown !== openCard) { openCard = shown; frontsChanged(ground); }
     const open = content.peek()?.open, page = root.current?.ownerDocument;
     if (hadFocus && page && (page.activeElement === page.body || !page.activeElement)) (root.current!.querySelector<HTMLElement>(open == null ? `[data-card="${CSS.escape(last ?? "")}"] > button` : ":scope > [data-open]"))?.focus({ preventScroll: true });
     hadFocus = false;

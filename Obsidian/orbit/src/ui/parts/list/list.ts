@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type State } from "../../component.ts";
 import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
-import { drawCell, entryProps, isNothing, type Entries, type Fact, type Row } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Row } from "../../entries.ts";
 import { hint, isCut } from "../../hint.ts";
 import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
 import { standing } from "../../outline.ts";
@@ -16,7 +16,7 @@ import { fill, inLanguage, type Words } from "../../words.ts";
 /** Lengths in letters, so that larger type makes fewer columns instead of a shorter name. */
 const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2;
 /** What gives way in a narrow place shows itself in full to whoever points at it. */
-const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact";
+const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts";
 const WORDS = { ...entryWords, under: ["标题下：{names}", "Below the title: {names}"] } as const satisfies Record<string, Words>;
 
 type How = EntryLayout & Pick<Entries<Row>, "more"> & { readonly beside: number; readonly signs: number; readonly slim: boolean; readonly finger: boolean };
@@ -38,18 +38,22 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
   const name = createElement("div", { ...at("name"), role: "gridcell" }, begin,
     createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
-  if (!slim) return [
-    name,
-    facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
-    acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
-  ];
+  const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
+  if (!slim) {
+    const lost = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [shown({ fact, words: drawn[place] })]);
+    return [
+      name,
+      facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
+      acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
+      lost.length > 0 && cell("under", lost),
+    ];
+  }
   /** Two at most stand below the name: quiet words at the left and what ends the line, such as a day, at the right. */
   const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
-  const fact = ({ fact, words }: typeof told[number], last: boolean) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
-  const second = [...quiet, ...first.map(one => fact(one, false)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
+  const second = [...quiet, ...first.map(one => shown(one)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
   /** A day alone needs no line of its own: it ends the first one. */
-  const under = second.length && end ? [...second, fact(end, true)] : second;
-  return [name, !second.length && end && cell("end", fact(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
+  const under = second.length && end ? [...second, shown(end, true)] : second;
+  return [name, !second.length && end && cell("end", shown(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
 }
 /** Where a line stands. The focus, the place and news above change only this. */
 export const List = component({
@@ -107,9 +111,21 @@ export const List = component({
         if (size !== em.peek()) { em.value = size; measure(); }
         room.value = Math.floor(width / size * 10) / 10;
       });
+      const size = parseFloat(ground.win.peek().getComputedStyle(root.current).fontSize);
+      if (size > 0) { em.value = size; room.value = Math.floor(root.current.getBoundingClientRect().width / size * 10) / 10; measure(); }
     }
     set.settle();
     measure();
+  });
+  ui.life.effect(() => {
+    void ui.host.css?.value;
+    if (!root.current) return;
+    const size = parseFloat(ground.win.peek().getComputedStyle(root.current).fontSize);
+    if (!(size > 0)) return;
+    const changed = size !== em.peek();
+    em.value = size;
+    room.value = Math.floor(root.current.getBoundingClientRect().width / size * 10) / 10;
+    if (changed) measure();
   });
 
   return ({ label, name, heads, empty, chosen, facts, onOpen }) => {

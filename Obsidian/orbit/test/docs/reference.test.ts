@@ -23,6 +23,7 @@ function createFixtureRepo(): string {
   mkdirSync(join(dir, "Obsidian/orbit/registry/old"), { recursive: true });
   mkdirSync(join(dir, "Obsidian/orbit/scripts/settings"), { recursive: true });
   mkdirSync(join(dir, "docs/guide"), { recursive: true });
+  mkdirSync(join(dir, "docs/wiki"), { recursive: true });
 
   writeFileSync(
     join(dir, "Obsidian/orbit/registry/modules.jsonl"),
@@ -182,6 +183,8 @@ function createFixtureRepo(): string {
       '  what: { en: "Runs small demonstrations in a vault.", zh: "在仓库中运行小型演示。" },',
       "  operations: { runOp },",
       "  settings: [autoRun],",
+      '  collections: [{ id: "demo.notes", feature: "demo.run", name: { en: "Notes", zh: "笔记" } }],',
+      '  events: [{ id: "demo.created", feature: "demo.run", name: { en: "Created", zh: "已创建" } }],',
       "  gives: [",
       '    { kind: "command", id: "demo.run", feature: "demo.run", to: { id: "ways" }, replaces: ["team/orbit-demo/command/old-run"], data: { kind: "command", invokes: runOp, hotkey: "Mod+Shift+D" } },',
       "  ],",
@@ -318,6 +321,10 @@ function createFixtureRepo(): string {
   writeFileSync(
     join(dir, "docs/guide/demo.zh-CN.md"),
     "# 示例指南\n\n[English](demo.md) | 简体中文\n\n使用 `demo.run` 或查看[示例](demo.zh-CN.md)。\n",
+  );
+  writeFileSync(
+    join(dir, "docs/wiki/demo.md"),
+    "# Demo wiki\n\nCall `demo.run`, set `demo.auto-run`, watch `demo.created`, keep `demo.notes`, and read `demo.plain-auto`.\n",
   );
 
   return dir;
@@ -500,6 +507,46 @@ describe("reference generator and stale/name checks", () => {
       const guideFaults = await checkDeclaredNames(dir);
       assert.ok(guideFaults.some(f => f.file === "docs/guide/demo.md" && f.message.includes("demo.ghost-op")));
       assert.ok(guideFaults.some(f => f.file === "docs/guide/demo.md" && f.message.includes("config.missing-setting")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts declared events, collections and features in wiki pages and still reports invented names", async () => {
+    const dir = createFixtureRepo();
+    try {
+      assert.deepEqual(await checkDeclaredNames(dir), []);
+      const wiki = join(dir, "docs/wiki/demo.md");
+      writeFileSync(wiki, readFileSync(wiki, "utf8").replace("watch `demo.created`", "watch `demo.ghost-event`").replace("keep `demo.notes`", "keep `demo.ghost-collection`").replace("read `demo.plain-auto`", "read `demo.ghost-feature`"));
+      const faults = await checkDeclaredNames(dir);
+      for (const id of ["demo.ghost-event", "demo.ghost-collection", "demo.ghost-feature"]) {
+        assert.ok(faults.some(fault => fault.file === "docs/wiki/demo.md" && fault.message.includes(id)), JSON.stringify(faults));
+      }
+      for (const id of ["demo.created", "demo.notes", "demo.plain-auto", "demo.run", "demo.auto-run"]) {
+        assert.ok(!faults.some(fault => fault.message.includes(id)), id + " " + JSON.stringify(faults));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists for agents only operations, and marks those that only a person may call", async () => {
+    const dir = createFixtureRepo();
+    try {
+      const contract = join(dir, "Obsidian/orbit/src/contracts/demo.ts"), wiki = join(dir, "docs/wiki/demo.md"), start = readFileSync(wiki, "utf8");
+      const table = (heading: string, row: string) => writeFileSync(wiki, start + "\n### " + heading + "\n\n| To do | Operation |\n| --- | --- |\n" + row + "\n");
+      const found = async () => (await checkDeclaredNames(dir)).filter(fault => fault.file === "docs/wiki/demo.md").map(fault => fault.message);
+      table("What an agent can do", "| Run it | `demo.run` |");
+      assert.deepEqual(await found(), []);
+      table("What an agent can do", "| Run it | `demo.plain-auto` |");
+      assert.equal((await found()).length, 1);
+      writeFileSync(contract, readFileSync(contract, "utf8").replace('id: "demo.run", feature: "demo.run", does: "write", agent: "asks"', 'id: "demo.run", feature: "demo.run", does: "write", agent: "never"'));
+      for (const [heading, plain, marked] of [["What an agent can do", "| Run it |", "| Run it (person only) |"], ["Agent 能做什么", "| 运行 |", "| 运行（仅本人） |"]] as const) {
+        table(heading, plain + " `demo.run` |");
+        assert.ok((await found()).some(message => message.includes("only a person may call it")), heading);
+        table(heading, marked + " `demo.run` |");
+        assert.deepEqual(await found(), []);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -40,6 +40,8 @@
 {"old":"sync/access.discard-held","to":"access.held-actions"}
 {"old":"sync/access.wait-together","to":"access.wait-together"}
 {"old":"sync/conflict.rights","to":"access.conflict-right"}
+{"old":"team/orbit-identity/record/Collaboration/records/tasks-db/<YYYY-MM>/<login>--<device>.json","reader":"Obsidian/orbit/src/shared/old-documents.ts#readPolicyDocuments","test":"Obsidian/orbit/test/modules/access/old.test.ts#an earlier clock cannot undo a move, and a replacement at the old path gets only its own rule","successor":["record:access.places","record:task.tasks"]}
+{"old":"team/orbit-identity/record/Tools/obsidian/access.json","reader":"Obsidian/orbit/src/modules/access/old.ts#oldPlaces","test":"Obsidian/orbit/test/modules/access/old.test.ts#a partial access.json is retried and reported, never overwrites the last imported restriction or the source"}
 {"old":"work/access.admin-items","to":"access.admin-work"}
 {"old":"work/access.folder-rules","to":"access.task-guards"}
 {"old":"work/access.page-properties","to":"access.note-policy","why":"Uses one priority and edit-policy dialog across the editor, status bar, Mentions and task details."}
