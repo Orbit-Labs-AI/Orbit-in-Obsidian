@@ -83,12 +83,16 @@ test("task passages attach fresh selections and existing anchors, undo together,
 
 test("private, missing, renamed and deleted note passages never leak words to unauthorized readers", async () => {
   const world = new World(41), hub = new Hub(world);
-  const taskMod: Module = {
+  const aliceTask: Module = {
     of: taskModule,
     load: async () => ({ default: createTaskModule({ fileKnown: file => file === "file:secret0001" }) }),
   };
-  const alice = new TeamDevice(world, [project, detail, editor, access, anchorStand, taskMod], "gh-alice");
-  const bob = new TeamDevice(world, [project, detail, editor, access, anchorStand, taskMod], "gh-bob");
+  const bobTask: Module = {
+    of: taskModule,
+    load: async () => ({ default: createTaskModule({ fileKnown: () => false }) }),
+  };
+  const alice = new TeamDevice(world, [project, detail, editor, access, anchorStand, aliceTask], "gh-alice");
+  const bob = new TeamDevice(world, [project, detail, editor, access, anchorStand, bobTask], "gh-bob");
   const oa = await start(alice, ["anchor", "task"]), ob = await start(bob, ["anchor", "task"]);
 
   const secretAnchor = (await world.finish(oa.me.call(createAnchor, {
@@ -116,8 +120,9 @@ test("private, missing, renamed and deleted note passages never leak words to un
   await world.finish(hub.meet(alice, "git"));
   await world.finish(hub.meet(bob, "git"));
   const bobWithHiddenFile = await world.finish(ob.me.call(getTask, { task: taskKey }));
-  assert.equal(bobWithHiddenFile.out.passages.rows.length, 1);
-  assert.equal(JSON.stringify(bobWithHiddenFile.out).includes("Top secret"), true);
+  assert.equal(bobWithHiddenFile.out.passages.rows.length, 0);
+  assert.equal(bobWithHiddenFile.out.partial, true);
+  assert.equal(JSON.stringify(bobWithHiddenFile.out).includes("Top secret"), false);
   const bobHiddenAnchor = visiblePassages(ob.me, [{ anchor: "anchor:other0001" as AnchorKey, words: "Hidden secret words" }], () => true);
   assert.equal(bobHiddenAnchor.shown.length, 0);
   assert.equal(bobHiddenAnchor.partial, true);
