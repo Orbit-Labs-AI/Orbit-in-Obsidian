@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, cancelTask, createTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { Refusal, resolveConflict, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { addDays, localDay } from "../../../src/shared/day.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import { Page, reasonOf, type Rival } from "../../../src/modules/detail/page.ts";
@@ -200,14 +201,14 @@ test("where a task belongs is changed on its page and on an empty one: a project
 });
 
 test("a step is told with a way back, and undo takes back the last thing one did here", async () => {
-  const { world, me, told, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
+  const { world, me, told, make, open } = await alone(), [key] = await make({ title: "One" }), before = me.get(tasks, key!)?.due, page = await open(key!);
   strictEqual(await world.finish(page.take(step(page, "start"), "click")), true);
   strictEqual(told[0]!.says.en, "In progress");
   await world.finish(told[0]!.undo!(click));
   strictEqual(me.get(tasks, key!)?.status, "todo");
   await world.finish(page.change("due", "2027-01-01"));
   strictEqual(await world.finish(page.undo()), true);
-  strictEqual(me.get(tasks, key!)?.due, null);
+  strictEqual(me.get(tasks, key!)?.due, before);
   strictEqual(await world.finish(page.undo()), false);
 });
 
@@ -237,14 +238,15 @@ test("each empty page keeps its own words and place; another begins empty, and t
   blank().change("title", "Words for the guide");
   await world.finish(desk.closed(desk.top!));
   deepStrictEqual(told.map(note => [note.title, note.says.en]), [["Words for the guide", "It isn’t created yet; what you wrote is kept."]]);
+  const week = addDays(localDay(world.now), 7);
   await world.finish(desk.openNew("task.create", { project: other }));
-  deepStrictEqual([blank().values.peek(), desk.waiting.peek().map(one => one.title)], [{ project: other }, ["Words for the guide"]]);
+  deepStrictEqual([blank().values.peek(), desk.waiting.peek().map(one => one.title)], [{ due: week, project: other }, ["Words for the guide"]]);
   blank().change("title", "Words for the other");
   await world.finish(desk.closed(desk.top!));
   deepStrictEqual(new Map([...me.all(blanks)].map(row => row.values as { title: string; project: string }).map(({ title, project }) => [title, project])), new Map([["Words for the guide", guide], ["Words for the other", other]]));
   strictEqual([...me.all(tasks)].length, 0);
   await world.finish(desk.resume(desk.waiting.peek().find(one => one.title === "Words for the guide")!.key));
-  deepStrictEqual(blank().values.peek(), { project: guide, title: "Words for the guide" });
+  deepStrictEqual(blank().values.peek(), { due: week, project: guide, title: "Words for the guide" });
   const made = await world.finish(desk.create(blank(), "click"));
   const row = me.get(tasks, made as TaskKey)!;
   deepStrictEqual([row.title, row.project, desk.waiting.peek().map(one => one.title), desk.top], ["Words for the guide", guide, ["Words for the other"], null]);
@@ -928,4 +930,52 @@ test("work-15: an unsaved new task offers fresh choices after another task and t
   await make({ title: "Fresh parent", tags: ["fresh-tag"] });
   ok(openBlank.code.choices("tags", null, openBlank.stay).some(one => one.title === "fresh-tag"));
   ok(openBlank.code.choices("parent", null, openBlank.stay).some(one => one.title === "Fresh parent"));
+});
+
+test("task.default-due: empty page begins with the default due day, clearing keeps due null across drafts and creation, and subtasks/no-date stay clear", { tags: ["task.default-due"] }, async () => {
+  const { world, desk, blank, me, make } = await alone(), week = addDays(localDay(world.now), 7);
+  await world.finish(desk.openNew("task.create", {}));
+  strictEqual(blank().values.peek()["due"], week);
+  strictEqual(blank().touched, false);
+  blank().change("due", null);
+  strictEqual(blank().touched, false);
+  await world.finish(desk.closed(desk.top!));
+  strictEqual([...me.all(blanks)].length, 0);
+
+  await world.finish(desk.openNew("task.create", {}));
+  blank().change("title", "No deadline");
+  blank().change("due", null);
+  strictEqual(blank().touched, true);
+  await world.finish(desk.closed(desk.top!));
+  const keptKey = desk.waiting.peek()[0]!.key;
+  await world.finish(desk.resume(keptKey));
+  strictEqual(blank().values.peek()["due"], null);
+  const noDue = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  strictEqual(me.get(tasks, noDue)?.due, null);
+
+  await world.finish(desk.openNew("task.create", { due: null }));
+  strictEqual(blank().values.peek()["due"], null);
+  blank().change("title", "From no date");
+  const fromNone = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  strictEqual(me.get(tasks, fromNone)?.due, null);
+
+  await world.finish(desk.openNew("task.create", { due: "2027-03-10" }));
+  strictEqual(blank().values.peek()["due"], "2027-03-10");
+  blank().change("title", "From calendar");
+  const fromDay = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  strictEqual(me.get(tasks, fromDay)?.due, "2027-03-10");
+
+  const [parent] = await make({ title: "Parent" }) as [TaskKey];
+  await world.finish(desk.openNew("task.create", { parent }));
+  strictEqual(blank().values.peek()["due"], undefined);
+  blank().change("title", "Child");
+  const child = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  strictEqual(me.get(tasks, child)?.due, null);
+
+  await world.finish(me.call(updateSettings, { for: "person", set: { [defaultDue.id]: 0 } }));
+  await world.finish(desk.openNew("task.create", {}));
+  strictEqual(blank().values.peek()["due"], undefined);
+  blank().change("title", "Zero setting");
+  const zero = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  strictEqual(me.get(tasks, zero)?.due, null);
 });
