@@ -44,7 +44,9 @@ class TestEl {
       readonly document: { readonly documentElement: { readonly lang: string } };
       getSelection(): { readonly isCollapsed: boolean } | null;
       getComputedStyle(): { readonly overflowY: string };
+      matchMedia(): { readonly matches: boolean };
     };
+    readonly body: object;
     readonly activeElement: TestEl | null;
     hasFocus(): boolean;
     createElement(tag: string): TestEl;
@@ -65,7 +67,9 @@ class TestEl {
         document: { documentElement: { lang } },
         getSelection: () => ({ isCollapsed: true }),
         getComputedStyle: (target?: TestEl) => ({ overflowY: target?.overflowY ?? "visible" }),
+        matchMedia: () => ({ matches: false }),
       },
+      body: {},
       activeElement: null,
       hasFocus: () => true,
       createElement: (nextTag: string) => new TestEl(nextTag, lang),

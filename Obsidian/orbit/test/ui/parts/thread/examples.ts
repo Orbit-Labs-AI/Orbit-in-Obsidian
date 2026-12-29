@@ -115,17 +115,6 @@ export const examples: readonly Example[] = [
     }),
   },
   {
-    name: ["关于整篇笔记的讨论，同一行的末尾可以去看全部讨论", "About a whole note, with the way to all threads at the end of the same line"],
-    shows: ["exchange"],
-    draw: ground => createElement(Thread, {
-      label: ["第三章讨论", "Chapter 3 thread"],
-      says: sentence(["关于整篇笔记", "About the whole note"], {}, "side"),
-      aside: createElement(UnfoldingAction, { icon: "messages-square", words: "shown", toward: "start", label: ["全部讨论", "All threads"], onPress: nothing }),
-      entries: guideEntries.slice(1),
-      composer: sampleComposer(["回复讨论…", "Reply to thread…"], ground.host.language.value),
-    }),
-  },
-  {
     name: ["Agent 正在逐行生成回答", "Live streaming agent response"],
     shows: ["streaming"],
     draw: ground => createElement(Thread, {
@@ -180,6 +169,17 @@ export const examples: readonly Example[] = [
         starters: [{ label: ["核对本章数据口径", "Check chapter measurement units"], onPick: nothing }],
       },
       composer: sampleComposer(["开始讨论…", "Start thread…"], ground.host.language.value),
+    }),
+  },
+  {
+    name: ["关于整篇笔记的讨论，同一行的末尾可以去看全部讨论", "About a whole note, with the way to all threads at the end of the same line"],
+    shows: ["exchange"],
+    draw: ground => createElement(Thread, {
+      label: ["第三章讨论", "Chapter 3 thread"],
+      says: sentence(["关于整篇笔记", "About the whole note"], {}, "side"),
+      aside: createElement(UnfoldingAction, { icon: "messages-square", words: "shown", toward: "start", label: ["全部讨论", "All threads"], onPress: nothing }),
+      entries: guideEntries.slice(1, 2),
+      composer: sampleComposer(["回复讨论…", "Reply to thread…"], ground.host.language.value),
     }),
   },
 ];

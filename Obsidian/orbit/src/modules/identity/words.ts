@@ -40,7 +40,7 @@ export const W = {
   turnOff: ["停止接受", "Stop answering"],
   rename: ["改名", "Rename"],
   remove: ["移除", "Remove"],
-  elsewhereBeside: ["在“{on}”上，可以从这里请它做事", "On {on}, can be asked from here"],
+  elsewhereBeside: ["在“{on}”上，可以从这里请它做事", "On {on}, and you can ask it from here"],
   myDevices: ["我的设备", "My devices"],
   removedDevices: ["已移除", "Removed"],
   thisDevice: ["这台设备", "This device"],

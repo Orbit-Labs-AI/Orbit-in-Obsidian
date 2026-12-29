@@ -35,6 +35,7 @@ export const words = {
   wholeNote: ["关于整篇笔记", "About the whole note"],
   oneReply: ["1 条回复", "1 reply"],
   replies: ["{n} 条回复", "{n} replies"],
+  replyCount: ["回复数", "Replies"],
   lastSaid: ["最后的评论", "Last comment"],
   lastBy: ["{who}，{when}", "{who}, {when}"],
   passage: ["“{words}”", "“{words}”"],

@@ -281,7 +281,8 @@ const IdentityPage = component(
         h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
         h(SettingGroup, { key: "devices", name: W.myDevices },
-          page.devices.map(line => lineOf(line, info, page.leads)),
+          [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
+          page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
           rows.length === 1 && h(SettingIntro, { text: info.key ? W.oneDeviceHint : W.notYetHint })),
         h(SettingGroup, { key: "agents", name: W.localAgentsHead }, page.agents.map(({ id, name, beside, turn }) => h(
           SettingItemRow,
