@@ -335,6 +335,20 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "导出",
         "en": "export"
+      },
+      {
+        "of": [
+          "lint."
+        ],
+        "zh": "笔记检查",
+        "en": "note checks"
+      },
+      {
+        "of": [
+          "template."
+        ],
+        "zh": "模板",
+        "en": "templates"
       }
     ],
     "groups": [

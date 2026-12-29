@@ -21,6 +21,8 @@
 {"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
 {"id":"forge.open","name":{"zh":"打开 GitHub","en":"Open GitHub"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
 {"id":"forge.publish-note","name":{"zh":"把这篇笔记发布到 GitHub","en":"Publish this note to GitHub"},"when":"a note is open and its project has a repository","replaces":["team/orbit-projects/command/publish","personal/orbit-projects/command/publish-note"]}
+{"id":"git.backup-now","name":{"zh":"立即备份","en":"Back up now"}}
+{"id":"git.open-backups","name":{"zh":"查看 Git 备份","en":"Show Git backups"}}
 {"id":"graph.open","name":{"zh":"打开依赖图","en":"Open the dependency graph"}}
 {"id":"history.open","name":{"zh":"查看修改记录","en":"Show the history of this note"},"when":"a note is open","replaces":["personal/orbit-personal/command/show-history"]}
 {"id":"identity.open","name":{"zh":"打开身份与设备","en":"Open identity and devices"},"replaces":["team/orbit-identity/command/open-identity","team/orbit-identity/command/publish-member-card"]}
@@ -30,8 +32,8 @@
 {"id":"layout.open-offers","name":{"zh":"打开窗口布局和标签页","en":"Open window layout and tabs"}}
 {"id":"layout.reset-text-width","name":{"zh":"恢复默认正文宽度","en":"Reset text width"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-reset","personal/orbit-personal/command/text-width-reset"]}
 {"id":"layout.widen-text","name":{"zh":"加宽正文","en":"Make text wider"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-wider","personal/orbit-personal/command/text-width-wider"]}
-{"id":"lifecycle.archive","name":{"zh":"归档这篇笔记","en":"Archive this note"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}
-{"id":"lifecycle.restore","name":{"zh":"恢复这篇归档的笔记","en":"Restore this archived note"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
+{"id":"lifecycle.archive","name":{"zh":"归档","en":"Archive"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}
+{"id":"lifecycle.restore","name":{"zh":"恢复","en":"Restore"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"team"}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"notify.send-test","name":{"zh":"发送测试横幅","en":"Send a test banner"},"replaces":["team/orbit-notify/command/send-test-banner","personal/orbit-notify/command/send-test-banner","team/orbit-notify/command/request-permission","team/orbit-notify/command/retry-banners"]}

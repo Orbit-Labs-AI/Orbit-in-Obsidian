@@ -289,8 +289,86 @@
     cursor: pointer;
   }
 
-  .orbit-columns-entry[data-lifted] {
-    background: color-mix(in srgb, var(--orbit-here) 10%, var(--orbit-ground));
+  .orbit-columns-entry[data-lifted],
+  .orbit-columns-entry[data-chosen] {
+    background: var(--orbit-chosen);
+  }
+
+  .orbit-columns-bands,
+  .orbit-columns-band-single {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75em;
+    min-block-size: 0;
+    overflow: auto;
+  }
+
+  .orbit-columns-band-columns {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    display: grid;
+    gap: 0.75em;
+    padding-block: 0.375em;
+    background: var(--orbit-ground);
+    border-block-end: 1px solid var(--orbit-line);
+  }
+
+  .orbit-columns-band-col-head {
+    display: flex;
+    align-items: center;
+    gap: 0.375em;
+    padding-inline: 0.5em;
+    font-weight: 600;
+  }
+
+  .orbit-columns-band {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375em;
+    border-block-end: 1px solid var(--orbit-line);
+    padding-block-end: 0.5em;
+  }
+
+  .orbit-columns-band-head {
+    position: sticky;
+    inset-block-start: 2.25em;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.375em;
+    min-block-size: var(--orbit-target);
+    padding-inline: 0.25em;
+    background: var(--orbit-ground);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .orbit-columns-band-cells {
+    display: grid;
+    gap: 0.75em;
+    align-items: start;
+  }
+
+  .orbit-columns-band-cell {
+    min-block-size: 1.5em;
+    padding-inline: 0.375em;
+    border-radius: var(--orbit-round);
+  }
+
+  .orbit-columns-band-cell[data-empty] {
+    min-block-size: 1em;
+  }
+
+  .orbit-columns-band-cell[data-target="yes"],
+  .orbit-columns-band[data-target="yes"] {
+    background: var(--orbit-touched);
+    outline: 1px solid var(--orbit-here);
+  }
+
+  .orbit-columns-band-cell[data-target="no"],
+  .orbit-columns-band[data-target="no"] {
+    outline: 1px dashed var(--orbit-crit);
   }
 
   .orbit-columns-line {

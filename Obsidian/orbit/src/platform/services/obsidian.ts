@@ -59,11 +59,13 @@ import { createObsidianSplitHost } from "./split-host.ts";
 import { createMoveHost, createLinkHost } from "./split-moves.ts";
 import { linkHost, moveHost } from "../../contracts/split-moves.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { copies, noteLinks, ownWays, type Copies, type NoteLinks, type OwnWays } from "../../contracts/lifecycle.ts";
 import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
@@ -209,6 +211,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
   const filesCtrl = createObsidianFiles({
     protection: protectedFiles,
+    desktop,
     app,
     clock: time,
     emit: (sig, change) => { bridge.emit(sig, change); },
@@ -356,6 +359,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<SplitHostAdapter>(splitHost, splitHostSvc),
     offer(moveHost, createMoveHost(app)), offer(linkHost, createLinkHost(app)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
+    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);

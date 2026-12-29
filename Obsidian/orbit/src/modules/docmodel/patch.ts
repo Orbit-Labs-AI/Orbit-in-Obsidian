@@ -452,12 +452,17 @@ function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {
   return spans
 }
 
-function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, skipBackCheck = false, original?: string): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
+function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, skipBackCheck = false, original?: string, undo?: readonly Change[]): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
   let failure: Refusal = { edit: 0, why: "spills" }
   for (const loose of [false, true]) {
     const refused: Refusal[] = [], steps: Step[] = []
     edits.forEach((edit, i) => { try { steps.push(step(tree, resolve, edit, i, loose)) } catch (error) { if (!(error instanceof Refused)) throw error; refused.push(error.refusal) } })
     if (refused[0]) return { refused: refused as [Refusal, ...Refusal[]] }
+    if (edits.length === 1 && edits[0]!.do === "remove" && undo?.length === 1) {
+      const removed = steps[0]!.changes[0]!, inverse = undo[0]!
+      if (!removed.insert && !inverse.insert && removed.to === inverse.to && removed.from === inverse.from + 1 && tree.text[inverse.from] === "\n")
+        steps[0] = { ...steps[0]!, changes: undo }
+    }
     const changes = steps.flatMap(s => s.changes), editOf = steps.flatMap((s, edit) => s.changes.map(() => edit))
     const verified = verify(tree, changes, guards, { named: steps.flatMap(s => s.named), steps, editOf, original, ...(prepareRaw && { prepareRaw }), ...(skipBackCheck && { skipBackCheck }) })
     if (!("refused" in verified)) return verified
@@ -467,8 +472,8 @@ function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (plac
   return { refused: [failure] }
 }
 
-export function plan(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, original?: string): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
-  return planInternal(tree, edits, resolve, guards, prepareRaw, false, original)
+export function plan(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, original?: string, undo?: readonly Change[]): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
+  return planInternal(tree, edits, resolve, guards, prepareRaw, false, original, undo)
 }
 
 /** Module raw writes pass through the exact same pre-commit verification as `patch`. */
