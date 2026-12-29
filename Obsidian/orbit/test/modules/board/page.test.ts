@@ -10,7 +10,7 @@ interface Known { status: string; due: string | null; title: string; project: st
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
   get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
-  stays(): { readonly begun: number; readonly open: number }
+  stays(): { readonly begun: number; readonly open: number }; readonly opened: readonly unknown[]
 }
 type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly guests?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
 
@@ -469,8 +469,8 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const failed = (why: string) => page.until(`could not be shown: ${why}`, (why: string) => document.querySelector<HTMLElement>(".orbit-failed-state")?.innerText.startsWith("Free arrangement could not be shown") && board.errors.at(-1)?.includes(why), why)
     const choose = async () => {
       await page.press("Display", ".orbit-page-tools")
-      await page.until("Display", () => document.querySelector(".orbit-layer")?.textContent?.includes("Advanced"))
-      if (!(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!.includes("Start date")))) await page.press("Advanced", ".orbit-layer")
+      await page.until("Display", () => document.querySelector(".orbit-layer")?.textContent?.includes("timestamps; Layout: Free arrangement; Export to a canvas"))
+      if (!(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer .orbit-filter-chip")].some(one => one.innerText.startsWith("Free arrangement"))))) await page.press("Advanced", ".orbit-layer")
       await page.press("Free arrangement", ".orbit-layer")
       await page.screen.key("Escape")
       await page.until("closed", () => !document.querySelector(".orbit-layer"))
@@ -489,13 +489,21 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await choose()
     await page.until("drawn", () => document.querySelector(".orbit-contribution .orbit-list-line[data-kind=row]"))
     strictEqual((await page.screen.run(() => board.errors.splice(0))).length, 2)
+
+    await page.press("Display", ".orbit-page-tools")
+    await page.press("Export to a canvas", ".orbit-layer")
+    const shown = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
+    strictEqual((await page.screen.run(() => board.opened.at(-1) as { readonly items: readonly string[] })).items.length, shown)
+    await page.press("Reset all of these", ".orbit-layer")
+    await page.until("the list, as it was", () => document.querySelector("[role=radio][aria-checked=true]")!.textContent === "List" && !document.querySelector(".orbit-contribution"))
+    strictEqual(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!.includes("Reset display")), false)
   }))
 
   test("alone nothing on the page names a colleague, in every layout, Display and both languages", { timeout: 55_000 }, () => stand({}, async page => {
     const team = /负责人|验收人|提出人|团队|同事|成员|Assignee|Acceptor|Asked by|\bteam\b|colleague|member/i
     for (const layout of ["today", "list", "table", "columns"] as const) {
       await page.screen.run((layout: string) => board.show({ view: { layout } }), layout)
-      await page.until(layout, () => document.querySelectorAll("[data-id^='item:']").length > 3)
+      await page.until(layout, () => document.querySelectorAll("[data-id^='task:']").length > 3)
       const said = await page.screen.run(() => document.body.textContent + [...document.querySelectorAll("[aria-label], [aria-description]")].map(one => one.getAttribute("aria-label") + " " + one.getAttribute("aria-description")).join(" "))
       strictEqual(team.exec(said)?.[0], undefined, layout)
     }

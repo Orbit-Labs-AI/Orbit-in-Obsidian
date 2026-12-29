@@ -1,8 +1,8 @@
 import { boardLayouts } from "../../../../src/contracts/board.ts"
-import { mapLayout, planeLayout } from "../../../../src/contracts/graph.ts"
+import { canvasWay, createCanvas, mapLayout, planeLayout } from "../../../../src/contracts/graph.ts"
 import { contract, give, implement, type Draw, type Module } from "../../../../src/kernel/index.ts"
 import { seatOf } from "../../../../src/modules/graph/seat.ts"
-import { list, mount } from "../../../../src/ui/index.ts"
+import { list, mount, type Screens } from "../../../../src/ui/index.ts"
 
 /** The stay that each drawing was given, in the order in which they began. */
 export const stays: AbortSignal[] = []
@@ -18,6 +18,9 @@ const beside = contract({ id: "beside", name: says, what: says, gives: [give(boa
 const rare = contract({ id: "rare", name: says, what: says, gives: [give(boardLayouts, { id: "rare.layout", feature: "rare.layout", data: planeLayout.data })] })
 const once = (what: string) => { let failed = false; return () => { if (!failed) { failed = true; throw new Error(what) } } }
 const starts = once("this module did not start"), draws = once("this module did not draw")
+
+/** What the menu of the board would offer for them: the export of what is shown. */
+export const lines = (told: (about: unknown) => void): Screens["lines"] => (at, about) => at === "board" ? [{ id: "graph.export", icon: canvasWay.data.icon!, label: [createCanvas.name.zh, createCanvas.name.en], onPress: () => told(about) }] : []
 
 /** Two modules that give the board a layout: one beside its own; the other among the rare ones, where first the module doesn't start and then its drawing fails. */
 export const guests: readonly Module[] = [

@@ -14,7 +14,7 @@ import { standIn } from "../../detail/page/fields.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
 import { fill } from "./fill.ts"
-import { guests, stays } from "./guests.ts"
+import { guests, lines, stays } from "./guests.ts"
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
@@ -69,7 +69,7 @@ export async function start() {
   orbit = await Orbit.open(kernel(), asked.has("guests") ? [...modules, ...guests] : modules, {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
-      offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again: (module: string) => { retry(orbit, module) }, pressed, lines: () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
+      offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again: (module: string) => { retry(orbit, module) }, pressed, lines: asked.has("guests") ? lines(about => { opened.push(about) }) : () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
       offer(fields, standIn as unknown as FieldsService),
     ],
   })

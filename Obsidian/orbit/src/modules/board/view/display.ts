@@ -13,10 +13,11 @@ const words = {
   up: ["上移", "Move up"], down: ["下移", "Move down"], hide: ["隐藏", "Hide"], first: ["已在最前", "Already first"], last: ["已在最后", "Already last"],
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
-  layouts: ["布局：{names}", "Layout: {names}"], both: ["{fields}；{layouts}", "{fields}; {layouts}"],
+  advanced: ["高级", "Advanced"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
 
+const inOneSentence = (parts: readonly Words[]): Words => [parts.map(one => one[0]).join("；"), parts.map(one => one[1]).join("; ")]
 const ALL_FIELDS = Object.keys(taskKind.fields) as readonly BoardField[]
 
 const OptionSwitch = component({
@@ -54,6 +55,7 @@ const Display = component({
     else current.push(id)
     board.set({ fields: current })
   }
+  const fieldToggle = (id: BoardField) => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })
   const moveField = (id: BoardField, delta: -1 | 1) => {
     const current = [...board.fields.peek()], at = current.indexOf(id), to = at + delta
     if (at < 0 || to < 0 || to >= current.length) return
@@ -92,13 +94,16 @@ const Display = component({
           h(UnfoldingAction, { key: "hide", icon: "x", label: words.hide, words: "icon", onPress: () => toggleField(id) }),
         ],
       })),
-      ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })) }] : [],
+      ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(fieldToggle) }] : [],
     ]
     const customized = view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
     const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
-    const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : []
-    const layoutNames = fill(words.layouts, { names: [others.map(one => one.name.zh).join("、"), others.map(one => one.name.en).join(", ")] }), fieldNames = board.alone ? words.moreSolo : words.moreTeam
+    const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : [], offered = board.offered()
+    const seldom: readonly Property[] = [
+      ...rareFields.length ? [{ id: "fields", name: words.fields, draw: rareFields.map(fieldToggle) }] : [],
+      ...others.length ? [{ id: "layouts", name: words.layout, draw: others.map(({ layout, name }) => h(Toggle, { key: layout, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })) }] : [],
+    ]
     return [
       arranged.length > 0 && h(PropertyList, { label: words.display, properties: arranged }),
       takes("levels") && h(OptionSwitch, { label: words.levels, on: levelsOn, change: next => board.set({ levels: next }) }),
@@ -109,13 +114,19 @@ const Display = component({
       ],
       takes("fields") && h(PropertyList, { label: words.fields, properties: shownFields }),
       h(Advanced, {
-        holds: !others.length ? fieldNames : rareFields.length ? fill(words.both, { fields: fieldNames, layouts: layoutNames }) : layoutNames,
+        holds: inOneSentence([
+          ...rareFields.length ? [board.alone ? words.moreSolo : words.moreTeam] : [],
+          ...others.length ? [fill(words.layouts, { names: [others.map(one => one.name.zh).join("、"), others.map(one => one.name.en).join(", ")] })] : [],
+          ...offered.map(one => one.label),
+        ]),
         changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced"), place: "board/display/rare",
-        onReset: () => { if (guest?.level === "advanced") board.show("list"); board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) }) },
+        onReset: () => {
+          if (guest?.level === "advanced") board.show("list")
+          if (rareOn.length) board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) })
+        },
       }, [
-        ...rareFields.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })),
-        ...others.map(({ layout, name }) => h(Toggle, { key: `layout:${layout}`, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })),
-        ...board.offered().map(({ id, icon, label, onPress }) => h(Button, { key: id, ...icon && { icon }, label, onPress })),
+        seldom.length > 0 && h(PropertyList, { key: "seldom", label: words.advanced, properties: seldom }),
+        ...offered.map(({ id, icon, label, blocked, onPress }) => h(Button, { key: id, ...icon && { icon }, ...blocked && { blocked }, label, onPress })),
       ]),
       customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]
