@@ -4,6 +4,8 @@ import { ActionRow } from "../../src/ui/parts/action-row/action-row.ts";
 import { examples as actionRow } from "./parts/action-row/examples.ts";
 import { examples as advanced } from "./parts/advanced/examples.ts";
 import { AlertBar } from "../../src/ui/parts/alert-bar/alert-bar.ts";
+import { Answers } from "../../src/ui/parts/answers/answers.ts";
+import { examples as answers } from "./parts/answers/examples.ts";
 import { examples as alertBar } from "./parts/alert-bar/examples.ts";
 import { examples as button } from "./parts/button/examples.ts";
 import { Button } from "../../src/ui/parts/button/button.ts";
@@ -112,6 +114,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
+  { group: "actions", declaration: Answers.declaration, examples: answers },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },

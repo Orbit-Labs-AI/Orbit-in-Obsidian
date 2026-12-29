@@ -11,6 +11,7 @@ export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";
+export { Answers, type Answer } from "./parts/answers/answers.ts";
 export { Button } from "./parts/button/button.ts";
 export { Checkbox } from "./parts/checkbox/checkbox.ts";
 export { Chip } from "./parts/chip/chip.ts";
