@@ -223,7 +223,7 @@ const needles = [
   "__proto__", "constructor", "ALPHA", "FOO", "a.b", ".*+?^$", "\r\n𠀀", "line1\nline2", "福",
 ];
 
-test("independent reference agrees across incremental edits, re-add after deletion, mixed scripts and ties without or with a model", () => {
+test("independent reference agrees across incremental edits, re-add after deletion, mixed scripts and ties without or with a model", { tags: ["store.parsed-index"] }, () => {
   const modes = ["none", "int8", "float32"] as const;
   for (const mode of modes) {
     const nextRand = prng(mode === "none" ? 101 : mode === "int8" ? 202 : 303);

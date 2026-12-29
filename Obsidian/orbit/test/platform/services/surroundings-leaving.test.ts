@@ -155,7 +155,7 @@ test("leaving starts the draft writers and pending file drain together, without 
   assert.equal(world.now - start, 210);
 });
 
-test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
+test("leaving gives listeners three seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(11);
   const device = new Device(world, []);
   const life = new AbortController();
@@ -180,7 +180,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   const t0 = world.now;
   const first = await world.finish(ctrl.trigger());
   assert.equal(first.timedOut, false);
-  assert.equal(first.until, new Date(t0 + 2000).toISOString());
+  assert.equal(first.until, new Date(t0 + 3000).toISOString());
   assert.equal(world.now - t0, 50);
   assert.equal(seen.length, 1);
   assert.equal(errors.length, 1);
@@ -192,7 +192,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   assert.equal(secondPromise, dedupPromise);
   const second = await world.finish(secondPromise);
   assert.equal(second.timedOut, true);
-  assert.equal(world.now - t1, 2000);
+  assert.equal(world.now - t1, 3000);
   assert.equal(seen.length, 2);
 
   life.abort();

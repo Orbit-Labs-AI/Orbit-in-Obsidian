@@ -16,6 +16,7 @@ import {
   net,
   web,
   printing,
+  privateFiles,
   processes,
   saveAs,
   secrets,
@@ -26,6 +27,7 @@ import {
   type Net,
   type Web,
   type Printing,
+  type PrivateFiles,
   type Processes,
   type SaveAs,
   type Secrets,
@@ -38,6 +40,7 @@ import { bindObsidianLeaving, createLeavingController, type LeavingController } 
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
+import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
@@ -265,6 +268,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
+    offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));

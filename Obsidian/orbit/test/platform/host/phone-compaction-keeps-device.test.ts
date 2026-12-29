@@ -61,7 +61,7 @@ function memoryAdapter() {
   };
 }
 
-test("a phone keeps its device identity, key and drafts after log compaction retires its first file", async () => {
+test("a phone keeps its device identity, key and drafts after log compaction retires its first file", { tags: ["store.device-id"] }, async () => {
   const adapter = memoryAdapter(), storeFor = memoryProfile(), index = storeFor("folders");
   const clock = new Time(), signal = new AbortController().signal, appId = "phone-vault-01";
   const carrier = { kind: "obsidian-sync" as const, most: 5_000_000, carries: () => ({ yes: true as const }), arrived: () => "yes" as const, nudge() {} };
