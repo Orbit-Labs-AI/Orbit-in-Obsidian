@@ -1,7 +1,7 @@
 import {
   collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
-import { dialog, each, json, key as recordKey, moment } from "../kernel/index.ts";
+import { dialog, each, json, key as recordKey, moment, way } from "../kernel/index.ts";
 import type { AnyOperation, By, Eye, Json, Of, Stamp, Words } from "../kernel/index.ts";
 
 export type { By, Stamp };
@@ -221,6 +221,8 @@ export const listDevices = operation({
   output: list(deviceRow, 1000),
 });
 
+const invitationInput = shape({ source: maybe(source), invitedBy: maybe(text(80)) });
+
 export const openIdentity = operation({
   id: "identity.open",
   feature: "identity.overview",
@@ -228,7 +230,7 @@ export const openIdentity = operation({
   agent: "may",
   name: { zh: "打开身份与设备", en: "Open identity and devices" },
   what: { zh: "显示我、我的 Agent 和我的设备。", en: "Shows me, my agents and my devices." },
-  input: shape({ source: maybe(source) }),
+  input: invitationInput,
 });
 
 export const removeDevice = operation({
@@ -281,7 +283,7 @@ export const trustDevice = operation({
   agent: "never",
   name: { zh: "信任这台设备", en: "Trust this device" },
   what: { zh: "确认这台设备的归属：它可以请这里的 Agent 做事，在它上面写的按该身份标明作者。", en: "Confirms whose device this is: it may ask the agents here, and what is written on it is credited accordingly." },
-  input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person) }),
+  input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person), also: maybe(list(shape({ key, seen: list(keyText, 100) }), 99)) }),
   writes: [editList],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "信任这台设备" : "Trust this device",
@@ -564,6 +566,19 @@ export const memberRefusals = {
   "no-group": { zh: "没有这个小组，或者记录还没有到。", en: "There is no such group, or its record hasn’t arrived." },
 } as const;
 
+export const identityLink = way("link", openIdentity, { id: "identity.link", when: team });
+export const invite = operation({
+  id: "identity.invite",
+  feature: "identity.invite",
+  does: "read",
+  agent: "may",
+  when: team,
+  name: { zh: "获取邀请链接", en: "Get invitation link" },
+  what: { zh: "用本机的公钥和名字生成链接，只打开核对窗口，不会授权。", en: "Make a link with this device’s public key and name. It opens the question and grants nothing." },
+  input: shape({}),
+  output: shape({ address: text(4096) }),
+});
+
 export const join = operation({
   id: "identity.join",
   feature: "identity.join",
@@ -784,7 +799,7 @@ export const page = view({
   name: { zh: "身份与设备", en: "Identity and devices" },
   icon: "user-round",
   place: "main",
-  input: shape({ source: maybe(source) }),
+  input: invitationInput,
 });
 
 export const overview = settingsPart({
@@ -818,6 +833,8 @@ export const identityModule = contract({
     confirmDevice,
     getIdentity,
     getCard,
+    invite,
+    join,
     linkRecords,
     listAgents,
     listDevices,
@@ -834,6 +851,7 @@ export const identityModule = contract({
   },
   gives: [
     cardDialog,
+    identityLink,
     give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
     overview,
