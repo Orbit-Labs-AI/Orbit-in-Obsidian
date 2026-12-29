@@ -4,8 +4,9 @@ import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../..
 import { fields } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
+import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
-import { createCommentModule, type TargetPrivacy } from "./index.ts";
+import { createCommentModule } from "./index.ts";
 import { watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
@@ -40,19 +41,6 @@ function latest<Code>(context: Context, point: Point<Record<string, never>, Code
   if (context.signal.aborted) tell();
   context.defer(() => { turn += 1; stop(); tell(); });
   return { ready, get now() { return now; }, get known() { return known || context.signal.aborted; } };
-}
-
-export function classifyTarget(
-  workspace: Context["workspace"] | undefined,
-  register: FileRegister | undefined,
-  target: Key | null,
-): TargetPrivacy {
-  if (workspace?.kind !== "solo" || !register) return "unknown";
-  if (target === null) return "shared";
-  if (!target.startsWith("file:")) return "unknown";
-  const info = register.about(target as FileKey);
-  if (info.is !== "here" || !info.path) return "unknown";
-  return "shared";
 }
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
