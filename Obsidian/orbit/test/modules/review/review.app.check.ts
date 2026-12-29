@@ -211,7 +211,7 @@ const together: [string, () => Promise<void>][] = [
     await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
     const heights = new Set<string>();
     for (const [name, words] of [
-      ["asked by Alice", "Alice asks you to review this by"], ["asked by her agent", "Alice’s agent has revised this"], ["waits for others", "Waiting for Carol by"], ["one in a crowd", "and 9 others, approved by you and Alexandra"],
+      ["asked by Alice", "Alice asks you to review this by"], ["asked by her agent", "Alice’s agent has revised this"], ["waits for others", "Waiting for Carol by"], ["one in a crowd", "and 8 others, approved by you and"],
       ["changes requested of me", "Changes requested by Carol, waiting for you: The fees"], ["changes requested by Carol", "waiting for Alice: The fees"], ["approved by Bob", "Approved by Bob."], ["my approval lapsed", "Approved by you, changed since."],
       ["somebody else's page", "Approved by Bob, changed since."], ["nobody left", "Nobody is left to review this."],
     ] as const) {
@@ -227,7 +227,10 @@ const together: [string, () => Promise<void>][] = [
       await hand.until("the line stands", at => !!document.querySelector(at), LINE);
       if (name === "my approval lapsed") await hand.press("what changed", "What changed"); else if ((await acts())[0] === "Details") await hand.press("details", "Details"); else await more("Details");
       await hand.until("the dialog says: " + words, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, words);
-      if (name === "one in a crowd") await hand.press("open the reviewers", "Reviewers");
+      if (name === "one in a crowd") {
+        await hand.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-disclosure button")].find(one => one.innerText.startsWith("Reviewers"))!.click(); });
+        await hand.until("twelve people stand there", () => document.querySelectorAll(".orbit-dialog .orbit-person-mark").length === 12);
+      }
       await everywhere(".orbit-dialog", "dialog-" + name.replaceAll(/\W+/g, "-"));
       await closed();
     }

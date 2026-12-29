@@ -20,7 +20,7 @@ const entryId = text(64), notePath = text(limits.path, { zh: "仓库内的笔记
 
 export const reviewStates = {
   waiting: { zh: "待审阅", en: "Needs review" },
-  "sent-back": { zh: "需修改", en: "Changes requested" },
+  "sent-back": { zh: "要求修改", en: "Changes requested" },
   revised: { zh: "已修改，待复审", en: "Revised, ready for re-review" },
   approved: { zh: "已通过", en: "Approved" },
   changed: { zh: "已通过，之后有修改", en: "Approved, changed since" },
