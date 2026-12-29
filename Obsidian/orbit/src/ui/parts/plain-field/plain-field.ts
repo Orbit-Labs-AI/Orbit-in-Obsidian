@@ -91,7 +91,7 @@ export const PlainField = component({
     copy: ["复制", "Copy"],
     copied: ["已复制", "Copied"],
     copyFallback: ["已选中文本，请按 {key} 复制", "Selected; press {key} to copy"],
-    saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
+    saveFailed: ["未能保存修改，请重试。", "Could not save; try again."],
     noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
     refused: ["没能保存“{label}”，输入的“{typed}”还没有存下。", "“{label}” could not be saved; “{typed}” is not stored yet."],
     refusedFor: ["{says}“{label}”里输入的“{typed}”还没有存下。", "{says} “{typed}” for “{label}” is not stored yet."],
