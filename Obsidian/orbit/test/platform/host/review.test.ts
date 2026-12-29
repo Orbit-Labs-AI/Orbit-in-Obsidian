@@ -504,7 +504,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
     await Promise.all(tasks);
   };
-  return { orbit, asked: asked.promise, quit };
+  return { app: app as unknown as import("obsidian").App, orbit, asked: asked.promise, quit };
 }
 
 const within = (ms: number, work: Promise<unknown>) => {
@@ -513,6 +513,31 @@ const within = (ms: number, work: Promise<unknown>) => {
   void work.then(() => { clearTimeout(timer); resolve("done"); });
   return promise;
 };
+
+test("a second person on this device neither lists nor opens the first person's kept file", { tags: ["guard.kept-versions"] }, async t => {
+  profile(t);
+  const { app } = await plugin(t, obsidian());
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { keepVersion, listVersions, readVersion } = await import("../../../src/platform/host/versions.ts");
+  const now = new World(3).now;
+  let first = "";
+  for (const person of ["ada", "ben", "ada"]) {
+    const session = start(app, [], { person }, () => {}, { language: "en", restart: () => assert.fail("unexpected restart") });
+    try {
+      const { versions } = (await session.ready).host;
+      assert.ok(versions);
+      if (person === "ben") {
+        assert.equal((await listVersions(versions, now)).count, 0);
+        await assert.rejects(readVersion(versions, first, now), { code: "missing" });
+      }
+      if (!first || person === "ben") await keepVersion(versions, person + ".md", new TextEncoder().encode(person), "takeover", now);
+      const { versions: saved } = await listVersions(versions, now);
+      assert.deepEqual(saved.map(row => row.path), [person + ".md"]);
+      first ||= saved[0]!.id;
+      if (person === "ada") assert.equal(new TextDecoder().decode((await readVersion(versions, first, now)).bytes), "ada");
+    } finally { await session.close(); }
+  }
+});
 
 test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {
   profile(t);

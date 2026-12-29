@@ -152,7 +152,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       ...offline(disk, () => options.carrier ?? setup.environment?.carrier ?? "folder"),
       local, device: identity, clock: time,
       privacy: { tell },
-      ...(memory.versions && { versions: memory.versions }),
+      ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
