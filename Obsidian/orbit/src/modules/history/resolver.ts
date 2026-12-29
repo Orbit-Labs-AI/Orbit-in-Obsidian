@@ -32,7 +32,7 @@ export class NoteResolver {
     return this.#context.has(files) ? this.#context.use(files) : undefined;
   }
 
-  #sees(path: string, eye: Look): boolean {
+  sees(path: string, eye: Look): boolean {
     const register = this.#getRegister();
     const privacy = register?.privacy(path, eye) ?? "unknown";
     return privacy === "shared" || eye.readPrivate();
@@ -65,7 +65,7 @@ export class NoteResolver {
     const disk = this.#disk();
     if (asked.startsWith("file:")) {
       const state = register?.about(asked as FileKey, eye);
-      if (state?.is !== "here" || !this.#sees(state.path, eye)) return null;
+      if (state?.is !== "here" || !this.sees(state.path, eye)) return null;
       return { path: state.path, key: register!.canonical(state.key, eye) };
     }
     const clean = normalizeNotePath(asked);
@@ -77,7 +77,7 @@ export class NoteResolver {
       if (!info || info.folder) return null;
       resolvedPath = info.path;
     }
-    if (!this.#sees(resolvedPath, eye)) return null;
+    if (!this.sees(resolvedPath, eye)) return null;
     const rawKey = register?.keyOf(resolvedPath, eye);
     const key = rawKey ? register!.canonical(rawKey, eye) : undefined;
     return { path: resolvedPath, key };
