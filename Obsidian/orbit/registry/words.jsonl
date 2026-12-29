@@ -321,3 +321,4 @@
 {"id":"turn","zh":"发言","en":"Turn","means":"One question or one answer in a chat with an agent.","zhMeans":"和 Agent 的对话里的一次提问或一次回答。","module":"alphaino","not":[],"shown":false}
 {"id":"first-page","zh":"首页","en":"First page","means":"The page that a person sees when he opens Orbit for the first time.","zhMeans":"第一次打开 Orbit 时看到的页面。","module":"config","not":[],"shown":true}
 {"id":"complaint","zh":"遇到的问题","en":"Complaint","means":"What somebody says is wrong, such as link cards that don't appear; the settings answer it.","zhMeans":"用户说的哪里不对，例如链接卡片没有出现；设置里会给出办法。","module":"config","not":[],"shown":false}
+{"id":"rearrange","zh":"重组","en":"Rearrange","means":"Moving blocks to another note, splitting a note at its headings and joining notes, with one way back.","zhMeans":"把内容移到另一篇笔记、按小标题拆分笔记、合并笔记，并可以整个撤回。","module":"compose","not":[],"shown":true}
