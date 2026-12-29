@@ -4,10 +4,10 @@ import { lstat, mkdir, open, readdir, realpath, rename, statfs, unlink } from "n
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Processes } from "../../contracts/services.ts";
-import { Refusal } from "../../kernel/index.ts";
 import type { NetController } from "../services/net.ts";
 import { gemma, unsupported, type GemmaFiles } from "./gemma.ts";
-import { embeddingProgram, type EmbeddingPrograms } from "./program.ts";
+import { llamaRuntime } from "./llama.ts";
+import type { EmbeddingPrograms } from "./program.ts";
 
 const partial = /^(?:([1-9]\d{0,9})-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/;
 
@@ -92,35 +92,6 @@ function cache(vault: string): GemmaFiles {
   };
 }
 
-function embeddings(raw: string, count: number) {
-  const fail = () => new Refusal("broken", { en: "llama-embedding did not return usable vectors.", zh: "llama-embedding 没有返回可用的向量。" });
-  let data;
-  try { data = JSON.parse(raw)?.data; } catch { throw fail(); }
-  if (!Array.isArray(data) || data.length !== count) throw fail();
-  return data.map((item, at): number[] => {
-    const values = item?.embedding;
-    if (item?.index !== at || !Array.isArray(values) || values.length !== 768 || !values.every(Number.isFinite) || !values.some(Boolean)) throw fail();
-    return values;
-  });
-}
-
-export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, embeddingCommand: EmbeddingPrograms["command"]) {
-  return gemma(cache(vault), {
-    available: async () => !!await embeddingProgram(vault),
-    async run(file, texts, signal, leaves) {
-      const child = processes.open(embeddingCommand(file, texts, leaves), signal);
-      const read = async () => {
-        const decoder = new TextDecoder();
-        let out = "";
-        for await (const chunk of child.out) {
-          out += decoder.decode(chunk, { stream: true });
-          if (out.length > 512_000) throw unsupported();
-        }
-        return out + decoder.decode();
-      };
-      const [code, output] = await Promise.all([child.ended, read()]);
-      if (code !== 0) throw unsupported();
-      return embeddings(output, texts.length);
-    },
-  }, net.downloadModel);
+export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, programs: EmbeddingPrograms) {
+  return gemma(cache(vault), llamaRuntime(vault, processes, programs), net.downloadModel);
 }

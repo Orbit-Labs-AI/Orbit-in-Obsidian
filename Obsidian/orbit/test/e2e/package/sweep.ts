@@ -1,7 +1,7 @@
 import type { OrbitAppSession } from "../app.ts";
 import type { Hand } from "../hand.ts";
 import type { WalkWindow } from "./window.ts";
-import { ensureVisualProbe, isKnownTouchGeometry } from "../touch.ts";
+import { ensureVisualProbe } from "../touch.ts";
 
 type Size = { width: number; height: number };
 type Controls = {
@@ -120,9 +120,8 @@ export class PageSweep {
     const seen = this.#seen.get(width) ?? [];
     seen.push(page);
     this.#seen.set(width, seen);
-    const hits = findings.filter(one => !mobile || !isKnownTouchGeometry(one));
-    if (!hits.length) return;
-    const reason = page + " at " + width + ": " + hits.map(one => one.code + " " + one.target + " " + one.message).join("; ");
+    if (!findings.length) return;
+    const reason = page + " at " + width + ": " + findings.map(one => one.code + " " + one.target + " " + one.message).join("; ");
     if (this.#errors.length < 3) await this.#hand.failure(page + " fits at " + width, new Error(reason));
     this.#errors.push(reason);
   }

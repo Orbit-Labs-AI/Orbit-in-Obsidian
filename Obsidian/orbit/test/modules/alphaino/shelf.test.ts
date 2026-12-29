@@ -360,7 +360,7 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   await wait();
 
@@ -416,7 +416,7 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
   const mounted2 = mount(host, { el: box2, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongAfter = drawAlong(around, chatSig, modelSig);
-    return () => alongAfter.chips([]);
+    return () => [alongAfter.clip(), alongAfter.chips([])];
   });
   t.after(() => mounted2.end());
   await wait(40);
@@ -454,7 +454,7 @@ test("scan, locked, too large and unreadable files each say so before Send and a
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait();
@@ -631,7 +631,7 @@ test("vault attachment probe filters unreadable handles out of sendable and show
   const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects, probe };
     alongHandle = drawAlong(around, chatSig, modelSig);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait(40);
@@ -657,7 +657,7 @@ test("exceeding limits.along attachments shows attachLimit warning and rejects e
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait();
@@ -690,7 +690,7 @@ test("concurrent button, drop and paste ingestions serialize without dropping ea
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait();
@@ -741,9 +741,10 @@ test("duplicating an AlphainO chat tab preserves All chats list view and header 
   const stay1 = orbitStay(env, t);
   await page.draw({ el: firstEl, signal: stay1.signal, input: undefined, look: null, keep(next) { kept = next; }, title() {}, close() {}, pressed: ui.pressed }, stay1);
   await wait(40);
-  const allChatsTab = [...firstEl.querySelectorAll<HTMLElement>("[role=radio], [role=tab]")].find(el => el.textContent?.trim() === "All chats");
-  assert.ok(allChatsTab, `All chats option exists: ${firstEl.textContent}`);
-  allChatsTab.click();
+  assert.equal(firstEl.querySelector(".orbit-page-second"), null, "a chat has one line above it");
+  const toList = [...firstEl.querySelectorAll<HTMLElement>(".orbit-page-bar button")].find(el => el.textContent?.trim() === "All chats");
+  assert.ok(toList, `one press leads to all chats: ${firstEl.textContent}`);
+  toList.click();
   await wait(40);
   assert.equal(firstEl.querySelectorAll(".orbit-page-top input").length, 1, "original tab shows list search input");
   assert.ok(kept && typeof kept === "object" && (kept as Record<string, unknown>).view === "list", `screen.keep must save view:"list", got ${JSON.stringify(kept)}`);
@@ -754,6 +755,6 @@ test("duplicating an AlphainO chat tab preserves All chats list view and header 
   await page.draw({ el: secondEl, signal: stay2.signal, input: undefined, look: kept as never, keep() {}, title() {}, close() {}, pressed: ui.pressed }, stay2);
   await wait(40);
   assert.equal(secondEl.querySelectorAll(".orbit-page-top input").length, 1, "duplicated tab preserves list search input");
-  const activeTab = secondEl.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]');
-  assert.equal(activeTab?.textContent?.trim(), "All chats");
+  assert.equal(secondEl.querySelector(".orbit-page-title")?.textContent?.trim(), "All chats");
+  assert.equal([...secondEl.querySelectorAll(".orbit-page-bar button")].some(el => el.textContent?.trim() === "All chats"), false, "the list is the first level and names itself once");
 });

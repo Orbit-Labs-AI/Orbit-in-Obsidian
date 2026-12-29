@@ -51,14 +51,15 @@ export class Rows {
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
     const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
-    const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
+    const { all, done } = item.subtasks, told = fill(all === 1 ? words.child : words.children, item.subtasks)
+    const progress = all > 0 && h(Tooltip, { key: "subtasks", says: told }, h(Chip, { icon: "list-checks", label: told, count: done, of: all, words: "hidden" }))
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
-    const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
+    const waits = (layout === "list" || layout === "today") && !this.board.fields.value.includes("waits") && about(this.board, item, false)
     const holds = this.#holds(item)
     if (!repeat && !waits && !comments && !priv && !holds) return progress
     const parts: Child[] = []
     if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
-    if (progress) parts.push(sentence(progress, {}))
+    if (progress) parts.push(progress)
     if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
     if (repeat) {
       const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]

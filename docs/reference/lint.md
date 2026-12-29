@@ -22,7 +22,7 @@ Lists what is broken in a note and repairs it when you ask.
 
 ### Mark problems in notes (`lint.mark-in-notes`)
 
-Links that lead nowhere, code that never ends and the like are underlined where they stand; mere suggestions stay in the list.
+Underlines broken links, unclosed code blocks and similar problems in the note; mere suggestions appear only in the list.
 
 | Property | Value |
 | --- | --- |

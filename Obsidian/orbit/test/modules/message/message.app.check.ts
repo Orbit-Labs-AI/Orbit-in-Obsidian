@@ -29,7 +29,6 @@ const words = {
   allActions: say("全部操作", "All actions"),
   withdraw: say("撤回", "Withdraw"),
   undo: say("撤销", "Undo"),
-  readOnly: say("消息只供阅读，不会启动任何 Agent。", "Messages are only read and start no agent."),
 };
 
 const session = await openOrbitApp({
@@ -205,11 +204,16 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
         };
       }, view);
       assert.ok(centre.bars <= 1, `bars above content: ${JSON.stringify(centre)}`);
-      assert.ok(centre.topActions <= 5, `top actions at ${width}: ${JSON.stringify(centre)}`);
+      const above = await hand.run(sel => [...document.querySelectorAll<HTMLElement>(sel + " :is(.orbit-page-bar, .orbit-page-second)")].filter(line => line.getClientRects().length).length, view);
+      assert.ok(above <= 2, `lines above the messages at ${width}: ${above}`);
+      const covered = await hand.run(sel => [...document.querySelectorAll<HTMLElement>(sel + " .orbit-page-counts .orbit-filter-chip")].filter(chip => {
+        const [word, count] = [".orbit-filter-chip-words", ".orbit-filter-chip-count"].map(part => chip.querySelector(part)?.getBoundingClientRect());
+        const text = chip.querySelector(".orbit-filter-chip-words")!;
+        return !!word && !!count && (word.right > count.left || text.scrollWidth > text.clientWidth + 1);
+      }).map(chip => chip.innerText), view);
+      assert.deepEqual(covered, [], `a count covers its word at ${width}`);
       assert.ok(centre.accentCount <= 2, `accent controls at ${width}: ${JSON.stringify(centre)}`);
       assert.ok(centre.factsCount <= 2, `row facts at ${width}: ${JSON.stringify(centre)}`);
-      const footText = await hand.run(sel => document.querySelector<HTMLElement>(sel + " .orbit-foot-line")?.innerText.replace(/\s+/g, " ").trim() ?? "", view);
-      assert.doesNotMatch(footText, /unreadMessages|allMessages|未读消息只供|条消息只供/, `foot line sentences must stay separated: ${footText}`);
       await hand.picture(`board-${dark ? "dark" : "light"}-${width}`);
     }
   }
@@ -271,7 +275,7 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
   await hand.key("Enter", "Enter", 13);
   await hand.until("own message dialog opened", title => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(title), words.ownTitle);
   const ownDialogText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
-  assert.ok(ownDialogText.includes(words.readOnly), "own message to agent shows read-only hint");
+  assert.ok(ownDialogText.includes(words.ownBody), "own message dialog shows message text");
 
   await hand.press("open all actions", words.allActions);
   await hand.press("withdraw own message", words.withdraw);

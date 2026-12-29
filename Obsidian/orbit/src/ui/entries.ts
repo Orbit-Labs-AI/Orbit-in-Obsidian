@@ -88,6 +88,8 @@ export type Entries<T> = {
   readonly id: (row: T) => string;
   /** The name as text, also for a screen reader and for what a move says. */
   readonly name: (row: T) => string;
+  /** The names are written in a field with formatting: links, bold, italic and code are drawn in the name of a row. */
+  readonly formatted?: boolean | undefined;
   /** The name as it is drawn, for example with what a search has found. */
   readonly title?: ((row: T) => Cell) | undefined;
   /** A small sign before the name: a status, a person. */
@@ -131,5 +133,5 @@ export const entryProps = {
   title: s.optional(s.own<Of<"title">>()), sign: s.optional(s.own<Of<"sign">>()), after: s.optional(s.own<Of<"after">>()), more: s.optional(s.own<Of<"more">>()),
   parent: s.optional(s.own<Of<"parent">>()), shut: s.optional(s.own<Of<"shut">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
   done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()),
-  moves: s.optional(s.own<Of<"moves">>()), onAdd: s.optional(s.act<[group: string]>()), dense: s.preset(s.flag(), false),
+  moves: s.optional(s.own<Of<"moves">>()), onAdd: s.optional(s.act<[group: string]>()), dense: s.preset(s.flag(), false), formatted: s.preset(s.flag(), false),
 };

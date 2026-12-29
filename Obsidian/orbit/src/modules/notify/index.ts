@@ -2,7 +2,7 @@ import { reminded } from "../../contracts/calendar.ts";
 import { showing } from "../../contracts/detail.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { groupMinutes, here, limits, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
+import { groupMinutes, here, limits, mobileBanners, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
@@ -27,26 +27,33 @@ export default implement(notifyModule, context => {
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
   context.items(identityReads, items => { identity = items[0]?.code; });
-  context.items(waiting, items => { sources = items; });
   context.hear(showing, ({ item, open: shown }) => { if (shown) open.add(item); else open.delete(item); });
   context.hear(reminded, value => { daily = reminder(context, value); schedule(); });
   context.live(here, {}, rows => {
     if (blocked && !rows[0]?.refused) { blocked = undefined; schedule(); }
   });
-  let stop: Stop | undefined;
-  context.modules(() => {
-    if (!context.isOn(inboxModule)) {
-      stop?.();
-      stop = undefined;
-      entries = [];
-      ready = false;
-    } else if (!stop) stop = context.answer(listWaiting, { limit: limits.remembered }, answer => {
+  let stop: Stop | undefined, asked = "", ticked = false;
+  const sign = (items: readonly Item<{}, WaitingSource>[]) => items.map(one => one.id + (one.code ? "+" : "-")).join();
+  const ask = () => {
+    stop?.();
+    asked = sign(sources);
+    ticked = false;
+    ready = false;
+    stop = context.isOn(inboxModule) ? context.answer(listWaiting, { limit: limits.remembered }, answer => {
       entries = answer.entries;
       missing = new Set(answer.missing.map(row => row.source));
       ready = true;
       schedule();
-    });
+      if ((ticked && missing.size > 0) || sign(sources) !== asked) ask();
+    }) : undefined;
+    if (!stop) { entries = []; missing = new Set(); }
+  };
+  context.items(waiting, items => {
+    sources = items;
+    if (!stop) return;
+    if (sign(items) !== asked || missing.size > 0) { if (ready) ask(); else ticked = true; }
   });
+  context.modules(() => { if (!context.isOn(inboxModule) || !stop) ask(); });
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);
@@ -159,7 +166,7 @@ export default implement(notifyModule, context => {
     gives: {
       "notify.personal-reports": personalReports,
       "notify.test": tests.lines,
-      "notify.mobile-banners": (_, show) => show([{ kind: "says", id: "notify.mobile", says: banners.missing, places: {} }]),
+      "notify.mobile-banners": (_, show) => show([{ kind: "row", id: "notify.mobile", name: mobileBanners.name, what: banners.missing }]),
     },
   };
 });

@@ -543,13 +543,17 @@ test("what two devices wrote without knowing of each other stands there in both 
   }
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
   deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
-  const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
-  for (const word of ["Title has two versions", "Title A", "Title B", "Me", "Somebody not known yet"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
-  for (const word of ["我", "尚未识别的人"]) ok(bars.some(bar => bar.text[0]!.includes(word)), word);
-  ok(bars.every(bar => !bar.text[0]!.includes("bob") && !bar.text[1]!.includes("bob")));
+  const bars = (view.rivals() as readonly unknown[]).map(bar => given(bar) as { text: readonly string[]; body: unknown });
+  const halves = bars.map(bar => { const pair = given(bar.body) as { first: { head: unknown; body: unknown; act: unknown }; second: { head: unknown; body: unknown; act: unknown } }; return [pair.first, pair.second]; });
+  const said = (node: unknown): readonly string[] => Array.isArray(node) ? node.flatMap(said) : node && typeof node === "object" && "props" in node ? ((node as { props: { text?: readonly string[] } }).props.text ?? []) : [];
+  const told = [...bars.flatMap(bar => [bar.text]), ...halves.flat().flatMap(half => [said(half.head), said(half.body)])];
+  for (const word of ["Two versions of the title", "Title A", "Title B", "Me", "Somebody not known yet"]) ok(told.some(one => one.some(text => text.includes(word))), word);
+  for (const word of ["标题有两个版本", "我", "尚未识别的人"]) ok(told.some(one => one.some(text => text.includes(word))), word);
+  ok(told.every(one => one.every(text => !text.includes("bob"))));
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
   deepStrictEqual(page.troubles.peek().get("finish")?.says.en, "It has two versions. Choose one of them first.");
-  const chosen = bars.find(bar => bar.text[1]!.startsWith("Title"))!.exits;
+  const chosen = halves[bars.findIndex(bar => bar.text[1]!.includes("the title"))]!.map(half => given(half.act) as { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> });
+  deepStrictEqual(chosen.map(one => one.label[1]), ["Keep this one", "Keep this one"]);
   strictEqual(await world.finish(chosen[1]!.onPress({ event: click })), true);
   strictEqual(await world.finish(page.settle(page.rivals.peek()[0]!, "this", click)), true);
   await world.run();
@@ -565,8 +569,8 @@ test("a choice between two versions counts only for the two that were shown; a t
   await world.finish(a.me.call(updateTask, { tasks: [key!], status: "in-progress" }, { expect: a.me.get(tasks, key!)!.$.revision }));
   await world.finish(b.me.call(updateTask, { tasks: [key!], status: "backlog" }, { expect: b.me.get(tasks, key!)!.$.revision }));
   await meet();
-  const page = await a.open(key!), view = viewOf(a, page), [old] = page.rivals.peek();
-  deepStrictEqual([page.rivals.peek().map(one => one.field), (["In progress", "Backlog"]).every(one => given(((view.rivals() as unknown[][])[0])![0]).text[1].includes(one))], [["status"], true]);
+  const page = await a.open(key!), view = viewOf(a, page), [old] = page.rivals.peek(), bar = given((view.rivals() as unknown[])[0]) as { body: unknown }, halves = (() => { const pair = given(bar.body) as { first: { body: unknown }; second: { body: unknown } }; return [pair.first, pair.second]; })(), shown = halves.map(half => given(half.body).text[1] as string);
+  deepStrictEqual([page.rivals.peek().map(one => one.field), ["In progress", "Backlog"].every(one => shown.some(text => text.includes(one)))], [["status"], true]);
   await world.finish(b.me.call(resolveConflict, { of: tasks.id, key: key!, field: "status", take: "shown" }, { expect: b.me.get(tasks, key!)!.$.revision }));
   await meet();
   strictEqual(await world.finish(page.settle(old!, "other", click)), false);
@@ -699,16 +703,19 @@ test("a read-only text part without an empty hint appears only while it has word
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [second] = await make({ title: "Second" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page);
   const folds = () => view.folds().map(({ id, says, count, waits }) => [id, says[1], count ?? null, waits === true]);
-  const history = ["detail.history", "History", null, false];
-  deepStrictEqual(folds(), [history]);
+  const subtasks = ["subtasks", "Subtasks", null, false], history = ["detail.history", "History", null, false], inRow = () => view.settled(view.arranged.value.facts).row;
+  deepStrictEqual(folds(), [subtasks, history]);
+  ok(!view.arranged.value.add.includes("subtasks"), "what a tab in sight adds is offered nowhere else");
   await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["relations", "waits for 1", 1, false], history]);
+  deepStrictEqual(folds(), [subtasks, ["relations", "waits for 1", 1, false], history]);
+  deepStrictEqual(["related", "files"].filter(name => view.arranged.value.add.includes(name)), []);
   await world.finish(page.add("related", { all: [{ key: second!, title: "Second", revision: here.me.get(tasks, second!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["relations", "waits for 1, 1 related", 2, false], history]);
+  deepStrictEqual(folds(), [subtasks, ["relations", "waits for 1, 1 related", 2, false], history]);
   await make({ title: "Part", parent: key });
   await world.finish(page.change("tags", { add: ["plates"] }));
   await world.run();
-  deepStrictEqual(folds(), [["subtasks", "1 subtask", "0/1", true], ["relations", "waits for 1, 1 related", 2, false], history, ["facts", "1 more fact", 1, false]]);
+  deepStrictEqual(folds(), [["subtasks", "1 subtask", "0/1", true], ["relations", "waits for 1, 1 related", 2, false], history]);
+  deepStrictEqual(inRow(), ["tags"], "a fact that can be changed is one press away in the row");
   await world.finish(page.take(page.rows["subtasks"]!.peek()![0]!.tick!.step!, click));
   await world.run();
   deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", "1/1", false]);

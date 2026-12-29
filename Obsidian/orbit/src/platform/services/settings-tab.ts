@@ -1,5 +1,6 @@
 import {
   PluginSettingTab,
+  setIcon,
   type App,
   type Plugin,
   type Setting,
@@ -79,11 +80,18 @@ export function createObsidianSettingsTab(
     readonly device: SettingsTab["device"];
     readonly guide?: GuideHelp | undefined;
     readonly language?: (() => "zh" | "en") | undefined;
+    readonly whenShown?: ((open: boolean) => void) | undefined;
   },
 ): SettingsTabController {
   let currentGroups: readonly TabGroup[] = [];
   let registered = false;
   let disposed = false;
+  let shown = false;
+  const tellShown = (next: boolean) => {
+    if (shown === next) return;
+    shown = next;
+    options.whenShown?.(next);
+  };
   type Standing = { readonly draw: TabRow["draw"]; readonly nodes: readonly Node[]; readonly stop: () => void };
   const active = new Map<HTMLElement, Standing>();
   /** Obsidian empties every row before it draws it again. During an update a row that is drawn by the same `draw` gets its own elements back, with its state. */
@@ -219,25 +227,23 @@ export function createObsidianSettingsTab(
       cls: "orbit-settings" + (group.look ? " orbit-settings-" + group.look : ""),
       ...(group.heading && features?.length && options.guide ? {
         extraButtons: [btn => {
-          const placeholder = btn.extraSettingsEl;
           const link = !disposed && options.guide!.find(features);
           if (!link) {
-            placeholder.remove();
+            btn.extraSettingsEl.remove();
             return;
           }
-          const doc = placeholder.ownerDocument;
-          const button = doc.createElement("button");
+          const button = btn.extraSettingsEl.ownerDocument.createElement("button");
           button.type = "button";
-          button.className = "orbit orbit-button orbit-guide-help";
-          button.dataset.tone = "quiet";
-          button.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
+          button.className = "clickable-icon orbit-guide-help";
+          button.setAttribute("aria-label", (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works");
+          setIcon(button, "circle-help");
+          btn.extraSettingsEl.replaceWith(button);
           button.addEventListener("click", event => {
             event.preventDefault();
             event.stopPropagation();
             (manager() as { close?(): void } | undefined)?.close?.();
             void options.guide!.open({ page: link.page, section: link.section }, event);
           });
-          placeholder.replaceWith(button);
         }],
       } : {}),
       items: group.rows.map((row, at) => toItem(row, at === 0 ? group : undefined)),
@@ -273,14 +279,17 @@ export function createObsidianSettingsTab(
       if (typeof proto.renderTab === "function") proto.renderTab.call(this);
       else super.display();
       paintIcons();
+      tellShown(true);
     }
 
     override display(): void {
       super.display();
       paintIcons();
+      tellShown(true);
     }
 
     override hide(): void {
+      tellShown(false);
       drainActive();
       super.hide();
     }
@@ -352,6 +361,7 @@ export function createObsidianSettingsTab(
     dispose() {
       if (disposed) return;
       disposed = true;
+      tellShown(false);
       drainActive();
       if (registered) {
         registered = false;

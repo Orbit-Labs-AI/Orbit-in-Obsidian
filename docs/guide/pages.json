@@ -128,7 +128,8 @@
           "owns": [
             "system.getting-started-guide",
             "system.guide-reader",
-            "system.interface-tour"
+            "system.interface-tour",
+            "system.module-onboarding"
           ],
           "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },
@@ -2345,7 +2346,7 @@
             "message.for-agents",
             "message.outcome"
           ],
-          "says": "A message starts no agent; a request does."
+          "says": "Only an agent you explicitly pick and send starts; who reads and who is called stay separate."
         },
         {
           "id": "back",

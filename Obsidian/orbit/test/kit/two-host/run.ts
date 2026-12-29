@@ -9,14 +9,14 @@ import { parseArgs } from "node:util";
 import { pairGateArgs } from "./budget.ts";
 import { DEFAULT_ORDER_SEED, makeDayActions } from "./day-of-work.ts";
 import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
-import { judge, judgeAll, readReport } from "./judge.ts";
+import { judge, judgeAll } from "./judge.ts";
 import { machineTag } from "./machine.ts";
+import { readReports } from "./reports.ts";
 import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
 import { collectShots, parseGateOutLine } from "./shots.ts";
 import type { AdapterName, JourneyId, Order, Plan, Side } from "./types.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
-const marker = "ORBIT_REPORT ";
 const relayPrefix = "ORBIT_PAIR ";
 
 const number = () => randomBytes(6).toString("hex");
@@ -49,6 +49,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       journeys: plans.map(plan => ({
         journey: plan.journey,
         words: plan.words.here,
+        allWords: { here: plan.words.here, mini: plan.words.mini },
         ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
         ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
       })),
@@ -63,6 +64,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       journeys: plans.map(plan => ({
         journey: plan.journey,
         words: plan.words.mini,
+        allWords: { here: plan.words.here, mini: plan.words.mini },
         ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
         ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
       })),
@@ -91,14 +93,12 @@ async function runPair(plans: readonly Plan[], repository: string, adapter: Adap
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });
   const stop = (signal: NodeJS.Signals) => child.kill(signal);
   process.once("SIGINT", stop).once("SIGTERM", stop);
-  const reports: unknown[] = [];
   const returned: Array<{ dir: string; pair: string; side: "here" | "mini" }> = [];
   let id = "";
   let admitted: number | undefined;
   for await (const line of createInterface({ input: child.stderr })) {
     if (/^gate: .* on pair, weight /.test(line)) admitted ??= Date.now();
-    if (line.startsWith(marker)) reports.push(readReport(line.slice(marker.length)));
-    else console.error(line);
+    console.error(line);
     id ||= /^gate: pair ([0-9a-f]+)$/.exec(line)?.[1] ?? "";
     const out = parseGateOutLine(line);
     if (out) returned.push(out);
@@ -106,9 +106,15 @@ async function runPair(plans: readonly Plan[], repository: string, adapter: Adap
   const file = join(pairs, `${id}.json`);
   const dirs: Partial<Record<Side, string>> = {};
   for (const out of returned) if (!id || out.pair === id) dirs[out.side] = out.dir;
-  const shots = shotsDir
-    ? await collectShots(dirs, reports as Array<{ side?: string; shots?: readonly string[] }>, shotsDir)
-    : [];
+  const reports = await readReports(dirs, plans.map(plan => plan.journey));
+  let shots: string[] = [];
+  if (shotsDir) {
+    try {
+      shots = await collectShots(dirs, reports, shotsDir);
+    } catch (error) {
+      console.error("two-host shots not collected: " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
   return { reports, activeMs: admitted ? Date.now() - admitted : 0, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null, shots };
 }
 
@@ -117,7 +123,11 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
   const id = `rehearsal-${number()}`;
   const startedAt = Date.now();
   const orders = makeOrders(plans, repository, "", adapter, false);
-  const reports: unknown[] = [];
+  const dirs: Partial<Record<Side, string>> = {
+    here: join(scratch, "gate-out", id, "here"),
+    mini: join(scratch, "gate-out", id, "mini"),
+  };
+  let reports: unknown[] = [];
   const cleanups: Record<Side, unknown> = { here: null, mini: null };
   const exits: Record<Side, number | null> = { here: null, mini: null };
 
@@ -126,7 +136,7 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
       const [, ...args] = peerArgv(orders[side]);
       return spawn(process.execPath, args, {
         cwd: checkout,
-        env: { ...process.env, ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: id, ORBIT_GATE_MACHINE: side },
+        env: { ...process.env, ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: id, ORBIT_GATE_MACHINE: side, ORBIT_GATE_OUT: dirs[side]! },
         stdio: ["pipe", "pipe", "pipe"],
       });
     };
@@ -155,8 +165,7 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
     };
     const wireErr = async (child: typeof here) => {
       for await (const line of createInterface({ input: child.stderr })) {
-        if (line.startsWith(marker)) reports.push(readReport(line.slice(marker.length)));
-        else console.error(line);
+        console.error(line);
       }
     };
     const waitExit = (side: Side, child: typeof here) =>
@@ -170,6 +179,7 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
       waitExit("here", here),
       waitExit("mini", mini),
     ]);
+    reports = await readReports(dirs, plans.map(plan => plan.journey));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -183,12 +193,17 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
     status: "gone",
   });
   const ok = exits.here === 0 && exits.mini === 0 && scratchGone;
+  const cleaned = (side: Side) => {
+    const row = cleanups[side] as { ok?: boolean; pidsGone?: boolean; portsClosed?: boolean } | null;
+    return row?.ok === true && row.pidsGone === true && row.portsClosed === true;
+  };
+  const clean = scratchGone && cleaned("here") && cleaned("mini");
   const pair = {
     id,
     at: new Date(startedAt).toISOString(),
-    state: ok ? "passed" : "broken",
+    state: ok ? "passed" : clean ? "failed" : "broken",
     hosts: { here: hostState("here"), mini: hostState("mini") },
-    first: ok ? null : { machine: exits.here ? "here" : "mini", code: 1, reason: "peer exited" },
+    first: ok ? null : { machine: exits.here ? "here" : "mini", code: exits.here || exits.mini || 1, reason: "peer exited" },
     seconds: (Date.now() - startedAt) / 1000,
   };
   return { reports, pair, activeMs: Date.now() - startedAt, shots: [] as string[] };
@@ -212,8 +227,11 @@ const selected = resolveSelection(positionals, values.set, values.all);
 const adapter = values.adapter as AdapterName;
 if (adapter !== "dev23" && adapter !== "orbit") throw new Error(`unknown adapter: ${adapter}`);
 
+const mixed = selected.includes("moves-later");
+if (mixed && adapter === "orbit") throw new Error("moves-later starts on dev.23; use --adapter dev23");
+
 let orbitPackageDir = "";
-if (adapter === "orbit") {
+if (adapter === "orbit" || mixed) {
   const candidate = values.package ? resolve(values.package) : resolve(checkout, "Obsidian/orbit/dist");
   const checked = await validateOrbitPackage(candidate);
   if (!checked.ok) {
@@ -227,9 +245,11 @@ if (adapter === "orbit") {
 
 const folder = await mkdtemp(join(tmpdir(), "orbit-two-host-"));
 try {
-  const { repository, tree } = adapter === "orbit"
-    ? await makeOrbitSeed(folder, orbitPackageDir)
-    : await makeSeed(folder);
+  const { repository, tree } = mixed
+    ? await makeSeed(folder, orbitPackageDir)
+    : adapter === "orbit"
+      ? await makeOrbitSeed(folder, orbitPackageDir)
+      : await makeSeed(folder);
   const run = randomUUID();
   const machine = machineTag(run);
   const people = { here: "maint", mini: "bob" } as const;

@@ -21,11 +21,11 @@ Choose **With previous** to see what changed in the version you picked. On wider
 
 To recover the paragraph, choose **With note now**. Find the passage in the comparison and choose the earlier wording there. On wider screens, check the changes in one column with **Inline** or side by side with **Split**.
 
-Use **Restore this version** only if you want the whole note back as it was. Versions larger than 1 MB cannot be shown or restored. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, press **Refresh** and compare again before restoring.
+Use **Restore this version** only if you want the whole note back as it was. Versions larger than 1 MB cannot be shown or restored. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, choose **Refresh** from **More** and compare again before restoring.
 
 ## Where versions come from
 
-The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. Each row names its source. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
+The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. Each row says what changed, who wrote it and where the version comes from. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
 
 ## See what changed since you last looked
 

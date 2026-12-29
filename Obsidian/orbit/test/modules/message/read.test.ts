@@ -6,6 +6,7 @@ import { createDecision, decisionModule } from "../../../src/contracts/decision.
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
+import { identityReads } from "../../../src/contracts/identity.ts";
 import { inboxModule, updateEntries } from "../../../src/contracts/inbox.ts";
 import {
   concernOf, createMessage, getMessage, listMessages, markedAs, messageModule, messages, withdrawMessage,
@@ -13,7 +14,7 @@ import {
 } from "../../../src/contracts/message.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { createTask, taskModule } from "../../../src/contracts/task.ts";
-import type { Context, Eye, Module, Operation, Options, Speaker } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Context, type Eye, type Module, type Operation, type Options, type Speaker } from "../../../src/kernel/index.ts";
 import { readOps } from "../../../src/modules/message/read.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
@@ -123,9 +124,31 @@ test("message.agent-reads: agent read marks stay separate from its person and st
   await device.close();
 });
 
-test("message.recipients: agents-of pattern resolves at read time and reaches agents added later", { tags: ["message.recipients", "message.for-agents"] }, async () => {
+test("message.recipients: agents-of expands to today's concrete agents and excludes later agents while legacy rows stay readable", { tags: ["message.recipients", "message.for-agents"] }, async () => {
+  const stubContract = contract({
+    id: "stub-identity",
+    fixed: true,
+    name: { en: "Stub identity", zh: "测试身份" },
+    what: { en: "Stub identity", zh: "测试身份" },
+    gives: [give(identityReads, { id: "stub.identity", feature: "message.recipients", data: {} })],
+  });
+  const stubMod: Module = {
+    of: stubContract,
+    load: async () => ({
+      default: implement(stubContract, () => ({
+        gives: {
+          "stub.identity": {
+            here: () => ({ called: "Ada", name: "Mac", device: "d1", key: null, code: null, person: "ada", agents: [], stoppedBy: [], stoppedKeys: [], restoredConflict: false, waiting: 0 }),
+            localAgents: () => [{ id: "pi", name: "Pi", answers: true }],
+            places: () => [],
+            mine: () => ["ada"],
+          } as never,
+        },
+      })),
+    }),
+  };
   const world = new World(703);
-  const device = new VaultDevice(world, "ada");
+  const device = new BaseVaultDevice(world, [...extraModules, stubMod], "ada");
   await device.open();
   const { me, agent } = callers(device, world);
 
@@ -135,12 +158,15 @@ test("message.recipients: agents-of pattern resolves at read time and reaches ag
     text: "Keep links tidy.",
   });
 
+  const stored = device.orbit.me.get(messages, key);
+  assert.deepEqual(stored?.to, [{ to: "agent", person: "ada", agent: "pi" }]);
+
   const existing = (await agent("pi")(listMessages, { of: "to-me" })).out;
   assert.deepEqual(existing.messages.map(m => m.message), [key]);
 
   const laterAgent = (await agent("newly-added")(listMessages, { of: "to-me" })).out;
-  assert.deepEqual(laterAgent.messages.map(m => m.message), [key]);
-  assert.equal((await agent("newly-added")(getMessage, { message: key })).out.text, "Keep links tidy.");
+  assert.deepEqual(laterAgent.messages, []);
+  await assert.rejects(() => agent("newly-added")(getMessage, { message: key }), only("missing"));
 
   const personBoard = (await me(listMessages, { of: "to-my-agents" })).out;
   assert.equal(personBoard.all, 0);

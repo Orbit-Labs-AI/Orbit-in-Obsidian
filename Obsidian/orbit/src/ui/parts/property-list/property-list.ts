@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component } from "../../component.ts";
 import { drawCell, isWords, type Cell } from "../../entries.ts";
-import { hint } from "../../hint.ts";
+import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
@@ -32,6 +32,8 @@ export const PropertyList = component({
     properties: s.own<readonly Property[]>(),
     /** Column puts name at the left and value beside it; row puts controls side by side with signs and shows each name on pointing. */
     along: s.preset(s.choice("column", "row"), "column"),
+    /** What adds one more, after the last control of a row. */
+    end: s.optional(s.slot()),
   },
   words: {},
   role: "list",
@@ -56,12 +58,14 @@ export const PropertyList = component({
         if (!prop) return null;
         const word = part.querySelector<HTMLElement>(".orbit-editable-word");
         if (word && (word.getAttribute("aria-expanded") === "true" || (prop.change !== undefined && (prop.locked || prop.wrong || prop.changing || prop.changed)))) return null;
+        const link = part.querySelector<HTMLElement>(".orbit-item-link");
+        if (link && isCut(link)) return link.querySelector<HTMLElement>(".orbit-item-link-title")?.textContent ?? link.textContent ?? ui.say(prop.name);
         return ui.say(prop.name);
       },
     });
   });
 
-  return ({ label, properties, along }) => {
+  return ({ label, properties, along, end }) => {
     if (along === "row") {
       return createElement("div", { ...ui.at(undefined, { along }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
@@ -74,7 +78,7 @@ export const PropertyList = component({
                 icon && createElement(Icon, { name: icon }),
                 Array.isArray(shown) && !isWords(shown) ? shown : drawCell(ui.say, shown)),
             action && createElement(UnfoldingAction, { icon: action.icon, label: action.label, words: "icon", onPress: action.onPress, tone: action.tone, pressed: action.pressed, blocked: action.blocked }));
-        })));
+        }), end));
     }
     return createElement("div", { ...ui.at(), ref: root, role: "group", "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
