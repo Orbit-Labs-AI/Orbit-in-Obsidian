@@ -34,7 +34,7 @@ export function archiveOf(raw: string): string {
   return clean;
 }
 export const archiveFolder = setting({
-  id: "lifecycle.archive-folder", feature: "lifecycle.archive", for: "team", level: "advanced", at: "files/folders", order: 30,
+  id: "lifecycle.archive-folder", feature: "lifecycle.archive", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 30,
   type: text(200, { en: "Folder in the vault", zh: "仓库中的文件夹" }),
   normal: "Archive",
   name: { zh: "归档文件夹", en: "Archive folder" },
@@ -319,14 +319,14 @@ export interface OwnWays {
 export const ownWays = service<OwnWays>("vault.own-ways", { en: "Obsidian’s own Delete can’t lead to Orbit here.", zh: "此处无法由 Orbit 接管 Obsidian 的删除。" }, ["lifecycle"]);
 
 export const archiveDays = setting({
-  id: "lifecycle.archive-days", feature: "lifecycle.health-check", for: "team", level: "advanced", at: "files/folders", order: 31, type: whole(0, 3650), normal: 0,
+  id: "lifecycle.archive-days", feature: "lifecycle.health-check", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 31, type: whole(0, 3650), normal: 0,
   name: { zh: "归档保留天数", en: "Days to keep archived files" },
-  what: { zh: "到期后 Orbit 提醒你，由你决定是否删除。填 0 则一直保留。", en: "Orbit reminds you after this time, and you decide what is deleted. 0 keeps them for good." },
+  what: { zh: "到期后 Orbit 提醒你决定是否删除归档文件，填 0 则一直保留。", en: "Orbit reminds you to review archived files after this many days (0 keeps them for good)." },
   says: { some: { zh: "归档的文件保留 {<n>} 天后提醒清理。", en: "Orbit reminds you to clean up archived files after {<n|day|days>}." }, none: { zh: "归档的文件{一直保留}。", en: "Archived files are {kept for good}." } },
   words: [{ zh: "归档 过期 清理 保留", en: "archive retention expire clean up old files" }],
 });
 export const attachmentLists = setting({
-  id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
+  id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
   name: { zh: "附件清单", en: "Attachment lists" },
   what: { zh: "Orbit 按所在文件夹里的附件更新这些 JSON 清单：路径、曾用名和引用它的笔记。", en: "Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them." },
   says: { none: { zh: "Orbit {不维护附件清单}。", en: "Orbit {keeps no attachment list}." }, one: { zh: "Orbit 维护附件清单{<first>}。", en: "Orbit keeps the attachment list {<first>}." }, some: { zh: "Orbit 维护{<first> 等 <n> 份}附件清单。", en: "Orbit keeps {<first> and <more|other list|other lists>}." } },
