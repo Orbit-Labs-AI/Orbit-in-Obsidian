@@ -223,7 +223,7 @@ export const restoreComment = operation({
   name: { zh: "恢复评论", en: "Restore a comment" },
   what: { zh: "让删除的评论回到原来的位置。", en: "Brings a deleted comment back to where it stood." },
   input: shape({ comment: commentKey }),
-  writes: [writes(comments, { delete: true })],
+  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last"] })],
   refuses: deleteRefuses,
   says: (_, language) => language === "zh" ? "恢复这条评论" : "Restore this comment",
   example: { input: { comment: "comment:k7m2q9xd4p" } },

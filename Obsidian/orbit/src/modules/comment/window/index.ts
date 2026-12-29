@@ -9,7 +9,7 @@ import {
   h, mount, state, toast,
   type Child, type From, type Host, type Life, type Surface, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
-import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, linesOf, myIdsFor, standingOf } from "../rules.ts";
+import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, linesOf, myIdsFor, orderByMade, standingOf } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
 import { reasonOf, words } from "./words.ts";
@@ -42,11 +42,7 @@ type CommentRow = Rec<typeof comments>;
 const NARROW_PX = 600;
 const both = ({ zh, en }: Name): Words => [zh, en];
 
-const orderMade = (a: CommentRow, b: CommentRow): number => {
-  const atA = a.$.made.at ?? "", atB = b.$.made.at ?? "";
-  if (atA !== atB) return atA < atB ? -1 : 1;
-  return (a.$.made.n - b.$.made.n) || (a.comment < b.comment ? -1 : 1);
-};
+
 
 function windowOf(
   { host, fields, about, same, trash, myIds: extraIds, agentName }: Around,
@@ -265,7 +261,7 @@ function windowOf(
         out.push(goneEntry(line.comment, line.is));
       }
     }
-    const merged = [...rows, ...gone].sort(orderMade);
+    const merged = [...rows, ...gone].sort(orderByMade);
     for (const item of merged) {
       if (placed.has(item.comment)) continue;
       placed.add(item.comment);
@@ -277,9 +273,7 @@ function windowOf(
   const opened = state(true);
   const links = (rows: readonly ThreadRow[]) => rows.flatMap(({ thread }) => {
     const own = said.value.filter(row => row.thread === thread), first = own.find(row => row.after === null) ?? own[0];
-    if (first) return h(ItemLink, { key: thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(thread) });
-    const gone = deletedCommentsNow().filter(row => row.thread === thread);
-    return gone.length > 0 ? h(ItemLink, { key: thread, title: say(words.gone), to: "message", hang: true, onOpen: () => show(thread) }) : [];
+    return first ? h(ItemLink, { key: thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(thread) }) : [];
   });
   const list = (key: string, label: Words, rows: readonly ThreadRow[], open: boolean) => rows.length > 0
     && h(Disclosure, { key, title: label, summary: asWritten(String(rows.length)), place: "comment." + key, ...open ? { open: opened } : {} }, ...links(rows));
@@ -315,8 +309,7 @@ function windowOf(
   };
 
   const notePage = (aboutKey: Key): Child => {
-    const goneComments = deletedCommentsNow();
-    const rows = all.value.filter(row => said.value.some(one => one.thread === row.thread) || goneComments.some(one => one.thread === row.thread));
+    const rows = all.value.filter(row => said.value.some(one => one.thread === row.thread));
     const resolved = rows.filter(row => standingOf(row).is === "resolved");
     return [
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),

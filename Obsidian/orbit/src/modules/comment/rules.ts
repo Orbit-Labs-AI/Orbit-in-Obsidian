@@ -166,6 +166,15 @@ export function hasDeletedUnseen(record: { readonly $: { readonly open: readonly
   return record.$.open.some(one => one.is === "deleted-unseen");
 }
 
+export function orderByMade(
+  a: { readonly comment: CommentKey; readonly $: { readonly made: Stamp } },
+  b: { readonly comment: CommentKey; readonly $: { readonly made: Stamp } },
+): number {
+  const atA = a.$.made.at ?? "", atB = b.$.made.at ?? "";
+  if (atA !== atB) return atA < atB ? -1 : 1;
+  return (a.$.made.n - b.$.made.n) || (a.comment < b.comment ? -1 : a.comment > b.comment ? 1 : 0);
+}
+
 export function mayChange(
   comment: { readonly $: { readonly made: MadeStamp } },
   by: By,

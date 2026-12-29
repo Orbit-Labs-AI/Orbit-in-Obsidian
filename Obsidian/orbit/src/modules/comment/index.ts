@@ -4,7 +4,7 @@ import {
   type Comment, type CommentKey, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
-import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, isDurableKey, myIdsFor, namesFit, sameSending, unsettled, type DeleteRefusal } from "./rules.ts";
+import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, isDurableKey, myIdsFor, namesFit, orderByMade, sameSending, unsettled, type DeleteRefusal } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -259,7 +259,15 @@ export function createCommentModule(options: CommentOptions = {}) {
             throw new Refusal("private", commentRefusals.private);
           }
           allowDelete(checkDeleteRight(row, tx.by, myIdsOf(tx.by)));
+          const liveThread = row.thread ? tx.get(threads, row.thread) : undefined;
           tx.restore(comments, comment);
+          if (liveThread) {
+            const live = [...tx.all(comments)].filter(one => one.thread === liveThread.thread && one.comment !== row.comment);
+            live.push(row);
+            live.sort(orderByMade);
+            const nextLast = live.at(-1)?.comment ?? null;
+            if (nextLast !== liveThread.last) tx.change(threads, liveThread.thread, { last: nextLast });
+          }
         },
       },
       deleteThread: onSharedThread<Of<typeof deleteThread.input>>((tx, { thread }, current) => {

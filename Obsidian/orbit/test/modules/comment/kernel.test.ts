@@ -901,6 +901,7 @@ test("delete and restore comment and thread keep replies under a deleted placeho
   const trashedAgentReply = one.device.orbit.store.lookUp.deleted(comments, reply.out.comment)!;
   await one.call(restoreComment, { comment: reply.out.comment }, { expect: trashedAgentReply.$.revision });
   assert.equal(one.comment(reply.out.comment)?.said.text, "Agent answer");
+  assert.equal(one.thread(thread)!.last, reply.out.comment);
 
   await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
   await meet();

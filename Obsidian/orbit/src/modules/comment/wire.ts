@@ -21,6 +21,34 @@ const dialogInput = (input: WindowInput): Record<string, Json> => {
   return payload;
 };
 
+export function agentNameFrom(
+  trigger: TriggerCode | undefined,
+  wrote: Stamp,
+  signal: AbortSignal,
+): string | null {
+  const id = wrote.by?.agent?.id;
+  if (!id || !trigger) return null;
+  const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal };
+  try {
+    const found = trigger.find(asking);
+    if (!Array.isArray(found)) return null;
+    for (const row of found as readonly Record<string, unknown>[]) {
+      const raw = trigger.value?.(row);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string } };
+          if (parsed.target?.to === "agent" && parsed.target.agent === id) {
+            if (typeof row.name === "string" && row.name.trim()) return row.name.trim();
+            const label = trigger.text(row, asking)?.replace(/^@/, "").trim();
+            if (label) return label;
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+  return null;
+}
+
 export function classifyTarget(
   workspace: Context["workspace"] | undefined,
   register: FileRegister | undefined,
@@ -177,27 +205,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const agentName = (wrote: Stamp): string | null => {
     void triggerTick.value;
-    const id = wrote.by?.agent?.id;
-    if (!id || !mentionTrigger) return null;
-    const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal: context.signal };
-    try {
-      const found = mentionTrigger.find(asking);
-      if (!Array.isArray(found)) return null;
-      for (const row of found as readonly Record<string, unknown>[]) {
-        const raw = mentionTrigger.value?.(row);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string } };
-            if (parsed.target?.to === "agent" && parsed.target.agent === id) {
-              if (typeof row.name === "string" && row.name.trim()) return row.name.trim();
-              const label = mentionTrigger.text(row, asking)?.replace(/^@/, "").trim();
-              if (label) return label;
-            }
-          } catch {}
-        }
-      }
-    } catch {}
-    return null;
+    return agentNameFrom(mentionTrigger, wrote, context.signal);
   };
 
   const trash = {
