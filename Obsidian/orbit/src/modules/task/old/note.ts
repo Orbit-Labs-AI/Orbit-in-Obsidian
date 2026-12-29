@@ -11,6 +11,7 @@ import { assigned, editorsIn, loginOf, mentioned, nobody, type People, type Rost
 export interface OldBox {
   readonly id: string | null;
   readonly former: string;
+  readonly personalId?: string;
   readonly others: readonly string[];
   readonly block: string | null;
   readonly at: string;
@@ -116,7 +117,7 @@ function propertiesOf(lines: readonly Line[]) {
       value = rows.map(row => scalar(row.slice(lead.length).trim()));
     }
     if (value === undefined || Array.isArray(value) && value.includes(undefined) || folded === "orbit_permission" && !readField("permission", value)) return;
-    found[name] = value;
+    found[identity] = value;
   }
   return { found, body: end + 1 };
 }
@@ -242,7 +243,10 @@ function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => n
       task: { given: { ...(isTeam && front), title: isTeam && shown.split("\n")[0] === first ? oneLine(clean(mentioned(first, roster).rest)).replace(/^[:：,，;；、]\s*/, "") || title : title, ...(priority && { priority }), ...(due && { due }), assignees: all.logins }, unclear: all.unclear },
     });
   }
-  return boxes.map(({ name, nth, seed, ...box }) => { const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)]; return { ...box, former: first!, others }; });
+  return boxes.map(({ name, nth, seed, ...box }) => {
+    const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)];
+    return { ...box, former: first!, others, ...(isTeam && !box.id && { personalId: former(seed) }) };
+  });
 }
 const QUOTED = /^((?: {0,3}> ?)*)([ \t]*)/;
 interface Row { readonly from: number; readonly to: number; readonly indent: number; readonly depth: number }
@@ -280,14 +284,17 @@ const wordsIn = (text: string, rows: readonly Row[], isItem: boolean) => rows.ma
 const known = new Set(["orbit_kind", "orbit_title", "orbit_description", "orbit_status", "orbit_priority", "orbit_due", "orbit_labels", "orbit_project", "orbit_cycle", "orbit_archived", "orbit_rank", "orbit_parent_id", "orbit_blocked_by", "orbit_related", "orbit_decision", "orbit_related_note"]);
 const teamOnly = new Set(["orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
 export function personalNote(text: string): boolean {
-  if (!text.includes("orbit_id")) return false;
-  const found = propertiesOf(linesOf(text))?.found;
-  return found?.orbit_kind === "document-task" && typeof found.orbit_id === "string" && UUID.test(found.orbit_id)
-    && !Object.keys(found).some(key => teamOnly.has(key) || ["Owner", "Author", "orbit_document_id"].includes(key));
+  if (!/orbit_id/i.test(text) || /<!--\s*orbit-(?:tasks?|status-section|comments|meta)\b/i.test(text)) return false;
+  const lines = linesOf(text), props = propertiesOf(lines);
+  if (!props) return false;
+  const { found, body } = props;
+  return found.orbit_kind === "document-task" && typeof found.orbit_id === "string" && UUID.test(found.orbit_id)
+    && !Object.keys(found).some(key => teamOnly.has(key) || ["owner", "author", "participants", "orbit_document_id"].includes(key))
+    && !/^\s*@/.test(lines.slice(body).find(one => one.text.trim())?.text ?? "");
 }
 function ownerOf(found: Given): People {
-  const key = ["Owner", "orbit_owner", "Author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
-  if (key === "Author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
+  const key = ["owner", "orbit_owner", "author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
+  if (key === "author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
   return login ? { logins: [login], unclear: [] } : { logins: [], unclear: [String(value)] };
 }
 function rightsOf(found: Given, roster: Roster, declared: People | null) {

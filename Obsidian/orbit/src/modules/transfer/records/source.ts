@@ -79,7 +79,7 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   let project: OldSource["project"] = () => null;
   const source = (kind?: OldKind): OldSource => ({
-    edition, roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
+    edition, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
     project, person: login => host.person(login),
     file(path, at) {
       const key = JSON.stringify([path, at]);

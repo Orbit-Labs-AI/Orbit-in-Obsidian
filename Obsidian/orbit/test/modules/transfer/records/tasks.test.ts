@@ -231,6 +231,26 @@ test("Team policy recorded only in tasks-db joins a whole-note task without borr
   await device.close();
 });
 
+test("the Agent/collaboration layout keeps every Team task and accepts a later old journal file", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, orbit, device, expected } = await setup("team-dev23");
+  let moved = 0;
+  for (const [path, bytes] of [...files]) if (path.startsWith("Collaboration/")) {
+    files.delete(path);
+    files.set("Agent/collaboration/" + path.slice("Collaboration/".length), bytes);
+    moved++;
+  }
+  assert.ok(moved > 0);
+  await run();
+  for (const row of expected.collections.tasks) if (row.origin !== "note-checkbox") assert.equal(orbit.me.get(tasks, keyOf(row.oldId))?.title, row.title);
+  const id = uuid(911), event = uuid(912);
+  files.set("Agent/collaboration/log/events/2026-09/" + event + ".json", Buffer.from(JSON.stringify({
+    schema: 1, id: event, entity: "task", entityId: id, actor: "maya", at: "2026-09-12T00:00:00Z", parents: [], patch: { title: "Added later", owner: "maya" },
+  })));
+  assert.deepEqual((await run()).added, [keyOf(id)]);
+  assert.equal(orbit.me.get(tasks, keyOf(id))?.title, "Added later");
+  await device.close();
+});
+
 test("a journal-only task follows parent events, not arrival order or the wall clock", { tags: ["transfer.import-task-list"] }, async () => {
   const { run, files, orbit, device, reports } = await setup("accident-cut-file");
   const id = "30000000-0000-4000-8000-000000000099", key = keyOf(id);
@@ -435,6 +455,31 @@ test("a mixed vault reads a shared note once by its marks, Team if unclear", { t
   assert.equal(orbit.me.get(tasks, keyOf(uuid(2))), undefined);
   assert.equal(orbit.me.get(tasks, keyOf(uuid(3)))?.status, "todo");
   assert.equal([...orbit.me.all(tasks)].find(task => task.title === "Plain")?.status, "backlog");
+  await device.close();
+});
+
+test("Team marks decide mixed pages regardless of case and Personal links can promote an ordinary checkbox", { tags: ["transfer.import-task-list"] }, async () => {
+  const { request, run, device, orbit, files, reads } = await setup("team-dev23");
+  files.clear();
+  request.edition = "mixed";
+  const note = (n: number, props: string, body = "") => Buffer.from(`---\norbit_kind: document-task\norbit_id: ${uuid(n)}\n${props}---\n${body}`);
+  files.set("Docs/LowerOwner.md", note(1, "owner: linwei\n"));
+  files.set("Docs/Signs.md", note(2, "PaRTicipants: [maya]\n", "@linwei\n\nText"));
+  files.set("Docs/FirstLine.md", note(3, "", "@linwei\n\nText"));
+  files.set("Docs/Blocks.md", note(4, "", pageOf([{ data: old(5) }])));
+  files.set("Docs/Check.md", Buffer.from(`# Plan\n- [ ] Step <!-- orbit-id:${uuid(6)} -->\n`));
+  files.set("Orbit/data/tasks/2026-09/local--one.jsonl", Buffer.from(JSON.stringify({
+    schema: 1, op: "create", id: uuid(7), rev: 1, at: "2026-09-01T00:00:00Z", values: { title: "Personal parent", parentId: uuid(6) },
+  })));
+  await run();
+  const all = [...orbit.me.all(tasks)];
+  assert.equal(all.find(row => row.title === "LowerOwner")?.askedBy, "linwei");
+  for (const title of ["Signs", "FirstLine"]) assert.equal(all.find(row => row.title === title)?.assignees[0]?.person, "linwei");
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(5)))?.$.made.old?.edition, "team");
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(7)))?.parent, keyOf(uuid(6)));
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(6)))?.title, "Step");
+  assert.equal(reads.filter(path => path.endsWith(".md")).length, 5);
+  assert.deepEqual((await run()).added, []);
   await device.close();
 });
 

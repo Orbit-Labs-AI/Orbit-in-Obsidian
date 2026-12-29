@@ -5,6 +5,7 @@ import {
 
 export interface OldFile { readonly path: string; readonly text: string; readonly event?: string }
 export interface OldSource {
+  readonly pair?: object;
   readonly edition: "team" | "personal";
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
   files(accepts?: (path: string, event?: string) => boolean): AsyncIterable<OldFile>;

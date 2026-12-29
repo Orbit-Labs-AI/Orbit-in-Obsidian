@@ -112,6 +112,7 @@ function *documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
 }
 
 export function oldTasks(look: Look): OldKind<typeof tasks> {
+  const boxes = new WeakMap<object, OldPage[]>();
   async function prepare(source: OldSource, mention?: (text: string) => void) {
     const notes: OldPage[] = [], logs: OldFile[] = [], metadata: OldFile[] = [], journal: OldFile[] = [], remarks: Remark[] = [];
     const roster = rosterOf(source.roster);
@@ -125,6 +126,20 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         if (page.copyOf) remarks.push({ is: "version", says: more, path: file.path, words: file.text });
         if (page.tasks.length || page.boxes.length || page.remarks.length) notes.push(page);
       }
+    }
+    if (source.pair && source.edition === "team") {
+      const linked: OldPage[] = [];
+      for (const page of notes) if (page.boxes.length) {
+        const own = page.boxes.map(box => ({
+          ...box, former: box.personalId ?? box.former, others: [], status: box.mark === "/" ? "todo" as const : box.status,
+          task: { given: { title: box.title, assignees: [] }, unclear: [] },
+        }));
+        linked.push({ ...page, edition: "personal", boxes: own, tasks: [], remarks: [] });
+      }
+      boxes.set(source.pair, linked);
+    } else if (source.pair) {
+      for (const page of boxes.get(source.pair) ?? []) notes.push(page);
+      boxes.delete(source.pair);
     }
     const join = await inTurns(documents(metadata, source, remarks), source.pause);
     metadata.length = 0;
