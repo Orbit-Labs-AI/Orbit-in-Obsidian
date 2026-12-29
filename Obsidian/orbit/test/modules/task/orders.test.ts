@@ -9,7 +9,7 @@ import { judged, people } from "./fixture.ts";
 const orders = <T>(items: T[]): T[][] => items.length ? items.flatMap((item, i) => orders(items.filter((_, at) => i !== at)).map(rest => [item, ...rest])) : [[]];
 const arrivals = orders([0, 1, 2]);
 
-test("2a.5 2b.5: three devices, Alice and Bob and his agent, all 24 orders of delete/move/create/accept, two small trees", async () => {
+test("2a.5 2b.5: three devices, Alice and Bob and his agent, all 24 orders of delete/move/create/accept, two small trees", { tags: ["task.project"] }, async () => {
   let runs = 0;
   for (const nested of [true, false]) for (const order of orders(["delete", "move", "create", "accept"] as const)) {
     const { all, meet } = await people("gh-alice", "gh-bob", "gh-alice");

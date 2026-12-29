@@ -43,6 +43,9 @@ export function kernel(host: Host): KernelHost {
   const keys = logKeys(host.device, host.person?.id);
   return {
     ...host, local: image, ...(keys && { keys }),
-    disk: whole({ ...disk, async list(folder) { return (await disk.list(folder)).map(file => file.path); } }),
+    disk: {
+      ...whole({ ...disk, async list(folder) { return (await disk.list(folder)).map(file => file.path); } }),
+      get keeps() { return disk.keeps; },
+    },
   };
 }

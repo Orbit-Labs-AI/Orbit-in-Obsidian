@@ -1,4 +1,5 @@
 import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from "../../contracts/config.ts";
+import { readingsOf } from "../../shared/match/index.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
 import { speaksOf } from "./speaks.ts";
 
@@ -309,15 +310,16 @@ export function matchesWhen(when: When | undefined, env: SettingEnv): boolean {
   return true;
 }
 
-export function aliasesOf(setting: Setting): readonly string[] {
-  const out = new Set<string>();
-  out.add(setting.name.zh);
-  out.add(setting.name.en);
-  out.add(setting.what.zh);
-  out.add(setting.what.en);
-  for (const w of setting.words ?? []) {
-    if (w.zh) out.add(w.zh);
-    if (w.en) out.add(w.en);
+export function aliasesOf(setting: Pick<Setting, "name" | "what" | "words" | "replaces">): readonly string[] {
+  const out = new Set([setting.what.zh, setting.what.en]);
+  for (const { zh, en } of [setting.name, ...setting.words ?? []]) {
+    if (zh) out.add(zh);
+    if (en) out.add(en);
+    for (const word of zh.match(/\p{Script=Han}+/gu) ?? []) {
+      const syllables = Array.from(word, char => readingsOf(char)[0] ?? char);
+      out.add(syllables.join(""));
+      out.add(syllables.map(one => one[0]).join(""));
+    }
   }
   for (const old of setting.replaces ?? []) {
     const tail = (typeof old === "string" ? old : old.key).split("/").at(-1);

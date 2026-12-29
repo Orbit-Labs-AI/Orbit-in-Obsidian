@@ -1,5 +1,5 @@
 import { act, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
-import { Refusal, resolveConflict, undo, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
 import { moveInOrder, rankAfter } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
@@ -48,6 +48,13 @@ function namesOfChanges(was: Shown, now: Shown): string[] {
 function disputesThatChanged(was: Shown, now: Shown): string[] {
   const disputes = (one: Shown) => new Map(("open" in one ? one.open : []).flatMap(each => each.is === "other-value" ? [[`${each.field} ${each.wrote.act}`, each.field]] : [])), before = disputes(was), after = disputes(now);
   return [...before, ...after].filter(([id]) => before.has(id) !== after.has(id)).map(([, field]) => field.split("/", 1)[0]!);
+}
+
+export async function undoWrite(send: Send, id: ActId, event: unknown, ports: Ports, key: Key, title: string) {
+  const { undone, kept } = (await send({ by: undo, input: { act: id } }, event)).out;
+  if (!undone) throw new Refusal("changed-since", words.notUndone);
+  if (kept.length) ports.tell({ key: `${key}:undo`, title, says: words.partly, tone: "warn", item: key });
+  return true;
 }
 
 export class Page {
@@ -266,12 +273,7 @@ export class Page {
   #do(act: Act, writes: readonly string[], event?: unknown): Promise<Undoing | null> {
     return this.#inTurn(writes, async () => {
       const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event);
-      return !id ? null : this.#last = event => this.#inTurn(writes, async () => {
-        const { undone, kept } = (await this.#send({ by: undo, input: { act: id } }, event)).out;
-        if (!undone) throw new Refusal("changed-since", words.notUndone);
-        if (kept.length) this.#ports.tell({ key: `${this.key}:undo`, title: this.title, says: words.partly, tone: "warn", item: this.key });
-        return true;
-      });
+      return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
     });
   }
   #inTurn<T>(writes: readonly string[], write: () => Promise<T>): Promise<T> {
@@ -321,7 +323,7 @@ export class Page {
   #compare(): void {
     const question = this.question.peek(), now = this.now.peek();
     if (!question || !now || this.#confirming) return;
-    const { step } = question, steps = now.fate === "here" ? now.steps : [];
+    const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
     const next = compared(question, fresh, revision => this.#newest(revision));
