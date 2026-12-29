@@ -5,7 +5,7 @@ import { noteScope } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchModule, searchStatus } from "../../../src/contracts/search.ts";
 import { createTask } from "../../../src/contracts/task.ts";
-import { agentEntry, contract, give, implement, offer, undo, updateSettings, type Context } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, offer, undo, updateSettings, type Context } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import searchImpl from "../../../src/modules/search/index.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
@@ -18,13 +18,6 @@ import { scoreOf } from "../../../src/workers/index/order.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const scopeContract = contract({
-  id: "test-scope",
-  name: { en: "Scope", zh: "范围" },
-  gives: [
-    give(noteScope, { id: "test-scope.notes", feature: "document.scan-scope", data: {} }),
-  ],
-});
 const agentContract = contract({
   id: "tool",
   name: { en: "Tool", zh: "工具" },
@@ -34,8 +27,7 @@ const agentContract = contract({
 async function setup(withScope = true, team = false) {
   const world = new World();
   let agents!: Context;
-  let notifyScope: (() => void) | undefined;
-  const excluded = new Set<string>(), notices: string[] = [];
+  const notices: string[] = [];
   class SearchDevice extends Device {
     readonly kit = createTestServices({ clock: this.clock, omit: ["net"] });
     override setup() {
@@ -68,40 +60,24 @@ async function setup(withScope = true, team = false) {
     }
   }
   const modules = [
-    ...appModules,
+    ...appModules.map(module => withScope || module.of.id !== "document" ? module : {
+      ...module, of: { ...module.of, gives: module.of.gives?.filter(one => !("to" in one) || one.to !== noteScope) ?? [] },
+    }),
     { of: searchModule, load: async () => ({ default: searchImpl }) },
     { of: agentContract, load: async () => ({ default: implement(agentContract, context => { agents = context; return {}; }) }) },
-    ...(withScope ? [{
-      of: scopeContract,
-      load: async () => ({
-        default: implement(scopeContract, () => ({
-          gives: {
-            "test-scope.notes": {
-              why: path => excluded.has(path) ? "excluded" : null,
-              watch: listener => {
-                notifyScope = listener;
-                return () => { if (notifyScope === listener) notifyScope = undefined; };
-              },
-            },
-          },
-        })),
-      }),
-    }] : []),
   ];
   const device = new SearchDevice(world, modules, "ada", team ? { privacy: { sharedSync: true, tell: words => notices.push(words.en) } } : {});
   const orbit = await device.open();
   await world.finish(orbit.part("task").start());
   await world.finish(orbit.part("project").start());
   await world.finish(orbit.part("tool").start());
-  if (withScope) await world.finish(orbit.part("test-scope").start());
   await world.finish(orbit.part("search").start());
   return {
     world,
     device,
     orbit,
-    excluded, notices,
+    notices,
     agents: () => agents,
-    bumpScope: () => notifyScope?.(),
     async close() { await device.close(); },
   };
 }
@@ -216,8 +192,8 @@ test("joined search module finds notes and items together on a cold worker, resp
     assert.ok(afterRebuild.found.some(row => row.kind === "task"));
     assert.ok(afterRebuild.found.some(row => row.file === "Projects/Harbour.md"));
 
-    v.excluded.add("Projects/Harbour.md");
-    v.bumpScope();
+    await v.world.finish(v.orbit.me.call(updateSettings, { for: "device", set: { "document.excluded-folders": ["Projects"] } }));
+    await v.world.run(v.world.now + 20);
     const afterScope = (await v.world.finish(v.orbit.me.call(find, { words: "sediment core" }))).out;
     assert.ok(!afterScope.found.some(row => row.file === "Projects/Harbour.md"));
     assert.ok(afterScope.found.some(row => row.kind === "task"));

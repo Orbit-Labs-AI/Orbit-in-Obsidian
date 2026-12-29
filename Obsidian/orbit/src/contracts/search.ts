@@ -315,7 +315,7 @@ export const replaceMagnifier = setting({
 export const closedFolders = setting({
   id: "search.closed-folders", feature: "search.closed-folders", type: list(text(limits.path), limits.folders), normal: [], for: "person", level: "main", agent: "asks", at: "files/search", order: 20,
   name: { zh: "不搜索的文件夹", en: "Folders left out of search" },
-  what: { zh: "这些文件夹里的内容，你和 Agent 都不会搜到。Obsidian 中排除的文件同样不会搜到。", en: "Neither you nor agents find what is in these folders. Files that Obsidian excludes are left out too." },
+  what: { zh: "你和 Agent 都不能搜索这些文件夹及 Obsidian 排除的文件。", en: "Neither you nor your agents can search these folders or the files Obsidian excludes." },
   words: [{ zh: "排除 忽略 隐藏 文件夹 搜不到 隐私", en: "exclude ignore hide folder private not found" }],
   says: {
     none: { zh: "搜索 {所有文件夹}。", en: "Search looks through {all folders}." },
