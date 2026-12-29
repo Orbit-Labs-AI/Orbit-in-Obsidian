@@ -15,6 +15,19 @@ export interface WrongProps {
   readonly onRepair?: (repair: Repair, event: Event) => Promise<void>;
 }
 
+function addRepair(row: HTMLElement, life: Life, repair: Repair | undefined, here: Here, onRepair: WrongProps["onRepair"]) {
+  if (!repair || !onRepair) return;
+  const button = row.ownerDocument.createElement("button");
+  button.type = "button";
+  button.className = "orbit orbit-block-fix";
+  button.textContent = repairLabel(repair, here);
+  life.on(button, "click", event => {
+    button.disabled = true;
+    void onRepair(repair, event).finally(() => { button.disabled = false; });
+  });
+  row.append(button);
+}
+
 function repairLabel(repair: Repair, here: Here): string {
   if (repair.lines.length === 1) {
     const one = repair.lines[0]!;
@@ -84,18 +97,7 @@ export function drawWrong({ source, findings, here, onRepair }: WrongProps): Chi
           msg.className = "orbit orbit-block-why-text";
           msg.textContent = item.says[here.language];
           why.append(msg);
-          if (item.repair && onRepair) {
-            const btn = doc.createElement("button");
-            btn.type = "button";
-            btn.className = "orbit orbit-block-fix";
-            btn.textContent = repairLabel(item.repair, here);
-            const repair = item.repair;
-            life.on(btn, "click", event => {
-              btn.disabled = true;
-              void onRepair(repair, event).finally(() => { btn.disabled = false; });
-            });
-            why.append(btn);
-          }
+          addRepair(why, life, item.repair, here, onRepair);
           li.append(why);
         }
         list.append(li);
@@ -137,18 +139,7 @@ export function drawSkipped(
         msg.className = "orbit orbit-block-why-text";
         msg.textContent = say(here, `Line ${item.line}: ${item.says.en}`, `第 ${item.line} 行：${item.says.zh}`);
         row.append(msg);
-        if (item.repair && onRepair) {
-          const btn = doc.createElement("button");
-          btn.type = "button";
-          btn.className = "orbit orbit-block-fix";
-          btn.textContent = repairLabel(item.repair, here);
-          const repair = item.repair;
-          life.on(btn, "click", event => {
-            btn.disabled = true;
-            void onRepair(repair, event).finally(() => { btn.disabled = false; });
-          });
-          row.append(btn);
-        }
+        addRepair(row, life, item.repair, here, onRepair);
         box.append(row);
       }
       root.replaceChildren(box);

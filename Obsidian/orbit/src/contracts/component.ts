@@ -3,7 +3,7 @@ import type { Filter } from "./board.ts";
 import {
   collection, contract, either, fence, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Done, Json, JsonSchema, Language, NotePress, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
+import type { Done, Json, JsonSchema, Language, NotePress, Of, Operation, Plan, Revision, Signal, Stop, Watch, Words } from "../kernel/index.ts";
 
 export type { Filter };
 export type { JsonSchema, Language, NotePlace, NotePress, Type, Words } from "../kernel/index.ts";
@@ -42,7 +42,7 @@ export interface BlockLine<T = unknown> {
   /** Changes only how the block looks. A mistake here is named, and the block is drawn as if the line were missing. */
   readonly look?: true;
 }
-export type BlockLines = Readonly<Record<string, BlockLine<any>>>;
+export type BlockLines = Readonly<Record<string, BlockLine>>;
 export type Values = Readonly<Record<string, unknown>>;
 
 /** New text of whole lines; null takes the line out. All of them together or none: half of an exchange would lose a line. */
@@ -126,12 +126,12 @@ type LineFor<T> = [Single<T>] extends [string | number | boolean]
     : InputLine & { readonly names?: NameSpace; as?(name: string): Single<T> }
   : InputLine & { readonly names: NameSpace; as(name: string): Single<T> };
 /** Opens an operation to notes. It doesn't compile without `inNotes`, when something needed is left out, when a list or a key has no names to be written by, or when a name isn't what the operation takes. */
-export const noteAct = <I, const N extends { readonly [K in keyof I]?: LineFor<I[K]> }, const T extends Taking<I, TableAt> = never, const R extends Taking<I, Readonly<Record<string, string>>> = never>(act: {
-  readonly operation: Operation<I, any, any> & { readonly inNotes: true };
-  readonly inputs: N & Readonly<Record<Exclude<keyof N, keyof I>, never>>;
+export const noteAct = <I, O, P, const N extends { readonly [K in keyof I]?: LineFor<I[K]> }, const T extends Taking<I, TableAt> = never, const R extends Taking<I, Readonly<Record<string, string>>> = never>(act: {
+  readonly operation: Operation<I, O, P> & { readonly inNotes: true };
+  readonly inputs: NoteAct["inputs"] & N & Readonly<Record<Exclude<keyof N, keyof I>, never>>;
   readonly table?: T;
   readonly rest?: { readonly into: R; readonly names: NameSpace };
-} & ([Exclude<Needed<I>, keyof N | T | R>] extends [never] ? unknown : { readonly missing: Exclude<Needed<I>, keyof N | T | R> })): NoteAct => act as unknown as NoteAct;
+} & ([Exclude<Needed<I>, keyof N | T | R>] extends [never] ? unknown : { readonly missing: Exclude<Needed<I>, keyof N | T | R> })): NoteAct => act;
 
 export interface Act {
   readonly does: string;
@@ -155,7 +155,7 @@ export interface Bound { readonly act: Act; readonly name: Words; readonly asked
 
 export interface Want {
   /** `renews`: the question is asked again when this comes, for what changes without a record, such as the end of a vote. */
-  readonly ask?: { readonly read: Operation; readonly with: Json; readonly renews?: Signal<any> };
+  readonly ask?: { readonly read: Operation; readonly with: Json; readonly renews?: Signal<never> };
   readonly table?: TableSource;
   /** The headings of this note. */
   readonly headings?: true;
@@ -183,7 +183,7 @@ export interface KindCode<V extends Values = Values, D = unknown> {
   wants(values: V, here: Here): Want;
   shows(values: V, got: Got<D>, here: Here, title: string): Shown;
 }
-export interface Kind extends KindData, KindCode<any, any> {}
+export interface Kind extends KindData, KindCode {}
 
 export interface Shown {
   readonly title: string;
@@ -296,7 +296,7 @@ export interface BlockFrame {
   /** A person's own choice: these words aren't wanted, or what was `uncertain` stands there already. */
   drop(id: string): void;
   /** Opens an item or a place in the note; changes nothing. */
-  go(act: Act, event: Event): void;
+  go(act: Act, event?: Event): void;
   jump(line: number): void;
 }
 /** What the way from a press to its effect needs. */
@@ -327,7 +327,7 @@ export const kinds = point<KindData, KindCode>({
 export const acts = point<NoteAct, never>({
   id: "component.act", feature: "component.kinds", name: { zh: "笔记里可用的操作", en: "Operations open to notes" }, eager: true,
 });
-export const nameSources = point<{ readonly space: NameSpace }, (stay: Stay, show: (names: readonly NamedChoice[]) => void) => Stop>({
+export const nameSources = point<{ readonly space: NameSpace }, (watch: Watch, show: (names: readonly NamedChoice[]) => void) => Stop>({
   id: "component.names", feature: "component.kinds", name: { zh: "块里能写的名称", en: "Names a block may use" }, eager: true,
 });
 
