@@ -13,7 +13,7 @@ Orbit compares each copy with their common starting point. It can join changes i
 
 ## Choose between two versions
 
-Run **Show the state of sync** from the command palette. Choose **Review 1 conflict** to see the file name, why the edits conflict and the two versions. If several conflicts are waiting, choose the file first.
+Run **Show the state of sync** from the command palette. Choose “Review 1 conflict” to see the file name, why the edits conflict and the two versions. If several conflicts are waiting, choose the file first.
 
 When the versions have no names and only one matches the text on this device, Orbit marks it **On this device**. Choose **Use mine** to keep that text or **Use the other version** to replace it. If you want both passages and **Keep both** is available, choose it instead.
 
