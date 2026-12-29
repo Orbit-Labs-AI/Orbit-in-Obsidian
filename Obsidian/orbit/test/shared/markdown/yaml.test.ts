@@ -8,7 +8,6 @@ import {
   editYaml,
   parseYamlValue,
   readYaml,
-  stringifyYaml,
   type YamlValue,
 } from "../../../src/shared/markdown/yaml.ts";
 
@@ -30,6 +29,8 @@ interface FixtureFile {
 const fixture: FixtureFile = JSON.parse(
   readFileSync(new URL("./yaml-obsidian-fixture.json", import.meta.url), "utf8"),
 );
+
+const note = (source: string) => "---\n" + source + "\n---\nBody";
 
 function decodeSpecial(val: unknown): unknown {
   if (val === null || val === undefined || typeof val !== "object") return val;
@@ -221,19 +222,20 @@ describe("Rule 3: broken properties stay untouched with bilingual line diagnosti
       assert.ok(read.error.message.zh.length > 5, label);
       assert.equal(/frontmatter|front matter/i.test(read.error.message.en), false, label);
 
-      const edited = editYaml(input, [{ kind: "set", key: "updated", value: "2026-12-29" }]);
+      if (expectedCode === "multiple-documents") return;
+      const edited = editYaml(note(input),  [{ kind: "set", key: "updated", value: "2026-12-29" }]);
       assert.equal(edited.ok, false, label);
       assert.equal(edited.changed, false, label);
-      assert.equal(edited.text, input, label);
+      assert.equal(edited.text, note(input), label);
 
-      const removed = editYaml(input, [{ kind: "remove", key: "a" }]);
+      const removed = editYaml(note(input), [{ kind: "remove", key: "a" }]);
       assert.equal(removed.ok, false, label);
-      assert.equal(removed.text, input, label);
+      assert.equal(removed.text, note(input), label);
     });
   }
 
   it("refuses rename when target property already exists and leaves text untouched", () => {
-    const src = "a: 1\nb: 2\n";
+    const src = note("a: 1\nb: 2\n");
     const res = editYaml(src, [{ kind: "rename", from: "a", to: "b" }]);
     assert.equal(res.ok, false);
     assert.equal(res.changed, false);
@@ -303,7 +305,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     assert.equal(Object.getPrototypeOf(nested), null);
     assert.equal(res.values.ok, 42);
 
-    const edited = editYaml(src, [{ kind: "set", key: "ok", value: 99 }]);
+    const edited = editYaml(note(src), [{ kind: "set", key: "ok", value: 99 }]);
     assert.equal(edited.ok, true);
     assert.equal(({} as Record<string, unknown>).polluted, undefined);
     if (edited.ok) {
@@ -325,15 +327,15 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
   it("rejects YAML exceeding maxLines and allows right at the line limit (carried over from properties-perf)", () => {
     const over = Array.from({ length: 2001 }, (_, i) => `k${i}: v`).join("\n");
     const t0 = performance.now();
-    const resOver = editYaml(over, [{ kind: "set", key: "updated", value: "2026-12-29" }]);
+    const resOver = editYaml(note(over), [{ kind: "set", key: "updated", value: "2026-12-29" }]);
     const ms = performance.now() - t0;
     assert.equal(resOver.ok, false);
-    assert.equal(resOver.text, over);
+    assert.equal(resOver.text, note(over));
     if (!resOver.ok) assert.equal(resOver.error.code, "limit-lines");
     assert.ok(ms < 50, `2001 lines took ${ms.toFixed(1)} ms`);
 
     const atLimit = Array.from({ length: 1999 }, (_, i) => `k${i}: v`).join("\n") + "\nupdated: 2026-01-01";
-    const resAt = editYaml(atLimit, [{ kind: "set", key: "updated", value: "2026-12-29" }]);
+    const resAt = editYaml(note(atLimit), [{ kind: "set", key: "updated", value: "2026-12-29" }]);
     assert.equal(resAt.ok, true);
     if (resAt.ok) assert.equal(resAt.values.updated, "2026-12-29");
   });
@@ -371,32 +373,22 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
 
   it("enforces maxOperations and maxValueNodes on writes", () => {
     const tooManyOps = Array.from({ length: 1001 }, (_, i) => ({ kind: "set" as const, key: `k${i}`, value: i }));
-    const opRes = editYaml("a: 1\n", tooManyOps);
+    const opRes = editYaml(note("a: 1\n"), tooManyOps);
     assert.equal(opRes.ok, false);
     if (!opRes.ok) assert.equal(opRes.error.code, "limit-operations");
 
     let dag: YamlValue = [1];
     for (let i = 0; i < 20; i++) dag = [dag, dag];
-    const dagRes = editYaml("a: 1\n", [{ kind: "set", key: "b", value: dag }]);
+    const dagRes = editYaml(note("a: 1\n"), [{ kind: "set", key: "b", value: dag }]);
     assert.equal(dagRes.ok, false);
     if (!dagRes.ok) assert.equal(dagRes.error.code, "limit-value-nodes");
-    assert.throws(() => stringifyYaml(dag), /node limit/i);
   });
 
-  it("stringifies arbitrary YAML values cleanly and verifies round-trip via stringifyYaml", () => {
-    const out = stringifyYaml({
-      title: "a: b",
-      empty: null,
-      list: ["one", "no", "---"],
-      flag: true,
-    } as YamlValue);
-    const back = readYaml(out);
-    assert.equal(back.ok, true);
-    if (back.ok) {
-      assert.deepEqual(
-        { ...back.values },
-        { title: "a: b", empty: null, list: ["one", "no", "---"], flag: true },
-      );
-    }
+  it("writes dates and lists to a new note through the same verified edit", () => {
+    const values = { title: "a: b", empty: null, list: ["one", "no", "---"], flag: true };
+    const out = editYaml("Body", Object.entries(values).map(([key, value]) => ({ kind: "set", key, value })));
+    assert.ok(out.ok);
+    assert.deepEqual({ ...out.values }, values);
+    assert.equal(out.text, note('title: "a: b"\nempty:\nlist:\n  - one\n  - no\n  - "---"\nflag: true'));
   });
 });

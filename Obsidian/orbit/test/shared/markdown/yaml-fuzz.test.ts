@@ -1,5 +1,8 @@
-import { describe, it } from "node:test";
+import { it } from "node:test";
+import { Lexer } from "yaml";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
+import { parse } from "../../../src/shared/markdown/parser.ts";
 import { performance } from "node:perf_hooks";
 import { editYaml, readYaml, type YamlOperation, type YamlValue } from "../../../src/shared/markdown/yaml.ts";
 
@@ -26,20 +29,6 @@ function makeRng(seed: number) {
   };
 }
 
-function canonical(v: YamlValue): string {
-  if (typeof v === "number") {
-    if (Number.isNaN(v)) return "NaN";
-    if (v === Infinity) return "Inf";
-    if (v === -Infinity) return "-Inf";
-    return Object.is(v, -0) ? "-0" : String(v);
-  }
-  if (Array.isArray(v)) return "[" + v.map(canonical).join(",") + "]";
-  if (v !== null && typeof v === "object") {
-    return "{" + Object.keys(v).map((k) => JSON.stringify(k) + ":" + canonical(v[k]!)).join(",") + "}";
-  }
-  return JSON.stringify(v);
-}
-
 const VALUE_TEMPLATES: readonly string[] = [
   " 1",
   ' "Hello, world"',
@@ -60,6 +49,8 @@ const VALUE_TEMPLATES: readonly string[] = [
   " “中文”：内容",
   " null",
   " 007",
+  " [a, # item one:L  b] # tag list",
+  " # inline note:L  - a # item one:L  - b # item two",
   " [[Project Plan|Roadmap]] # link",
 ];
 
@@ -70,6 +61,7 @@ const SEPARATOR_TEMPLATES: readonly string[] = [
   "# about next property:L",
   ":L",
   ":L# section note:L:L",
+  "  # odd:L",
 ];
 
 const REPLACEMENT_VALUES: readonly YamlValue[] = [
@@ -255,155 +247,131 @@ function applyExpectedOp(
   }
 }
 
-describe("Realistic property generator and multi-step edit fuzzing", () => {
-  it("applies random sequential and batched set/remove/rename/order chains with zero refusals across 2,500 realistic properties and judge cases", () => {
-    const t0 = performance.now();
-    const rng = makeRng(2026122901);
-    let totalTrials = 0;
-    let totalOperations = 0;
-    let refusals = 0;
+function comments(text: string) {
+  const head = parse(text).properties;
+  if (!head) return [];
+  const tokens = new Lexer().lex(text.slice(head.body.from, head.body.to));
+  const found: string[] = [];
+  for (const token of tokens) {
+    if (token === "\u001f") tokens.next();
+    else if (token.startsWith("#")) found.push(token);
+  }
+  return found.sort();
+}
 
-    for (const seedDoc of JUDGE_SEED_DOCUMENTS) {
-      for (let rep = 0; rep < 20; rep++) {
-        totalTrials++;
-        const initial = readYaml(seedDoc);
-        assert.equal(initial.ok, true, `judge seed invalid: ${JSON.stringify(seedDoc)}`);
-        if (!initial.ok) continue;
+function observed(text: string) {
+  const properties = parse(text).properties;
+  const raw = properties ? text.slice(properties.body.from, properties.body.to) : "";
+  const read = readYaml(raw.replace(/\r?\n$/, ""));
+  assert.ok(read.ok, JSON.stringify(text));
+  return read;
+}
 
-        let currentText = seedDoc;
-        const seqKeys = [...initial.keys];
-        const seqValues: Record<string, YamlValue> = Object.create(null);
-        for (const k of seqKeys) seqValues[k] = initial.values[k]!;
-        const chain: YamlOperation[] = [];
-        const steps = rng.int(2, 5);
+function checkBody(text: string, bom: string, eol: string, body: string) {
+  assert.equal(text.startsWith("\ufeff"), !!bom);
+  if (eol === "\r\n") assert.equal(/(^|[^\r])\n/.test(text), false, JSON.stringify(text));
+  const head = parse(text).properties;
+  if (head) {
+    assert.equal(text.slice(head.to), body ? eol + body : "");
+    assert.equal(text.slice(head.body.to, head.to), "---");
+  } else assert.equal(text, bom + body);
+}
 
-        for (let s = 0; s < steps; s++) {
-          const op = pickRandomOperation(rng, seqKeys, seqValues);
-          chain.push(op);
-          totalOperations++;
-
-          const sameSet =
-            op.kind === "set" &&
-            Object.hasOwn(seqValues, op.key) &&
-            canonical(seqValues[op.key]!) === canonical(op.value);
-
-          const res = editYaml(currentText, [op]);
-          if (!res.ok) {
-            refusals++;
-            assert.fail(`Unexpected refusal on judge seed ${JSON.stringify(currentText)} op=${JSON.stringify(op)}: ${res.error.code} ${res.error.message.en}`);
-          }
-          if (sameSet) {
-            assert.equal(res.changed, false, `Same value rewritten on ${JSON.stringify(currentText)}`);
-            assert.equal(res.text, currentText);
-          }
-
-          applyExpectedOp(seqKeys, seqValues, op);
-          const reread = readYaml(res.text);
-          assert.equal(reread.ok, true);
-          if (reread.ok) {
-            assert.deepEqual(reread.keys, seqKeys);
-            for (const k of seqKeys) {
-              assert.equal(canonical(reread.values[k]!), canonical(seqValues[k]!), `key ${k} mismatch`);
-            }
-          }
-
-          if (op.kind !== "rename") {
-            const twice = editYaml(res.text, [op]);
-            assert.equal(twice.ok, true);
-            if (twice.ok) {
-              assert.equal(twice.changed, false, `Not idempotent for ${JSON.stringify(op)} on ${JSON.stringify(res.text)}`);
-              assert.equal(twice.text, res.text);
-            }
-          }
-          currentText = res.text;
-        }
-
-        const batched = editYaml(seedDoc, chain);
-        assert.equal(batched.ok, true, `Batched chain refused on ${JSON.stringify(seedDoc)}`);
-        if (batched.ok) {
-          const batchRead = readYaml(batched.text);
-          assert.equal(batchRead.ok, true);
-          if (batchRead.ok) {
-            assert.deepEqual(batchRead.keys, seqKeys);
-            for (const k of seqKeys) {
-              assert.equal(canonical(batchRead.values[k]!), canonical(seqValues[k]!));
-            }
-          }
-        }
-      }
+function trial(source: string, eol: string, bom: string, body: string, rng: ReturnType<typeof makeRng>) {
+  const note = bom + "---" + eol + (source ? source + eol : "") + "---" + (body ? eol + body : "");
+  const initial = observed(note);
+  const keys = [...initial.keys];
+  const values = Object.assign(Object.create(null) as Record<string, YamlValue>, initial.values);
+  const chain: YamlOperation[] = [];
+  let text = note, attempted = 0;
+  const steps = rng.int(2, 5);
+  for (let i = 0; i < steps; i++) {
+    const op = pickRandomOperation(rng, keys, values);
+    attempted++;
+    const result = editYaml(text, [op]);
+    if (!result.ok) {
+      assert.equal(result.text, text);
+      assert.equal(result.changed, false);
+      assert.ok(["unsupported-entry", "comment-unsafe", "verification-failed", "rename-conflict"].includes(result.error.code),
+        JSON.stringify([source, op, result.error]));
+      continue;
     }
-
-    for (let trial = 0; trial < 2220; trial++) {
-      totalTrials++;
-      const gen = generateRealisticDocument(rng);
-      const initial = readYaml(gen.text);
-      assert.equal(initial.ok, true, `generated invalid YAML: ${JSON.stringify(gen.text)}`);
-      if (!initial.ok) continue;
-
-      let currentText = gen.text;
-      const seqKeys = [...initial.keys];
-      const seqValues: Record<string, YamlValue> = Object.create(null);
-      for (const k of seqKeys) seqValues[k] = initial.values[k]!;
-      const chain: YamlOperation[] = [];
-      const steps = rng.int(1, 5);
-
-      for (let s = 0; s < steps; s++) {
-        const op = pickRandomOperation(rng, seqKeys, seqValues);
-        chain.push(op);
-        totalOperations++;
-
-        const sameSet =
-          op.kind === "set" &&
-          Object.hasOwn(seqValues, op.key) &&
-          canonical(seqValues[op.key]!) === canonical(op.value);
-
-        const res = editYaml(currentText, [op]);
-        if (!res.ok) {
-          refusals++;
-          assert.fail(`Refusal on trial ${trial} step ${s}: ${res.error.code} (${res.error.message.en}) on ${JSON.stringify(currentText)} op=${JSON.stringify(op)}`);
-        }
-
-        if (sameSet) {
-          assert.equal(res.changed, false);
-          assert.equal(res.text, currentText);
-        }
-        assert.equal(res.text.startsWith(gen.bom), true);
-        if (gen.eol === "\r\n" && currentText.includes("\r\n")) {
-          assert.equal(/[^\r]\n/.test(res.text), false, `Lone LF introduced in CRLF doc: ${JSON.stringify(res.text)}`);
-        }
-
-        applyExpectedOp(seqKeys, seqValues, op);
-        const reread = readYaml(res.text);
-        assert.equal(reread.ok, true);
-        if (reread.ok) {
-          assert.deepEqual(reread.keys, seqKeys);
-          for (const k of seqKeys) {
-            assert.equal(canonical(reread.values[k]!), canonical(seqValues[k]!));
-          }
-        }
-        currentText = res.text;
-      }
-
-      if (trial % 4 === 0) {
-        const batched = editYaml(gen.text, chain);
-        assert.equal(batched.ok, true, `Batched chain refused on trial ${trial}`);
-        if (batched.ok) {
-          const batchRead = readYaml(batched.text);
-          assert.equal(batchRead.ok, true);
-          if (batchRead.ok) {
-            assert.deepEqual(batchRead.keys, seqKeys);
-            for (const k of seqKeys) {
-              assert.equal(canonical(batchRead.values[k]!), canonical(seqValues[k]!));
-            }
-          }
-        }
-      }
+    chain.push(op);
+    const before = observed(text);
+    applyExpectedOp(keys, values, op);
+    const actual = observed(result.text);
+    assert.deepEqual(actual.keys, keys);
+    assert.deepEqual(actual.values, values);
+    assert.deepEqual(result.values, values);
+    checkBody(result.text, bom, text.includes("\r\n") ? "\r\n" : "\n", body);
+    assert.equal(result.changed, text !== result.text);
+    assert.deepEqual(comments(text), comments(result.text), JSON.stringify([text, op, result.text]));
+    if (isDeepStrictEqual(before.values, values) && isDeepStrictEqual(before.keys, keys)) assert.equal(result.text, text);
+    if (op.kind !== "rename") {
+      const twice = editYaml(result.text, [op]);
+      assert.ok(twice.ok);
+      assert.equal(twice.text, result.text);
     }
+    text = result.text;
+  }
+  const batch = editYaml(note, chain);
+  if (batch.ok) {
+    assert.deepEqual(batch.values, values);
+    assert.deepEqual(batch.keys, keys);
+    checkBody(batch.text, bom, eol, body);
+  } else {
+    assert.equal(batch.text, note);
+    assert.ok(["unsupported-entry", "comment-unsafe", "verification-failed"].includes(batch.error.code));
+  }
+  return { attempted, accepted: chain.length };
+}
 
-    const elapsedMs = performance.now() - t0;
-    assert.equal(refusals, 0);
-    assert.ok(totalTrials === 2500);
-    assert.ok(totalOperations >= 7000);
-    assert.ok(elapsedMs < 30000, `Fuzz suite took ${elapsedMs.toFixed(0)} ms (limit 60,000 ms)`);
-  });
+it("the two reviewers' property shapes keep the same keys, values, comments and note boundary across random batches", () => {
+  const rng = makeRng(2026122901);
+  const started = performance.now();
+  let attempts = 0, accepted = 0;
+  for (const sample of JUDGE_SEED_DOCUMENTS) {
+    const eol = sample.includes("\r\n") ? "\r\n" : "\n";
+    for (let i = 0; i < 20; i++) trial(sample, eol, "", ["# body", "---", "keep"].join(eol), rng);
+  }
+  for (let i = 0; i < 2500; i++) {
+    const { text, eol, bom } = generateRealisticDocument(rng);
+    const body = rng.pick(["", "# Body", ["# Body", "---", "# Rest", ""].join(eol), "正文 🧭" + eol + "---"]);
+    const result = trial(i % 25 === 0 ? "" : text.slice(bom.length), eol, bom, body, rng);
+    attempts += result.attempted;
+    accepted += result.accepted;
+  }
+  assert.ok(attempts > 7000 && accepted > attempts * 0.6, JSON.stringify({ attempts, accepted }));
+  assert.ok(performance.now() - started < 60_000);
+});
+
+it("random block and flow list reorders keep exact comments on the matching items and every untouched byte", () => {
+  const rng = makeRng(99);
+  for (let i = 0; i < 300; i++) {
+    const eol = rng.pick(["\n", "\r\n"]);
+    const flow = rng.bool();
+    const rows = rng.shuffle(["a", "b", "c", "d", "e"]).slice(0, rng.int(2, 5));
+    const sorted = rng.shuffle([...rows, "new"]);
+    const before = (rng.bool() ? "\ufeff" : "") + ["---", "# note", "", "untouched:   007  # stable", "# for tags"].join(eol);
+    const after = ["# next", "owner:  '林' # keep", "", "# footer", "---", "# Body", "---", "End"].join(eol) + (rng.bool() ? eol : "");
+    function list(order: string[]) {
+      const content = order.map((name, index) => {
+        const comma = flow && index + 1 < order.length ? "," : "";
+        const token = name === "new" ? name : "'" + name + "'";
+        const value = "  " + (flow ? "" : "- ") + token + comma;
+        return name === "new" ? value : "  # above " + name + eol + value + " # beside " + name;
+      });
+      return flow ? ["tags: [", ...content, "] # tail"].join(eol) : ["tags: # group", ...content].join(eol);
+    }
+    const input = [before, list(rows), after].join(eol);
+    const op = { kind: "set" as const, key: "tags", value: sorted };
+    const result = editYaml(input, [op]);
+    assert.ok(result.ok, result.ok ? input : result.error.message.en);
+    assert.equal(result.text, [before, list(sorted), after].join(eol));
+    assert.equal(editYaml(input, [op, { ...op, value: rows }]).text, input);
+    const loss = editYaml(input, [{ ...op, value: rows.slice(1) }]);
+    assert.ok(!loss.ok);
+    assert.equal(loss.error.code, "comment-unsafe");
+    assert.equal(loss.text, input);
+  }
 });

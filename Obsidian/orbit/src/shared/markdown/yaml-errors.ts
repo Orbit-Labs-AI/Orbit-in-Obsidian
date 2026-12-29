@@ -43,7 +43,7 @@ export const KNOWN_OBSIDIAN_DIFFERENCES: readonly KnownObsidianDifference[] = Ob
     sample: "a: |+\n  x\n\n",
     obsidianBehavior: "Obsidian strips the newline immediately before the closing '---' delimiter when slicing a note, so '---\na: |+\n  x\n\n---' is parsed as 'a: |+\n  x\n' ({ a: 'x\n' }).",
     orbitBehavior: "readYaml parses the exact properties string it is given ({ a: 'x\n\n' } for two trailing newlines); on the sliced body both agree.",
-    reason: "Delimiter slicing belongs to the Markdown note parser; yaml.ts faithfully parses the properties text passed to it.",
+    reason: "The whole-note editor excludes this line ending. The standalone reader interprets the exact string supplied.",
   }),
   Object.freeze({
     id: "explicit-object-tags",
@@ -75,6 +75,7 @@ export type YamlErrorCode =
   | "unresolved-alias"
   | "alias-conflict"
   | "comment-unsafe"
+  | "unsupported-entry"
   | "verification-failed"
   | "multiple-documents"
   | "not-a-mapping"
@@ -163,10 +164,7 @@ export interface EditNotFound {
   readonly key: string;
 }
 
-export interface EditYamlOptions {
-  readonly limits?: Partial<YamlLimits>;
-  readonly eol?: "\n" | "\r\n" | "\r";
-}
+export type EditYamlOptions = ReadYamlOptions;
 
 export type EditYamlResult =
   | {
@@ -174,6 +172,7 @@ export type EditYamlResult =
       readonly changed: boolean;
       readonly text: string;
       readonly values: YamlMap;
+      readonly keys: readonly string[];
       readonly notFound: readonly EditNotFound[];
     }
   | {
@@ -182,11 +181,6 @@ export type EditYamlResult =
       readonly text: string;
       readonly error: YamlError;
     };
-
-export interface StringifyOptions {
-  readonly eol?: "\n" | "\r\n" | "\r";
-  readonly limits?: Partial<YamlLimits>;
-}
 
 function clampLimit(value: number | undefined, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return fallback;
@@ -376,19 +370,16 @@ export function aliasConflictError(detail?: string): YamlError {
   );
 }
 
-export function commentUnsafeError(en: string, zh: string): YamlError {
-  return makeError("comment-unsafe", null, null, en, zh);
+export function commentUnsafeError(): YamlError {
+  return makeError("comment-unsafe", null, null,
+    "This change would remove a comment or move it to another item. Edit the comment in the note first.",
+    "此更改会删除注释或把它移到其他项目旁边。请先在笔记中手动处理该注释。");
 }
 
-export function verificationFailedError(detail: string): YamlError {
-  return makeError(
-    "verification-failed",
-    null,
-    null,
-    `Refused change because post-write verification failed: ${detail}`,
-    `写入后校验未通过，已拒绝此次更改并保持原文不变：${detail}`,
-    detail,
-  );
+export function verificationFailedError(): YamlError {
+  return makeError("verification-failed", null, null,
+    "This change could affect other text or property values. The note was left unchanged.",
+    "此更改可能影响其他文本或属性值。笔记已保持原样。");
 }
 
 export function renameConflictError(from: string, to: string, line: PropertiesLineNumber | null): YamlError {

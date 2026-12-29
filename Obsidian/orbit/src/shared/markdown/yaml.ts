@@ -1,25 +1,12 @@
 import { Lexer, LineCounter, isAlias, isMap, isPair, isScalar, isSeq, parseDocument } from "yaml";
 import type { Document, Node, YAMLMap } from "yaml";
-import {
-  applyOperationBatch,
-  buildEditFailure,
-  buildEditSuccess,
-  computeTargetOrder,
-  deepValueEqual,
-  detectEol,
-  extractBlockEntries,
-  extractFlowEntries,
-  formatStandaloneYaml,
-  stripTrailingEol,
-  validateKey,
-  validateValue,
-  type BlockEntrySpan,
-  type FlowEntrySpan,
-} from "./yaml-edit.ts";
+import { parse } from "./parser.ts";
 import {
   DEFAULT_YAML_LIMITS,
   KNOWN_OBSIDIAN_DIFFERENCES,
   aliasConflictError,
+  commentUnsafeError,
+  invalidValueError,
   classifyParseErrors,
   classifyRuntimeError,
   duplicateKeyError,
@@ -41,7 +28,6 @@ import {
   type ReadYamlOptions,
   type ReadYamlResult,
   type SetKeyPlacement,
-  type StringifyOptions,
   type YamlArray,
   type YamlError,
   type YamlErrorCode,
@@ -66,7 +52,6 @@ export type {
   ReadYamlOptions,
   ReadYamlResult,
   SetKeyPlacement,
-  StringifyOptions,
   YamlArray,
   YamlError,
   YamlErrorCode,
@@ -79,7 +64,7 @@ export type {
   YamlValue,
 };
 
-function precheckText(rest: string, limits: YamlLimits): YamlError | null {
+function precheckText(rest: string, limits: YamlLimits, comments: Map<number, string>): YamlError | null {
   if (rest.length > limits.maxChars) return limitError("limit-chars", rest.length, limits.maxChars);
   let lines = 1;
   for (const line of rest.matchAll(/\r\n?|\n/g)) {
@@ -107,6 +92,7 @@ function precheckText(rest: string, limits: YamlLimits): YamlError | null {
       spaces += token.length;
       continue;
     }
+    if (!scalar && token.startsWith("#")) comments.set(line - 1, token);
     if (first && !flow && (scalar || !token.startsWith("#"))) {
       while (indents.length && indents.at(-1)! >= spaces) indents.pop();
       indents.push(spaces);
@@ -132,18 +118,24 @@ function keyToString(node: unknown): string {
 }
 
 function validateAst(doc: Document, lineCounter: LineCounter, limits: YamlLimits) {
-  const anchors = new Map<string, Node>();
+  const anchors = new Map<string, { node: Node; owner: number }>();
+  const references = new Map<number, number[]>();
   const active = new Set<Node>();
   let keys = 0;
 
-  function visit(node: Node | null, depth: number): YamlError | null {
+  function visit(node: Node | null, depth: number, owner: number): YamlError | null {
     if (!node) return null;
     const { line, col } = lineCounter.linePos(node.range?.[0] ?? 0);
     if (depth > limits.maxDepth) return limitError("limit-depth", depth, limits.maxDepth, line);
     if (isAlias(node)) {
       const target = anchors.get(node.source);
       if (!target) return unresolvedAliasError(node.source, line, col);
-      if (active.has(target)) {
+      if (owner !== target.owner) {
+        const targets = references.get(owner) ?? [];
+        targets.push(target.owner);
+        references.set(owner, targets);
+      }
+      if (active.has(target.node)) {
         return makeError("recursive-alias", line, col,
           `Line ${line} refers back to the value that contains it. Remove this circular reference first.`,
           `第 ${line} 行引用了包含它自身的值，请先移除循环引用。`);
@@ -156,11 +148,11 @@ function validateAst(doc: Document, lineCounter: LineCounter, limits: YamlLimits
         `Line ${line} has a special YAML type. Use a plain date, text, number or list instead.`,
         `第 ${line} 行使用了特殊的 YAML 类型。请改用普通日期、文本、数字或列表。`);
     }
-    if (node.anchor) anchors.set(node.anchor, node);
+    if (node.anchor) anchors.set(node.anchor, { node, owner });
     active.add(node);
     if (isMap(node)) {
       const seen = new Set<string>();
-      for (const item of node.items) {
+      for (const [index, item] of node.items.entries()) {
         const at = lineCounter.linePos((item.key as Node | null)?.range?.[0] ?? 0);
         if (!isScalar(item.key)) {
           return makeError("invalid-key", at.line, at.col,
@@ -171,12 +163,13 @@ function validateAst(doc: Document, lineCounter: LineCounter, limits: YamlLimits
         const key = keyToString(item.key);
         if (seen.has(key)) return duplicateKeyError(key, at.line, at.col);
         seen.add(key);
-        const error = visit(item.key, depth + 1) ?? visit(item.value as Node | null, depth + 1);
+        const entry = depth === 0 ? index : owner;
+        const error = visit(item.key, depth + 1, entry) ?? visit(item.value as Node | null, depth + 1, entry);
         if (error) return error;
       }
     } else if (isSeq(node)) {
       for (const item of node.items) {
-        const error = visit(item as Node | null, depth + 1);
+        const error = visit(item as Node | null, depth + 1, owner);
         if (error) return error;
       }
     }
@@ -184,7 +177,7 @@ function validateAst(doc: Document, lineCounter: LineCounter, limits: YamlLimits
     return null;
   }
 
-  return { error: visit(doc.contents as Node | null, 0), hasAnchors: anchors.size > 0 };
+  return { error: visit(doc.contents as Node | null, 0, -1), references };
 }
 
 function toSafeValue(raw: unknown, seen = new WeakMap<object, YamlValue>()): YamlValue {
@@ -225,24 +218,24 @@ interface ParsedCore {
   readonly rest: string;
   readonly doc: Document;
   readonly lineCounter: LineCounter;
-  readonly hasAnchors: boolean;
+  readonly references: Map<number, number[]>;
+  readonly comments: Map<number, string>;
 }
 
 function parseCore(
   text: string,
   limits: YamlLimits,
-  keepSourceTokens: boolean,
 ): { readonly ok: true; readonly core: ParsedCore } | { readonly ok: false; readonly error: YamlError } {
   const bom = text.charCodeAt(0) === 0xfeff ? "\uFEFF" : "";
   const rest = bom ? text.slice(1) : text;
-  const preErr = precheckText(rest, limits);
+  const comments = new Map<number, string>();
+  const preErr = precheckText(rest, limits, comments);
   if (preErr) return { ok: false, error: preErr };
 
   const normalized = rest.includes("\r") ? rest.replace(/\r(?!\n)/g, "\n") : rest;
   const lineCounter = new LineCounter();
   const doc = parseDocument(normalized, {
     lineCounter,
-    keepSourceTokens,
     logLevel: "error",
     prettyErrors: false,
     uniqueKeys: false,
@@ -259,7 +252,7 @@ function parseCore(
   const astCheck = validateAst(doc, lineCounter, limits);
   if (astCheck.error) return { ok: false, error: astCheck.error };
 
-  return { ok: true, core: { bom, rest, doc, lineCounter, hasAnchors: astCheck.hasAnchors } };
+  return { ok: true, core: { bom, rest, doc, lineCounter, references: astCheck.references, comments } };
 }
 
 function convertDocValue(
@@ -284,7 +277,7 @@ function convertDocValue(
 
 export function parseYamlValue(text: string, options?: ReadYamlOptions): ParseValueResult {
   const limits = resolveLimits(options?.limits);
-  const parsed = parseCore(text, limits, false);
+  const parsed = parseCore(text, limits);
   if (!parsed.ok) return { ok: false, error: parsed.error };
   if (parsed.core.doc.contents === null) return { ok: true, value: null };
   return convertDocValue(parsed.core.doc, limits);
@@ -292,11 +285,15 @@ export function parseYamlValue(text: string, options?: ReadYamlOptions): ParseVa
 
 export function readYaml(text: string, options?: ReadYamlOptions): ReadYamlResult {
   const limits = resolveLimits(options?.limits);
-  const parsed = parseCore(text, limits, false);
+  const parsed = parseCore(text, limits);
   if (!parsed.ok) {
     return { ok: false, values: null, keys: [], entries: [], error: parsed.error };
   }
-  const { bom, rest, doc, lineCounter } = parsed.core;
+  return readMapping(parsed.core, limits);
+}
+
+function readMapping(core: ParsedCore, limits: YamlLimits): ReadYamlResult {
+  const { bom, rest, doc, lineCounter } = core;
   if (doc.contents === null) {
     return { ok: true, empty: true, values: Object.create(null) as YamlMap, keys: [], entries: [], flow: false };
   }
@@ -342,466 +339,423 @@ export function readYaml(text: string, options?: ReadYamlOptions): ReadYamlResul
   return { ok: true, empty: false, values, keys, entries, flow: Boolean(map.flow) };
 }
 
-function collectCommentMultiset(text: string): Map<string, number> {
-  const counts = new Map<string, number>();
-  const lines = text.split(/\r\n|\r|\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("#")) {
-      counts.set(trimmed, (counts.get(trimmed) ?? 0) + 1);
-    }
-  }
-  return counts;
+type Mapping = Extract<ReadYamlResult, { ok: true }>;
+
+interface Note {
+  bom: string;
+  open: string;
+  raw: string;
+  close: string;
+  body: string;
+  eol: string;
 }
 
-function verifyUntouchedBlockBytes(
-  initialRest: string,
-  nextRest: string,
-  initialEntries: readonly BlockEntrySpan[],
-  afterEntries: readonly BlockEntrySpan[],
-  touchedKeys: ReadonlySet<string>,
-  hadOrder: boolean,
-  insertedBeforeKeys: ReadonlySet<string>,
-  insertedAfterKeys: ReadonlySet<string>,
-  appendedToEnd: boolean,
-  removedKeys: ReadonlySet<string>,
-): string | null {
-  const afterByKey = new Map<string, { readonly entry: BlockEntrySpan; readonly index: number }>();
-  for (let i = 0; i < afterEntries.length; i++) {
-    afterByKey.set(afterEntries[i]!.key, { entry: afterEntries[i]!, index: i });
+const newline = /\r\n?|\n/;
+
+function splitNote(text: string): Note {
+  const bom = text.startsWith("\ufeff") ? "\ufeff" : "";
+  const head = parse(text).properties;
+  if (!head) return { bom, open: "", raw: "", close: "", body: text.slice(bom.length), eol: newline.exec(text)?.[0] ?? "\n" };
+  const open = text.slice(bom.length, head.body.from);
+  const raw = text.slice(head.body.from, head.body.to);
+  const after = head.to + (/^(?:\r\n?|\n)/.exec(text.slice(head.to, head.to + 2))?.[0].length ?? 0);
+  return {
+    bom, open, raw, close: text.slice(head.body.to, after), body: text.slice(after),
+    eol: /(?:\r\n?|\n)$/.exec(raw || open)![0],
+  };
+}
+
+function readHead(note: Note, limits: YamlLimits) {
+  const result = parseCore(note.raw.slice(0, -note.eol.length), limits);
+  if (!result.ok) return result;
+  const data = readMapping(result.core, limits);
+  return data.ok ? { ok: true as const, data, core: result.core } : data;
+}
+
+function same(a: YamlValue, b: YamlValue): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length &&
+    names.every(k => Object.hasOwn(b, k) && same((a as YamlMap)[k]!, (b as YamlMap)[k]!));
+}
+
+interface Change {
+  key: string;
+  value: YamlValue;
+  source: number | null;
+}
+
+function matches(changes: Change[], data: Mapping) {
+  return data.keys.length === changes.length && Object.keys(data.values).length === changes.length &&
+    changes.every(({ key, value }, i) => data.keys[i] === key && Object.hasOwn(data.values, key) && same(value, data.values[key]!));
+}
+
+function scalar(value: unknown): value is YamlScalar {
+  return value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number";
+}
+
+function budget(operations: readonly YamlOperation[], limits: YamlLimits) {
+  if (operations.length > limits.maxOperations) return limitError("limit-operations", operations.length, limits.maxOperations);
+  let chars = 0, nodes = 0;
+  function visit(value: YamlValue, depth: number): YamlError | null {
+    if (++nodes > limits.maxValueNodes) return limitError("limit-value-nodes", nodes, limits.maxValueNodes);
+    if (depth > limits.maxDepth) return limitError("limit-depth", depth, limits.maxDepth);
+    if (typeof value === "string") chars += value.length;
+    if (chars > limits.maxChars) return limitError("limit-chars", chars, limits.maxChars);
+    if (scalar(value)) return null;
+    if (typeof value !== "object" || (!Array.isArray(value) && ![null, Object.prototype].includes(Object.getPrototypeOf(value)))) {
+      return invalidValueError("Use text, a number, a date or a simple list.", "请使用文本、数字、日期或简单列表。");
+    }
+    for (const item of Array.isArray(value) ? value : Object.values(value)) {
+      const error = visit(item, depth + 1);
+      if (error) return error;
+    }
+    return null;
   }
-
-  const origLastIdx = initialEntries.length - 1;
-  const afterLastIdx = afterEntries.length - 1;
-
-  for (let i = 0; i < initialEntries.length; i++) {
-    const orig = initialEntries[i]!;
-    if (touchedKeys.has(orig.key)) continue;
-    const afterRec = afterByKey.get(orig.key);
-    if (!afterRec) return `untouched property "${orig.key}" missing after edit`;
-    const origSlice = initialRest.slice(orig.from, orig.to);
-    const afterSlice = nextRest.slice(afterRec.entry.from, afterRec.entry.to);
-    if (origSlice === afterSlice) continue;
-    if (orig.isKeepBlockScalar) {
-      return `untouched keep-chomp block property "${orig.key}" changed bytes`;
+  for (const op of operations) {
+    if (op.kind === "set" || op.kind === "rename") {
+      const key = op.kind === "set" ? op.key : op.to;
+      if (typeof key !== "string") return invalidKeyError("Use text as the property name.", "请使用文本作为属性名。");
+      chars += key.length;
+      if (chars > limits.maxChars) return limitError("limit-chars", chars, limits.maxChars);
     }
-    const origBody = stripTrailingEol(origSlice).body;
-    const afterBody = stripTrailingEol(afterSlice).body;
-    const crossedEofBoundary = (i === origLastIdx) !== (afterRec.index === afterLastIdx) || (i === origLastIdx && orig.eol === "");
-    if (origBody !== afterBody || !crossedEofBoundary) {
-      return `untouched property "${orig.key}" changed bytes`;
-    }
-  }
-
-  if (!hadOrder && initialEntries.length > 0 && afterEntries.length > 0) {
-    const firstOrig = initialEntries[0]!;
-    if (!removedKeys.has(firstOrig.key) && !insertedBeforeKeys.has(firstOrig.key) && afterEntries[0]!.key === firstOrig.key) {
-      if (initialRest.slice(0, firstOrig.from) !== nextRest.slice(0, afterEntries[0]!.from)) {
-        return "header bytes before first property changed";
-      }
-    }
-    const lastOrig = initialEntries[origLastIdx]!;
-    if (!removedKeys.has(lastOrig.key) && !insertedAfterKeys.has(lastOrig.key) && !appendedToEnd && afterEntries[afterLastIdx]!.key === lastOrig.key) {
-      const origFooter = initialRest.slice(lastOrig.to);
-      const afterFooter = nextRest.slice(afterEntries[afterLastIdx]!.to);
-      if (origFooter !== afterFooter) {
-        const onlyPreservedComments =
-          touchedKeys.has(lastOrig.key) &&
-          afterFooter.endsWith(origFooter) &&
-          afterFooter
-            .slice(0, afterFooter.length - origFooter.length)
-            .split(/\r\n|\r|\n/)
-            .every((l) => l.length === 0 || /^[ \t]*#/.test(l));
-        if (!onlyPreservedComments) {
-          return "footer bytes after last property changed";
-        }
-      }
-    }
-    for (let i = 1; i < initialEntries.length; i++) {
-      const prevOrig = initialEntries[i - 1]!;
-      const curOrig = initialEntries[i]!;
-      if (removedKeys.has(prevOrig.key) || removedKeys.has(curOrig.key)) continue;
-      if (insertedAfterKeys.has(prevOrig.key) || insertedBeforeKeys.has(curOrig.key)) continue;
-      const afterPrev = afterByKey.get(prevOrig.key);
-      const afterCur = afterByKey.get(curOrig.key);
-      if (!afterPrev || !afterCur || afterCur.index !== afterPrev.index + 1) continue;
-      const origGap = initialRest.slice(prevOrig.to, curOrig.from);
-      const afterGap = nextRest.slice(afterPrev.entry.to, afterCur.entry.from);
-      if (origGap !== afterGap) {
-        const onlyPreservedComments =
-          touchedKeys.has(prevOrig.key) &&
-          afterGap.endsWith(origGap) &&
-          afterGap
-            .slice(0, afterGap.length - origGap.length)
-            .split(/\r\n|\r|\n/)
-            .every((l) => l.length === 0 || /^[ \t]*#/.test(l));
-        if (!onlyPreservedComments) {
-          return `bytes between "${prevOrig.key}" and "${curOrig.key}" changed`;
-        }
-      }
+    if (op.kind === "set") {
+      const error = visit(op.value, 0);
+      if (error) return error;
     }
   }
-
-  const preservedParts: string[] = [];
-  if (initialEntries.length > 0) {
-    preservedParts.push(initialRest.slice(0, initialEntries[0]!.from));
-    for (let i = 1; i < initialEntries.length; i++) {
-      preservedParts.push(initialRest.slice(initialEntries[i - 1]!.to, initialEntries[i]!.from));
-    }
-    preservedParts.push(initialRest.slice(initialEntries[origLastIdx]!.to));
-  } else {
-    preservedParts.push(initialRest);
-  }
-  const beforeComments = collectCommentMultiset(preservedParts.join("\n"));
-  if (beforeComments.size > 0) {
-    const afterComments = collectCommentMultiset(nextRest);
-    for (const [comment, count] of beforeComments.entries()) {
-      if ((afterComments.get(comment) ?? 0) < count) {
-        return `comment line lost: ${comment}`;
-      }
-    }
-  }
-
   return null;
 }
 
-function verifyUntouchedFlowBytes(
-  initialRest: string,
-  nextRest: string,
-  initialFlow: { readonly openEnd: number; readonly closeStart: number; readonly entries: readonly FlowEntrySpan[] },
-  afterFlow: { readonly openEnd: number; readonly closeStart: number; readonly entries: readonly FlowEntrySpan[] },
-  touchedKeys: ReadonlySet<string>,
-): string | null {
-  if (initialRest.slice(0, initialFlow.openEnd) !== nextRest.slice(0, afterFlow.openEnd)) {
-    return "bytes before flow mapping changed";
-  }
-  if (initialRest.slice(initialFlow.closeStart) !== nextRest.slice(afterFlow.closeStart)) {
-    return "bytes after flow mapping changed";
-  }
-  const afterByKey = new Map(afterFlow.entries.map((e) => [e.key, e]));
-  for (const orig of initialFlow.entries) {
-    if (touchedKeys.has(orig.key)) continue;
-    const after = afterByKey.get(orig.key);
-    if (!after) return `untouched flow property "${orig.key}" missing after edit`;
-    if (initialRest.slice(orig.pairFrom, orig.pairTo) !== nextRest.slice(after.pairFrom, after.pairTo)) {
-      return `untouched flow property "${orig.key}" changed bytes`;
+function plan(data: Mapping, gaps: string[], operations: readonly YamlOperation[]) {
+  const changes: Change[] = data.entries.map(({ key, value }, source) => ({ key, value, source }));
+  const notFound: EditNotFound[] = [];
+  const index = (key: string) => changes.findIndex(entry => entry.key === key);
+  for (const op of operations) {
+    if (op.kind === "order") {
+      const order = op.order;
+      if (typeof order === "function") changes.sort((a, b) => order(a.key, b.key));
+      else {
+        const ranks = new Map([...new Set(order)].map((key, i) => [key, i]));
+        const rank = (change: Change) => ranks.get(change.key) ?? ranks.size;
+        changes.sort((a, b) => rank(a) - rank(b));
+      }
+      continue;
+    }
+    const key = op.kind === "rename" ? op.from : op.key;
+    const i = index(key);
+    if (op.kind === "set") {
+      if (op.before !== undefined && op.after !== undefined) {
+        return invalidKeyError("Choose either before or after, not both.", "请只选择在前或在后，不能同时指定。");
+      }
+      if (i >= 0) {
+        changes[i]!.value = op.value;
+        continue;
+      }
+      const anchor = op.before ?? op.after;
+      let at = changes.length;
+      if (anchor !== undefined) {
+        const found = index(anchor);
+        if (found < 0) notFound.push({ kind: op.before !== undefined ? "before" : "after", key: anchor });
+        else at = found + (op.after === undefined ? 0 : 1);
+      }
+      changes.splice(at, 0, { key, value: op.value, source: null });
+      gaps.splice(at, 0, "");
+    } else if (i < 0) {
+      notFound.push({ kind: op.kind, key });
+    } else if (op.kind === "remove") {
+      changes.splice(i, 1);
+      gaps.splice(i, 2, gaps[i]! + gaps[i + 1]!);
+    } else if (op.to !== key) {
+      if (index(op.to) >= 0) return renameConflictError(key, op.to, data.entries[changes[i]!.source ?? -1]?.line ?? null);
+      changes[i]!.key = op.to;
     }
   }
-  return null;
+  return { changes, gaps, notFound };
+}
+
+interface Line {
+  from: number;
+  end: number;
+  text: string;
+  comment: string | undefined;
+  standalone: boolean;
+}
+
+interface Item {
+  id: string;
+  before: string;
+  text: string;
+  inline: string;
+}
+
+interface Entry {
+  property: PropertyEntry;
+  bytes: string;
+  keyStart: number;
+  keyEnd: number;
+  colon: number;
+  lineEnd: number;
+  valueStart: number;
+  valueEnd: number;
+  indent: string;
+  eol: string;
+  node: Node;
+  items: Item[];
+  comments: string[];
+}
+
+function itemKey(value: YamlScalar) {
+  return typeof value + ":" + (Object.is(value, -0) ? "-0" : String(value));
+}
+
+function blockText(node: unknown) {
+  return isScalar(node) && (node.type === "BLOCK_LITERAL" || node.type === "BLOCK_FOLDED");
+}
+
+function plain(node: unknown) {
+  return isScalar(node) && !node.anchor && !node.tag && !blockText(node);
+}
+
+function layout(raw: string, core: ParsedCore, data: Mapping) {
+  const { doc, comments, lineCounter } = core;
+  const root = doc.contents;
+  if (core.bom || data.flow || root?.tag || (isMap(root) && root.anchor) || doc.directives?.docEnd) return null;
+  const lines: Line[] = [];
+  for (const match of raw.matchAll(/([^\r\n]*)(?:\r\n?|\n)/g)) {
+    const text = match[1]!, comment = comments.get(lines.length);
+    lines.push({ from: match.index, end: match.index + match[0].length, text, comment, standalone: text.trimStart() === comment });
+  }
+  const entries: Entry[] = [], gaps: string[] = [];
+  let cursor = 0;
+  for (const [i, property] of data.entries.entries()) {
+    const pair = (root as YAMLMap).items[i]!;
+    const key = pair.key as Node, node = pair.value as Node;
+    if (!key.range || !node?.range || !plain(key)) return null;
+    const at = property.line - 1;
+    const line = lines[at]!;
+    const indent = raw.slice(line.from, key.range[0]);
+    const colon = raw.indexOf(":", key.range[1]);
+    if (!/^ *$/.test(indent) || colon < 0 || colon >= line.end || !/^[ \t]*$/.test(raw.slice(key.range[1], colon))) return null;
+
+    let first = at, last = (data.entries[i + 1]?.line ?? lines.length + 1) - 2;
+    while (first && lines[first - 1]!.standalone) first--;
+    const keptEnd = blockText(node) && /^[|>][1-9]?\+/.test(raw.slice(node.range[0])) ? node.range[1] : 0;
+    while (last > at && lines[last]!.from >= keptEnd && (lines[last]!.standalone || !lines[last]!.text.trim())) last--;
+    const from = lines[first]!.from, end = lines[last]!.end;
+    if (from < cursor) return null;
+    gaps.push(raw.slice(cursor, from));
+    cursor = end;
+
+    const items: Item[] = [];
+    const owners = new Map<number, string>();
+    let valueStart = node.range[0], valueEnd = node.range[1];
+    if (isSeq(node) && node.items.every(plain)) {
+      const seen = new Map<string, number>();
+      for (const child of node.items) {
+        if (!isScalar(child) || !child.range) return null;
+        const [a, b] = child.range;
+        const start = lineCounter.linePos(a).line - 1;
+        const finish = lineCounter.linePos(Math.max(a, b - 1)).line - 1;
+        const left = lines[start]!, right = lines[finish]!;
+        const id = itemKey(child.value as YamlScalar);
+        const count = seen.get(id) ?? 0;
+        seen.set(id, count + 1);
+        const owner = JSON.stringify([id, count]);
+        let before = start;
+        if (start > at && (!node.flow || !raw.slice(left.from, a).trim())) {
+          while (before > at + 1 && lines[before - 1]!.standalone) owners.set(--before, "above" + owner);
+        }
+        const prefix = raw.slice(lines[before]!.from, left.from);
+        if (!node.flow) {
+          if (!/^ *-[ \t]*$/.test(raw.slice(left.from, a))) return null;
+          if (!items.length) valueStart = lines[before]!.from;
+          valueEnd = right.from + right.text.length;
+        }
+        let inline = "";
+        if (right.comment && (!node.flow || right.from + right.text.length < node.range[1])) {
+          const rest = raw.slice(b, right.from + right.text.length).replace(/^[ \t]*,/, "");
+          if (rest.trimStart() === right.comment) {
+            inline = rest;
+            owners.set(finish, "beside" + owner);
+          }
+        }
+        items.push({ id, before: prefix, text: raw.slice(a, b), inline });
+      }
+    }
+    const attached: string[] = [];
+    let own = 0;
+    for (let n = first; n <= last; n++) {
+      const token = lines[n]!.comment;
+      if (token) attached.push(JSON.stringify([owners.get(n) ?? [own++, n < at ? "above" : lines[n]!.standalone ? "inside" : "beside"], token]));
+    }
+    entries.push({
+      property, bytes: raw.slice(from, end), keyStart: key.range[0] - from, keyEnd: key.range[1] - from,
+      colon: colon + 1 - from, lineEnd: line.from + line.text.length - from,
+      valueStart: valueStart - from, valueEnd: valueEnd - from,
+      indent, eol: raw.slice(lines[last]!.from + lines[last]!.text.length, end),
+      node, items, comments: attached.sort(),
+    });
+  }
+  gaps.push(raw.slice(cursor));
+  return { entries, gaps };
+}
+
+function literal(value: YamlScalar): string {
+  if (typeof value === "number") {
+    if (Object.is(value, -0)) return "-0";
+    if (!Number.isFinite(value)) return Number.isNaN(value) ? ".nan" : value > 0 ? ".inf" : "-.inf";
+  }
+  if (typeof value !== "string") return String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  if (/^[\p{L}_][\p{L}\p{M}\p{N}_ .\/-]*$/u.test(value) && !value.endsWith(" ") && !/^(true|false|null)$/i.test(value)) return value;
+  return JSON.stringify(value).replace(/[\u0085\u2028\u2029\ufeff]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+function listText(values: YamlScalar[], old: Entry | undefined, indent: string, eol: string, flow: boolean) {
+  const available = new Map<string, Item[]>();
+  for (const item of old?.items.toReversed() ?? []) {
+    const group = available.get(item.id) ?? [];
+    group.push(item);
+    available.set(item.id, group);
+  }
+  const wrapped = flow && !!old && newline.test(old.bytes.slice(old.valueStart, old.valueEnd));
+  const items = values.map((value, i) => {
+    const item = available.get(itemKey(value))?.pop();
+    const text = item?.text ?? literal(value);
+    if (flow && !wrapped) return text;
+    const comma = flow && i < values.length - 1 ? "," : "";
+    return (item?.before ?? "") + indent + (flow ? "" : "- ") + text + comma + (item?.inline ?? "");
+  });
+  if (!flow) return items.join(eol);
+  return wrapped ? "[" + eol + items.join(eol) + eol + old!.indent + "]" : "[" + items.join(", ") + "]";
+}
+
+function unsupported(line: number | null) {
+  return makeError("unsupported-entry", line, null,
+    "Edit this property in the note. Orbit can change only simple values or lists under a name on its own line.",
+    "请在笔记中手动修改此属性。Orbit 只能修改独占一行的属性名下的简单值或列表。");
+}
+
+function render(change: Change, data: Mapping, source: Entry | undefined, indent: string, eol: string): string | YamlError {
+  const { key, value } = change;
+  const original = change.source === null ? undefined : data.entries[change.source];
+  const unchanged = original && same(original.value, value);
+  if (source && unchanged && key === original.key) return source.bytes;
+  if (!scalar(value) && !(Array.isArray(value) && value.every(scalar))) return unsupported(original?.line ?? null);
+  const node = source?.node;
+  if (source && node) {
+    if (isAlias(node) || node.anchor) return aliasConflictError();
+    if (node.tag || (isSeq(node) ? !node.items.every(plain) : !isScalar(node))) return unsupported(original!.line);
+    if (blockText(node) && /^[|>][1-9]?\+/.test(source.bytes.slice(source.valueStart))) return unsupported(original!.line);
+  }
+  const name = source && original?.key === key ? source.bytes.slice(source.keyStart, source.keyEnd) : literal(key);
+  const prefix = source ? source.bytes.slice(0, source.keyStart) + name : indent + name;
+  const label = prefix + (source ? source.bytes.slice(source.keyEnd, source.colon) : ":");
+  if (source && unchanged) return prefix + source.bytes.slice(source.keyEnd);
+  const lineEnd = source?.eol ?? eol;
+  const block = isSeq(node) && !node.flow;
+  let start = source?.valueStart ?? 0, end = source?.valueEnd ?? 0;
+  if (source && blockText(node)) {
+    end = start + /^[|>][1-9-]*/.exec(source.bytes.slice(start))![0].length;
+  }
+  const empty = source && start === end;
+  if (source && empty) start = end = source.colon;
+  const after = !source ? lineEnd : block ? source.bytes.slice(source.colon, source.lineEnd) + lineEnd :
+    blockText(node) ? source.bytes.slice(end, source.lineEnd) + lineEnd : source.bytes.slice(end);
+  const before = !source || empty || block ? label + " " : prefix + source.bytes.slice(source.keyEnd, start);
+
+  if (Array.isArray(value) && value.length) {
+    const flow = (isSeq(node) && node.flow) || (!block && source && start > source.lineEnd);
+    if (flow) return before + listText(value, source, indent + "  ", lineEnd, true) + after;
+    const spacing = block ? /^( *)-/.exec(source!.bytes.slice(source!.valueStart))?.[1] : undefined;
+    const body = listText(value, source, spacing ?? indent + "  ", lineEnd, false);
+    const header = block ? prefix + source!.bytes.slice(source!.keyEnd, start) : label + after;
+    return header + body + lineEnd;
+  }
+  if (value === null && (!source || block || start <= source.lineEnd)) return label + after;
+  return before + (Array.isArray(value) ? "[]" : literal(value)) + after;
+}
+
+type Layout = NonNullable<ReturnType<typeof layout>>;
+type Plan = Exclude<ReturnType<typeof plan>, YamlError>;
+
+function verify(text: string, expected: Note, limits: YamlLimits, before: Layout, core: ParsedCore, intended: Plan) {
+  const actual = splitNote(text);
+  const next = readHead(actual, limits);
+  if (!next.ok) {
+    if (next.error.code === "unresolved-alias") return aliasConflictError();
+    if (next.error.code.startsWith("limit-")) return next.error;
+    return verificationFailedError();
+  }
+  const after = layout(actual.raw, next.core, next.data);
+  if (actual.bom !== expected.bom || actual.open !== expected.open || actual.close !== expected.close ||
+      actual.body !== expected.body || (actual.raw && actual.eol !== expected.eol) || !after ||
+      !matches(intended.changes, next.data) || !same(intended.gaps, after.gaps)) return verificationFailedError();
+  if (next.core.comments.size !== core.comments.size) return commentUnsafeError();
+  for (const [i, change] of intended.changes.entries()) {
+    const source = change.source === null ? undefined : before.entries[change.source];
+    const written = after.entries[i]!;
+    if (!same(source?.comments ?? [], written.comments)) return commentUnsafeError();
+    if (!source || change.source === null) continue;
+    if (source.property.key === change.key && same(source.property.value, change.value) && source.bytes !== written.bytes) {
+      return verificationFailedError();
+    }
+    const targets = core.references.get(change.source);
+    if (targets) {
+      const rebound = next.core.references.get(i)?.map(at => intended.changes[at]!.source);
+      if (!rebound || !same(targets, rebound)) return aliasConflictError();
+    }
+  }
+  return next.data;
 }
 
 export function editYaml(text: string, operations: readonly YamlOperation[], options?: EditYamlOptions): EditYamlResult {
+  const fail = (error: YamlError): EditYamlResult => ({ ok: false, changed: false, text, error });
   const limits = resolveLimits(options?.limits);
-  if (operations.length > limits.maxOperations) {
-    return buildEditFailure(text, limitError("limit-operations", operations.length, limits.maxOperations));
+  const over = budget(operations, limits);
+  if (over) return fail(over);
+  const note = splitNote(text);
+  if (!note.open && /^---[ \t]*(?:\r\n?|\n|$)/.test(note.body)) {
+    return fail(makeError("syntax", 1, 1, "Check the opening and closing lines of the properties.", "请检查属性区的起始行和结束行。"));
   }
-
-  const initial = parseCore(text, limits, true);
-  if (!initial.ok) return buildEditFailure(text, initial.error);
-
-  const { bom, rest: initialRest, doc: initialDoc, hasAnchors: initialHasAnchors } = initial.core;
-  if (initialDoc.contents !== null && !isMap(initialDoc.contents)) {
-    const kind = isSeq(initialDoc.contents)
-      ? "list"
-      : isScalar(initialDoc.contents) && initialDoc.contents.value === null
-        ? "null"
-        : "scalar";
-    return buildEditFailure(text, notMappingError(kind, initialRest));
-  }
-  const initialCheck = convertDocValue(initialDoc, limits);
-  if (!initialCheck.ok) return buildEditFailure(text, initialCheck.error);
-
-  const initialValues =
-    initialDoc.contents === null ? (Object.create(null) as YamlMap) : (initialCheck.value as YamlMap);
-  const initialMap = initialDoc.contents !== null ? (initialDoc.contents as YAMLMap) : null;
-  const initialFlow = Boolean(initialMap?.flow);
-  const initialKeys: string[] = [];
-  if (initialMap) {
-    for (const item of initialMap.items) {
-      if (isPair(item)) initialKeys.push(keyToString(item.key));
-    }
-  }
-
-  if (operations.length === 0) {
-    return buildEditSuccess(text, text, initialValues, []);
-  }
-
-  for (const op of operations) {
-    if (op.kind === "set") {
-      const keyErr = validateKey(op.key);
-      if (keyErr) return buildEditFailure(text, keyErr);
-      if (op.before !== undefined && op.after !== undefined) {
-        return buildEditFailure(
-          text,
-          invalidKeyError(
-            "A set operation cannot specify both 'before' and 'after'.",
-            "设置属性时不能同时指定 before 和 after。",
-          ),
-        );
-      }
-      if (op.before !== undefined) {
-        const bErr = validateKey(op.before);
-        if (bErr) return buildEditFailure(text, bErr);
-      }
-      if (op.after !== undefined) {
-        const aErr = validateKey(op.after);
-        if (aErr) return buildEditFailure(text, aErr);
-      }
-      const valErr = validateValue(op.value, limits.maxDepth, limits.maxValueNodes);
-      if (valErr) return buildEditFailure(text, valErr);
-    } else if (op.kind === "remove") {
-      const keyErr = validateKey(op.key);
-      if (keyErr) return buildEditFailure(text, keyErr);
-    } else if (op.kind === "rename") {
-      const fromErr = validateKey(op.from);
-      if (fromErr) return buildEditFailure(text, fromErr);
-      const toErr = validateKey(op.to);
-      if (toErr) return buildEditFailure(text, toErr);
-    }
-  }
-
-  let expectedKeys = initialKeys.slice();
-  const expectedValues = Object.create(null) as YamlMap;
-  for (const k of initialKeys) expectedValues[k] = initialValues[k]!;
-  const touchedKeys = new Set<string>();
-  const removedKeys = new Set<string>();
-  const insertedBeforeKeys = new Set<string>();
-  const insertedAfterKeys = new Set<string>();
-  const notFound: EditNotFound[] = [];
-  let hadOrder = false;
-  let appendedToEnd = false;
-
-  for (const op of operations) {
-    if (op.kind === "set") {
-      if (Object.hasOwn(expectedValues, op.key)) {
-        if (!deepValueEqual(expectedValues[op.key]!, op.value)) {
-          expectedValues[op.key] = op.value;
-          touchedKeys.add(op.key);
-        }
-      } else {
-        if (op.before !== undefined) {
-          const idx = expectedKeys.indexOf(op.before);
-          if (idx === -1) {
-            notFound.push({ kind: "before", key: op.before });
-            expectedKeys.push(op.key);
-            appendedToEnd = true;
-          } else {
-            expectedKeys.splice(idx, 0, op.key);
-            insertedBeforeKeys.add(op.before);
-          }
-        } else if (op.after !== undefined) {
-          const idx = expectedKeys.indexOf(op.after);
-          if (idx === -1) {
-            notFound.push({ kind: "after", key: op.after });
-            expectedKeys.push(op.key);
-            appendedToEnd = true;
-          } else {
-            expectedKeys.splice(idx + 1, 0, op.key);
-            insertedAfterKeys.add(op.after);
-          }
-        } else {
-          expectedKeys.push(op.key);
-          appendedToEnd = true;
-        }
-        expectedValues[op.key] = op.value;
-        touchedKeys.add(op.key);
-      }
-    } else if (op.kind === "remove") {
-      const idx = expectedKeys.indexOf(op.key);
-      if (idx === -1) {
-        notFound.push({ kind: "remove", key: op.key });
-      } else {
-        expectedKeys.splice(idx, 1);
-        delete expectedValues[op.key];
-        touchedKeys.add(op.key);
-        removedKeys.add(op.key);
-      }
-    } else if (op.kind === "rename") {
-      if (op.from === op.to) continue;
-      const idx = expectedKeys.indexOf(op.from);
-      if (idx === -1) {
-        notFound.push({ kind: "rename", key: op.from });
-      } else if (Object.hasOwn(expectedValues, op.to)) {
-        return buildEditFailure(text, renameConflictError(op.from, op.to, null));
-      } else {
-        expectedKeys[idx] = op.to;
-        expectedValues[op.to] = expectedValues[op.from]!;
-        delete expectedValues[op.from];
-        touchedKeys.add(op.from);
-        touchedKeys.add(op.to);
-      }
-    } else {
-      const nextOrder = computeTargetOrder(expectedKeys, op.order);
-      if (!nextOrder.every((k, i) => k === expectedKeys[i])) {
-        expectedKeys = nextOrder;
-        hadOrder = true;
+  const read = readHead(note, limits);
+  if (!read.ok) return fail(read.error);
+  const { data, core } = read;
+  const before = layout(note.raw, core, data);
+  const result = plan(data, before?.gaps.slice() ?? Array<string>(data.keys.length + 1).fill(""), operations);
+  if ("code" in result) return fail(result);
+  const { changes, gaps, notFound } = result;
+  if (matches(changes, data)) return { ok: true, changed: false, text, values: data.values, keys: data.keys, notFound };
+  if (!before) return fail(unsupported(null));
+  for (const [owner, targets] of core.references) {
+    if (!changes.some(c => c.source === owner)) continue;
+    for (const anchor of targets) {
+      const at = changes.findIndex(c => c.source === anchor);
+      if (at < 0 || changes.some((c, i) => c.source !== null && (c.source < anchor) !== (i < at))) {
+        return fail(aliasConflictError());
       }
     }
   }
-
-  if (touchedKeys.size === 0 && !hadOrder) {
-    return buildEditSuccess(text, text, initialValues, notFound);
+  if (!data.keys.length && note.raw) {
+    gaps[0] = note.raw + (note.raw.trim() ? note.eol : "");
+    gaps[gaps.length - 1] = "";
   }
-
-  const initialBlockEntries = initialMap && !initialFlow ? extractBlockEntries(initialRest, initialMap) : null;
-  const initialFlowInfo = initialMap && initialFlow ? extractFlowEntries(initialRest, initialMap) : null;
-
-  const docEol = options?.eol ?? detectEol(initialRest);
-  let currentRest = initialRest;
-  let currentDoc = initialDoc;
-  let currentValues = initialValues;
-  let opIndex = 0;
-
-  while (opIndex < operations.length) {
-    const map = currentDoc.contents !== null && isMap(currentDoc.contents) ? (currentDoc.contents as YAMLMap) : null;
-    const step = applyOperationBatch(
-      currentRest,
-      { empty: currentDoc.contents === null, map, flow: Boolean(map?.flow), values: currentValues },
-      operations,
-      opIndex,
-      docEol,
-      limits,
-    );
-    if (!step.ok) return buildEditFailure(text, step.error);
-    currentRest = step.rest;
-    opIndex += step.consumed;
-    if (opIndex < operations.length) {
-      const nextParsed = parseCore(bom + currentRest, limits, true);
-      if (!nextParsed.ok) {
-        if (nextParsed.error.code === "unresolved-alias" && initialHasAnchors) {
-          return buildEditFailure(text, aliasConflictError(nextParsed.error.message.en));
-        }
-        return buildEditFailure(text, nextParsed.error);
-      }
-      currentDoc = nextParsed.core.doc;
-      if (currentDoc.contents === null) {
-        currentValues = Object.create(null) as YamlMap;
-      } else if (isMap(currentDoc.contents)) {
-        const conv = convertDocValue(currentDoc, limits);
-        if (!conv.ok) return buildEditFailure(text, conv.error);
-        currentValues = conv.value as YamlMap;
-      } else {
-        return buildEditFailure(text, verificationFailedError("intermediate result is no longer a mapping"));
-      }
-    }
+  const pieces: string[] = [];
+  for (const [i, change] of changes.entries()) {
+    const entry = change.source === null ? undefined : before.entries[change.source];
+    const rendered = render(change, data, entry, before.entries[0]?.indent ?? "", note.eol);
+    if (typeof rendered !== "string") return fail(rendered);
+    pieces.push(gaps[i]!, rendered);
   }
-
-  const nextText = bom + currentRest;
-  if (nextText === text) {
-    return buildEditSuccess(text, text, initialValues, notFound);
-  }
-
-  if (nextText.startsWith("\uFEFF") !== text.startsWith("\uFEFF")) {
-    return buildEditFailure(text, verificationFailedError("byte order mark changed"));
-  }
-
-  const verifiedCore = parseCore(nextText, limits, true);
-  if (!verifiedCore.ok) {
-    if (verifiedCore.error.code === "unresolved-alias" && initialHasAnchors) {
-      return buildEditFailure(text, aliasConflictError(verifiedCore.error.message.en));
-    }
-    return buildEditFailure(text, verifiedCore.error);
-  }
-
-  const verifiedDoc = verifiedCore.core.doc;
-  let verifiedValues: YamlMap;
-  const verifiedKeys: string[] = [];
-  let verifiedMap: YAMLMap | null = null;
-
-  if (verifiedDoc.contents === null) {
-    verifiedValues = Object.create(null) as YamlMap;
-  } else if (isMap(verifiedDoc.contents)) {
-    verifiedMap = verifiedDoc.contents as YAMLMap;
-    const conv = convertDocValue(verifiedDoc, limits);
-    if (!conv.ok) return buildEditFailure(text, conv.error);
-    verifiedValues = conv.value as YamlMap;
-    for (const item of verifiedMap.items) {
-      if (isPair(item)) verifiedKeys.push(keyToString(item.key));
-    }
-  } else {
-    return buildEditFailure(text, verificationFailedError("result is no longer a mapping"));
-  }
-
-  if (verifiedKeys.length !== expectedKeys.length) {
-    return buildEditFailure(
-      text,
-      verificationFailedError(`expected ${expectedKeys.length} keys but read ${verifiedKeys.length}`),
-    );
-  }
-  for (let i = 0; i < expectedKeys.length; i++) {
-    if (verifiedKeys[i] !== expectedKeys[i]) {
-      return buildEditFailure(
-        text,
-        verificationFailedError(`key order mismatch at position ${i}: expected "${expectedKeys[i]}" but read "${verifiedKeys[i]}"`),
-      );
-    }
-  }
-
-  for (const key of expectedKeys) {
-    if (!deepValueEqual(verifiedValues[key]!, expectedValues[key]!)) {
-      if (!touchedKeys.has(key) && initialHasAnchors) {
-        return buildEditFailure(text, aliasConflictError(`property "${key}" changed through a YAML alias`));
-      }
-      return buildEditFailure(text, verificationFailedError(`value mismatch for property "${key}"`));
-    }
-  }
-
-  if (initialBlockEntries && verifiedMap && !verifiedMap.flow) {
-    const afterEntries = extractBlockEntries(currentRest, verifiedMap);
-    const byteErr = verifyUntouchedBlockBytes(
-      initialRest,
-      currentRest,
-      initialBlockEntries,
-      afterEntries,
-      touchedKeys,
-      hadOrder,
-      insertedBeforeKeys,
-      insertedAfterKeys,
-      appendedToEnd,
-      removedKeys,
-    );
-    if (byteErr) {
-      return buildEditFailure(text, verificationFailedError(byteErr));
-    }
-  } else if (initialFlowInfo && verifiedMap && verifiedMap.flow) {
-    const afterFlowInfo = extractFlowEntries(currentRest, verifiedMap);
-    if (!afterFlowInfo) {
-      return buildEditFailure(text, verificationFailedError("flow mapping structure lost"));
-    }
-    const byteErr = verifyUntouchedFlowBytes(initialRest, currentRest, initialFlowInfo, afterFlowInfo, touchedKeys);
-    if (byteErr) {
-      return buildEditFailure(text, verificationFailedError(byteErr));
-    }
-  } else if (initialBlockEntries && !verifiedMap && expectedKeys.length === 0) {
-    const preservedParts: string[] = [initialRest.slice(0, initialBlockEntries[0]?.from ?? initialRest.length)];
-    for (let i = 1; i < initialBlockEntries.length; i++) {
-      preservedParts.push(initialRest.slice(initialBlockEntries[i - 1]!.to, initialBlockEntries[i]!.from));
-    }
-    if (initialBlockEntries.length > 0) {
-      preservedParts.push(initialRest.slice(initialBlockEntries[initialBlockEntries.length - 1]!.to));
-    }
-    const beforeComments = collectCommentMultiset(preservedParts.join("\n"));
-    if (beforeComments.size > 0) {
-      const afterComments = collectCommentMultiset(currentRest);
-      for (const [comment, count] of beforeComments.entries()) {
-        if ((afterComments.get(comment) ?? 0) < count) {
-          return buildEditFailure(text, verificationFailedError(`comment line lost: ${comment}`));
-        }
-      }
-    }
-  }
-
-  return buildEditSuccess(text, nextText, verifiedValues, notFound);
-}
-
-export function stringifyYaml(value: YamlValue, options?: StringifyOptions): string {
-  const limits = resolveLimits(options?.limits);
-  const err = validateValue(value, limits.maxDepth, limits.maxValueNodes);
-  if (err) throw new Error(err.message.en);
-  const out = formatStandaloneYaml(value, options?.eol ?? "\n");
-  const verified = parseYamlValue(out, { limits });
-  if (!verified.ok || !deepValueEqual(verified.value, value)) {
-    throw new Error("Post-write verification failed for stringifyYaml.");
-  }
-  return out;
+  pieces.push(gaps.at(-1)!);
+  const raw = pieces.join("");
+  const keep = raw.length > 0 || /^---[ \t]*(?:\r\n?|\n|$)/.test(note.body);
+  const open = keep ? note.open || "---" + note.eol : "";
+  const close = keep ? note.close || "---" + note.eol : "";
+  const nextText = note.bom + open + raw + close + note.body;
+  const checked = verify(nextText, { ...note, open, close }, limits, before, core, result);
+  if ("code" in checked) return fail(checked);
+  return { ok: true, changed: nextText !== text, text: nextText, values: checked.values, keys: checked.keys, notFound };
 }
