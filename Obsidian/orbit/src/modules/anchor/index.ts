@@ -30,6 +30,23 @@ export function createAnchorModule(options: AnchorOptions = {}) {
     const historyWatch = watchLatest(context, versionHistory, code => { historyProvider = code; });
     const getHistory = (): VersionsNeed | undefined => options.history?.() ?? historyProvider;
 
+    const MAX_MINTED_READS = 512;
+    const mintedReads = new Set<string>();
+    const evidenceSignature = (file: FileKey, read: Evidence): string => JSON.stringify([
+      notes.canonical(file), read.version, read.place, read.around ?? null,
+      read.span ? [read.span.from, read.span.to] : null,
+      read.words, read.end, read.length, read.before, read.after, read.headings, read.sum, read.rest,
+    ]);
+    const rememberRead = (file: FileKey, read: Evidence) => {
+      const sig = evidenceSignature(file, read);
+      mintedReads.delete(sig);
+      mintedReads.add(sig);
+      if (mintedReads.size > MAX_MINTED_READS) {
+        const oldest = mintedReads.values().next().value;
+        if (oldest !== undefined) mintedReads.delete(oldest);
+      }
+    };
+
     interface WatchEntry { readonly file: FileKey; readonly show: (all: ReadonlyMap<AnchorKey, Shown>) => void; token: number; active: boolean; }
     const watchers = new Set<WatchEntry>();
     let stopPassagesLive: Stop | undefined, stopSeenLive: Stop | undefined, stopNoteChanges: (() => void) | undefined;
@@ -90,6 +107,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
         if (!snapshot) throw new Refusal("stale", notSelected.stale);
         const picked = pick(snapshot.tree, { at, since, ...(span !== undefined ? { span } : {}) });
         if (!picked) throw new Refusal("unproven", notSelected.unproven);
+        rememberRead(file, picked);
         return { file, read: picked };
       },
       watch(file: FileKey, show: (all: ReadonlyMap<AnchorKey, Shown>) => void): () => void {
@@ -107,6 +125,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       historyWatch.dispose();
       for (const entry of watchers) { entry.active = false; entry.token += 1; }
       watchers.clear();
+      mintedReads.clear();
       releaseWatchStreams();
       notes.dispose();
     });
@@ -249,6 +268,9 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           }
           if (!validEvidence(read)) {
             throw new Refusal("invalid", { zh: "原文证据与摘要或长度不一致", en: "Passage evidence does not match its digest or length" });
+          }
+          if (tx.by.agent && !mintedReads.has(evidenceSignature(file, read))) {
+            throw new Refusal("invalid", { zh: "原文证据必须来自实际读取的笔记内容", en: "Passage evidence must come from an actual note read" });
           }
           if (anchor !== undefined) {
             const existing = tx.get(passages, anchor);
