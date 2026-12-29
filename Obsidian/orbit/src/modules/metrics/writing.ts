@@ -94,7 +94,7 @@ function larger(a: NoteDay | undefined, b: NoteDay) {
   return a && sizeOf(a) >= sizeOf(b) ? a : b;
 }
 
-function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map<string, Set<string>>) {
+function countDay(rows: Entry[], day: Day, me: string, last: Map<string, Day>, imported: Map<string, Set<string>>) {
   const authors = new Map<string, Writing>(), git = new Map<Writing, Notes>();
   const outside = new Map<string, { owner: Writing; note: NoteDay }>(), gitFiles = new Map<Writing, number>();
   for (const row of rows) {
@@ -148,7 +148,7 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
   for (const [owner, notes] of git) for (const [key, note] of notes) owner.notes.set(key, larger(owner.notes.get(key), note));
   const anonymous = authors.get("");
   if (anonymous) for (const [person, attributed] of authors) {
-    if (!person) continue;
+    if (!person || person === me) continue;
     for (const key of attributed.notes.keys()) anonymous.notes.delete(key);
     for (const id of ["metrics.attachments", "metrics.commits"] as const) {
       anonymous.values[id] = Math.max(0, (anonymous.values[id] ?? 0) - (attributed.values[id] ?? 0));
@@ -174,7 +174,7 @@ export function writingOf(records: Iterable<DayCount>, scope: Scope) {
   const estimated = new Set<Day>(), gaps: [Day, Day][] = [];
   let from: Day | null = null, previous: Day | null = null, hasGit = false;
   for (const [day, rows] of Map.groupBy(entries(records, scope), row => row.day)) {
-    const authors = countDay(rows, day, last, imported);
+    const authors = countDay(rows, day, scope.me, last, imported);
     days.set(day, authors);
     if (scope.who !== "everyone" && !authors.has(scope.who)) continue;
     const ours = scope.who === "everyone" ? rows : rows.filter(row => row.person === scope.who);

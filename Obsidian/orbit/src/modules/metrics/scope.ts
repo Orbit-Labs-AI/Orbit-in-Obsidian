@@ -44,9 +44,8 @@ export class Scope {
   apart(path: string, eye: Look = this.#context) {
     if (!this.sharing) return true;
     const workspace = this.#context.workspace;
+    if (pagePrivacy(workspace, path, this.#guard.now) !== "shared") return true;
     const register = this.#register.now, key = register?.keyOf(path, eye);
-    if (key && classifyTarget(workspace, register, key, undefined, eye) !== "shared") return true;
-    const guard = this.#guard.now ?? (register && { privacy: (name: string) => register.privacy(name, eye) });
-    return pagePrivacy(workspace, path, guard) !== "shared";
+    return !!key && classifyTarget(workspace, register, key, undefined, eye) !== "shared";
   }
 }

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { excludedFolders } from "../../../src/contracts/document.ts";
+import { ensureFile, excludedFolders, registeredFiles } from "../../../src/contracts/document.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
-import { transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { days, listMetrics, metricsModule, noteKey, runCount, shareWriting, updateDays, type MetricsCommand } from "../../../src/contracts/metrics.ts";
 import { vaultHistory, workers, type VaultHistory } from "../../../src/contracts/services.ts";
 import { agentEntry, contract, files, filesChanged, give, implement, offer, updateSettings, type Context, type Day, type Files, type Setup } from "../../../src/kernel/index.ts";
@@ -15,9 +15,11 @@ import { World } from "../../kit/world/world.ts";
 import { Device } from "../task/fixture.ts";
 
 const module = { of: metricsModule, load: () => import("../../../src/modules/metrics/index.ts") };
-const bridge = contract({ id: "agent", uses: [agentEntry], gives: [give(transferGuard, { id: "bridge.guard", data: null, feature: "guard.private-folder" })] });
+const bridge = contract({ id: "agent", uses: [agentEntry] });
+const guardEntry = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+const stub = contract({ id: "bridge", gives: [give(transferGuard, { id: "bridge.guard", data: null, feature: "guard.private-folder" })] });
 
-async function desk(history?: VaultHistory, excluded = false) {
+async function desk(history?: VaultHistory, withDocument = false) {
   const world = new World(4), stop = new AbortController(), jobs = createFakeWorkers({ signal: stop.signal });
   const paths = new Map<string, string>([["Already.md", "already here"]]), reads: string[] = [];
   const info = (path: string) => ({ path, bytes: paths.get(path)!.length, changed: world.now, folder: false });
@@ -35,9 +37,10 @@ async function desk(history?: VaultHistory, excluded = false) {
   });
   let events!: Context;
   const guard = { privacy: (path: string) => path.startsWith("Unknown/") ? "unknown" : path.startsWith("Personal/") ? "private" : "shared" } as Guard;
+  const fakeGuard = { of: stub, load: async () => ({ default: implement(stub, () => ({ gives: { "bridge.guard": guard } })) }) };
   const host = { of: bridge, load: async () => ({ default: implement(bridge, context => {
     events = context;
-    return { gives: { "bridge.guard": guard } };
+    return {};
   }) }) };
   class Desk extends Device {
     override setup(): Setup {
@@ -47,9 +50,9 @@ async function desk(history?: VaultHistory, excluded = false) {
       ] };
     }
   }
-  const device = new Desk(world, [host, module, ...excluded ? [documentEntry] : []], "ann", { privacy: { tell() {} } }), orbit = await device.open();
+  const device = new Desk(world, [host, module, ...withDocument ? [documentEntry, guardEntry] : [fakeGuard]], "ann", { privacy: { tell() {} } }), orbit = await device.open();
   await world.finish(orbit.part(bridge.id).start());
-  if (excluded) {
+  if (withDocument) {
     paths.set("Excluded/Secret.md", "never read this");
     await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [excludedFolders.id]: ["Excluded"] } }, { press: orbit.press() }));
   }
@@ -220,6 +223,28 @@ for (const person of [undefined, "bob"]) test(`team history respects Bob's opt-o
   await close();
 });
 
+test("anonymous teammate commits and attachments add to the local writer's on the same day", async () => {
+  const { world, orbit, close } = await desk({
+    head: async () => "b",
+    async *commits() {
+      for (const author of [bob, ann]) {
+        const id = author.name;
+        yield { id, author, at: world.now, message: "edit", changes: ["md", "png"].map(type => ({
+          path: id + "." + type, before: null, after: id + type, was: null,
+        })) };
+      }
+    },
+    async *contents(ids) { for (const id of ids) yield new TextEncoder().encode(id); },
+  });
+  await world.finish(orbit.me.call(runCount, {}));
+  const totals = async (who: "me" | "everyone") => (await world.finish(orbit.me.call(listMetrics, {
+    who, days: 1, metrics: ["metrics.commits", "metrics.attachments"],
+  }))).out.figures.map(item => item.value);
+  assert.deepEqual(await totals("me"), [1, 1]);
+  assert.deepEqual(await totals("everyone"), [2, 2]);
+  await close();
+});
+
 test("a cold scan after sync does not reclassify typed edits as bulk or agent writing", async () => {
   const { world, device, paths, close } = await desk(), hub = new Hub(world);
   const peer = new Device(world, [module], "ann", { privacy: { tell() {} } }), other = await peer.open();
@@ -246,8 +271,11 @@ test("startup loads the document exclusions before reading the first note", asyn
 });
 
 test("an own-chat agent counts shared history without drawing private content", async () => {
-  const { world, orbit, entry, close, write } = await desk(historyFor(ann, { "Shared.md": "shared words", "Personal/Note.md": "only here" }, () => world.now));
-  await write({ "Personal/Note.md": "only here" });
+  const path = "Private/Note.md";
+  const { world, orbit, entry, close, write } = await desk(historyFor(ann, { "Shared.md": "shared words", [path]: "only here" }, () => world.now), true);
+  await write({ [path]: "only here" });
+  const { out: { file } } = await world.finish(orbit.me.call(ensureFile, { path }));
+  assert.equal(orbit.me.get(registeredFiles, file)?.$.private, true);
   await world.finish(orbit.leaving());
   const run = entry.open({ answer: { at: "own-chat" }, from: orbit.me, agent: { id: "alphaino" }, signal: orbit.me.signal, bounds: () => ({ yes: true }) });
   const { out } = await world.finish(run.call(runCount, {}));
