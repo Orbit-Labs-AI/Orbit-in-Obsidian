@@ -88,10 +88,10 @@ export const elsewhere = (index: number) => new Refusal("invalid", {
   zh: "第 " + (index + 1) + " 处的位置属于另一篇笔记，一次调用只针对一篇笔记。没有写入任何内容。",
 }, { edit: index })
 
-export const noNote = (asked: string, near: readonly string[]) => new Refusal("no-note", {
-  en: 'There is no note "' + asked + '".' + (near.length ? " Did you mean " + near.map(path => '"' + path + '"').join(" or ") + "?" : ""),
-  zh: "没有笔记“" + asked + "”。" + (near.length ? "是不是" + near.map(path => "“" + path + "”").join("或") + "？" : ""),
-}, { asked, near })
+export const noNote = (asked: string | undefined, near: readonly string[]) => new Refusal("no-note", {
+  en: (asked === undefined ? "There is no such note." : 'There is no note "' + asked + '".') + (near.length ? " Did you mean " + near.map(path => '"' + path + '"').join(" or ") + "?" : ""),
+  zh: (asked === undefined ? "没有这篇笔记。" : "没有笔记“" + asked + "”。") + (near.length ? "是不是" + near.map(path => "“" + path + "”").join("或") + "？" : ""),
+}, asked === undefined ? { near } : { asked, near })
 export const onItsWay = () => new Refusal("no-note", { en: "The note has not arrived on this device yet.", zh: "这篇笔记还没有同步到这台设备。" })
 export const stale = () => new Refusal("stale", {
   en: "The note has changed too often since the first page of this reading. Read again from the start, without \"after\".",

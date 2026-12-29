@@ -25,7 +25,7 @@ export function resolveNote(asked: string, vault: Files | undefined, register: F
         if (near.length === 5) break
       }
     }
-    return noNote(file, near)
+    return noNote(owner ? file : undefined, near)
   }
   function pathOf(file: string) {
     if (file.startsWith("file:")) {

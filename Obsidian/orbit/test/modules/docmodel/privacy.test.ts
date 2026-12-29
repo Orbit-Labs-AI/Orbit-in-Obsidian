@@ -6,31 +6,35 @@ import { DELTA, deskWithRuns, registered, TEXT } from "./desk.ts"
 
 const diary = "Private/Diary.md", secret = "# Appointment\n\nMedical details. ^visit\n", hidden = "Orbit/Unknown.md"
 const shared = { at: "comment:shared" } as const
-const missing = (file: string, near: string[] = []) => {
-  const { code, says, detail } = noNote(file, near)
-  return { code, says, detail }
-}
+const missing = (near: string[] = []) => ({
+  code: "no-note",
+  says: {
+    en: "There is no such note." + (near.length ? " Did you mean " + near.map(name => '"' + name + '"').join(" or ") + "?" : ""),
+    zh: "没有这篇笔记。" + (near.length ? "是不是" + near.map(name => "“" + name + "”").join("或") + "？" : ""),
+  },
+  detail: { near },
+})
 
 test("a shared answer cannot read a private note by key, spelling, place or suggestion, while its owner and own chat still can", { tags: ["docmodel.read-by-places"] }, async t => {
   const { one, bounded, entry } = await deskWithRuns({ [diary]: secret, [hidden]: secret, [DELTA]: TEXT })
   t.after(() => one.close())
   const { file: key } = await registered(one, diary)
   const reader = bounded("ao", () => true, shared).speaker, own = bounded("ao", () => true, { at: "own-chat" }).speaker
-  for (const file of [key, diary, "[[Private/Diary]]", hidden, "Diary"]) {
-    await assert.rejects(one.finish(reader.call(getBlocks, { file })), missing(file))
-    await assert.rejects(one.finish(reader.call(getOutline, { file })), missing(file))
+  for (const file of [key, diary, "[[Private/Diary]]", hidden, "Diary", "Never/Existed.md"]) {
+    await assert.rejects(one.finish(reader.call(getBlocks, { file })), missing())
+    await assert.rejects(one.finish(reader.call(getOutline, { file })), missing())
   }
   assert.equal(one.pages.origins.length, 0)
   for (const file of [key, "Diary"]) {
-    await assert.rejects(one.finish(reader.call(getBlocks, { file: DELTA, at: file + "/^visit" })), missing(file))
-    await assert.rejects(one.finish(reader.call(patchNote, { file: DELTA, edits: [{ do: "move", at: "/^visit", to: file + "/^visit" }] })), missing(file))
+    await assert.rejects(one.finish(reader.call(getBlocks, { file: DELTA, at: file + "/^visit" })), missing())
+    await assert.rejects(one.finish(reader.call(patchNote, { file: DELTA, edits: [{ do: "move", at: "/^visit", to: file + "/^visit" }] })), missing())
   }
   assert.equal((await one.finish(reader.call(getOutline, { file: DELTA }))).headings[0]!.title, "Delta")
   assert.equal(entry.drew(reader), false)
   for (const speaker of [one.orbit.me, own]) {
     assert.equal((await one.finish(speaker.call(getBlocks, { file: key }))).blocks[1]!.text, "Medical details. ^visit")
     assert.equal((await one.finish(speaker.call(getOutline, { file: diary }))).headings[0]!.title, "Appointment")
-    await assert.rejects(one.finish(speaker.call(getBlocks, { file: "Diary" })), missing("Diary", [diary]))
+    await assert.rejects(one.finish(speaker.call(getBlocks, { file: "Diary" })), speaker === one.orbit.me ? noNote("Diary", [diary]) : missing([diary]))
   }
   assert.equal(entry.drew(own), true)
 })
@@ -43,8 +47,8 @@ test("hidden names do not consume a suggestion, even for an exact private path",
   const reader = run("ao").speaker
   for (const file of ["Diary", diary]) {
     const near = names.slice(0, 5).map(name => name + "/Diary.md")
-    await assert.rejects(one.finish(reader.call(getBlocks, { file })), missing(file, near))
-    await assert.rejects(one.finish(reader.call(patchNote, { file, dryRun: true, edits: [{ do: "replace", at: "/^visit", text: "x" }] })), missing(file, near))
+    await assert.rejects(one.finish(reader.call(getBlocks, { file })), missing(near))
+    await assert.rejects(one.finish(reader.call(patchNote, { file, dryRun: true, edits: [{ do: "replace", at: "/^visit", text: "x" }] })), missing(near))
   }
   assert.equal(one.pages.origins.length, 0)
 })
@@ -54,8 +58,8 @@ test("a private patch, preview or growing answer gives neither candidates nor a 
   t.after(() => one.close())
   const { file: key } = await registered(one, diary), reader = run("ao").speaker
   for (const file of [diary, key]) {
-    for (const dryRun of [true, false]) await assert.rejects(one.finish(reader.call(patchNote, { file, dryRun, edits: [{ do: "remove", at: "/^visit" }] })), missing(file))
-    await assert.rejects(one.world.finish(answers.begin({ file, at: "", where: "end", key: "answer" }, reader)), missing(file))
+    for (const dryRun of [true, false]) await assert.rejects(one.finish(reader.call(patchNote, { file, dryRun, edits: [{ do: "remove", at: "/^visit" }] })), missing())
+    await assert.rejects(one.world.finish(answers.begin({ file, at: "", where: "end", key: "answer" }, reader)), missing())
   }
   assert.equal(one.pages.origins.length, 0)
   assert.equal(one.pages.files.get(diary), secret)
@@ -70,13 +74,13 @@ for (const way of ["outline", "blocks", "page", "preview", "changed", "patched",
   const draft = way === "finish" ? await begin() : undefined
   if (way === "changed") one.pages.outside(DELTA, "The private replacement.\n")
   one.pages.meanwhile = moment => { if (moment === (way === "patched" ? "replaced" : "read")) hide() }
-  if (way === "outline") await assert.rejects(one.finish(reader.call(getOutline, { file })), missing(file))
-  else if (way === "blocks" || way === "page") await assert.rejects(one.finish(reader.call(getBlocks, { file, ...(way === "page" && { after: since.next! }) })), missing(file))
-  else if (way === "begin") await assert.rejects(begin(), missing(file))
+  if (way === "outline") await assert.rejects(one.finish(reader.call(getOutline, { file })), missing())
+  else if (way === "blocks" || way === "page") await assert.rejects(one.finish(reader.call(getBlocks, { file, ...(way === "page" && { after: since.next! }) })), missing())
+  else if (way === "begin") await assert.rejects(begin(), missing())
   else if (draft && "push" in draft) {
     draft.push("new words")
-    await assert.rejects(one.world.finish(draft.finish()), missing(file))
+    await assert.rejects(one.world.finish(draft.finish()), missing())
     assert.equal(one.pages.files.get(DELTA), TEXT.repeat(4))
     draft.drop()
-  } else await assert.rejects(one.finish(reader.call(patchNote, { file, since: since.version, dryRun: way === "preview", edits: [{ do: "replace", at: since.blocks[1]!.at, text: "new" }] })), missing(file))
+  } else await assert.rejects(one.finish(reader.call(patchNote, { file, since: since.version, dryRun: way === "preview", edits: [{ do: "replace", at: since.blocks[1]!.at, text: "new" }] })), missing())
 })
