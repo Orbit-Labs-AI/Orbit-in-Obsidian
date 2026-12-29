@@ -1,14 +1,17 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart | phone]
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
+import { Touch } from "../../e2e/touch.ts";
 
 const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
 const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
+
+const phone = part === "phone" ? new Touch(session) : null;
 
 const call = (name: string, input: object, press = false, shown = false): Promise<any> => hand.run(async (name: string, input: object, press: boolean, shown: boolean) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, op = orbit.named(name);
@@ -347,15 +350,30 @@ const task: Steps = [
 ];
 const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
-  await hand.run(routeToStandIn, server.port, Object.values(hosts));
+  if (!phone) return hand.run(routeToStandIn, server.port, Object.values(hosts));
+  if (!await hand.run(() => (window as any).app.isMobile)) {
+    await session.host.cdp!.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${routeWebToStandIn})(${server.port}, ${JSON.stringify(Object.values(hosts))})` });
+    await phone.emulate("phone");
+  }
+  assert.deepEqual(await hand.run(() => {
+    const { services } = (window as any).app.plugins.plugins.orbit;
+    return [services.surroundings.service.form, !!services.processes, services.net.service.streams];
+  }), ["phone", false, true]);
 };
 const restart: Steps = [
+  ...phone ? [["the phone sets a budget and answer length before asking", async () => {
+    done(await call("config.update", { for: "device", set: { "model.month-limit": 7 } }, true));
+    done(await call("config.update", { for: "person", set: { "model.longest-answer": 8_000 } }, true));
+  }] as const] : [],
   comment[0]!,
   ["Obsidian ends in the middle of an answer; after the start the thread says so, and nothing goes out again", async () => {
     asking.say("Nine of ");
     await hand.until("the first words", shows, "Nine of");
     const sent = providers.answers.length;
-    await session.relaunch();
+    if (phone) assert.equal(await hand.run(shows, "What was written so far"), false);
+    const before = phone && done(await call("model.list-usage", {}));
+    if (phone) await phone.killAndReturn(performance.now(), 0);
+    else await session.relaunch();
     await ready();
     await hand.run(async () => {
       const { app } = window as any;
@@ -366,6 +384,13 @@ const restart: Steps = [
     await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")));
     await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); });
     await hand.until("the reason", () => ["no answer was written", "the connection broke"].some(words => document.body.innerText.includes(words)) && !document.body.innerText.includes("Working"));
+    if (phone) {
+      await hand.press("read the interrupted answer", "What was written so far");
+      await hand.until("the part already seen", shows, "Nine of");
+      assert.deepEqual([before.limit, before.lines.length, before.lines[0]?.requests, before.lines[0]?.atMost], [7, 1, 1, 1]);
+      assert.ok(before.cost > 0);
+      assert.deepEqual(done(await call("model.list-usage", {})), before);
+    }
     await hand.picture("1-after-restart");
     assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 1);
     await new Promise(done => setTimeout(done, 1500));
@@ -379,7 +404,13 @@ const restart: Steps = [
     asking.say("Nine.");
     asking.end();
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 3 && !document.body.innerText.includes("Working"));
+    if (phone) {
+      const { lines } = done(await call("model.list-usage", {}));
+      assert.deepEqual([providers.answers.length, lines.length, lines[0]?.requests, lines[0]?.atMost], [2, 1, 2, 1]);
+    }
     await hand.picture("2-next-answer");
   }],
 ];
-await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, passage, note, task, restart }[part as "comment" | "passage" | "note" | "task" | "restart"]]);
+try {
+  await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, passage, note, task, restart, phone: restart }[part as "comment" | "passage" | "note" | "task" | "restart" | "phone"]]);
+} finally { await server.close(); }
