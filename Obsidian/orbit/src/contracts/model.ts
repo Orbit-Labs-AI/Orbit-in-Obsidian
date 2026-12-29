@@ -203,10 +203,10 @@ export const listUsage = operation({
 });
 export const deleteConsent = operation({
   id: "model.delete-consent", feature: "model.disclosure", does: "write", agent: "may",
-  says: ({ account }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送` : `Stop sending with “${nameOf(account)}”`,
+  says: ({ account, work }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送内容${work ? `（${works[work].zh}）` : ""}` : `Stop sending with “${nameOf(account)}”${work ? ` (${works[work].en})` : ""}`,
   name: { zh: "不再把内容发给服务商", en: "Stop sending text to a provider" },
-  what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
-  input: shape({ account }),
+  what: { zh: "收回这个账号在本机的授权。未指定用途时收回全部授权。", en: "Revoke consent on this device for one purpose or, if omitted, for all uses of this account." },
+  input: shape({ account, work: maybe(work) }),
   writes: [writes(consents, { fields: ["notice"] })],
 });
 
@@ -287,11 +287,12 @@ export const checkServer = operation({
 });
 
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
+const purpose = shape({ work: maybe(work) });
 export const choosing = dialog({
-  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: shape({}),
+  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: purpose,
 });
 export const reading = dialog({
-  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: shape({}),
+  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: purpose,
 });
 export const spending = dialog({
   id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),

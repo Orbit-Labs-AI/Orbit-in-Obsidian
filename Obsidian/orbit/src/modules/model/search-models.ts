@@ -22,15 +22,18 @@ const hosted = {
   ranking: { id: "gemini-decision-1", name: "Gemini Decision 1", api: "google-decisions", window: 262_144, input: 0.10 },
 } as const;
 
+const bytes = new TextEncoder();
 function matchesBatch(body: Part, id: string): boolean {
   return only(body, ["requests"]) && Array.isArray(body.requests) && body.requests.length > 0 && body.requests.length <= 100
     && body.requests.every(row => only(row, ["model", "content", "outputDimensionality"]) && row.model === "models/" + id
       && row.outputDimensionality === 768 && only(row.content, ["parts"]) && Array.isArray(row.content.parts)
-      && row.content.parts.length === 1 && only(row.content.parts[0], ["text"]) && typeof row.content.parts[0].text === "string");
+      && row.content.parts.length === 1 && only(row.content.parts[0], ["text"]) && typeof row.content.parts[0].text === "string"
+      && bytes.encode(row.content.parts[0].text).length <= hosted.vectors.window);
 }
 
 function matchesDecision(body: Part, id: string): boolean {
   if (!only(body, ["model", "input", "questions"]) || body.model !== id || typeof body.input !== "string" || !isPart(body.questions)) return false;
+  if (bytes.encode(body.input).length > hosted.ranking.window) return false;
   const questions = Object.entries(body.questions);
   return questions.length > 0 && questions.length <= 20 && questions.every(([key, value], index) => key === "find" + index
     && only(value, ["type", "instructions"]) && value.type === "noul" && typeof value.instructions === "string");
@@ -68,7 +71,8 @@ export function searchModels(facts: Facts, work: SearchWork) {
     const api = ownApi(work, listed.id);
     return { providerName: server.name, model: searchModel(server, listed, api), route: searchRoutes[api](server.address) };
   }));
-  if (accounts && !("why" in accounts) && accounts.some(one => one.provider === google.provider && one.method === "api-key")) {
+  if (choice?.model === google.provider + "/" + hosted[work].id ||
+    accounts && !("why" in accounts) && accounts.some(one => one.provider === google.provider && one.method === "api-key")) {
     all.push(googleOption(work));
   }
   const planFor = ({ model, route, providerName }: Option): Plan | Blocked => {

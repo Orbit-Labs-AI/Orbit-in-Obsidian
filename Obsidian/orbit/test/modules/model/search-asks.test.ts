@@ -50,7 +50,7 @@ test("Google search needs its own consent and payer, never sends a stale passage
     deepStrictEqual(JSON.parse(sent.input), { search: "trip", finds: { find0: "train", find1: "lake" } });
     strictEqual(sent.questions.find0.type, "noul");
     strictEqual(sent.questions.find0.criteria, undefined);
-    return say({ answers: { find1: { noul: 0.1 }, find0: { noul: 0.95 } }, usage: { total_tokens: 120 } });
+    return say({ answers: { find1: { noul: 0.1 }, find0: { noul: 0.95 } }, usage: { total_input_tokens: 120 } });
   });
   const { account } = await it.world.finish(it.got.entry!.connect({ provider: "google", label: "Trial", key: "synthetic-google-account" }, { caller: me, press: it.here.orbit.press() }));
   await it.press(chooseAccount, { account });
@@ -66,11 +66,15 @@ test("Google search needs its own consent and payer, never sends a stale passage
   strictEqual((await it.ask({ work: "ranking" })).blocked?.why, "consent");
   const ranking = await it.agree("ranking");
   await rejects(it.world.finish(got.maker!.make(["private"], "passages", asking(vectors.seal, false))));
+  await rejects(it.world.finish(got.maker!.make(["x".repeat(8_193)], "passages", asking(vectors.seal))));
   strictEqual(asks.length, 0);
   const made = await it.world.finish(got.maker!.make(["train", "lake"], "passages", asking(vectors.seal)));
   deepStrictEqual(made.map(v => [...v]), [[127, 0], [0, 127]]);
   const scores = await it.world.finish(got.ranker!.rank("trip", ["train", "lake"], asking(ranking.seal)));
   deepStrictEqual(scores, [0.95, 0.1]);
+  await it.press(deleteConsent, { account, work: "ranking" });
+  strictEqual((await it.ask({ work: "ranking" })).blocked?.why, "consent");
+  strictEqual((await it.ask({ work: "vectors" })).blocked, null);
   await it.settle();
   deepStrictEqual(it.rows().filter(row => row.read > 0).map(row => [row.read, row.cost, row.counted]).sort((a, b) => Number(a[0]) - Number(b[0])), [[44, 9, true], [120, 12, true]]);
 });

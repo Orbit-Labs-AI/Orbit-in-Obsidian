@@ -148,7 +148,8 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
     const { refuses } = reserveRequest, { terms, plan: { model: { maxTokens, contextWindow } } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
     const longest = asked && Math.min(asked, leftOf(look, request, terms, session), maxTokens);
     if (asked && longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
-    const read = terms.work === "answers" ? Math.min(bytes, contextWindow) : bytes, cost = Math.ceil(read * dearest.read + longest * dearest.written);
+    const read = terms.work === "vectors" && terms.provider === "google" ? bytes : Math.min(bytes, contextWindow);
+    const cost = Math.ceil(read * dearest.read + longest * dearest.written);
     if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
     return { terms, read, longest, cost };
   };

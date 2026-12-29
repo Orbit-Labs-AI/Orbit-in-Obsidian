@@ -45,5 +45,5 @@ export async function askOnce<T>(
 export function tokensIn(usage: unknown): number | null {
   if (typeof usage !== "object" || usage === null) return null;
   const all = usage as Readonly<Record<string, unknown>>;
-  return [all.total_tokens, all.input_tokens, all.prompt_tokens, all.promptTokenCount].find((one): one is number => typeof one === "number" && Number.isSafeInteger(one) && one > 0) ?? null;
+  return [all.total_tokens, all.total_input_tokens, all.input_tokens, all.prompt_tokens, all.promptTokenCount].find((one): one is number => typeof one === "number" && Number.isSafeInteger(one) && one > 0) ?? null;
 }

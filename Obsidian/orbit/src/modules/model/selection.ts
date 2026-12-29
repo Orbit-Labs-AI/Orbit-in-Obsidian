@@ -128,9 +128,16 @@ export function payerAtProvider({ accounts, payers, servers }: Pick<Facts, "acco
     : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
 }
 
+const byProvider: Readonly<Record<string, string>> = {
+  anthropic: "claude-opus-5-5", google: "gemini-4-argon", openai: "gpt-6.2-sol",
+};
+
 export function selection(facts: Facts) {
   const { form, routes, choice, servers, longest } = facts, catalogue = withOwn(facts.catalogue, servers);
-  const offered = catalogue.providers.flatMap(({ models }) => models).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
+  const offered = catalogue.providers.flatMap(({ id, models }) => {
+    const preferred = models.find(model => model.id === byProvider[id]);
+    return preferred ? [preferred, ...models.filter(model => model !== preferred)] : models;
+  }).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
   const names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 

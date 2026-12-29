@@ -39,12 +39,12 @@ export default implement(modelModule, async context => {
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
   let person: Stay | undefined;
   const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
-  const goOn = async (): Promise<void> => {
+  const goOn = async (work: Work = "answers"): Promise<void> => {
     if (!context.has(screens)) return;
-    const ui = context.use(screens), next = dialogFor((await me(ui).call(status, {})).out.blocked);
-    if (next) await ui.open(next, {});
+    const ui = context.use(screens), next = dialogFor((await me(ui).call(status, { work })).out.blocked);
+    if (next) await ui.open(next, work === "answers" ? {} : { work });
   };
-  context.hear(connected, goOn);
+  context.hear(connected, () => goOn());
   context.hear(settingUp, async () => {
     if (!context.has(screens)) return;
     const ui = context.use(screens), [{ out: { blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
@@ -214,8 +214,10 @@ export default implement(modelModule, async context => {
       },
       reserveRequest: reserve,
       settleRequest: settle,
-      deleteConsent(tx, { account }) {
-        for (const row of [...tx.all(consents)]) if (row.account === account && row.notice) tx.change(consents, row.key, { notice: "" });
+      deleteConsent(tx, { account, work }) {
+        for (const row of [...tx.all(consents)]) {
+          if (row.account === account && row.notice && (!work || (row.work ?? "answers") === work)) tx.change(consents, row.key, { notice: "" });
+        }
       },
     },
     gives: { "model.accounts": drawAccounts, "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door,

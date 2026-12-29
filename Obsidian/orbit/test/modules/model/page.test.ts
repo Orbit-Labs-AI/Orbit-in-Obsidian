@@ -76,7 +76,9 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
 test("connecting, choosing and agreeing follow each other, and only the one account there is pays without being chosen", { tags: ["model.why-not", "model.account-in-use", "model.disclosure"] }, async () => {
   const it = await open(), next = async () => dialogFor(await it.blocked()), payer = async () => onlyPayer(await it.blocked(), "google", await it.payers(), account => [...it.orbit.me.all(consents)].some(row => row.account === account && row.notice));
   const work = await it.connect("Work"), { models } = (await it.world.finish(it.orbit.me.call(listModels, {}))).out;
-  deepStrictEqual([...new Map(models.toReversed().map(({ provider, model }) => [provider, model])).values()].sort(), ["anthropic/claude-opus-5-5", "google/gemini-4-argon", "openai/gpt-6.2-sol"], "the usual model of each provider comes first");
+  const first = new Map(models.toReversed().map(({ provider, model }) => [provider, model]));
+  deepStrictEqual(["anthropic", "google", "openai"].map(name => first.get(name)), ["anthropic/claude-opus-5-5", "google/gemini-4-argon", "openai/gpt-6.2-sol"], "the usual model of each provider comes first");
+  ok(first.has("deepseek"), "additional providers remain selectable");
   deepStrictEqual([await next() === choosing, await payer()], [true, null]);
   await it.press(choose, { model: neon.model, level: neon.level });
   strictEqual(await payer(), work);
@@ -100,6 +102,34 @@ test("connecting, choosing and agreeing follow each other, and only the one acco
   await it.press(chooseAccount, { account: third });
   await it.remove(third);
   strictEqual(await payer(), null, "he agreed to it long ago, so nothing would tell him that it pays now");
+});
+
+test("semantic search and ranking have distinct settings and switching one off leaves chat unchanged", { tags: ["model.search-models", "model.disclosure"] }, async () => {
+  const it = await open();
+  const account = await it.connect("Search");
+  await it.press(chooseAccount, { account });
+  await it.press(choose, { model: neon.model, level: neon.level });
+  const action = (id: string) => {
+    const line = it.lines().find(one => one.id === id);
+    ok(line?.kind === "act");
+    return line.act;
+  };
+  for (const work of ["vectors", "ranking"]) {
+    const select = action("model." + work);
+    ok("opens" in select && select.opens === choosing);
+    deepStrictEqual(select.input, { work });
+  }
+  await it.press(choose, { model: "google/gemini-embedding-2", work: "vectors" });
+  const line = it.lines().find(one => one.id === "model.vectors");
+  ok(line?.kind === "says");
+  const { review, off } = line.places;
+  ok(review && "act" in review && review.act && "opens" in review.act && review.act.opens === reading);
+  deepStrictEqual(review.act.input, { work: "vectors" });
+  ok(off && "act" in off && off.act);
+  await it.take(off.act);
+  deepStrictEqual(action("model.vectors").input, { work: "vectors" });
+  const { out } = await it.world.finish(it.orbit.me.call(status, {}));
+  strictEqual(out.choice?.model, neon.model);
 });
 
 test("after the account in use is removed the others are offered by name, and none pays by itself", { tags: ["auth.remove-account", "model.account-in-use"] }, async () => {

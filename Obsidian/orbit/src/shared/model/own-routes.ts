@@ -1,4 +1,4 @@
-import type { SearchModelApi } from "../../contracts/door.ts";
+import type { ServerSearchApi } from "../../contracts/door.ts";
 import { chatMessages, isPart, listOf, only, wholeAtLeast, type Part, type ProviderRoute } from "./routes.ts";
 
 /** In the worker this stands in place of the address, which it never learns. */
@@ -23,7 +23,7 @@ export const ownRoute = (address: string = UNTOLD): ProviderRoute => ({
 });
 
 /** What search asks a model writes no text, so nothing of an answer's allowance is taken. */
-const asking = (api: SearchModelApi, path: string, fits: (body: Part) => boolean) => (address: string): ProviderRoute<SearchModelApi> => ({
+const asking = (api: ServerSearchApi, path: string, fits: (body: Part) => boolean) => (address: string): ProviderRoute<ServerSearchApi> => ({
   provider: OWN, name: "", api, whole: true, methods: ["api-key", "none"], headers: [], query: "",
   address: () => address + path, least: () => 0,
   read: (body, id) => body.model === id && fits(body) ? { asked: 0, least: 0 } : null,
@@ -34,4 +34,4 @@ export const searchRoutes = {
   rerank: asking("rerank", "/rerank", body => only(body, ["model", "query", "documents"]) && isText(body.query) && someTexts(body.documents)),
   "typesafe-system-one": asking("typesafe-system-one", "/systemone", body => only(body, ["model", "state", "questions"])
     && only(body.state, ["search", "finds"]) && isText(body.state.search) && someTexts(body.state.finds) && isPart(body.questions)),
-} as const;
+} as const satisfies Readonly<Record<ServerSearchApi, (address: string) => ProviderRoute<ServerSearchApi>>>;

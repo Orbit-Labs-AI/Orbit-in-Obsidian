@@ -72,7 +72,8 @@ export function withheld(terms: Terms, consents: readonly Consent[], seal?: stri
     "Model, account, key, price or limits changed since you looked, so nothing was sent. Review the new terms and start again.");
   const given = consents.filter(({ account, work, model, notice }) => account === terms.account && (work ?? "answers") === terms.work && model === terms.model && notice);
   if (!given.some(({ notice }) => notice === terms.notice)) return given[0] ? { why: "consent", says: askedAgain(terms, given[0].read) } : blockedBy("consent",
-    `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
+    terms.here ? `请先同意由本机的 ${terms.providerName} 处理内容。` : `内容会发给 ${terms.providerName}，需要你先同意。`,
+    terms.here ? `Approve processing by ${terms.providerName} on this device first.` : `Content would go to ${terms.providerName}. You have to agree first.`);
   const { limit, used } = terms.month;
   if (limit === 0 || isOwn(terms.provider)) return null;
   if (used === null || !Number.isFinite(used) || used < 0) {

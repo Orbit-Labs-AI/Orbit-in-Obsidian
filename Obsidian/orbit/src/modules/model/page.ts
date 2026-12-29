@@ -1,7 +1,7 @@
 import { accountStates, checkAccount, connecting, deleteAccount, listAccounts as listKept, newKey, removing, renaming, type AccountLine } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
 import {
-  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, longestAnswer, monthLimit, reading, spending, status,
+  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, longestAnswer, monthLimit, reading, servers, spending, status,
 } from "../../contracts/model.ts";
 import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
@@ -79,7 +79,8 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
         : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
     } : {}));
   }
-  if (terms && blocked?.why !== "consent") lines.push(say("model.receives", "你的问题和 AlphainO 为它读到的内容会发给{provider}。", "Your questions, and what AlphainO reads for them, go to {provider}.", {
+  if (terms && blocked?.why !== "consent") lines.push(say("model.receives", terms.here ? "由这台设备上的{provider}处理你的问题和相关内容。" : "你的问题和 AlphainO 为它读到的内容会发给{provider}。",
+    terms.here ? "{provider} processes questions and their context on this device." : "Your questions, and what AlphainO reads for them, go to {provider}.", {
     provider: { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } },
   }));
   if (usage.lines.length) lines.push(say("model.spent", "按 Orbit 的估算，这台设备本月到现在{cost}。", "By Orbit's estimate, this device has spent {cost} so far this month.", {
@@ -114,12 +115,46 @@ export function linesOf(known: Known): readonly Line[] {
   ];
 }
 
+type SearchWork = "vectors" | "ranking";
+function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
+  const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
+  const input = { work }, id = "model." + work;
+  const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
+  if (!choice) return { kind: "act", id, act: select };
+  const model = { words: called(choice.name), act: select };
+  const off = { words: { zh: "停用", en: "Turn off" }, act: { by: choose, input: { work, model: null } } };
+  if (!terms) return say(id, `${zh}：{model}。{reason} {off}`, `${en}: {model}. {reason} {off}`, {
+    model, reason: { words: blocked!.says }, off,
+  });
+  const review = blocked?.why === "consent" ? { zh: "待授权", en: "Review before sending" }
+    : terms.here ? { zh: "本机处理", en: "On this device" } : { zh: "查看发送范围", en: "Review data sharing" };
+  return say(id, `${zh}：{model} · {review} · {off}`, `${en}: {model} · {review} · {off}`, {
+    model, review: { words: review, act: { opens: reading, input, name: review } }, off,
+  });
+}
+
 export const drawAccounts: Lines = (stay: Stay, show) => {
   const known: Partial<Record<keyof Known, unknown>> = {}, all = { now: status, kept: listKept, payers: listAccounts, models: listModels, usage: listUsage } satisfies Record<keyof Known, AnyOperation>;
   const names = Object.keys(all) as (keyof Known)[];
+  const search = new Map<SearchWork, Out<typeof status>>();
+  const render = () => {
+    if (!names.every(one => one in known)) return;
+    const ready = known as unknown as Known, lines = linesOf(ready);
+    const google = ready.payers.accounts.some(one => one.provider === "google");
+    const controls = (["vectors", "ranking"] as const).flatMap(work => {
+      const now = search.get(work);
+      const own = [...stay.all(servers)].some(server => server.models.some(model => model.work === work));
+      return now && (google || own || now.choice) ? [searchAction(work, now)] : [];
+    });
+    show([...lines, ...controls]);
+  };
+  for (const work of ["vectors", "ranking"] as const) stay.answer(status, { work }, value => {
+    search.set(work, value);
+    render();
+  });
   for (const name of names) stay.answer(all[name] as Operation<Of<typeof status.input>, unknown, any>, {}, answer => {
     known[name] = answer;
-    if (names.every(one => one in known)) show(linesOf(known as unknown as Known));
+    render();
   }, why => {
     show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "现在读不到模型和账号。关掉设置再打开试试。", en: "Models and accounts can't be read now. Close the settings and open them again." } }]);
   });
