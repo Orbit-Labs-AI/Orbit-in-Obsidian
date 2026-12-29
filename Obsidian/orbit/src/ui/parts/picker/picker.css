@@ -1,33 +1,14 @@
 @layer orbit.parts {
-  .orbit-picker-trigger {
-    flex: 1 1 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-inline-size: 0;
-    min-block-size: var(--orbit-target);
-    padding-block: 4px;
-    color: var(--orbit-ink);
-    cursor: pointer;
-  }
-
   /* The word with its arrow beside it, and the ground a little wider than both. */
   .orbit-picker-trigger {
+    min-inline-size: 0;
+    padding-block: 4px;
+    color: var(--orbit-ink);
     flex: 0 1 auto;
     justify-content: flex-start;
     gap: 6px;
     margin-inline-start: -10px;
     padding-inline: 10px;
-    border-radius: var(--orbit-round);
-  }
-
-  .orbit-picker-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
-    background: var(--orbit-touched);
-  }
-
-  .orbit-picker-trigger[data-empty] {
-    color: var(--orbit-soft);
   }
 
   .orbit-picker-trigger[aria-disabled="true"],
@@ -38,37 +19,23 @@
   }
 
   .orbit-picker-value-wrap {
-    display: inline-flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 4px 8px;
   }
 
-  .orbit-picker-away-inline {
-    color: var(--orbit-warn);
-    font-size: var(--orbit-side);
-  }
-
   .orbit.orbit-picker-tokens {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 4px 8px;
     padding-block: 4px;
   }
 
   .orbit-picker-add {
-    display: inline-flex;
-    align-items: center;
     justify-content: center;
     gap: 4px;
     min-inline-size: 24px;
-    min-block-size: var(--orbit-target);
     padding-inline: 8px;
-    border-radius: var(--orbit-round);
     color: var(--orbit-here);
     font-size: var(--orbit-text);
-    cursor: pointer;
   }
 
   @media (hover: none) {
@@ -85,19 +52,8 @@
     inline-size: min(320px, 100%);
   }
 
-  .orbit.orbit-picker-list {
-    display: grid;
-    gap: 4px;
-  }
-
   .orbit-picker-list[data-staged] {
-    display: flex;
-    flex-direction: column;
     max-block-size: calc(100vh - var(--orbit-room-top) - var(--orbit-room-bottom) - var(--orbit-target) - 56px);
-  }
-
-  .orbit-picker-list[data-staged] > :not(.orbit-picker-list-listbox) {
-    flex: none;
   }
 
   .orbit-picker-list[data-staged] > .orbit-picker-list-foot {
@@ -107,8 +63,6 @@
   }
 
   .orbit-picker-list-search-wrap {
-    display: flex;
-    align-items: center;
     gap: 6px;
     padding-inline: 6px;
     border-block-end: 1px solid var(--orbit-line);
@@ -127,10 +81,6 @@
     font-size: var(--orbit-text);
   }
 
-  .orbit-picker-list-search:focus-visible {
-    outline: none;
-  }
-
   .orbit-picker-list-listbox {
     max-block-size: min(280px, calc(100vh - var(--orbit-room-top) - var(--orbit-room-bottom)));
     overflow-y: auto;
@@ -141,8 +91,6 @@
 
   .orbit-picker-list-group {
     padding: 6px 8px 2px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
     font-weight: 600;
   }
 
@@ -150,10 +98,8 @@
     display: flex;
     align-items: flex-start;
     gap: 6px;
-    min-block-size: var(--orbit-target);
     padding: 6px 8px;
     border-radius: var(--radius-s);
-    cursor: pointer;
   }
 
   @media (pointer: coarse) {
@@ -177,47 +123,13 @@
     min-inline-size: 0;
   }
 
-  .orbit-picker-list-title {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 8px;
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-picker-list-status {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-  }
-
   .orbit-picker-list-away {
     color: var(--orbit-warn);
     font-size: var(--orbit-small);
   }
 
-  .orbit-picker-list-note,
-  .orbit-picker-list-refused,
-  .orbit-picker-list-more,
-  .orbit-picker-list-empty {
-    font-size: var(--orbit-side);
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-
   .orbit-picker-list-empty,
   .orbit-picker-list-more {
     padding: 6px 8px;
-  }
-
-  .orbit-picker-list-thinking,
-  .orbit-picker-list-foot {
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--orbit-line);
-  }
-
-  .orbit-picker-list-foot {
-    display: flex;
-    justify-content: flex-end;
   }
 }
