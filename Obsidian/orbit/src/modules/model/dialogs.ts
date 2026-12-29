@@ -1,7 +1,7 @@
 import { choose, consents, createConsent, deleteConsent, listModels, listUsage, status, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
-  AlertBar, asWritten, Button, component, Disclosure, fill, h, LoadingState, mount, pair, PickerList, PropertyList, s, Segmented, SettingIntro, SettingSheet, state, type Child, type PickerOption,
+  AlertBar, asWritten, Button, component, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName, money } from "./words.ts";
 
@@ -147,9 +147,10 @@ const MonthUse = component({
       h(SettingIntro, { text: limit
         ? [`${month}：这台设备到现在${spent.zh}，每月上限 ${limit} 美元。`, `${month}: this device has spent ${spent.en} so far. The limit for a month is $${limit}.`]
         : [`${month}：这台设备到现在${spent.zh}，没有设每月上限。`, `${month}: this device has spent ${spent.en} so far. No limit is set for a month.`] }),
-      h(PropertyList, { label: ["按模型和账号", "By model and account"], properties: lines.map(one => ({
-        id: `${one.model} ${one.account}`, name: one.label ? [`${one.name}，${one.label}`, `${one.name}, ${one.label}`] : [`${one.name}，已移除的账号`, `${one.name}, removed account`], draw: useOf(one),
-      })) }),
+      ...lines.map(one => h(SettingItemRow, {
+        key: `${one.model} ${one.account}`, icon: "sparkles", beside: useOf(one),
+        name: one.label ? [`${one.name}，${one.label}`, `${one.name}, ${one.label}`] : [`${one.name}，已移除的账号`, `${one.name}, removed account`],
+      })),
       h(SettingIntro, { text: ["费用由 Orbit 按公开价格估算，不是服务商的账单，也不包括别的设备。", "Orbit estimates the cost from published prices. It is not the provider's bill and leaves out your other devices."] }),
     ];
   };

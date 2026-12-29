@@ -243,7 +243,7 @@ const everywhere = async (name: string, frame: string) => {
         const place = document.querySelector<HTMLElement>(selector);
         if (!place) return ["it is not there"];
         const { left, right } = place.getBoundingClientRect();
-        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(); return box.width > 1 && getComputedStyle(one).visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && (box.left < left - 1 || box.right > right + 1); }).map(one => one.className).slice(0, 5);
+        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(); return box.width > 1 && getComputedStyle(one).visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && (box.left < left - 1 || box.right > right + 1 || one.matches("p") && one.scrollWidth > one.clientWidth + 1); }).map(one => one.className).slice(0, 5);
       }, frame);
       await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
       assert.deepEqual(leaves, [], `${name} at ${width}`);
@@ -276,6 +276,25 @@ const looks: [string, () => Promise<void>][] = [
     await closed();
     await everywhere("done", page);
   }],
+  ["what the month has cost, by model and account, and a question that was turned away for want of credit", async () => {
+    const ask = (name: string, used: object | null, refused?: string) => hand.run(async (name, used, refused) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running, call = async (id: string, input: object) => (await orbit.me.call(orbit.named(id), input)).out;
+      const { terms: { model, level, seal } } = await call("model.status", {}), request = "request:" + name;
+      await call("model.reserve-request", { request, exchange: name, model, level, seal, bytes: 9_000, asked: 4_000 });
+      await call("model.settle-request", { request, exchange: name, used, ...refused && { refused } });
+    }, name, used, refused);
+    await ask("one", { read: 48_200, reread: 0, cacheWrite: 0, written: 2_310, cost: 179_250 });
+    await ask("two", { read: 1_200, reread: 0, cacheWrite: 0, written: 900, cost: 17_100 });
+    await says(t("本月到现在约 0.20 美元", "has spent about $0.20 so far this month"));
+    await press("the month", t("约 0.20 美元", "about $0.20"));
+    await says(t("2 次请求", "requests: 2"));
+    await everywhere("month", dialog);
+    await pane.key("Escape", "Escape", 27);
+    await closed();
+    await ask("three", null, "used-up");
+    await says(t("额度或余额用完了", "its allowance or credit is used up"));
+    await everywhere("used-up", page);
+  }],
 ];
 const phone: [string, () => Promise<void>][] = [
   ["on Obsidian's phone the page says in one sentence where it works, and what can be changed there can be touched", async () => {
@@ -289,6 +308,7 @@ const phone: [string, () => Promise<void>][] = [
     await open();
     await says("On a phone no account can be connected and no agent answers yet");
     assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-todo, .orbit-setting-item").length), 0);
+    await wait(700);
     await hand.picture("page");
     await press("the length", "as long as the question needs");
     await press("briefly", "Short");
