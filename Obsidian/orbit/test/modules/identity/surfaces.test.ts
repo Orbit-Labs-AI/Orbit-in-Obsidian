@@ -3,13 +3,14 @@ import { test } from "node:test";
 import { settingsParts, statusItems } from "../../../src/kernel/index.ts";
 import type { Line } from "../../../src/kernel/index.ts";
 import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
+import { drawWorkspace } from "../../../src/modules/identity/overview.ts";
 import { meet, Seat } from "./seats.ts";
 
-const overviewOf = (seat: Seat, signal: AbortSignal) => new Promise<() => readonly Line[]>(resolve => {
+const partOf = (seat: Seat, id: string, signal: AbortSignal) => new Promise<() => readonly Line[]>(resolve => {
   let last: readonly Line[] | null = null;
   const stay = seat.orbit.stay(seat.orbit.me, signal);
   stay.items(settingsParts, items => {
-    const item = items.find(one => one.id === "identity.overview");
+    const item = items.find(one => one.id === id);
     if (!item || last) return;
     last = [];
     void Promise.resolve(item.code ?? item.load()).then(draw => {
@@ -28,13 +29,29 @@ for (const unsigned of [true, false]) {
       assert.deepEqual(mac.orbit.problems, []);
       await mac.orbit.close();
     });
-    const lines = await overviewOf(mac, stop.signal);
+    const lines = await partOf(mac, "identity.overview", stop.signal);
     const said = () => lines().map(line => line.kind === "item" ? [line.name.en, line.beside?.en, line.beside?.zh] : [line.kind]);
     assert.deepEqual(said(), [["Mac", "This device", "这台设备"], ["AlphainO", undefined, undefined], ["act"]]);
     await mac.press(updateAgent, { agent: "alphaino", name: "Harbour" });
     assert.deepEqual(said()[1], ["Harbour", undefined, undefined]);
   });
 }
+
+test("Settings say whom the vault is for: alone without a word about others, in a team with its name", { tags: ["identity.overview", "ui.solo-copy-guard"] }, async t => {
+  const mac = await Seat.at("Mac"), stop = new AbortController();
+  t.after(async () => {
+    stop.abort();
+    assert.deepEqual(mac.orbit.problems, []);
+    await mac.orbit.close();
+  });
+  const [alone, ...more] = (await partOf(mac, "identity.workspace", stop.signal))();
+  assert.ok(alone?.kind === "item" && !more.length);
+  assert.deepEqual([alone.name.zh, alone.name.en, alone.beside?.zh.slice(0, 26)], ["工作空间", "Workspace", "这个仓库是个人空间，供你和你的 Agent 使用"]);
+  assert.doesNotMatch(JSON.stringify(alone), /成员|团队|维护者|别人|其他人|\b(members?|teams?|maintainers?|others|people)\b/i);
+  let team: readonly Line[] = [];
+  drawWorkspace({ workspace: { kind: "team", name: "Coastal birds" } }, lines => { team = lines; });
+  assert.ok(team[0]?.kind === "item" && team[0].beside?.zh.startsWith("“Coastal birds”是团队空间") && team[0].beside.en.startsWith("“Coastal birds” is a team workspace"));
+});
 
 test("open status bar item and settings overview update live when a second device appears and is confirmed", { tags: ["identity.devices", "identity.trust"] }, async t => {
   const mac = await Seat.at("Mac", { language: "en" });
@@ -67,7 +84,7 @@ test("open status bar item and settings overview update live when a second devic
     });
   });
 
-  const overview = await overviewOf(mac, stopController.signal);
+  const overview = await partOf(mac, "identity.overview", stopController.signal);
 
   assert.equal(seenStatus.at(-1)?.words, "", "status bar hidden when alone");
   await meet(mac, pad);
