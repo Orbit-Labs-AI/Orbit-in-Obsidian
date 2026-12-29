@@ -69,6 +69,7 @@ function visibleIds(
 
 function interactiveTarget(target: EventTarget | null, root: Element): boolean {
   if (!(target instanceof root.ownerDocument.defaultView!.Element)) return false;
+  if (!target.isConnected) return true;
   const hit = target.closest("button, a, input, select, textarea, [role='button'], [role='link']");
   return hit !== null && hit !== root && root.contains(hit);
 }
@@ -335,7 +336,7 @@ export const StepRows = component({
       !isNothing(belongsCell) && createElement("div", ui.at("belongs"), drawCell(say, belongsCell!)),
       shownFacts.length > 0 && createElement("div", ui.at("facts"), shownFacts.map(({ fact, cell }) => drawFact(fact, cell))),
       !isNothing(moreCell) && createElement("div", ui.at("more-text"), drawCell(say, moreCell!)),
-      hasTiesBar && createElement("div", ui.at("ties"),
+      hasTiesBar && createElement("div", { ...ui.at("ties"), onClick: (event: MouseEvent) => event.stopPropagation() },
         isChosen && chooseFor.value && createElement(Button, {
           label: WORDS.waitFor,
           icon: "link",

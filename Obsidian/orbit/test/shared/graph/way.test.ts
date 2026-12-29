@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 import { wayOf } from "../../../src/shared/graph/way.ts";
 
-const tag = { tags: ["graph.path-rows"] };
 const today = "2027-01-02";
 
 type FixtureTask = {
@@ -58,7 +57,7 @@ function task(id: string, fields: Partial<GraphTask> = {}): GraphTask {
   return { id, state: "open", ...fields };
 }
 
-test("ugly.json without a task reads as nine rows U-006..U-014 with U-015 standing for its 19 parts beside step 2", tag, () => {
+test("ugly.json without a task reads as nine rows U-006..U-014 with U-015 standing for its 19 parts beside step 2", { tags: ["graph.path-rows"] }, () => {
   const { today: day, tasks } = load("ugly");
   const read = readGraph(tasks, { today: day });
   const reversed = readGraph([...tasks].reverse(), { today: day });
@@ -77,7 +76,7 @@ test("ugly.json without a task reads as nine rows U-006..U-014 with U-015 standi
   ]);
 });
 
-test("with a focused task, wayOf shows what comes before, it, and what waits for it with exact sides", tag, () => {
+test("with a focused task, wayOf shows what comes before, it, and what waits for it with exact sides", { tags: ["graph.path-rows"] }, () => {
   const { today: day, tasks } = load("ugly");
   const read = readGraph(tasks, { today: day });
 
@@ -117,7 +116,7 @@ test("with a focused task, wayOf shows what comes before, it, and what waits for
   assert.equal(fanout[1]!.meets, false);
 });
 
-test("diamonds set meets where the next row waits for every task of this one, and parallel tracks do not", tag, () => {
+test("diamonds set meets where the next row waits for every task of this one, and parallel tracks do not", { tags: ["graph.path-rows"] }, () => {
   const { today: day, tasks } = load("ugly");
   const read = readGraph(tasks, { today: day });
   assert.deepEqual(wayOf(read, "U-093"), [
@@ -180,7 +179,7 @@ test("diamonds set meets where the next row waits for every task of this one, an
   ]);
 });
 
-test("loops have no row and never leak across into tasks behind or ahead of them", tag, () => {
+test("loops have no row and never leak across into tasks behind or ahead of them", { tags: ["graph.path-rows"] }, () => {
   const { today: day, tasks } = load("broken");
   const read = readGraph(tasks, { today: day });
   for (const id of ["B-001", "B-002", "B-003", "B-023", "B-054", "B-055", "B-056"]) {
@@ -205,7 +204,7 @@ test("loops have no row and never leak across into tasks behind or ahead of them
   assert.deepEqual(wayOf(sandwiched, "pre"), [{ step: 1, tasks: ["pre"], side: "here", meets: false }]);
 });
 
-test("shown restricts rows to visible tasks, picks the longest visible way for null, and avoids partial parent collapse", tag, () => {
+test("shown restricts rows to visible tasks, picks the longest visible way for null, and avoids partial parent collapse", { tags: ["graph.path-rows"] }, () => {
   const { today: day, tasks, raw } = load("ugly");
   const read = readGraph(tasks, { today: day });
   const diamondShown = new Set(["U-085", "U-090", "U-091", "U-092", "U-093"]);
@@ -248,7 +247,7 @@ test("shown restricts rows to visible tasks, picks the longest visible way for n
   assert.deepEqual(wayOf(read, "U-006", new Set()), []);
 });
 
-test("closed parents, partially looped parents, empty graphs, and closed focus tasks are handled cleanly", tag, () => {
+test("closed parents, partially looped parents, empty graphs, and closed focus tasks are handled cleanly", { tags: ["graph.path-rows"] }, () => {
   const closedParent = readGraph([
     task("a"),
     task("p", { state: "done", prerequisites: ["a"] }),
@@ -290,7 +289,7 @@ test("closed parents, partially looped parents, empty graphs, and closed focus t
   assert.deepEqual(wayOf(readGraph([task("a")], { today }), "missing"), []);
 });
 
-test("wayOf finishes well within budget on 2,000 tasks", tag, () => {
+test("wayOf finishes well within budget on 2,000 tasks", { tags: ["graph.path-rows"] }, () => {
   const tasks: GraphTask[] = [];
   for (let i = 0; i < 2000; i += 1) {
     tasks.push(task(`T-${String(i).padStart(4, "0")}`, i % 20 === 0 ? {} : { prerequisites: [`T-${String(i - 1).padStart(4, "0")}`] }));
