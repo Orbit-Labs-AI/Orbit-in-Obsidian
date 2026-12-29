@@ -6,8 +6,9 @@ import { Stand } from "../../ui/centre/stand.ts"
 
 const [form = "wide", language = "zh", shots = process.env["ORBIT_GATE_OUT"]] = process.argv.slice(2) as ["wide" | "phone", "zh" | "en", string?]
 const stand = await Stand.open(language, shots && join(shots, `belongs-${form}-${language}-`)), { hand } = stand, say = (zh: string, en: string) => language === "zh" ? zh : en, began = Date.now()
+const gauge = say("读一次水尺", "Read the tide gauge")
 const WADERS = `# ${say("鸻鹬", "Waders")}\n\n- [ ] ${say("对照两张图版", "Compare the two plates")} 📅 2027-01-08\n- [x] ${say("选好纸张", "Choose the paper")}\n- [ ] ${say("清点照片", "Count the photographs")}\n- [ ] ${say("向博物馆借标本", "Borrow a skin from the museum")}\n`
-const TIDES = `# ${say("潮汐", "Tides")}\n\n- [ ] ${say("抄下潮位表", "Copy the table of tides")}\n`
+const TIDES = `# ${say("潮汐", "Tides")}\n\n- [ ] ${say("抄下潮位表", "Copy the table of tides")}\n- [ ] ${gauge} 🔁 every week 📅 2027-01-04\n`
 const counting = say("清点照片", "Count the photographs"), borrowing = say("向博物馆借标本", "Borrow a skin from the museum")
 let failed = 0
 const step = async (name: string, work: () => Promise<void>) => {
@@ -29,7 +30,7 @@ const line = async (id: string) => {
 }
 const tasks = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('.orbit-list-line[data-id^="task:"] .orbit-list-title, .orbit-list-line[data-id^="task:"] .orbit-list-name')].filter(one => one.getClientRects().length).map(one => one.innerText.split("\n")[0]!))
 const text = (path: string) => hand.run(async path => { const { vault } = (window as any).app; return await vault.adapter.read(path) as string }, path)
-const box = (words: string) => hand.run(words => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].find(one => one.innerText.includes(words)); if (!one) return null; one.scrollIntoView({ block: "center" }); const { left, top } = one.getBoundingClientRect(); return { x: left + 9, y: top + 11 } }, words)
+const box = (words: string) => hand.run(words => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].find(one => one.innerText.includes(words)); if (!one) return null; one.scrollIntoView({ block: "center" }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } }, words)
 
 try {
   await stand.start(language)
@@ -93,6 +94,14 @@ try {
     await hand.run(words => { [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].find(one => one.innerText.includes(words))!.scrollIntoView({ block: "center" }) }, counting)
     await stand.rest()
     await hand.picture("7-boxes")
+    const columns = await hand.run(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>('.orbit-list-line[data-kind="row"]')].filter(one => one.getClientRects().length)
+      return { kinds: new Set(rows.map(one => one.querySelector(".orbit-checkbox") ? "checkbox" : "task")).size, lefts: [".orbit-stem-sign", ".orbit-list-words, .orbit-list-under > :first-child"].map(part => [...new Set(rows.flatMap(one => [...one.querySelectorAll(part)].map(it => Math.round(it.getBoundingClientRect().left))))]) }
+    })
+    const reason = await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.innerText.includes(words))?.querySelector<HTMLElement>(".orbit-list-more")?.innerText ?? null, gauge)
+    assert.equal(reason, say("重复项请在笔记中勾选", "Tick a repeating one in its note"), "a repeating line says below its words why it isn't ticked here")
+    assert.equal(columns.kinds, 2, "tasks and checkboxes are both in sight")
+    assert.deepEqual(columns.lefts.map(all => all.length), [1, 1], "a checkbox stands in the columns of a task, its day below its words: " + JSON.stringify(columns.lefts))
   })
   await step("a tick is written into the note, and Undo takes it back", async () => {
     const at = await box(counting)
@@ -138,8 +147,9 @@ try {
     await openTitle()
     await hand.picture("13-dark")
   })
-  /** Obsidian itself, on an emulated phone: it says so without Orbit too, see test/modules/ui/look.app.check.ts. */
-  const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, errors = stand.app.host.consoleErrors.filter(error => form !== "phone" || !itsOwn.test(error))
+  /** Obsidian 1.16.2 itself, as an iPhone: a frame that its Workspace asks for when the window changes its size reads the root split before the layout stands. */
+  const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, all = stand.app.host.consoleErrors, errors = all.filter(error => form !== "phone" || !itsOwn.test(error))
+  if (all.length > errors.length) console.log(`· ${all.length - errors.length} error of Obsidian's own left out: the root split before the layout`)
   if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1200)) }
 } finally { await stand.app.close() }
 process.exit(failed ? 1 : 0)

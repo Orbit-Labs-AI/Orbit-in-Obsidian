@@ -163,7 +163,7 @@ const Tick = component({
 }, ui => {
   const on: State<boolean> = state(ui.props.peek().row.box.ticked)
   ui.life.effect(() => { on.value = ui.props.value.row.box.ticked })
-  return ({ row: { box }, tick }) => h(Checkbox, { label: asWritten(box.title), checked: on, ...box.repeats && { blocked: words.repeats }, onChange: (next: boolean) => tick(next) })
+  return ({ row: { box }, tick }) => h(Checkbox, { label: asWritten(box.title), words: "hidden", checked: on, ...box.repeats && { blocked: words.repeats }, onChange: (next: boolean) => tick(next) })
 })
 
 const BoxList = component({
@@ -198,8 +198,9 @@ const BoxList = component({
   const at = (row: BoxRow, opens: ReturnType<typeof popover>) => ({ event }: From) => opens(board.from(row.id, event))
   const own = {
     label: words.label, place: KEY, facts, empty: words.none, id: (row: BoxRow) => row.id, name: (row: BoxRow) => row.box.title, done: (row: BoxRow) => row.box.ticked, onOpen: (row: BoxRow) => open(row.box.file),
-    title: (row: BoxRow) => h(Tick, { row, tick: next => { void reading.tick(row, next) } }),
+    sign: (row: BoxRow) => h(Tick, { row, tick: next => { void reading.tick(row, next) } }),
     after: ({ box }: BoxRow) => box.priority === "none" ? null : pair(priorities[box.priority]),
+    more: ({ box }: BoxRow) => box.repeats ? words.repeats : null,
     actions: (row: BoxRow): readonly ToolbarAction[] => row.box.ticked ? [] : [
       { id: "open", icon: "file-text", label: words.open, onPress: () => open(row.box.file) },
       { id: "due", icon: "calendar", label: words.day, onPress: at(row, day(row)) },
