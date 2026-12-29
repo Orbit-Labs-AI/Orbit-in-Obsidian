@@ -26,6 +26,23 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = artic
   return act;
 }
 
+test("reading a page does not compute every revision and a later edit cannot change the displayed revision", { tags: ["store.field-merge"] }, async t => {
+  const d = await open(1);
+  await decide(d, tx => {
+    for (let i = 0; i < 100; i++) tx.create(article, { title: String(i), stage: "draft" }, { key: "note:" + i });
+  });
+  const table = d.store.table(article), expected = table.revision("note:0");
+  const version = t.mock.method(table, "revision");
+  const page = [...table.all()];
+  assert.equal(page.length, 100);
+  assert.equal(version.mock.callCount(), 0);
+  const shown = page.find(row => row.key === "note:0")!;
+  await decide(d, tx => tx.change(article, "note:0", { title: "changed" }));
+  assert.equal(shown.$.revision, expected);
+  assert.notEqual(table.get("note:0")!.$.revision, expected);
+  await assert.rejects(decide(d, tx => tx.change(article, "note:0", { title: "stale" }), article, shown.$.revision), { reason: "changed" });
+});
+
 test("a claim never accepts a version the reviewer did not see; confirming the new version resolves it", async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "ten", stage: "draft" }, { key: id }));

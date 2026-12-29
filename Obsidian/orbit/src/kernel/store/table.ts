@@ -205,6 +205,10 @@ export class Table {
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
+    if (list.length === 1) {
+      const head = list[0]!, stamp = this.#shown(row!, this.#order.stamp(head.stamp));
+      return stamp === head.stamp ? list : [{ ...head, stamp }];
+    }
     const all = list.map(h => this.#order.stamp(h.stamp) === h.stamp ? h : { ...h, stamp: this.#order.stamp(h.stamp) });
     all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
     for (const [i, head] of all.entries()) {
@@ -213,19 +217,32 @@ export class Table {
     }
     return all;
   }
+  #revisionOf(id: string): () => Revision {
+    const row = this.rows.get(id), of = this.of.id, schema = this.#fields, last = this.lastChanges(id);
+    const versions: string[][] = [];
+    for (const [path, heads] of row?.heads ?? []) versions.push(heads.length === 1
+      ? [path, this.#order.stamp(heads[0]!.stamp).act]
+      : [path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
+    const pending = this.missing(id), holes = row?.holes;
+    const incomplete = pending.length || holes?.size ? digest(JSON.stringify([pending.map(p => p.device).sort(), [...holes ?? []].sort()])) : undefined;
+    let value: Revision | undefined;
+    return () => {
+      if (value) return value;
+      const fields = new Map<string, string[]>();
+      for (const version of versions) {
+        const path = version[0]!, key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
+        if (!fields.has(key)) fields.set(key, []);
+        const mark = JSON.stringify(version);
+        fields.get(key)!.push(mark);
+        if (path !== key && schema.get(key)?.merges === "persons") fields.set(path, [mark]);
+      }
+      const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
+      if (incomplete) marks.$incomplete = incomplete;
+      return value = JSON.stringify([of, id, marks, digest(last.sort().join())]) as Revision;
+    };
+  }
   revision(id: string): Revision {
-    const fields = new Map<string, string[]>();
-    for (const [path, heads] of this.rows.get(id)?.heads ?? []) {
-      const key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
-      if (!fields.has(key)) fields.set(key, []);
-      const mark = JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
-      fields.get(key)!.push(mark);
-      if (path !== key && this.#fields.get(key)?.merges === "persons") fields.set(path, [mark]);
-    }
-    const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
-    const pending = this.missing(id), holes = this.rows.get(id)?.holes;
-    if (pending.length || holes?.size) marks.$incomplete = digest(JSON.stringify([pending.map(p => p.device).sort(), [...holes ?? []].sort()]));
-    return JSON.stringify([this.of.id, id, marks, digest(this.lastChanges(id).sort().join())]) as Revision;
+    return this.rows.get(id)?.shown?.$.revision ?? this.#revisionOf(id)();
   }
   #hidden(row: Row): boolean {
     if (row.deleted !== undefined) return row.deleted;
@@ -285,7 +302,9 @@ export class Table {
         found[field] = held.map(([, value]) => value);
       } else found[field] = Object.fromEntries(held);
     }
-    const about = { of: this.of.id, revision: this.revision(id), made: this.#shown(row, row.made ?? row.last, true), last: this.#shown(row, row.last), private: this.#order.privateIds.has(id), open };
+    const revision = this.#revisionOf(id);
+    const about = Object.freeze({ of: this.of.id, get revision() { return revision(); }, made: freeze(this.#shown(row, row.made ?? row.last, true)),
+      last: freeze(this.#shown(row, row.last)), private: this.#order.privateIds.has(id), open: freeze(open) });
     return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {
