@@ -1,7 +1,9 @@
 <!-- Use an English type(scope): summary title. Target next for unified work or the existing edition for a fix.
      Link a parent issue from https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1 with Refs #123.
+     Check [CONTRIBUTING.md#before-submitting](../CONTRIBUTING.md#before-submitting) before opening the pull request.
      标题用英文，格式为 type(scope): summary。统一插件合入 next，现有版本的修复合入所属开发线。
-     用 Refs #123 关联 https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1 中的上级议题。 -->
+     用 Refs #123 关联 https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1 中的上级议题。
+     提交拉取请求前请核对 [CONTRIBUTING.zh-CN.md#提交之前](../CONTRIBUTING.zh-CN.md#提交之前)。 -->
 
 ## Summary
 

@@ -430,6 +430,7 @@ export interface NotePanelHost {
   readonly note: string;
   readonly pane: NotePaneId;
   readonly mode: NoteViewMode;
+  readonly text?: () => string;
   set(panels: readonly NotePanelSpec[]): void;
 }
 

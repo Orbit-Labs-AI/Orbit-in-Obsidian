@@ -100,24 +100,6 @@ export function parseMoment(value: string | number | Date | null | undefined): n
   return Date.UTC(year, month - 1, day, hour, minute, second, ms) - tzOffsetMs;
 }
 
-export function parseRevisitMoment(value: string | null | undefined): number {
-  if (typeof value !== "string") return NaN;
-  if (value.length === 10 && value.charCodeAt(4) === 45 && value.charCodeAt(7) === 45) {
-    const year = fourDigits(value, 0);
-    const month = twoDigits(value, 5);
-    const day = twoDigits(value, 8);
-    if (!isValidCalendarDate(year, month, day)) return NaN;
-    if (year < 100) {
-      const d = new Date(0);
-      d.setUTCFullYear(year, month - 1, day);
-      d.setUTCHours(0, 0, 0, 0);
-      return d.getTime();
-    }
-    return Date.UTC(year, month - 1, day);
-  }
-  return parseMoment(value);
-}
-
 export function formatMoment(ms: number): string {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : "";
 }

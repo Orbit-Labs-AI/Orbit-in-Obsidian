@@ -136,16 +136,13 @@ export class Board {
       if (!this.#inboxOn) { this.inboxWaiting.value = 0; return }
       this.#stopInbox = stay.answer(inboxCountWaiting, {}, ({ count }) => show(this.inboxWaiting, count), () => show(this.inboxWaiting, 0))
     }
+    shared?.attach()
     this.#watch = () => {
       for (const stop of this.#watchStops) stop()
       this.#watchStops = [
         stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }),
-        shared
-          ? shared.onTasks(rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) })
-          : stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) }),
-        shared
-          ? shared.onProjects(rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) })
-          : stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) }),
+        stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) }),
+        stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) }),
         stay.answer(deletedPlaces, {}, ({ all, places }) => {
           const next = { all, places: new Map(places.map(one => [one.key, one])) }
           shared?.rememberDeleted(actorKey, next)
