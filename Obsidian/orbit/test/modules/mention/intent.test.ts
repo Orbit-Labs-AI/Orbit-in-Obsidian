@@ -133,7 +133,7 @@ test("explicit note ask proposes work on existing context at once, while pick/se
 
   for (const gesture of ["pick", "select", "open", "draft"]) {
     const pickLike = { ...noteOwn, gesture } as unknown as MentionProposal;
-    assert.deepEqual(createMentionGate().propose(pickLike), { decision: "inert" }, gesture);
+    assert.equal(createMentionGate().propose(pickLike).decision, "inert", gesture);
   }
 });
 
@@ -153,7 +153,7 @@ test("one question covers all targets in a send, including own agent paired with
   const askDecline = gateDecline.propose(mixedAgents);
   assert.equal(askDecline.decision, "ask");
   askDecline.cancel();
-  assert.deepEqual(askDecline.confirm(mixedAgents), { decision: "inert" });
+  assert.equal(askDecline.confirm(mixedAgents).decision, "inert");
 
   const ownWithExternalTool: RichProposal = {
     ...ownProposal,
@@ -170,7 +170,7 @@ test("non-local and unknown gesture names are ignored and never disrupt a live c
   const nonLocal = ["receive", "open", "sync", "replay", "paste", "import", "legacy", "undo", "redo", "restore", "pick", "select"];
   for (const gesture of nonLocal) {
     const raw = JSON.parse(JSON.stringify({ ...ownProposal, gesture, local: true, confirmed: true }));
-    assert.deepEqual(createMentionGate().propose(raw), { decision: "inert" }, gesture);
+    assert.equal(createMentionGate().propose(raw).decision, "inert", gesture);
   }
 
   const gate = createMentionGate();
@@ -178,11 +178,11 @@ test("non-local and unknown gesture names are ignored and never disrupt a live c
   assert.equal(pending.decision, "ask");
   for (const gesture of nonLocal) {
     const incoming = { ...otherProposal, gesture } as unknown as MentionProposal;
-    assert.deepEqual(gate.propose(incoming), { decision: "inert" }, gesture);
+    assert.equal(gate.propose(incoming).decision, "inert", gesture);
   }
   const confirmed = pending.confirm(otherProposal);
   assert.equal(confirmed.decision, "request");
-  assert.deepEqual(pending.confirm(otherProposal), { decision: "inert" });
+  assert.equal(pending.confirm(otherProposal).decision, "inert");
 });
 
 test("serialized or restored drafts cannot carry a live confirmation, while explicit resend keeps requestId", () => {
@@ -214,13 +214,13 @@ test("serialized or restored drafts cannot carry a live confirmation, while expl
 test("duplicate callbacks, re-entrant handlers, and late answers after cancellation never double-send", () => {
   const ownGate = createMentionGate();
   assert.equal(ownGate.propose(ownProposal).decision, "request");
-  assert.deepEqual(ownGate.propose(ownProposal), { decision: "inert" });
+  assert.equal(ownGate.propose(ownProposal).decision, "inert");
 
   for (const proposal of [otherProposal, toolProposal]) {
     const gate = createMentionGate();
     const ask = gate.propose(proposal);
     assert.equal(ask.decision, "ask");
-    assert.deepEqual(gate.propose(proposal), { decision: "inert" });
+    assert.equal(gate.propose(proposal).decision, "inert");
 
     let fired = 0;
     const onYes = () => {
@@ -233,22 +233,22 @@ test("duplicate callbacks, re-entrant handlers, and late answers after cancellat
     onYes();
     onYes();
     assert.equal(fired, 1);
-    assert.deepEqual(gate.propose(proposal), { decision: "inert" });
+    assert.equal(gate.propose(proposal).decision, "inert");
 
     const cancelledGate = createMentionGate();
     const cancelledAsk = cancelledGate.propose(proposal);
     assert.equal(cancelledAsk.decision, "ask");
     cancelledAsk.cancel();
     cancelledAsk.cancel();
-    assert.deepEqual(cancelledAsk.confirm(proposal), { decision: "inert" });
-    assert.deepEqual(cancelledGate.propose(proposal), { decision: "inert" });
+    assert.equal(cancelledAsk.confirm(proposal).decision, "inert");
+    assert.equal(cancelledGate.propose(proposal).decision, "inert");
 
     const tornDownGate = createMentionGate();
     const tornDownAsk = tornDownGate.propose(proposal);
     assert.equal(tornDownAsk.decision, "ask");
     tornDownGate.cancel();
-    assert.deepEqual(tornDownAsk.confirm(proposal), { decision: "inert" });
-    assert.deepEqual(tornDownGate.propose(proposal), { decision: "inert" });
+    assert.equal(tornDownAsk.confirm(proposal).decision, "inert");
+    assert.equal(tornDownGate.propose(proposal).decision, "inert");
   }
 });
 
@@ -279,14 +279,14 @@ test("any change before confirmation re-asks with the new content and retires th
     assert.equal(reasked.decision, "ask");
     assert.deepEqual(reasked.proposal, changed);
 
-    assert.deepEqual(first.confirm(otherProposal), { decision: "inert" });
-    assert.deepEqual(first.confirm(changed), { decision: "inert" });
+    assert.equal(first.confirm(otherProposal).decision, "inert");
+    assert.equal(first.confirm(changed).decision, "inert");
     first.cancel();
 
     const approved = reasked.confirm(changed);
     assert.equal(approved.decision, "request");
     assert.deepEqual(approved.proposal, changed);
-    assert.deepEqual(reasked.confirm(changed), { decision: "inert" });
+    assert.equal(reasked.confirm(changed).decision, "inert");
   }
 
   let passageWords = "The limit is 30 days.";
@@ -320,9 +320,9 @@ test("confirming an invalid or reference-only change closes the gate and prevent
     const gate = createMentionGate();
     const ask = gate.propose(otherProposal);
     assert.equal(ask.decision, "ask");
-    assert.deepEqual(ask.confirm(update as MentionProposal), { decision: "inert" });
-    assert.deepEqual(ask.confirm(otherProposal), { decision: "inert" });
-    assert.deepEqual(gate.propose(otherProposal), { decision: "inert" });
+    assert.equal(ask.confirm(update as MentionProposal).decision, "inert");
+    assert.equal(ask.confirm(otherProposal).decision, "inert");
+    assert.equal(gate.propose(otherProposal).decision, "inert");
   }
 });
 
@@ -333,7 +333,7 @@ test("an open confirmation gate cannot be silently escalated to own-agent reques
 
   const replaced = gate.propose(ownProposal);
   assert.equal(replaced.decision, "ask");
-  assert.deepEqual(first.confirm(otherProposal), { decision: "inert" });
+  assert.equal(first.confirm(otherProposal).decision, "inert");
   assert.equal(replaced.confirm(ownProposal).decision, "request");
 });
 
@@ -413,7 +413,7 @@ test("equal-prefix person IDs and uncanonicalized former IDs never match as own 
     ...linToLinda,
     actorId: "",
   };
-  assert.deepEqual(createMentionGate().propose(emptyActor), { decision: "inert" });
+  assert.equal(createMentionGate().propose(emptyActor).decision, "inert");
 });
 
 test("references, empty targets, unknown target kinds, and malformed or control-char IDs fail closed", () => {
@@ -425,7 +425,7 @@ test("references, empty targets, unknown target kinds, and malformed or control-
   const mixedBadTarget = { ...ownProposal, targets: [ownAgent, { kind: "person", id: "bob" }] } as unknown as MentionProposal;
 
   for (const proposal of [refOnly, disguisedRef, emptyTargets, personTarget, groupTarget, mixedBadTarget]) {
-    assert.deepEqual(createMentionGate().propose(proposal), { decision: "inert" });
+    assert.equal(createMentionGate().propose(proposal).decision, "inert");
   }
   const ownWithRef: MentionProposal = { ...ownProposal, targets: [ownAgent, { kind: "reference" }] };
   assert.equal(createMentionGate().propose(ownWithRef).decision, "request");
@@ -456,7 +456,7 @@ test("references, empty targets, unknown target kinds, and malformed or control-
     { ...ownProposal, content: null as unknown as string },
   ];
   for (const proposal of malformed) {
-    assert.deepEqual(createMentionGate().propose(proposal), { decision: "inert" });
+    assert.equal(createMentionGate().propose(proposal).decision, "inert");
   }
 });
 
@@ -491,7 +491,7 @@ test("solo workspace starts own agent directly while requiring single confirmati
     const ask = createMentionGate().propose(proposal);
     assert.equal(ask.decision, "ask");
     assert.equal(ask.confirm(proposal).decision, "request");
-    assert.deepEqual(ask.confirm(proposal), { decision: "inert" });
+    assert.equal(ask.confirm(proposal).decision, "inert");
   }
 });
 
@@ -508,7 +508,7 @@ test("separate gates stay isolated across editors and detached methods work with
   const { confirm: confirmB, cancel: cancelB } = askB;
 
   cancelB();
-  assert.deepEqual(confirmB(otherProposal), { decision: "inert" });
+  assert.equal(confirmB(otherProposal).decision, "inert");
   assert.equal(confirmA(otherProposal).decision, "request");
   cancelA();
 
@@ -580,22 +580,54 @@ test("malformed runtime inputs, hostile objects, cycles, and global symbols fail
   const withDate = { ...ownProposal, at: new Date(0) };
 
   for (const bad of [null, undefined, 42, "send", [], {}, circular, throwing, withGlobalSymbol, withFunction, withMap, withDate]) {
-    assert.deepEqual(createMentionGate().propose(bad as unknown as MentionProposal), { decision: "inert" });
+    assert.equal(createMentionGate().propose(bad as unknown as MentionProposal).decision, "inert");
   }
 
   const gate = createMentionGate();
   const ask = gate.propose(otherProposal);
   assert.equal(ask.decision, "ask");
-  assert.deepEqual(ask.confirm(null as unknown as MentionProposal), { decision: "inert" });
+  assert.equal(ask.confirm(null as unknown as MentionProposal).decision, "inert");
 
   const reentrantGate = createMentionGate();
   const reentrantProposal = {
     ...ownProposal,
     get content() {
-      assert.deepEqual(reentrantGate.propose(ownProposal), { decision: "inert" });
+      assert.equal(reentrantGate.propose(ownProposal).decision, "inert");
       reentrantGate.cancel();
       return "Review";
     },
   };
-  assert.deepEqual(reentrantGate.propose(reentrantProposal), { decision: "inert" });
+  assert.equal(reentrantGate.propose(reentrantProposal).decision, "inert");
+});
+
+test("inert says why: nobody to ask, a proposal that can't be used, a question that is still open, or a gate that is finished", () => {
+  const why = (step: MentionDecision) => step.decision === "inert" ? step.why : step.decision;
+  for (const targets of [[], [{ kind: "reference" }]] as MentionTarget[][]) assert.equal(why(createMentionGate().propose({ ...ownProposal, targets })), "nobody");
+  for (const bad of [null, { ...ownProposal, gesture: "paste" }, { ...ownProposal, requestId: "" }, { ...ownProposal, extra: new Map() }, { ...ownProposal, targets: [ownAgent, { kind: "person" }] }]) {
+    assert.equal(why(createMentionGate().propose(bad as unknown as MentionProposal)), "unusable");
+  }
+  const gate = createMentionGate(), open = gate.propose(otherProposal);
+  assert.equal(open.decision, "ask");
+  assert.equal(why(gate.propose(otherProposal)), "waiting");
+  assert.equal(why(open.confirm(otherProposal)), "request");
+  assert.equal(why(open.confirm(otherProposal)), "finished");
+  assert.equal(why(gate.propose(ownProposal)), "finished");
+  for (const [update, expected] of [[{ ...otherProposal, targets: [] }, "nobody"], [null, "unusable"]] as const) {
+    const asked = createMentionGate().propose(otherProposal);
+    assert.equal(asked.decision, "ask");
+    assert.equal(why(asked.confirm(update as unknown as MentionProposal)), expected);
+  }
+});
+
+test("somebody else's agent needs the question also when it stands before my own", () => {
+  for (const targets of [[linAgent, ownAgent], [exaTool, ownAgent], [linAgent, { kind: "reference" }, ownAgent]] as MentionTarget[][]) assert.equal(createMentionGate().propose({ ...ownProposal, targets }).decision, "ask");
+});
+
+test("a model that is chosen for the first time while the question is open makes a new question", () => {
+  const { wish: _wish, ...without } = otherProposal, first = createMentionGate().propose<RichProposal>(without);
+  assert.equal(first.decision, "ask");
+  const second = first.confirm(otherProposal);
+  assert.equal(second.decision, "ask");
+  assert.deepEqual(second.proposal.wish, otherProposal.wish);
+  assert.equal(second.confirm(otherProposal).decision, "request");
 });
