@@ -34,8 +34,6 @@ function coverage(rows: Activity[], from: Day | null, here: HereDays | undefined
   return { from, missing, estimated, history, here: local, people: null, says };
 }
 
-function wantKeywords(input: Asked) { return input.also?.includes("keywords"); }
-
 function hours(days: Day[], here: HereDays) {
   const result = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
   for (const day of days) {
@@ -93,18 +91,18 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const byPerson = team && byMemberAllowed(look);
   if (who !== me && who !== "everyone" && !byPerson) refuse("not-by-member");
   const n = input.days ?? 30, to = input.to ?? localDay(context.now()) as Day, from = shift(to, 1 - n);
-  const span = Array.from({ length: n + Math.max(n, 6) }, (_, i) => shift(to, i + 1 - n - Math.max(n, 6)));
+  const length = n + Math.max(n, 6), span = Array.from({ length }, (_, i) => shift(to, i + 1 - length));
   const { metrics, now } = selected(input, await sources.metrics());
   const own = who === me && look.readPrivate();
   const eye: Eye = own ? look : { ...look, all: of => look.all(of, "shared") };
   const [told, local] = await Promise.all([sources.read(eye), here?.read(shift(span[0]!, -7), to, look.signal)]);
   const personal = own ? local : undefined;
-  const onDevice = who === "everyone" && wantKeywords(input) && look.readPrivate() ? local : personal;
+  const want = input.also ?? [], daily = want.includes("days"), terms = want.includes("keywords"), score = want.includes("score");
+  const onDevice = who === "everyone" && terms && look.readPrivate() ? local : personal;
   const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, ...local && { here: local } });
   const roster = team ? population(context, eye, writing, told.counted) : null;
   const members = roster?.members ?? new Set([me]);
   if (who !== "everyone" && (!members.has(who) || who !== me && roster?.withheld.has(who))) refuse("no-person");
-  const want = input.also ?? [], daily = want.includes("days");
   const folders = want.includes("folders"), pairs = want.includes("pairs");
   const related = folders || pairs ? new Related(team, folders || !team ? namesOf(context) : new Map()) : undefined;
   const all = activity(span, writing, told.counted, { who, me, from, members, ...related && { related } });
@@ -112,9 +110,9 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const previous = preceding.every(row => row.covered && !row.estimated) ? preceding : null;
   const unavailable = new Set(told.unavailable);
   const showPeople = byPerson && want.includes("people");
-  const group = who === "everyone" && roster && (want.includes("score") || showPeople)
+  const group = who === "everyone" && roster && (score || showPeople)
     ? teamFigures(roster, writing, told.counted, span, n, !!previous, metrics, me, showPeople) : null;
-  const covered = coverage(rows, writing.from, local, told.missing.length > 0, own ? want : onDevice && wantKeywords(input) ? ["keywords"] : []);
+  const covered = coverage(rows, writing.from, local, told.missing.length > 0, own ? want : onDevice && terms ? ["keywords"] : []);
   const people = who === "everyone" && roster ? roster.coverage : null;
   const says = people && people.of > people.counted ? [...covered.says, {
     zh: `共 ${people.of} 人，其中 ${people.counted} 人有写作统计。`,
@@ -127,11 +125,11 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
     ...showPeople && group && { people: group.people },
     ...daily && { days: list },
     ...want.includes("now") && { now: standing(told, now, own ? here?.vault : null) },
-    ...want.includes("score") && { score: group?.score ?? scored(team, rows, previous, all, roster?.since.get(who)) },
+    ...score && { score: group?.score ?? scored(team, rows, previous, all, roster?.since.get(who)) },
     ...folders && related && { folders: related.rankedFolders() },
     ...pairs && related && { pairs: related.rankedPairs() },
     ...own && want.includes("hours") && { hours: personal ? hours(list, personal) : [] },
-    ...(own || who === "everyone") && want.includes("keywords") && { keywords: onDevice ? keywords(list.map(day => {
+    ...(own || who === "everyone") && terms && { keywords: onDevice ? keywords(list.map(day => {
       const terms = onDevice.terms.get(day) ?? [];
       if (own) return terms;
       const shared = writing.days.get(day)?.get(me)?.notes;
