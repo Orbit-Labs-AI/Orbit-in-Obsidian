@@ -8,7 +8,16 @@ import { Hand, walk } from "../../e2e/hand.ts";
 
 const [shots] = process.argv.slice(2), TODAY = "Dear diary, today it rained.\n", PLAN = "---\nstage: draft\n---\n\n# Plan\n\nFirst the roof.\n";
 const session = await openOrbitApp({ name: "access", deadlineMs: 170_000, seedFiles: { "Diary/Today.md": TODAY, "Diary/2025/May.md": "Sun.\n", "Work/Plan.md": PLAN } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "access-"));
+class ExplorerHand extends Hand {
+  async openMenu(path: string) {
+    const { x, y } = await this.point("Explorer row for " + path, path =>
+      [...document.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title")].find(row => row.dataset.path === path && row.getClientRects().length), path);
+    await this.click(x, y, "right");
+    await this.until("the menu of " + path, () => document.querySelector(".menu .menu-item"));
+  }
+}
+
+const hand = new ExplorerHand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "access-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8");
 const LINES = ["Lock", "Unlock", "Keep agents out", "Let agents change it"];
 
@@ -19,14 +28,8 @@ const write = (path: string, by: "agent" | "me" = "agent"): Promise<string> => h
   try { await speaker.call(orbit.named("docmodel.patch"), { file: path, edits: [{ do: "insert", text: "Written by " + by + "." }] }); return "written"; } catch (error: any) { return error.code + ": " + error.says?.en; }
 }, path, by);
 /** The lines of this module in the menu of a folder or file. */
-const menuOf = async (name: string) => {
-  const at = await hand.run((name: string) => {
-    const one = [...document.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title")].find(one => one.innerText.trim() === name && one.getClientRects().length), box = one?.getBoundingClientRect();
-    return box ? { x: box.left + Math.min(60, box.width / 2), y: box.top + box.height / 2 } : null;
-  }, name);
-  assert.ok(at, name);
-  await hand.click(at.x, at.y, "right");
-  await hand.until("the menu of " + name, () => document.querySelector(".menu .menu-item"));
+const menuOf = async (path: string) => {
+  await hand.openMenu(path);
   return hand.run((lines: string[]) => {
     const actions = [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].filter(one => lines.includes(one.innerText.trim()));
     actions[0]?.scrollIntoView({ block: "center" });
@@ -87,7 +90,7 @@ await walk(session, hand, "access", ready, [
       const editor = app.workspace.activeLeaf.view.editor;
       editor.replaceRange("Keep this line.\n", editor.offsetToPos(editor.getValue().length));
     });
-    assert.ok((await menuOf("Plan")).includes("Lock"));
+    assert.ok((await menuOf("Work/Plan.md")).includes("Lock"));
     await press("Lock", "note-menu");
     await waitForRule("it is locked", "Work/Plan.md", "locked");
     await hand.until("both panes and their titles are read-only", () => {
@@ -139,7 +142,7 @@ await walk(session, hand, "access", ready, [
     assert.ok(first.every(one => /^(locked|agents|not-ready):/.test(one)), first.join(" | "));
     await hand.until("the register is read", () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return orbit.part("document").state === "running"; });
     assert.match(await write("Work/Plan.md", "me"), /^locked:/);
-    assert.deepEqual((await menuOf("Plan")).sort(), ["Keep agents out", "Unlock"].sort());
+    assert.deepEqual((await menuOf("Work/Plan.md")).sort(), ["Keep agents out", "Unlock"].sort());
     await press("Unlock");
     await waitForRule("it is open", "Work/Plan.md", "unlocked");
     await hand.until("the same editor can be used again", () => {
