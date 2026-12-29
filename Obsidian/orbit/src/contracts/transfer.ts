@@ -47,7 +47,7 @@ export const handback = operation({
 export const inspect = operation({
   id: "transfer.inspect", feature: "transfer.plugin-takeover",
   does: "read", agent: "may", uses: [transferHost],
-  name: { zh: "查看旧版插件", en: "Check legacy plugins" },
+  name: { zh: "检查旧版插件和同步状态", en: "Check legacy plugins and sync status" },
   what: { zh: "列出已安装的旧版插件，检查新版同步是否运行。", en: "List installed legacy plugins and check whether Orbit sync is running." },
   input: shape({}), output: shape({ installed: list(text(80), 32), carrierRunning: flag() }),
 });
