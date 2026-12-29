@@ -63,7 +63,9 @@ const steps: [string, () => Promise<void>][] = [
     await below("add", "Add the first one");
     await hand.until("the terms", shows, "paid by “My key”");
     await hand.picture("1-dialog");
-    await into(".orbit-dialog :is(textarea, input)", WORDS);
+    await hand.clickOn(".orbit-dialog .cm-content");
+    await hand.run(() => { const words = document.querySelector(".orbit-dialog .cm-content")!; getSelection()!.selectAllChildren(words); });
+    await hand.type(WORDS);
     await below("turn on", "Turn on");
     await closed();
     await hand.until("the sentence", shows, `New task: ask AlphainO “${WORDS}”`);
@@ -76,6 +78,8 @@ const steps: [string, () => Promise<void>][] = [
     asking.say("The note Harbour fees belongs to it.");
     asking.end();
     await hand.run(async (item: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("detail.open"), { item }); }, task);
+    await hand.until("the comments", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.innerText.trim().startsWith("Comments")));
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim().startsWith("Comments"))!.click(); });
     await hand.until("the answer", shows, "The note Harbour fees belongs to it.");
     await hand.picture("3-answer");
     assert.deepEqual(await runs(), [["asked", null]]);
@@ -83,7 +87,7 @@ const steps: [string, () => Promise<void>][] = [
   }],
   ["after it was turned off a new task asks nobody", async () => {
     await settings();
-    await hand.run((words: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.innerText.includes(words))!.querySelector<HTMLElement>("button, [role=button]")!.click(); }, WORDS);
+    await hand.until("the sentence", words => { const [found] = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.includes(words)); found?.scrollIntoView({ block: "center" }); found?.click(); return !!found; }, WORDS);
     await below("turn off", "Turn off");
     await closed();
     await hand.until("it is off", shows, "Off");

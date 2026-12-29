@@ -67,7 +67,7 @@ export const stays = [
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
   { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
   { kind: "operation", id: "agent.place-answer", gate: "never", zone: "agent", rule: "private-to-shared", why: "Places a kept answer that drew on private records or targets a changed passage only after the person decides." },
-  { kind: "operation", id: "agent.start-request", gate: "asks", zone: "agent", rule: "internal", why: "Starts a request that the person agreed to beforehand; refuses agents and anything but the agreed question." },
+  { kind: "operation", id: "agent.start-request", gate: "asks", zone: "agent", rule: "rights", why: "Starts without a press only what the person agreed to beforehand, checked against that agreement; an agent that calls it is refused." },
   { kind: "operation", id: "anchor.import-passages", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "anchor.import-passages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "auth.create-account", gate: "never", zone: "talk", rule: "only-person-knows", why: "Connects a billing account with an API key entered by the person in the window." },
