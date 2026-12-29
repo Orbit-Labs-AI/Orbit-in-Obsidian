@@ -18,6 +18,8 @@ import {
   agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup,
 } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { showFinds } from "../../../src/modules/lifecycle/finds-dialog.ts";
 import { VaultDevice } from "../document/harness.ts";
 
 const lifecycleMod: Module = { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") };
@@ -326,6 +328,58 @@ test("judge case: an item hanging on two lost notes appears once, can attach bot
   assert.equal(afterAll.loose.length, 0);
 
   await device.close();
+});
+
+test("finds dialog filters on a chip press and offers deleting a loose thread", { tags: ["lifecycle.health-check", "lifecycle.settle-and-retry"] }, async () => {
+  const { world, device, orbit, me } = await openFull({ seed: 134 });
+  const dom = domHost();
+  const flushed = async () => {
+    for (let i = 0; i < 8; i += 1) { await world.run(); dom.flushFrames(); await new Promise(done => setImmediate(done)); }
+    dom.flushFrames();
+  };
+  try {
+    const file = (await world.finish(me.call(ensureFile, { path: "Plans/Launch.md" }))).out.file;
+    const task = (await world.finish(me.call(createTask, { title: "Loose task", files: [file] }))).out.tasks[0]!;
+    const thread = (await world.finish(me.call(createComment, { on: { item: file }, text: "Loose thread" }))).out.thread;
+    device.vault.remove("Plans/Launch.md");
+    await world.run();
+
+    const calls: [string, unknown][] = [];
+    const el = dom.win.document.createElement("div");
+    dom.win.document.body.appendChild(el);
+    const end = new AbortController();
+    const base = orbit.stay(orbit.me, end.signal);
+    const stay = { ...base, call: (op: Parameters<typeof base.call>[0], input: unknown, options?: Parameters<typeof base.call>[2]) => { calls.push([op.id, input]); return base.call(op, input, options); } };
+    const screen = { el, input: {}, signal: end.signal, host: dom.host, title: () => {}, pressed: () => orbit.press(), close: () => end.abort() } as never;
+    await showFinds(screen, stay);
+    await flushed();
+    assert.deepEqual(dom.errors, []);
+
+    const chips = [...el.querySelectorAll<HTMLButtonElement>(".orbit-filter-chip")];
+    const all = chips[0]!, loose = chips[1]!;
+    assert.equal(all.getAttribute("aria-pressed"), "true");
+    assert.notEqual(loose.getAttribute("aria-pressed"), "true");
+    loose.click();
+    await flushed();
+    assert.equal(loose.getAttribute("aria-pressed"), "true");
+    assert.notEqual(all.getAttribute("aria-pressed"), "true");
+    assert.ok(calls.some(([id, input]) => id === "lifecycle.list-finds" && (input as { of?: string } | undefined)?.of === "loose"), "the list is asked again for the chosen filter");
+    all.click();
+    await flushed();
+    assert.equal(all.getAttribute("aria-pressed"), "true");
+
+    const row = [...el.querySelectorAll<HTMLElement>("[data-id]")].find(one => one.dataset.id === thread);
+    assert.ok(row, "the loose thread is listed");
+    const remove = [...row.querySelectorAll<HTMLButtonElement>("button")].find(one => one.textContent?.trim() === "Delete");
+    assert.ok(remove, "a loose thread can be deleted");
+    remove.click();
+    await flushed();
+    assert.equal((await world.finish(me.call(listFinds, { of: "loose" }))).out.loose.some(one => one.id === thread), false);
+    assert.equal((await world.finish(me.call(listFinds, { of: "loose" }))).out.loose.some(one => one.id === task), true);
+  } finally {
+    dom.dispose();
+    await device.close();
+  }
 });
 
 test("judge case: a record the person may not see never appears in finds or inbox and cannot be settled", { tags: ["lifecycle.health-check", "lifecycle.settle-and-retry", "lifecycle.notice-digest"] }, async () => {

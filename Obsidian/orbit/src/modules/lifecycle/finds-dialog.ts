@@ -1,3 +1,4 @@
+import type { Signal } from "@preact/signals";
 import { finds, listFinds, retryMove, settle, type Find } from "../../contracts/lifecycle.ts";
 import type { Of, Screen, Stay } from "../../kernel/index.ts";
 import {
@@ -14,15 +15,30 @@ export async function showFinds(screen: Screen, stay: Stay) {
   const initialOf = (screen.input as { readonly of?: Find } | undefined)?.of;
   const active = state<Find | undefined>(initialOf);
   const data = state<FindsOut | null>(null);
+  const flagOf = (of: Find | undefined): Signal<boolean> => ({
+    get value() { return active.value === of; },
+    set value(on: boolean) { if (on) active.value = of; else if (active.peek() === of) active.value = undefined; },
+    peek: () => active.peek() === of,
+  }) as unknown as Signal<boolean>;
+  const allFlag = flagOf(undefined);
+  const flags = new Map<Find, Signal<boolean>>((Object.keys(finds) as Find[]).map(of => [of, flagOf(of)]));
 
-  const reload = async () => {
-    const { out } = await stay.call(listFinds, active.value ? { of: active.value } : {});
+  const load = async (of: Find | undefined) => {
+    const { out } = await stay.call(listFinds, of ? { of } : {});
     if (!screen.signal.aborted) data.value = out;
   };
+  const reload = () => load(active.peek());
   await reload();
   if (screen.signal.aborted) return;
 
-  mount(screen, stay, ui => () => {
+  mount(screen, stay, ui => {
+    let first = true;
+    ui.life.effect(() => {
+      const chosen = active.value;
+      if (first) { first = false; return; }
+      void load(chosen);
+    });
+    return () => {
     const current = data.value;
     if (!current) return [];
     const totalCount = current.counts.reduce((sum, item) => sum + item.count, 0);
@@ -53,20 +69,17 @@ export async function showFinds(screen: Screen, stay: Stay) {
     if (current.waits) {
       children.push(h(AlertBar, { tone: "ink", text: [current.waits.zh, current.waits.en] }));
     }
-    const allOn = state(!active.value);
     children.push(h(FilterChip, {
       label: allLabel,
       count: totalCount,
-      on: allOn,
-      onRemove: () => { active.value = undefined; void reload(); },
+      on: allFlag,
     }));
     for (const c of current.counts) {
       if (!c.count) continue;
-      const chipOn = state(active.value === c.of);
       children.push(h(FilterChip, {
         label: [finds[c.of].zh, finds[c.of].en],
         count: c.count,
-        on: chipOn,
+        on: flags.get(c.of)!,
       }));
     }
     if (current.loose.length === 0 && current.files.length === 0) {
@@ -97,6 +110,13 @@ export async function showFinds(screen: Screen, stay: Stay) {
             label: ["归档", "Archive"] as Words,
             icon: "archive",
             onPress: (from: { readonly event: Event }) => actLoose(row, "archive", from.event),
+          }] : []),
+          ...(row.choices.includes("delete") ? [{
+            id: "delete",
+            label: ["删除", "Delete"] as Words,
+            icon: "trash-2",
+            tone: "danger" as const,
+            onPress: (from: { readonly event: Event }) => actLoose(row, "delete", from.event),
           }] : []),
           ...(row.choices.includes("keep") ? [{
             id: "keep",
@@ -138,5 +158,6 @@ export async function showFinds(screen: Screen, stay: Stay) {
       end: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }),
     }));
     return children;
+    };
   });
 }
