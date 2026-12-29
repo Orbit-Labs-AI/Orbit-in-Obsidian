@@ -266,8 +266,7 @@
   }
 
   .orbit-field-frame-reset,
-  .orbit-switch-reset,
-  .orbit-thread-entry-action {
+  .orbit-switch-reset {
     display: inline-flex;
     align-items: center;
   }

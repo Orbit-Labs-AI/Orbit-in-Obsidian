@@ -26,7 +26,7 @@
     min-inline-size: 0;
     max-block-size: 40vh;
     overflow-y: auto;
-    padding: 0 0 0 6px;
+    padding: 0 0 0 8px;
     list-style: none;
   }
 
@@ -79,10 +79,10 @@
     display: inline-flex;
     align-items: center;
     justify-self: start;
-    gap: 6px;
+    gap: 8px;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -6px;
-    padding: 4px 6px;
+    margin-inline-start: -8px;
+    padding: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
@@ -107,7 +107,7 @@
   .orbit-thread-item {
     display: grid;
     gap: 8px;
-    padding-block: 7px;
+    padding-block: 8px;
   }
 
   .orbit-thread-unread {
@@ -128,7 +128,7 @@
 
   .orbit-thread-entry {
     display: grid;
-    gap: 6px;
+    gap: 4px;
     padding: 4px 0;
     outline: none;
   }
@@ -137,7 +137,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
+    gap: 4px 8px;
     font-size: var(--orbit-side);
   }
 
@@ -152,6 +152,10 @@
       grid-row: 1 / 3;
       flex-wrap: nowrap;
     }
+
+    .orbit-thread-entry-head + :is(.orbit-thread-steps, .orbit-thread-quote) {
+      margin-block-start: max(0px, calc((var(--orbit-target) - 1lh) / 2));
+    }
   }
 
   .orbit-thread-entry[data-author="status"] {
@@ -161,21 +165,30 @@
   }
 
   .orbit-thread-entry-actions {
+    flex: 1 1 0;
     align-self: center;
-    margin-inline-start: auto;
-    margin-block: -6px;
-    gap: 2px;
+    justify-content: flex-end;
+    min-inline-size: var(--orbit-target);
+    margin-block: calc((1lh - var(--orbit-target)) / 2);
+    gap: 4px;
+  }
+
+  .orbit-thread-entry-quiet {
+    flex: 1 1 0;
+    display: flex;
+    justify-content: flex-end;
+    min-inline-size: 0;
   }
 
   @media (hover: hover) {
-    .orbit-thread-entry-action[data-quiet] {
+    .orbit-thread-entry-quiet {
       opacity: 0;
       pointer-events: none;
       transition: opacity var(--orbit-quick);
     }
 
-    .orbit-thread-entry:is(:hover, :focus-within) .orbit-thread-entry-action[data-quiet],
-    .orbit-thread-entry-action[data-quiet]:has(:is([aria-expanded="true"], [aria-pressed="true"], [aria-busy="true"])) {
+    .orbit-thread-entry:is(:hover, :focus-within) .orbit-thread-entry-quiet,
+    .orbit-thread-entry-quiet:has(:is([aria-expanded="true"], [aria-pressed="true"], [aria-busy="true"])) {
       opacity: 1;
       pointer-events: auto;
     }
@@ -189,9 +202,8 @@
 
   .orbit-thread-entry-body {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     font-size: var(--orbit-text);
-    line-height: 1.6;
   }
 
   .orbit-thread-entry[data-streaming] .orbit-thread-entry-body > :last-child::after {
@@ -216,7 +228,7 @@
     display: inline-flex;
     align-items: center;
     justify-self: start;
-    gap: 6px;
+    gap: 8px;
     min-block-size: var(--orbit-target);
     margin-inline-start: -4px;
     padding-inline: 4px 8px;
@@ -272,7 +284,7 @@
     gap: 4px;
     min-inline-size: var(--orbit-target);
     min-block-size: var(--orbit-target);
-    padding-inline: 6px;
+    padding-inline: 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
@@ -281,7 +293,7 @@
   }
 
   .orbit-thread-reaction:first-child {
-    margin-inline-start: -6px;
+    margin-inline-start: -8px;
   }
 
   .orbit-thread-reaction[data-mine] {
@@ -324,7 +336,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px 12px;
-    padding: 6px 0;
+    padding: 8px 0;
     border-bottom: 1px solid var(--orbit-line);
     font-size: var(--orbit-side);
     color: var(--orbit-soft);
