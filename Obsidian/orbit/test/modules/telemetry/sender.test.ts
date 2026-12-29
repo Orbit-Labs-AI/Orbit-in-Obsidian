@@ -542,3 +542,33 @@ test("three devices, two releases and thirteen and fifteen days offline match si
   deepStrictEqual(actual, { day: truth.day.size, week: truth.week.size, month: truth.month.size, messages });
   for (const d of desks) ok((await d.list()).filter(one => one.state === "sent").length <= 32);
 });
+
+test("switching off ends a transmission under way, removes what waits to be sent, and counts nothing more", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 1);
+  const live = d.calls[0]!;
+  await d.change(false);
+  ok(live.signal.aborted);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.tick(2 * day);
+  await d.restart();
+  strictEqual(d.calls.length, 1);
+  deepStrictEqual((await d.list()).map(row => row.state), ["unsure"]);
+  ok(!d.saved()?.counted);
+
+  const idle = await device(t);
+  await idle.tell();
+  idle.online(false);
+  await idle.run(idle.orbit.me.call(read, {}));
+  await idle.wake(day + 60_000);
+  ok((idle.saved()?.days ?? []).some(row => row.state === "waiting" && row.body === ""));
+  await idle.change(false);
+  deepStrictEqual(idle.saved()?.days ?? [], []);
+  idle.online(true);
+  await idle.wake(day);
+  await idle.tick(2 * day);
+  strictEqual(idle.calls.length, 0);
+});

@@ -15,6 +15,7 @@ const ready = () => hand.until("the export runs", () => (window as any).app?.plu
 const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 const found = (name: string, what: string) => { const text = (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " "); return text.includes(name) && text.includes(what); };
 const switchOf = (name: string) => [...document.querySelectorAll<HTMLElement>("button[role=switch]")].find(one => { const id = one.getAttribute("aria-labelledby"); return !!id && document.getElementById(id)?.textContent?.trim() === name; }) ?? null;
+const switchIs = (name: string, on: boolean) => { const one = [...document.querySelectorAll<HTMLElement>("button[role=switch]")].find(item => { const id = item.getAttribute("aria-labelledby"); return !!id && document.getElementById(id)?.textContent?.trim() === name; }); return !!one && (one.getAttribute("aria-checked") === "true") === on; };
 const intoField = (name: string) => {
   const field = [...document.querySelectorAll<HTMLTextAreaElement>("textarea")].find(one => { const id = one.getAttribute("aria-labelledby"); return !!id && document.getElementById(id)?.textContent?.trim() === name; });
   if (!field) return false;
@@ -62,7 +63,7 @@ const builtin = async (orbit: boolean) => {
 
 await walk(session, hand, "export-settings", ready, [
   ["uses the earlier PDF choices before any Orbit setting has been saved", async () => {
-    await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
+    await hand.run(async () => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "system.module-guides": false }, for: "device" }); });
     await hand.until("the last options are read", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.pageSize === "A5");
     assert.deepEqual(await values(), [false, oldCss, "A5"]);
   }],
@@ -88,10 +89,12 @@ await walk(session, hand, "export-settings", ready, [
     await chooses("5-dialog-off-en", "Export to PDF...", false);
     await builtin(false);
   }],
-  ["switched on, off and on again on the page, without a restart: every change follows at once", async () => {
-    for (const [on, page, dialog] of [[true, "6-page-on-en", "6b-dialog-on-en"], [false, "7-page-off-en", "7b-dialog-off-en"], [true, "7c-page-on-again-en", "7d-dialog-on-again-en"]] as const) {
+  ["switched off and back on on the page, without a restart: every change follows at once", async () => {
+    for (const [on, page, dialog] of [[false, "6-page-off-en", "6b-dialog-off-en"], [true, "7-page-on-en", "7b-dialog-on-en"]] as const) {
       await open("writing");
+      await hand.until("the switch stands before the press", switchIs, "Replace built-in PDF export", !on);
       await hand.reach("the switch", switchOf, "Replace built-in PDF export");
+      await hand.until("the switch shows it", switchIs, "Replace built-in PDF export", on);
       await hand.until("the export has it", (on: boolean) => (window as any).app.plugins.plugins.orbit.exportPdf.settings.replaceBuiltin === on, on);
       await hand.picture(page);
       await close();

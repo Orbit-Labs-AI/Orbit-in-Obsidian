@@ -302,7 +302,7 @@ export default implement(cardModule, context => {
   const checkHandler = makeCheckCards({
     setting: context.setting,
     workspace: () => context.workspace,
-    canEditTeam: turn => turn.may(updateSettings, { set: {}, for: "team" }).yes,
+    canEditTeam: turn => turn.by.person === context.me && context.role() === "maintainer",
     webChannel,
     exclusions: policy.exclusions,
     failureOf: refId => {

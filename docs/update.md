@@ -32,7 +32,7 @@ The new `orbit` plugin replaces the former Team and Personal plugin sets. Instal
 
 ### Older builds
 
-Several downloads carry the version `0.1.0-dev.24`. Check the archive against the `SHA256SUMS` on its release page, and see [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for what was actually tried.
+The former Team plugin set has releases from `0.1.0-dev.20` to `0.1.0-dev.23` (ten plugins), and the former Personal plugin set up to `0.0.12` (eight plugins); the unified plugin replaces both. Several downloads carry the version `0.1.0-dev.24`. Check the archive against the `SHA256SUMS` on its release page, and see [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for what was actually tried.
 
 ### Legacy plugins recognized by Orbit
 
@@ -68,4 +68,4 @@ Check the removal list. Remove only `--dry-run` or `-DryRun` and repeat to delet
 
 - [Install Orbit in Obsidian](install.md) — fresh test-vault setup and checksums.
 - [Troubleshooting](troubleshooting.md) — if Orbit stays asleep beside old plugins.
-- [Archived guides for former plugins](human/en-US/orbit-collab/index.md) — historical reference kept while old plugin code remains in the repository.
+- [Archived guides for former plugins](guide/earlier.md) — historical reference kept while old plugin code remains in the repository.

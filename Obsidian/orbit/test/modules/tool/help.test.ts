@@ -104,7 +104,7 @@ const harbourContract = contract({
   gives: [give(drivers, { id: "harbour.driver", feature: "harbour.read", data: { agent: "harbour-bot", sends: driverSendsSample } })],
 });
 
-test("tool.help and tool.skills serve active catalogue, old names, permissions, filtering, skills and pagination", { tags: ["tool.help", "tool.skills"] }, async () => {
+test("tool.help and tool.skills serve active catalogue, permissions, filtering, skills and pagination", { tags: ["tool.help", "tool.skills"] }, async () => {
   const skillsDir = join(import.meta.dirname, "../../../skills");
   const mitNames = ["json-canvas", "obsidian-bases", "obsidian-markdown"] as const;
   const diskNames = [...new Set(readdirSync(skillsDir).filter(f => f.endsWith(".md")).map(f => f.replace(/\.zh-CN\.md$|\.md$/, "")))].sort();
@@ -170,9 +170,9 @@ test("tool.help and tool.skills serve active catalogue, old names, permissions, 
     assert.doesNotMatch(modView.out.text, /harbour\.send-model/);
     assert.doesNotMatch(modView.out.text, /harbour\.team-roster/);
 
-    const byOldName = await world.finish(device.orbit.me.call(getHelp, { about: "Harbour.readLog", language: "en" }));
-    assert.match(byOldName.out.text, /harbour\.read-log/);
-    assert.match(byOldName.out.text, /north-3/);
+    const byCanonical = await world.finish(device.orbit.me.call(getHelp, { about: "harbour.read-log", language: "en" }));
+    assert.match(byCanonical.out.text, /harbour\.read-log/);
+    assert.doesNotMatch(byCanonical.out.text, /Harbour\.readLog|Replaces:/);
     assert.equal(readSample.input.check(readSample.example!.input).ok, true);
 
     const byWordsZh = await world.finish(device.orbit.me.call(getHelp, { about: "港口日志", language: "zh" }));
