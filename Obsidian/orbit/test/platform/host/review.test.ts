@@ -1180,6 +1180,82 @@ test("a disk that does not answer keeps neither Obsidian from opening nor from q
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
 });
+test("a team marker in the new root makes a vault a team, and a solo store never gets one", { tags: ["runtime.solo-workspace-mode", "store.locate-folder"] }, async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes"), told: string[] = [];
+  await vault.mkdir("Orbit-Ob");
+  await vault.mkdir("Orbit-Ob/log");
+  await vault.mkdir("Orbit-Ob/log/me");
+  await vault.write("Orbit-Ob/log/me/2026-01-01.jsonl", "{}\n");
+  await vault.write("Orbit-Ob/README.md", "# Orbit");
+  assert.equal((await open()).kind, "solo");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), true);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await open()).kind, "team");
+  await vault.write("Orbit-Ob/team.json", "kept by hand");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), "kept by hand");
+  assert.deepEqual(told, []);
+});
+
+test("a team marker left in the earlier root counts, and an unwritable new root says so", { tags: ["store.locate-folder"] }, async () => {
+  const earlier = obsidian();
+  await earlier.mkdir("Orbit");
+  await earlier.write("Orbit/team.json", '{"schema":1}\n');
+  assert.equal((await location.workspace(earlier, ".obsidian", "Notes")).kind, "team");
+
+  const vault = obsidian(), told: string[] = [];
+  vault.write = async () => { throw new Error("EROFS"); };
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(told.length, 1);
+  assert.equal((await location.workspace(vault, ".obsidian", "Notes")).kind, "solo");
+});
+
+test("a team marker arriving in a solo vault pauses writes and restarts Orbit", { tags: ["store.locate-folder"] }, async () => {
+  const vault = obsidian();
+  let restarts = 0;
+  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Orbit-Ob");
+  await vault.write("Orbit-Ob/team.json", '{"schema":1}\n');
+  state.arrived("Orbit-Ob/team.json");
+  await new Promise(done => setTimeout(done, 20));
+  assert.equal(restarts, 1);
+  assert.equal(state.paused(), true);
+});
+test("a team marker arriving under Orbit-Ob reaches the monitor through the vault watch", { tags: ["store.locate-folder"] }, async t => {
+  await plugin(t);
+  const { watch } = await import("../../../src/platform/host/start.ts");
+  const handlers = new Map<string, (file: { path: string }) => void>(), arrived: (string | undefined)[] = [], reported: (string | undefined)[] = [];
+  const app = { vault: { on(name: string, fn: (file: { path: string }) => void) { handlers.set(name, fn); return fn; }, offref() {} } };
+  const life = new AbortController();
+  const { observe } = watch(app as never, { woke() {} } as never, life.signal, path => arrived.push(path), () => {}, () => {});
+  observe(path => reported.push(path), life.signal);
+  for (const path of ["Orbit-Ob/team.json", "Orbit-Ob/log/me/2026-01-01.jsonl"]) handlers.get("create")!({ path });
+  assert.deepEqual(arrived, ["Orbit-Ob/team.json", "Orbit-Ob/log/me/2026-01-01.jsonl"]);
+  assert.deepEqual(reported, ["team.json", "log/me/2026-01-01.jsonl"]);
+});
+
+test("the team marker is written into a vault that has no Orbit-Ob folder yet", { tags: ["store.locate-folder"] }, async () => {
+  const files = new Map<string, string>(), dirs = new Set<string>();
+  const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const strict = {
+    async stat(path: string) {
+      if (!files.has(path) && !dirs.has(path)) return null;
+      return { type: files.has(path) ? "file" as const : "folder" as const, size: files.get(path)?.length ?? 0, mtime: 1, ctime: 1 };
+    },
+    async list(dir: string) { return { files: [...files.keys()].filter(path => dirOf(path) === dir), folders: [...dirs].filter(path => dirOf(path) === dir) }; },
+    async read(path: string) { return files.get(path)!; },
+    async mkdir(dir: string) { if (dirs.has(dir)) throw new Error("EEXIST"); dirs.add(dir); },
+    async write(path: string, text: string) { if (!dirs.has(dirOf(path))) throw new Error("ENOENT"); files.set(path, text); },
+  };
+  const told: string[] = [];
+  assert.equal(await location.markTeam(strict, words => told.push(words.en)), true);
+  assert.equal(told.length, 0);
+  assert.equal(files.get("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await location.workspace(strict, ".obsidian", "Notes")).kind, "team");
+  assert.equal(await location.markTeam(strict, words => told.push(words.en)), false);
+  assert.equal(told.length, 0);
+});
 
 test("recordHealth.watch supports multiple concurrent aside observers without clobbering", async t => {
   profile(t);
