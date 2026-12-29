@@ -4,11 +4,12 @@ import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
-import { asking, linkTo, mentionModule, sendings, stops, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
-import { offer, type Gesture, type Key, type Point } from "../../../src/kernel/index.ts";
+import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
+import { offer, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
+import { runsOf, termsKey } from "../../../src/modules/mention/offers.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Bench } from "../agent/bench.ts";
@@ -19,6 +20,7 @@ class Window extends Bench {
   asker!: Asker;
   list!: TriggerCode<Row>;
   presses = true;
+  get terms(): TermsShown { return new Map([[termsKey({ person: this.orbit.me.me, agent: BUILT_IN }, noWish), runsOf(this.program.current)]]); }
   constructor(programs: 0 | 1 | 2 = 1) {
     super({ programs, more: [
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
@@ -46,7 +48,7 @@ class Window extends Bench {
     return await found!;
   }
   async rowsFor(query = ""): Promise<readonly Row[]> { return await this.list.find({ query, note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal }) as readonly Row[]; }
-  get asks(): Asks { return { asker: this.asker, fileOf: async () => NOTE as Key<"file">, press: (): Gesture | undefined => this.presses ? this.orbit.press() : undefined, now: () => this.world.now }; }
+  get asks(): Asks { return { asker: this.asker, fileOf: async () => NOTE as Key<"file">, press: () => ({ press: this.presses ? this.orbit.press() : undefined, terms: this.terms }), now: () => this.world.now }; }
   async pick(text: string, from = 0): Promise<PickedItem> {
     const [row] = await this.rowsFor();
     return { id: "p", trigger: TRIGGER, value: this.list.value!(row!)!, text, from, to: from + text.length };
@@ -115,6 +117,16 @@ test("why the agent can't work is said in the words of whoever refused, and noth
   bench.program.terms = async () => { throw cannot("unavailable", says); };
   assert.equal(failed(await bench.write("@AlphainO How many?", [await bench.pick("@AlphainO")])), says.zh);
   assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
+});
+
+test("a press before the line has shown its terms writes nothing; once they stand there the next press goes out", { tags: ["mention.recipients"] }, async () => {
+  const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), press = bench.asks.press;
+  const send = (terms: TermsShown) => bench.soon(startOn(bench.orbit.me, NOTE, () => {}, { ...bench.asks, press: () => ({ ...press(), terms }) }).send("@AlphainO boats?", { key: "k1", picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
+  assert.equal(failed(await send(bench.asker.terms())), stops.terms.zh);
+  assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
+  assert.deepEqual(bench.asker.terms(), bench.terms);
+  assert.ok("done" in await send(bench.asker.terms()));
+  assert.equal(bench.program.runs.length, 1);
 });
 
 test("a second Send of the same draft while the first is leaving is refused in words", { tags: ["mention.ask"] }, async () => {

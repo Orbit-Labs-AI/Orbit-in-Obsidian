@@ -3,7 +3,7 @@ import { comments } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { putAwayRequest, requestKey, type Known, type Requests } from "../../contracts/mention.ts";
+import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
 import { derived, screens, state, type Screens } from "../../ui/index.ts";
@@ -54,8 +54,16 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const paying = new Map<string, Gesture>();
   let port: Requests | undefined, press: Gesture | undefined;
   const requests = (): Requests => port && context.isOn(agentModule) ? port : NOBODY;
+  const models = state<readonly Model[]>([]), payers = state<readonly Payer[]>([]);
+  const offer = async (request: NewRequest): Promise<Offered> => {
+    const offered = await requests().offer(request);
+    if (stay && "offer" in offered && context.isOn(modelModule) && !payers.peek().some(({ account }) => account === offered.offer.account)) {
+      try { payers.value = (await stay.call(listAccounts, {})).out.accounts; } catch (error) { if (!(error instanceof Refusal)) throw error; }
+    }
+    return offered;
+  };
   const offers = new Offers({
-    offer: request => requests().offer(request), me: () => context.me, now: () => context.now(),
+    offer, me: () => context.me, now: () => context.now(),
     report: error => { context.work.once("terms", "now", () => { throw error; }); },
   });
   if (stay) context.modules(() => {
@@ -73,7 +81,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     }
   };
   const around: Around = {
-    offer: request => requests().offer(request),
+    offer,
     create(request, seal) {
       press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       try { return requests().create(request, seal); } finally { press = undefined; }
@@ -83,7 +91,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     made: madeIn,
     me: () => context.me,
     shares: ask => ask.asker === context.me && ask.to.person === context.me,
-    isShown: (ask, offer) => offers.isShown(ask, offer),
+    terms: () => offers.now(),
+    isShown: (ask, offer, terms) => offers.isShown(ask, offer, terms),
     outside: () => null,
     stands: ({ on }) => on.to !== "file" || register.peek()?.about(on.file).is !== "deleted",
     watch(_about, changed, signal) {
@@ -94,7 +103,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   };
   if (!ui || !stay) return { around };
 
-  const notes = context.has(files) ? new Notes(context.use(files)) : null, models = state<readonly Model[]>([]), payers = state<readonly Payer[]>([]);
+  const notes = context.has(files) ? new Notes(context.use(files)) : null;
   if (notes) {
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
@@ -131,6 +140,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
     report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
     press: event => ui.pressed(event),
+    look(going) { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
     draw(request, el, life, hide) {

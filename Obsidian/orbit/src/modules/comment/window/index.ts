@@ -3,7 +3,7 @@ import {
   restoreComment, restoreThread, threads, type BelowCode, type BelowComment, type CommentAct, type CommentKey, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
-import type { Asker } from "../../../contracts/mention.ts";
+import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
@@ -184,11 +184,12 @@ function windowOf(
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
   const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined, unasked = unaskedIn(stay, life, asker, byPerson);
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    let last: Event | null = null;
-    own.on(element, "click", event => { last = event; }, { capture: true });
-    own.on(element, "keydown", event => { if (event.key === "Enter") last = event; }, { capture: true });
-    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const event = last; last = null; return byPerson(event); } });
-    const { field } = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
+    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
+    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
+    own.on(element, "click", keep, { capture: true });
+    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
+    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
+    const box = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     pressed = false;
     return focus;

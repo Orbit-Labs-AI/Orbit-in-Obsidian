@@ -207,7 +207,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await hand.run(() => { (window as any).standIn.account = "somebody"; });
     await caret(4);
     await enter(COMMAND);
-    await hand.until("the reason", shows, "has changed; nothing was sent");
+    await hand.until("the reason", shows, "so nothing was sent. Look at them");
     await hand.until("the new terms", shows, "AlphainO · stand-in · on the account somebody");
     await waits(1);
     await states();

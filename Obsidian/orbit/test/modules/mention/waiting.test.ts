@@ -70,13 +70,13 @@ class Open extends Desk {
     this.list.onPicks!({ where: "note", note: NOTE, pane: "p1", picks: why === "closed" ? [] : this.picks, why, refresh: () => { this.refreshed++; } });
     if (why !== "closed") void this.waiting;
   }
-  async pick(id = "a", nth = 0): Promise<PickedItem> {
+  async pick(id = "a", nth = 0, isRested = true): Promise<PickedItem> {
     const [row] = await this.list.find({ query: "", note: NOTE, where: "note", sends: false, inside: [], signal: new AbortController().signal }) as readonly Row[];
     let from = this.text.indexOf(NAME);
     while (nth--) from = this.text.indexOf(NAME, from + 1);
     const pick = { id, trigger: TRIGGER, value: this.list.value!(row!)!, text: NAME, from, to: from + NAME.length };
     this.#nth.set(this.text.slice(0, from).split(NAME).length - 1, this.picks.push(pick) - 1);
-    this.hear("picked");
+    this.hear("picked"); if (isRested) await this.pass();
     return pick;
   }
   type(was: string, now: string): void {
@@ -119,6 +119,25 @@ test("Mod+Enter asks once about the paragraph as it stands, and the answer stand
   assert.deepEqual([ask!.about[0].on.to, ask!.about[0].words, ask!.about.length], ["place", now, 1]);
   assert.equal(note.text, around(`${now}\n\n${TEXT}`));
   assert.deepEqual([note.waiting, note.stored(), [...note.rows()].map(({ state }) => state)], [[], 0, ["answered"]]);
+});
+
+test("a press before the box below shows the terms asks nobody, whatever another box has shown; the next press does", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
+  const note = await new Open(around(`${NAME} first?\n\n${NAME} second?`)).open();
+  await note.pick("a");
+  const { from } = await note.pick("b", 1, false);
+  await note.press(from, "button");
+  assert.deepEqual([note.asked.length, note.stored(), note.waiting], [0, 0, ["a", "b"]]);
+  await note.press(note.picks[1]!.from, "button");
+  assert.deepEqual([note.asked.map(({ words }) => words), note.waiting], [[`${NAME} second?`], ["a"]]);
+});
+
+test("terms that changed since the box was drawn ask nobody until they were shown", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
+  const note = await new Open().open(), { from } = await note.pick(), { terms } = note.program;
+  note.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
+  await note.press(from);
+  assert.deepEqual([note.asked.length, note.waiting], [0, ["a"]]);
+  await note.press(from);
+  assert.deepEqual([note.asked.length, note.program.runs[0]!.terms.account], [1, "account-2"]);
 });
 
 test("one press asks for the names of its own paragraph only, and one agent once", { tags: ["mention.ask-here"] }, async () => {
@@ -210,6 +229,7 @@ test("a name that was taken out of the request is only named, and one with anoth
   await note.press(pick.from);
   assert.equal(note.asked.length, 0);
   choose({ wish: { model: "small-1", thinking: null } });
+  await note.pass();
   await note.press(pick.from);
   assert.deepEqual(note.asked.map(({ wish }) => wish.model), ["small-1"]);
 });

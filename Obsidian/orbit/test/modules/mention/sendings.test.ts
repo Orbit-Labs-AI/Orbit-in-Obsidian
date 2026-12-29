@@ -23,6 +23,7 @@ class Evident implements Around {
   answer: () => boolean | Promise<boolean> = () => true;
   me() { return this.who; }
   shares() { return true; }
+  terms() { return new Map(); }
   isShown() { return true; }
   outside() { return null; }
   stands() { return true; }
@@ -51,7 +52,7 @@ async function start() {
     stop();
     return found[0]!;
   };
-  const box = (from: Instruction, over: Partial<Send> = {}): Send => ({ ...from, dropped: [], source, at: NOW, leave: async () => { evidence.here.add(source); }, ...over });
+  const box = (from: Instruction, over: Partial<Send> = {}): Send => ({ ...from, dropped: [], source, at: NOW, terms: evidence.terms(), leave: async () => { evidence.here.add(source); }, ...over });
   return { world, evidence, device, open, kept, asker, box };
 }
 const refused = (code: string) => (error: unknown) => { assert.equal((error as { code?: string }).code, code); return true; };

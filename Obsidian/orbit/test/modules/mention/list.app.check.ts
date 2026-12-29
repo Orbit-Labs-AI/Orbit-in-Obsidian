@@ -214,7 +214,8 @@ const typing: typeof list = [
     await hand.run(() => { (window as any).account = "account:work"; });
     const mod = process.platform === "darwin" ? 4 : 2;
     await key("Enter", mod);
-    await hand.until("said", shows, "has changed; nothing was sent");
+    await hand.until("said", shows, "so nothing was sent. Look at them");
+    await line("the line names the other account", "AlphainO · Large · on your Sample account “Work”");
     assert.deepEqual(await hand.run(() => [(window as any).asked.length, document.querySelectorAll('[role="dialog"] [data-entry]').length]), [0, 0]);
     assert.equal(await hand.run(words), "how many or @AlphainO boats?");
     await pictures("changed");

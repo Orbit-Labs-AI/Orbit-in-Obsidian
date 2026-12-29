@@ -77,6 +77,9 @@ export interface Offer extends Runs {
 }
 export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk; readonly says?: Words };
 
+/** What stands in the lines above a box at one moment, by agent and wish. The press takes it along, so that nothing runs on what came later. */
+export type TermsShown = ReadonlyMap<string, Runs | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
+
 export type Known = "here" | "never" | "unsure";
 
 export interface Requests {
@@ -266,6 +269,8 @@ export interface Send extends Instruction {
   readonly at: string;
   readonly signal?: AbortSignal;
   readonly press?: Gesture | undefined;
+  /** `terms()` of the asker, called in the event of the press, before anything is awaited. */
+  readonly terms: TermsShown;
   leave(): Promise<unknown>;
 }
 
@@ -280,6 +285,7 @@ export interface Outcome { readonly asked: readonly RequestKey[]; readonly open:
 export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[] }
 
 export interface Asker {
+  terms(): TermsShown;
   send(from: Send): Promise<Outcome | Stopped>;
   again(key: string, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
@@ -297,7 +303,7 @@ export const stops = {
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
   dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
   changed: { zh: "原文或讨论已有变化，没有发送", en: "The passage or its discussion changed; nothing was sent" },
-  terms: { zh: "模型、账号或去向刚有变化，没有发送。请看过新的条件再发送", en: "The model, the account or where the words go has changed; nothing was sent. Look at the new terms, then send again" },
+  terms: { zh: "按下时还没有显示当前的模型、账号和去向，所以没有发送。请看过后再发送", en: "The present model, account and destination weren’t shown yet when you pressed, so nothing was sent. Look at them, then send again" },
   "other-person": { zh: "这属于另一个人，没有发送", en: "This belongs to another person; nothing was sent" },
   "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发送", en: "This agent may not read the passage; nothing was sent" },
   unusable: { zh: "无法请求这个 Agent，没有发送", en: "This agent can’t be asked; nothing was sent" },

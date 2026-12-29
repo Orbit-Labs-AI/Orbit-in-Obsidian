@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  asks, digestOf, requestKey, type Ask, type CannotAsk, type Handle, type Instruction, type Known, type NewRequest, type Offer, type Outcome, type Picked, type RequestKey, type Send, type Sending, type Stopped,
+  asks, digestOf, requestKey, type Ask, type CannotAsk, type Handle, type Instruction, type Known, type NewRequest, type Offer, type Outcome, type Picked, type RequestKey, type Send, type Sending, type Stopped, type TermsShown,
 } from "../../../src/contracts/mention.ts";
 import { Asking, type Around, type Shown } from "../../../src/modules/mention/ask.ts";
+import { Offers, runsOf } from "../../../src/modules/mention/offers.ts";
 import { gone, standing, type Kept } from "../../../src/modules/mention/sendings.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 
@@ -28,7 +29,7 @@ class Device implements Around, Kept {
   says: { readonly zh: string; readonly en: string } | undefined;
   refuses = new Map<string, "plan-changed" | CannotAsk>();
   hidden = new Set<string>();
-  terms: string | null = null;
+  line: string | null = null;
   passage: string | null = here.words;
   watchers = new Set<() => void>();
   exa = "exa.ai";
@@ -70,7 +71,8 @@ class Device implements Around, Kept {
   known(request: RequestKey): Known { return this.loading.requests ? "unsure" : this.requests.has(request) || this.stopped.has(request) ? "here" : "never"; }
   async stop(request: RequestKey) { this.#write("stop", () => this.stopped.add(request)); }
   shares(ask: Ask) { return !this.hidden.has(ask.to.person); }
-  isShown(_ask: Ask, offer: Offer) { const same = !this.terms || this.terms === offer.account; this.terms &&= offer.account; return same; }
+  terms(): TermsShown { return new Map(); }
+  isShown(_ask: Ask, offer: Offer, _terms: TermsShown) { const same = !this.line || this.line === offer.account; this.line &&= offer.account; return same; }
   outside(tool: string) { return tool === "exa" ? this.exa : null; }
   made(source: Key): Known { return this.loading.sources ? "unsure" : this.sources.has(source) ? "here" : "never"; }
   stands({ words }: Handle) { return words === null || words === this.passage; }
@@ -96,7 +98,7 @@ class Device implements Around, Kept {
 const done = (out: Outcome | Stopped | null): Outcome => { assert.ok(out && "asked" in out, JSON.stringify(out)); return out; };
 const whys = (out: Outcome | Stopped | null): string[] => done(out).open.map(({ why }) => why);
 const box = (device: Device, from: Instruction, over: Partial<Send> = {}): Send =>
-  ({ ...from, dropped: [], source: sourceOf(from.key), at: NOW, leave: async () => device.commit(sourceOf(from.key)), ...over });
+  ({ ...from, dropped: [], source: sourceOf(from.key), at: NOW, terms: device.terms(), leave: async () => device.commit(sourceOf(from.key)), ...over });
 const send = async (device: Device, from: Instruction, asking = new Asking(device, device), over: Partial<Send> = {}) => device.survived(await asking.send(box(device, from, over)));
 async function askNow(device: Device, asking = new Asking(device, device), signal?: AbortSignal) {
   const [first] = await asking.unfinished();
@@ -142,7 +144,7 @@ test("the question shows what the sealed dry run says, and the request carries t
 
 test("a Send on other terms than those that were shown writes, stores and asks nothing; the next one goes out on the new ones", async () => {
   const device = new Device();
-  device.terms = "account-1";
+  device.line = "account-1";
   device.offers.set(me, { account: "account-2" });
   assert.deepEqual(await send(device, says({ to: [mine] })), { stopped: "terms", to: { to: "agent", person: me, agent: "alphaino" } });
   assert.deepEqual([device.writes, device.asked], [[], []]);
@@ -582,6 +584,44 @@ test("3,000 times two panes, a cleaning and a discard at once, in any order: one
     sent += device.requests.size;
   }
   assert.ok(refused >= 3_000 && sent > 3_000 && nobody < 100, JSON.stringify({ refused, sent, nobody }));
+});
+
+test("4,000 orders of changing, renewing, pressing and answering, for two agents: each runs on what its line said at the press, or nothing leaves", async () => {
+  let seed = 23, sent = 0, stopped = 0, unread = 0, changed = 0;
+  const below = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  const pause = async (): Promise<void> => { for (let left = below(14); left > 0; left--) await null; };
+  for (let round = 0; round < 4_000; round++) {
+    const device = new Device(), offer = device.offer.bind(device), wish = { model: null, thinking: null };
+    const offers = new Offers({ me: () => me, now: () => Date.parse(NOW), report: error => { throw error; }, offer: async request => { await pause(); const out = await offer(request); await pause(); return out; } });
+    device.offer = async request => { await pause(); const out = await offer(request); await pause(); return out; };
+    device.terms = () => offers.now();
+    device.isShown = (ask, now, terms) => offers.isShown(ask, now, terms);
+    const all = [mine, yining], lines = all.map(({ agent }) => offers.of(agent, wish)), ran: unknown[] = [];
+    const { create } = device;
+    device.create = async (request, seal) => {
+      const out = await create.call(device, request, seal);
+      if (out === null) ran.push([request.ask.to.person, runsOf((JSON.parse(device.read.get(seal)!) as [Ask, Offer])[1])]);
+      return out;
+    };
+    const change = async (): Promise<void> => {
+      for (let turns = below(9); turns > 0; turns--) await pause();
+      if (below(2)) return;
+      const { person } = all[below(2)]!.agent;
+      device.offers.set(person, below(2) ? { account: "account-2" } : { model: "large-1" });
+      if (below(2)) offers.renew();
+    };
+    const press = async (): Promise<void> => {
+      for (let turns = below(9); turns > 0; turns--) await pause();
+      const said = lines.map(line => line.peek()), out = await send(device, says({ to: all }), undefined, { leave: async () => { await pause(); device.commit(sourceOf("k1")); } });
+      if (said.includes(null)) unread++;
+      if (device.offers.size) changed++;
+      for (const [person, runs] of ran as [string, unknown][]) assert.deepEqual(runs, said[all.findIndex(({ agent }) => agent.person === person)]);
+      if ("stopped" in out) { stopped++; assert.deepEqual([out.stopped, device.writes, ran], ["terms", [], []]); } else sent += out.asked.length;
+      if (said.includes(null)) assert.ok("stopped" in out);
+    };
+    await Promise.all([press(), change(), change()]);
+  }
+  assert.ok(sent > 1_000 && stopped > 1_000 && unread > 500 && changed > 1_000, JSON.stringify({ sent, stopped, unread, changed }));
 });
 
 test("another device of the same person has the comment and not the record: it shows nothing and asks nobody", async () => {

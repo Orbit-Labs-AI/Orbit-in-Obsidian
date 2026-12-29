@@ -44,11 +44,11 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names): readon
 }
 
 const OWN = "";
-function payerOf({ model, account }: Runs, models: readonly Model[], payers: readonly Payer[]): Words {
-  const payer = payers.find(one => one.account === account), provider = payer?.provider ?? models.find(one => one.model === model)?.provider;
-  const name = models.find(one => one.provider === provider)?.providerName ?? provider;
-  if (!name) return fill(words.account, { account });
-  return payer && payers.filter(one => one.provider === provider).length > 1 ? fill(words.oneAccount, { provider: name, label: payer.label }) : fill(words.onlyAccount, { provider: name });
+function payerOf({ account }: Runs, models: readonly Model[], payers: readonly Payer[]): Words {
+  const payer = payers.find(one => one.account === account);
+  if (!payer) return fill(words.account, { account });
+  const { provider } = payer, name = models.find(one => one.provider === provider)?.providerName ?? provider;
+  return payers.filter(one => one.provider === provider).length > 1 ? fill(words.oneAccount, { provider: name, label: payer.label }) : fill(words.onlyAccount, { provider: name });
 }
 
 export const saysOf = (runs: Runs, models: readonly Model[], payers: readonly Payer[]) => ({
