@@ -19,6 +19,7 @@ import { diagramModule } from "../contracts/diagram.ts";
 import { composeModule } from "../contracts/compose.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
+import { propertyModule } from "../contracts/property.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
@@ -115,6 +116,7 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: composeModule, load: () => import("./compose/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
+  { of: propertyModule, load: () => import("./property/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },

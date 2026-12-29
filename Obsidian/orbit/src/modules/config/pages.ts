@@ -890,6 +890,13 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
+          "property.maintenance"
+        ],
+        "zh": "整理笔记属性",
+        "en": "tidying note properties"
+      },
+      {
+        "of": [
           "system.",
           "store."
         ],
@@ -911,6 +918,7 @@ export const PAGES: readonly Page[] = [
       "system.state",
       "system.build",
       "store.state",
+      "property.maintenance",
       "forge.maintenance"
     ],
     "tells": "system.state",
