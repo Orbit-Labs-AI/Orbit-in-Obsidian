@@ -32,6 +32,8 @@ Use an `orbit` code block with `access:` on the first line. Add `under: Finance`
 
 ## What rules can't prevent
 
+Orbit checks your current rights before it saves a change, including when you undo a change or choose a version after a conflict. Only a maintainer can change the team’s startup list. That role does not let you change someone else’s personal startup list, rename their saved board view, or take back their review decision. If one change is refused, Orbit saves none of the changes in that action.
+
 A maintainer can review incoming Git commits that cross the current edit rules, even when the author’s GitHub login is unknown. Clearing the reviewed entries does not change the files or undo the commits.
 
 Files that were already pushed to Git before being excluded remain in the remote repository until removed from the remote and its history. Stopping sync does not erase earlier copies.

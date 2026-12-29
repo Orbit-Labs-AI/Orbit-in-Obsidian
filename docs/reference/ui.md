@@ -60,6 +60,14 @@ No input.
 | --- | --- | --- | --- |
 | `focused` | `boolean` | Yes | Whether there was a message |
 
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
 ### Change the look of the window (`ui.set-look`)
 
 Puts Orbit's own look on the window of Obsidian, or the person's own theme again. Answers which one was on before; if it is on already, nothing changes. If it fails, everything stays as it was.

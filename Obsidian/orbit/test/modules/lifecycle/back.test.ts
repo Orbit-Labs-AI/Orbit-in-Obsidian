@@ -9,6 +9,7 @@ import {
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { createTask, finishTask, restoreTask, tasks } from "../../../src/contracts/task.ts";
 import { contract, digest, give, implement, offer, Refusal, undo, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice, type VaultFiles } from "../document/harness.ts";
@@ -64,8 +65,9 @@ class LifecycleDevice extends VaultDevice {
 
 test("undo brings back deleted file from 30-day copy and records together, after restart and from a second device, never overwriting an occupant", { tags: ["lifecycle.restore", "lifecycle.delete"] }, async t => {
   const world = new World(901), hub = new Hub(world);
-  const a = new LifecycleDevice(world, [...taskModules, lifecycle]);
-  const b = new LifecycleDevice(world, [...taskModules, lifecycle], { withCopies: false });
+  const installed = [...taskModules, ...modules.filter(m => m.of.id === "lifecycle")];
+  const a = new LifecycleDevice(world, installed, { setup: { person: "me" } });
+  const b = new LifecycleDevice(world, installed, { setup: { person: "me" }, withCopies: false });
   const path = "Plans/Launch.md";
   a.vault.seed(path, "hello world");
   const orbitA = await a.open();
