@@ -16,8 +16,36 @@
   .orbit-root[data-orbit-form] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 16px;
     padding-block-end: var(--orbit-kb);
+  }
+
+  /* In the text of a note a form is as tight as the text; the room for a problem comes with the problem. */
+  [data-orbit-form] .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble {
+    display: none;
+  }
+
+  /* One quiet sign at the upper corner, beside the sign of the program there; it takes no line of the text. */
+  .orbit-block > .orbit-root {
+    position: relative;
+  }
+
+  .orbit-block > .orbit-root > .orbit-unfolding-action:first-child {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    z-index: 1;
+    transition: opacity var(--orbit-quick);
+  }
+
+  .cm-embed-block .orbit-block > .orbit-root > .orbit-unfolding-action:first-child {
+    inset-inline-end: 32px;
+  }
+
+  @media (hover: hover) {
+    .orbit-block:not(:hover, :focus-within) > .orbit-root > .orbit-unfolding-action:first-child:not([aria-expanded="true"]) {
+      opacity: 0;
+    }
   }
 
   .orbit-block-says-slot,

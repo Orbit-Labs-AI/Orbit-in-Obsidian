@@ -67,6 +67,11 @@
     white-space: nowrap;
   }
 
+  /* As wide as its value; it gives way only when the line is full. */
+  .orbit-export-window .orbit-action-row .orbit-picker-val {
+    flex: 0 1 auto;
+  }
+
   .orbit-export-window .orbit-picker-val {
     overflow: hidden;
     text-overflow: ellipsis;
