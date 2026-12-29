@@ -1,7 +1,7 @@
-import { taskKind, type BoardField } from "../../../contracts/board.ts"
-import { Advanced, Button, component, derived, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
+import { Advanced, Button, component, derived, fill, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
 import { canUse, orderBy } from "../looks.ts"
-import type { Board } from "./board.ts"
+import { pair, type Board } from "./board.ts"
 import { Toggle } from "./find.ts"
 import { fieldLabel } from "./words.ts"
 
@@ -13,6 +13,7 @@ const words = {
   up: ["上移", "Move up"], down: ["下移", "Move down"], hide: ["隐藏", "Hide"], first: ["已在最前", "Already first"], last: ["已在最后", "Already last"],
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
+  layouts: ["布局：{names}", "Layout: {names}"], both: ["{fields}；{layouts}", "{fields}; {layouts}"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
 
@@ -95,17 +96,27 @@ const Display = component({
     ]
     const customized = view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
+    const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
+    const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : []
+    const layoutNames = fill(words.layouts, { names: [others.map(one => one.name.zh).join("、"), others.map(one => one.name.en).join(", ")] }), fieldNames = board.alone ? words.moreSolo : words.moreTeam
     return [
-      h(PropertyList, { label: words.display, properties: arrange }),
-      h(OptionSwitch, { label: words.levels, on: levelsOn, change: next => board.set({ levels: next }) }),
-      h(OptionSwitch, { label: words.done, on: doneOn, change: next => board.set({ done: next ? "all" : 0 }) }),
-      h(OptionSwitch, { label: words.canceled, on: canceledOn, change: next => board.set({ showCanceled: next }) }),
-      h(OptionSwitch, { label: words.archived, on: archivedOn, change: next => board.set({ showArchived: next }) }),
-      h(PropertyList, { label: words.fields, properties: shownFields }),
+      arranged.length > 0 && h(PropertyList, { label: words.display, properties: arranged }),
+      takes("levels") && h(OptionSwitch, { label: words.levels, on: levelsOn, change: next => board.set({ levels: next }) }),
+      takes("closed") && [
+        h(OptionSwitch, { label: words.done, on: doneOn, change: next => board.set({ done: next ? "all" : 0 }) }),
+        h(OptionSwitch, { label: words.canceled, on: canceledOn, change: next => board.set({ showCanceled: next }) }),
+        h(OptionSwitch, { label: words.archived, on: archivedOn, change: next => board.set({ showArchived: next }) }),
+      ],
+      takes("fields") && h(PropertyList, { label: words.fields, properties: shownFields }),
       h(Advanced, {
-        holds: board.alone ? words.moreSolo : words.moreTeam, changed: rareOn.length, place: "board/display/rare",
-        onReset: () => { board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) }) },
-      }, rare.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) }))),
+        holds: !others.length ? fieldNames : rareFields.length ? fill(words.both, { fields: fieldNames, layouts: layoutNames }) : layoutNames,
+        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced"), place: "board/display/rare",
+        onReset: () => { if (guest?.level === "advanced") board.show("list"); board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) }) },
+      }, [
+        ...rareFields.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })),
+        ...others.map(({ layout, name }) => h(Toggle, { key: `layout:${layout}`, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })),
+        ...board.offered().map(({ id, icon, label, onPress }) => h(Button, { key: id, ...icon && { icon }, label, onPress })),
+      ]),
       customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]
   }

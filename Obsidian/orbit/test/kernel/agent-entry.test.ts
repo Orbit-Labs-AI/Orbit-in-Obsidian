@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
-import { accept, add, added, base, deskModule, drive, fetchTitle, given, hang, id, notes, rename, send, settle, split, stamp, start, title, trash, words } from "./review/desk.ts";
+import { accept, add, added, base, deskModule, drive, erase, fetchTitle, given, hang, id, notes, rename, send, settle, split, stamp, start, title, trash, words } from "./review/desk.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
 
@@ -128,6 +128,29 @@ test("an implicit notification during a receipt belongs to the active agent, not
   await world.finish(run.call(mail.deliver, { id: "notify" }));
   assert.deepEqual(heard, [agent.id]);
   assert.throws(() => mail.context.emit(mail.saved, "wrong", mail.context.own), { code: "not-allowed" });
+});
+
+test("a live entry reads a row now, never a deleted row or an expired or unknown run", { tags: ["ops.check-access"] }, async () => {
+  const { make, run, entry, stop, me, world } = await setup();
+  const kept = await make(), gone = await make("gone");
+  assert.equal(entry.get(run, notes, kept)?.title, "first");
+  assert.equal(entry.get(run, notes, gone)?.title, "gone");
+  await world.finish(me.call(erase, { id: gone }, { expect: me.get(notes, gone)!.$.revision }));
+  assert.equal(entry.get(run, notes, gone), undefined);
+  assert.equal(entry.get(me, notes, kept), undefined);
+  assert.equal(entry.get({ ...run }, notes, kept), undefined);
+  stop.abort();
+  assert.equal(entry.get(run, notes, kept), undefined);
+  assert.equal(me.get(notes, kept)?.title, "first");
+});
+
+test("an immediate private read counts against the whole run", { tags: ["ops.check-access"] }, async () => {
+  const { make, run, entry, orbit, me, world } = await setup();
+  const id = await make("mine"), row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  assert.equal(entry.get(run, notes, id)?.title, "mine");
+  assert.equal(entry.drew(run), true);
+  await assert.rejects(world.finish(run.call(add, { title: "copy" })), { code: "private" });
 });
 
 test("only agent and tool can obtain the declared entry, and only a live caller of this Orbit can launch it", { tags: ["ops.operator-attribution"] }, async () => {
