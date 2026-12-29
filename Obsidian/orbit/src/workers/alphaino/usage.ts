@@ -1,4 +1,5 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { ExchangeEvidence, ExchangeUsage } from "../../contracts/door.ts";
 
 type Part = Record<string, unknown>;
@@ -30,6 +31,7 @@ export interface ReportedCounts {
   readonly read?: unknown;
   readonly reread?: unknown;
   readonly cacheWrite?: unknown;
+  readonly toolUseInput?: unknown;
   readonly written?: unknown;
   readonly answer?: unknown;
   readonly thinking?: unknown;
@@ -58,6 +60,7 @@ export function evaluateUsageCounts(
     read: rawRead,
     reread: rawReread = 0,
     cacheWrite: rawCacheWrite = 0,
+    toolUseInput: rawToolUseInput = 0,
     written: rawWritten,
     answer: rawAnswer,
     thinking: rawThinking,
@@ -66,27 +69,28 @@ export function evaluateUsageCounts(
   if ((input !== undefined && rawRead !== undefined) || (rawWritten !== undefined && rawAnswer !== undefined)) {
     return { status: "unknown", reason: "ambiguous" };
   }
-  if (!isNonNegativeSafeInt(rawReread) || !isNonNegativeSafeInt(rawCacheWrite)) {
+  if (!isNonNegativeSafeInt(rawReread) || !isNonNegativeSafeInt(rawCacheWrite) || !isNonNegativeSafeInt(rawToolUseInput)) {
     return { status: "unknown", reason: "ambiguous" };
   }
 
-  let read: number;
+  let baseRead: number;
   if (input !== undefined) {
     if (!isNonNegativeSafeInt(input) || rawReread + rawCacheWrite > input) {
       return { status: "unknown", reason: "ambiguous" };
     }
-    read = input - rawReread - rawCacheWrite;
+    baseRead = input - rawReread - rawCacheWrite;
   } else if (rawRead !== undefined) {
     if (!isNonNegativeSafeInt(rawRead)) {
       return { status: "unknown", reason: "ambiguous" };
     }
-    read = rawRead;
+    baseRead = rawRead;
   } else {
     return { status: "unknown", reason: "partial-output" };
   }
 
   const reread = rawReread;
   const cacheWrite = rawCacheWrite;
+  const read = baseRead + rawToolUseInput;
   const totalInput = read + reread + cacheWrite;
   if (!isNonNegativeSafeInt(read) || !isNonNegativeSafeInt(totalInput)) {
     return { status: "unknown", reason: "ambiguous" };
@@ -138,8 +142,9 @@ export function evaluateUsageCounts(
   if (total !== undefined && (!isNonNegativeSafeInt(total) || total !== totalInput + written)) {
     return { status: "unknown", reason: "ambiguous" };
   }
+  const toolUseIncluded = rawToolUseInput > 0 && reported.input === read;
   if (
-    reported.input !== read ||
+    (reported.input !== baseRead && !toolUseIncluded) ||
     reported.cacheRead !== reread ||
     reported.cacheWrite !== cacheWrite ||
     reported.output !== written
@@ -147,7 +152,17 @@ export function evaluateUsageCounts(
     return { status: "unknown", reason: "ambiguous" };
   }
 
-  const costMicrodollars = isModelPriced(model) ? ceilMicrodollars(reported.cost.total) : null;
+  let costDollars = reported.cost.total;
+  if (isModelPriced(model) && rawToolUseInput > 0 && !toolUseIncluded) {
+    const repriced: AssistantMessage["usage"] = {
+      ...reported,
+      input: read,
+      totalTokens: totalInput + written,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    costDollars = calculateCost(model, repriced).total;
+  }
+  const costMicrodollars = isModelPriced(model) ? ceilMicrodollars(costDollars) : null;
   if (isModelPriced(model) && costMicrodollars === null) {
     return { status: "unknown", reason: "ambiguous" };
   }
@@ -176,7 +191,7 @@ export abstract class UsageObserver {
     this.sawUsage = true;
     this.lastCounts = counts;
     if (fresh) this.stale = false;
-    for (const field of [counts.input, counts.read, counts.reread, counts.cacheWrite, counts.written, counts.answer, counts.thinking, counts.total]) {
+    for (const field of [counts.input, counts.read, counts.reread, counts.cacheWrite, counts.toolUseInput, counts.written, counts.answer, counts.thinking, counts.total]) {
       if (field !== undefined && !isNonNegativeSafeInt(field)) this.doubt();
     }
   }
@@ -261,6 +276,7 @@ export class GoogleUsage extends UsageObserver {
       this.record({
         input: optCount(meta.promptTokenCount),
         reread: optCount(meta.cachedContentTokenCount),
+        toolUseInput: optCount(meta.toolUsePromptTokenCount),
         answer: optCount(meta.candidatesTokenCount),
         thinking: optCount(meta.thoughtsTokenCount),
         total: optCount(meta.totalTokenCount),

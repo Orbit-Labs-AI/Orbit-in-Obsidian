@@ -5,7 +5,7 @@ import type * as Wire from "../../shared/model/session.ts";
 
 export type { RouteFailureReason, WorkerStreamReply } from "../../shared/model/exchange.ts";
 
-export type { Call, Command, Decision, HostReply, Receipt, Uncertain } from "../../shared/model/session.ts";
+export type { Call, Command, Decision, HostReply, Receipt, ToolSpec, Uncertain } from "../../shared/model/session.ts";
 export type Route = Omit<Wire.Call, "text" | "pictures">;
 export type Operation = Wire.Operation<JsonObject>;
 export type Reply = Wire.HostReply | WorkerStreamReply;
@@ -22,6 +22,23 @@ export function isOperation(value: unknown): value is Operation {
 export function operationOf(value: unknown): Operation {
   if (!isOperation(value)) throw new Error("Invalid operation");
   return { operation: value.operation, input: value.input };
+}
+
+export function isToolSpec(value: unknown): value is Wire.ToolSpec {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { name, description, parameters } = value as { name?: unknown; description?: unknown; parameters?: unknown };
+  return typeof name === "string" && name.trim().length > 0 && name.length <= 80 && !/[\0\uD800-\uDFFF]/u.test(name)
+    && typeof description === "string" && description.length <= 4_000 && !/[\0\uD800-\uDFFF]/u.test(description)
+    && !!parameters && typeof parameters === "object" && !Array.isArray(parameters) && isJsonValue(parameters);
+}
+
+export function validTools(tools: unknown): tools is readonly Wire.ToolSpec[] {
+  if (!Array.isArray(tools) || tools.length > 20 || !tools.every(isToolSpec)) return false;
+  return new Set(tools.map(tool => tool.name)).size === tools.length;
+}
+
+export function sameTools(a: readonly Wire.ToolSpec[] | undefined, b: readonly Wire.ToolSpec[] | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 export function isStreamReply(reply: Reply): reply is WorkerStreamReply {

@@ -1,8 +1,9 @@
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { isJsonValue } from "@earendil-works/chord/json";
+import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type JsonObject, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { bool, map, obj, str, unknown } from "@earendil-works/pi-schema";
-import { isOperation, isStreamReply, operationOf, type Operation, type Reply, type Route, type RouteFailureReason, type Send } from "./protocol.ts";
+import { isOperation, isStreamReply, operationOf, type Operation, type Reply, type Route, type RouteFailureReason, type Send, type ToolSpec } from "./protocol.ts";
 import { resolveRouteModel } from "./providers.ts";
 import { createRoutedStream, type Received } from "./stream.ts";
 import { noUsage } from "./usage.ts";
@@ -24,8 +25,12 @@ interface Pending {
   fail?(reason: RouteFailureReason): void;
 }
 
+const objectOf = (args: unknown): JsonObject =>
+  args !== null && typeof args === "object" && !Array.isArray(args) && isJsonValue(args) ? args : {};
+
 export class Exchange {
   readonly send: Send;
+  readonly #registry = createRegistry();
   call: Route | undefined;
   cancelling = false;
   failureReason: RouteFailureReason | undefined;
@@ -33,6 +38,7 @@ export class Exchange {
 
   constructor(send: Send) {
     this.send = send;
+    this.installTools();
   }
 
   models(): Models {
@@ -51,8 +57,24 @@ export class Exchange {
   }
 
   registry() {
-    const registry = createRegistry();
-    registry.install(defineExtension({
+    return this.#registry;
+  }
+
+  installTools(tools?: readonly ToolSpec[]): void {
+    if (tools !== undefined) {
+      this.#registry.install(defineExtension({
+        name: "orbit",
+        tools: tools.map(tool => defineTool({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          replay: "unsafe",
+          execute: (args, { taskId }, context) => this.operate(taskId, { operation: tool.name, input: objectOf(args) }, context.abortSignal),
+        })),
+      }));
+      return;
+    }
+    this.#registry.install(defineExtension({
       name: "orbit",
       tools: [defineTool({
         name: "invoke", description: "Request a declared Orbit operation",
@@ -71,7 +93,6 @@ export class Exchange {
         },
       })],
     }));
-    return registry;
   }
 
   receive(reply: Reply): Received {
