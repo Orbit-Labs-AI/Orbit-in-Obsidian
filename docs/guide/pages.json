@@ -1221,13 +1221,13 @@
     {
       "id": "export",
       "group": "write",
-      "en": "Make a PDF or Word document",
-      "zh": "导出 PDF 和 Word",
+      "en": "Make a PDF, Word or Markdown file",
+      "zh": "导出 PDF、Word 或 Markdown",
       "question": {
         "en": "How do I turn a note into a good-looking file?",
         "zh": "怎样把一篇笔记变成好看的文件？"
       },
-      "lines": 60,
+      "lines": 75,
       "old": [],
       "sections": [
         {
@@ -1236,9 +1236,9 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": ["export.word"],
-          "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
-          "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
+          "owns": ["export.word", "export.markdown", "export.markdown-copy", "export.markdown-look"],
+          "says": "PDF to hand on, Word to go on writing, and Markdown for GitHub, another editor or a mail.",
+          "platforms": "PDF needs a computer until content-40 is repaired; Word and Markdown open on tablet and phone too."
         },
         {
           "id": "page",

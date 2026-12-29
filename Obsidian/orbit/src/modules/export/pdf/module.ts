@@ -1,4 +1,4 @@
-import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
+import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, MarkdownMemory, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
 import { defaultPaperForLanguage } from "../word/themes.ts";
@@ -25,6 +25,7 @@ export class ExportPdfModule {
   readonly activeJobs = new Set<PrintDocument>();
   readonly engineHost: PdfEngineHost;
   settings: PdfSettings = { ...DEFAULT_SETTINGS };
+  markdown: MarkdownMemory = { reader: "github", as: "folder" };
   cssVersion = 0;
   unloaded = false;
   readonly #memory: ExportMemory;
@@ -123,13 +124,18 @@ export class ExportPdfModule {
   async load(): Promise<void> {
     const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.getLanguage()));
     this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
+    this.markdown = {
+      reader: own.markdownReader === "plain" ? "plain" : "github",
+      as: own.markdownAs === "archive" ? "archive" : "folder",
+    };
   }
 
-  async rememberSettings(next: PdfSettings | null, dir?: string): Promise<void> {
+  async rememberSettings(next: PdfSettings | null, dir?: string, markdown?: Partial<MarkdownMemory>): Promise<void> {
     if (this.unloaded) return;
     this.settings = { ...this.settings, ...next, ...this.#choices, lastDir: dir || this.settings.lastDir };
+    if (markdown) this.markdown = { ...this.markdown, ...markdown };
     const { replaceBuiltin: _replaceBuiltin, customCss: _customCss, ...memory } = this.settings;
-    await this.#memory.write(memory);
+    await this.#memory.write({ ...memory, markdownReader: this.markdown.reader, markdownAs: this.markdown.as });
   }
 
   choose(next: ExportChoices): void {

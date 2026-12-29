@@ -1,6 +1,9 @@
 import type { ExportNoteRef, Formula, PdfPrintOptions } from "../../platform/export-adapter.ts";
+import type { MarkdownBundle } from "../../platform/markdown-place.ts";
 import type { StillTheme } from "../../shared/still-theme.ts";
 import { asWritten, counted, derived, fill, state, type Life, type Live, type State, type Words } from "../../ui/index.ts";
+import { exportFolderPath } from "./markdown/look.ts";
+import type { MarkdownChoices } from "./markdown/parts.ts";
 import type { ExportModule } from "./module.ts";
 import { Options } from "./options.ts";
 import type { PrintDocument } from "./pdf/engine.ts";
@@ -11,7 +14,7 @@ import { settingsKey } from "./pdf/settings.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "./word/themes.ts";
 
-export type Format = "pdf" | "docx";
+export type Format = "pdf" | "docx" | "md";
 type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
@@ -40,6 +43,14 @@ export class ExportSession {
   readonly range = state("");
   readonly printed = state<Printed | null>(null);
   readonly look = state<Look | null>(null);
+  readonly mdReader: State<string>;
+  readonly mdAs: State<string>;
+  readonly mdProperties = state<readonly string[]>([]);
+  readonly mdAllProperties = state<readonly string[]>([]);
+  readonly mdIncludeEmbeds = state(true);
+  readonly mdMode = state("preview");
+  readonly mdFile = state("0");
+  readonly mdBundle = state<MarkdownBundle | null>(null);
   readonly drawing = state(false);
   readonly failed = state<Words | null>(null);
   readonly doing = state<Words | null>(null);
@@ -47,6 +58,7 @@ export class ExportSession {
   /** Whether the look at Word shows the document to its end. */
   readonly whole = state(true);
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
+  readonly #mdKey: Live<string>;
   readonly #module: ExportModule;
   readonly #life: Life;
   /** The page whose number was pressed last. */
@@ -55,6 +67,8 @@ export class ExportSession {
   #filled: PdfPreview | null = null;
   #job: { readonly theme: string; readonly print: PrintDocument } | null = null;
   #work: Promise<void> | null = null;
+  #mdBundledKey: string | null = null;
+  #mdAbort: AbortController | null = null;
 
   constructor(module: ExportModule, life: Life, files: readonly ExportNoteRef[], title: string, format: Format) {
     this.#module = module;
@@ -63,15 +77,36 @@ export class ExportSession {
     this.title = title;
     this.options = new Options(module.settings, module.ui.here.win.peek().document);
     this.format = state(format);
+    this.mdReader = state<string>(module.pdf.markdown.reader);
+    this.mdAs = state<string>(module.wordAdapter.isMobile ? "archive" : module.pdf.markdown.as);
     this.chosen = derived(() => parsePageRange(this.pages.value === "some" && !this.separate ? this.range.value : "", this.printed.value?.info.pages ?? 0));
-    life.own(() => { this.#drop(); });
+    this.#mdKey = derived(() => JSON.stringify([
+      this.mdReader.value,
+      this.mdAs.value,
+      this.files.length > 1 ? this.options.text("multiMode").value : "merge",
+      this.mdProperties.value,
+      this.mdIncludeEmbeds.value,
+    ]));
+    life.own(() => { this.#drop(); this.#mdAbort?.abort(); });
     const key = derived(() => settingsKey(this.options.now.value));
     life.effect(() => { if (key.value !== this.printed.peek()?.key && this.#filled) return life.after(SETTLES_MS, () => { this.draw(); }); });
     life.effect(() => { this.#choose(); });
-    life.effect(() => { const { isWord } = this; this.failed.value = null; if (isWord && !this.look.peek()) this.draw(); });
+    life.effect(() => {
+      const { isWord, isMarkdown } = this;
+      this.failed.value = null;
+      if (isWord && !this.look.peek()) this.draw();
+      if (isMarkdown && this.#mdBundledKey !== this.#mdKey.peek()) this.draw();
+    });
+    life.effect(() => {
+      const next = this.#mdKey.value;
+      if (!this.isMarkdown || next === this.#mdBundledKey) return;
+      this.#mdAbort?.abort();
+      this.draw();
+    });
   }
 
   get isWord() { return this.format.value === "docx"; }
+  get isMarkdown() { return this.format.value === "md"; }
   get separate() { return this.files.length > 1 && this.options.text("multiMode").value === "separate"; }
 
   /** The place of the pages has come, or has come again after a look at Word. */
@@ -102,12 +137,13 @@ export class ExportSession {
     this.#preview?.choose(ok && some ? holds(ranges) : null);
   }
 
-  refuse(): Words | null { return !this.isWord && !this.chosen.value.ok ? words.outside : null; }
+  refuse(): Words | null { return !this.isWord && !this.isMarkdown && !this.chosen.value.ok ? words.outside : null; }
 
   /** False if the person has thought better of it in the file dialog. */
   async save(): Promise<boolean> {
     try {
-      return await (this.format.peek() === "docx" ? this.#saveWord() : this.separate ? this.#saveEach() : this.#saveOne());
+      const format = this.format.peek();
+      return await (format === "md" ? this.#saveMarkdown() : format === "docx" ? this.#saveWord() : this.separate ? this.#saveEach() : this.#saveOne());
     } catch (error) {
       if (this.#life.ended) return true;
       throw new Error(this.#module.inLanguage(inWords(error)).replace(/[。.]$/, ""));
@@ -122,7 +158,7 @@ export class ExportSession {
     return this.#work ??= this.#alone(async () => {
       const format = this.format.peek();
       this.drawing.value = true;
-      try { await (format === "docx" ? this.#inspect() : this.#print()); } catch (error) {
+      try { await (format === "md" ? this.#bundleMarkdown() : format === "docx" ? this.#inspect() : this.#print()); } catch (error) {
         if (!this.#life.ended && format === this.format.peek()) { console.error(error); this.failed.value = inWords(error); }
         throw error;
       } finally { this.drawing.value = false; }
@@ -133,8 +169,86 @@ export class ExportSession {
   async #alone(work: () => Promise<void>) {
     try { await work(); } finally {
       this.#work = null;
-      if (!this.#life.ended && !this.failed.peek() && (this.format.peek() === "docx" ? !this.look.peek() : this.#preview && this.#preview !== this.#filled)) this.draw();
+      const format = this.format.peek();
+      if (!this.#life.ended && !this.failed.peek() && (format === "md" ? this.#mdBundledKey !== this.#mdKey.peek() : format === "docx" ? !this.look.peek() : this.#preview && this.#preview !== this.#filled)) this.draw();
     }
+  }
+
+  async #bundleMarkdown() {
+    for (;;) {
+      const key = this.#mdKey.peek();
+      if (this.#life.ended || this.format.peek() !== "md" || (this.#mdBundledKey === key && this.mdBundle.peek())) return;
+      const make = this.#module.markdown?.bundle;
+      if (!make) throw new Error("Markdown export is not available.");
+      const as: "folder" | "archive" = this.#module.wordAdapter.isMobile ? "archive" : (this.mdAs.peek() === "archive" ? "archive" : "folder");
+      const reader: "github" | "plain" = this.mdReader.peek() === "plain" ? "plain" : "github";
+      const several: "merge" | "separate" = this.files.length > 1 && this.options.text("multiMode").peek() === "separate" ? "separate" : "merge";
+      const properties = this.mdProperties.peek();
+      const includeEmbeds = this.mdIncludeEmbeds.peek();
+      const choices: MarkdownChoices = {
+        reader, as, several, properties,
+        ...includeEmbeds ? {} : { includeEmbeds: false },
+      };
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      this.#mdAbort = controller;
+      if (this.#life.signal.aborted) controller.abort();
+      else this.#life.signal.addEventListener("abort", abort, { once: true });
+      try {
+        const bundle = await make(this.files, this.title, choices, { signal: controller.signal, onProgress() {} });
+        if (this.#life.ended || this.format.peek() !== "md") return;
+        if (key !== this.#mdKey.peek()) continue;
+        if (!properties.length) {
+          const found = bundle.stays.filter(s => s.kind === "property").flatMap(s => s.what).filter(name => name && name !== "---");
+          if (found.length) {
+            const known = new Set(this.mdAllProperties.peek());
+            const added = found.filter(name => !known.has(name));
+            if (added.length) this.mdAllProperties.value = [...this.mdAllProperties.peek(), ...added];
+          }
+        }
+        const index = Number(this.mdFile.peek()) || 0;
+        if (index >= bundle.texts.length) this.mdFile.value = "0";
+        this.#mdBundledKey = key;
+        this.mdBundle.value = bundle;
+        return;
+      } catch (error) {
+        if (controller.signal.aborted && !this.#life.ended && key !== this.#mdKey.peek()) continue;
+        throw error;
+      } finally {
+        this.#life.signal.removeEventListener("abort", abort);
+        if (this.#mdAbort === controller) this.#mdAbort = null;
+      }
+    }
+  }
+
+  async #saveMarkdown(): Promise<boolean> {
+    await this.#settle();
+    if (this.#life.ended) return true;
+    const bundle = this.mdBundle.peek();
+    if (!bundle || this.#mdBundledKey !== this.#mdKey.peek()) throw new Error("Markdown could not be prepared.");
+    const place = this.#module.markdown?.place;
+    if (!place) throw new Error("Markdown export is not available.");
+    const mobile = this.#module.wordAdapter.isMobile;
+    const as: "folder" | "archive" = mobile ? "archive" : (this.mdAs.peek() === "archive" ? "archive" : "folder");
+    const reader: "github" | "plain" = this.mdReader.peek() === "plain" ? "plain" : "github";
+    const target = await place.pick(bundle, as, this.#module.settings.lastDir || "");
+    if (this.#life.ended) return true;
+    if (!target) return false;
+    const { multiMode, openAfterExport } = this.options.now.peek();
+    const dir = mobile ? undefined : (as === "archive" ? (await this.#module.desktop()).dirnamePath(target) : target);
+    await this.#module.pdf.rememberSettings({ ...this.#module.settings, multiMode, openAfterExport }, dir, { reader, as });
+    const written = await place.write(bundle, as, target, {
+      signal: this.#life.signal,
+      onProgress: (at, all) => { this.#count(at, all); },
+    });
+    if (this.#life.ended) return true;
+    if (!written.length) return false;
+    const outPath = as === "archive" ? written[0]! : exportFolderPath(target, written[0]!);
+    this.#told(as === "archive" ? 1 : written.length, outPath);
+    if (!mobile && openAfterExport && !this.#life.ended) {
+      (await this.#module.desktop()).openPath(outPath);
+    }
+    return true;
   }
 
   async #inspect() {

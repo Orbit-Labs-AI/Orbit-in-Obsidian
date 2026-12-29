@@ -72,7 +72,11 @@ export interface PdfSettings {
 }
 
 export type ExportChoices = Pick<PdfSettings, "replaceBuiltin" | "customCss">;
-export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices>;
+export type MarkdownMemory = { readonly reader: "github" | "plain"; readonly as: "folder" | "archive" };
+export type ExportDialogMemory = Omit<PdfSettings, keyof ExportChoices> & {
+  readonly markdownReader?: "github" | "plain";
+  readonly markdownAs?: "folder" | "archive";
+};
 
 export interface PdfPrintOptions extends PdfSettings {
   pageRange?: string | undefined;

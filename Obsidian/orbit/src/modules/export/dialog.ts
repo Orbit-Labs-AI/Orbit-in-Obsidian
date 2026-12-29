@@ -1,5 +1,6 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
 import { asWritten, counted, Disclosure, EditableWord, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, type Change, type Child, type Fold, type Life, type Place, type Words } from "../../ui/index.ts";
+import { drawMarkdownLook, markdownAlerts, markdownBar, markdownFacts, markdownFolds } from "./markdown/look.ts";
 import type { ExportModule } from "./module.ts";
 import { more, PAPER_CHOICES, saving } from "./options.ts";
 import { MAX_PAGE_MM } from "./pdf/settings.ts";
@@ -80,7 +81,8 @@ function sizeWord({ options }: ExportSession): Child {
 }
 
 function facts(session: ExportSession, module: ExportModule): Child {
-  const { options, isWord, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
+  const { options, isWord, isMarkdown, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
+  if (isMarkdown) return markdownFacts(session, module);
   const several = session.files.length > 1 ? [word("several", words.several, { options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }], value: options.text("multiMode") })] : [];
   if (isWord) return several.length ? listed(several) : module.wordAdapter.isMobile && sentence(words.vault, {}, "side");
   return listed([
@@ -91,20 +93,25 @@ function facts(session: ExportSession, module: ExportModule): Child {
   ]);
 }
 
-function preview(session: ExportSession): Child {
-  const { isWord } = session, why = session.failed.value, look = session.look.value, doing = session.doing.value, stands = isWord ? look : session.printed.value;
+function preview(session: ExportSession, module: ExportModule): Child {
+  const { isWord, isMarkdown } = session, why = session.failed.value, look = session.look.value, md = session.mdBundle.value, doing = session.doing.value;
+  const stands = isMarkdown ? md : isWord ? look : session.printed.value;
   return [
-    !isWord ? place("pdf", (element, life) => { element.dataset.sheets = ""; session.show(element, life); })
+    isMarkdown && markdownAlerts(session),
+    isMarkdown && markdownBar(session),
+    isMarkdown ? place("md", (element, life) => { element.dataset.markdown = ""; drawMarkdownLook(element, life, session, module); })
+      : !isWord ? place("pdf", (element, life) => { element.dataset.sheets = ""; session.show(element, life); })
       : look ? place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula, look.found.later); })
       : place("blank", () => {}),
     why ? h(FailedState, { key: "failed", cause: fill(words.noLook, { why }), retry: { label: words.again, onPress: () => { session.draw(); } } })
-      : (doing || session.drawing.value || !stands) && h(LoadingState, { key: "waits", kind: "inline", label: doing ?? (isWord ? words.reading : words.drawing), delay: stands && !doing ? PATIENT_MS : 0, deadline: 0 }),
+      : (doing || session.drawing.value || !stands) && h(LoadingState, { key: "waits", kind: "inline", label: doing ?? (isWord || isMarkdown ? words.reading : words.drawing), delay: stands && !doing ? PATIENT_MS : 0, deadline: 0 }),
     isWord && look && !session.whole.value && sentence(words.goesOn, {}, "side"),
   ];
 }
 
 function folds(session: ExportSession, module: ExportModule): readonly Fold[] {
-  const { options, isWord } = session, omissions = session.look.value?.found.omissions ?? [], { length: count } = omissions;
+  const { options, isWord, isMarkdown } = session, omissions = session.look.value?.found.omissions ?? [], { length: count } = omissions;
+  if (isMarkdown) return markdownFolds(session, module);
   if (!isWord) return more.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) }));
   return [
     ...count ? [{ id: "changes", says: fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") }), draw: () => omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")) }] : [],
@@ -113,9 +120,9 @@ function folds(session: ExportSession, module: ExportModule): readonly Fold[] {
 }
 
 /** What a person should know before the file leaves, each with the word that changes it. */
-function told({ options, isWord, vaultLinks }: ExportSession): Child {
+function told({ options, isWord, isMarkdown, vaultLinks }: ExportSession): Child {
   const count = options.changed.value, plain = options.text("internalLinks");
-  if (isWord) return null;
+  if (isWord || isMarkdown) return null;
   return [
     count > 0 && sentence(words.changed, { count: asWritten(String(count)), reset: word("reset", words.resets, { turn: () => { options.reset(); } }, words.reset) }, "side"),
     plain.value === "obsidian" && vaultLinks.value > 0 && sentence(words.links, { plain: word("plain", words.linksName, { turn: () => { plain.value = "plain"; } }, words.plain) }, "side"),
@@ -125,15 +132,21 @@ function told({ options, isWord, vaultLinks }: ExportSession): Child {
 /** The window of one export. The same notes are never open twice. */
 export function openSession(module: ExportModule, files: readonly ExportNoteRef[], title: string, format: Format): void {
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
+  const formatOptions = module.canPrint
+    ? [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }, { id: "md", label: asWritten("Markdown") }]
+    : [{ id: "docx", label: asWritten("Word") }, { id: "md", label: asWritten("Markdown") }];
   const layer = openDialog(here, host.life, {
     key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "large",
-    draw: () => [
-      module.canPrint && h(Segmented, { key: "format", label: words.format, value: session.format, options: [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }] }),
-      facts(session, module),
-      preview(session),
-      h(Disclosure, { key: "rare", label: words.rare, place: session.isWord ? "export.word" : "export.pdf", folds: folds(session, module) }),
-      told(session),
-    ],
+    draw: () => {
+      const rare = folds(session, module);
+      return [
+        h(Segmented, { key: "format", label: words.format, value: session.format, options: formatOptions }),
+        facts(session, module),
+        preview(session, module),
+        rare.length > 0 && h(Disclosure, { key: "rare", label: words.rare, place: session.isMarkdown ? "export.markdown" : session.isWord ? "export.word" : "export.pdf", folds: rare }),
+        told(session),
+      ];
+    },
     save: { label: words.save, run: () => session.save(), refuse: () => session.refuse(), stops: true },
     onClose: () => { life.end(); if (layer) module.dialogs.delete(layer); },
   });

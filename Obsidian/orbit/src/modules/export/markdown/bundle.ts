@@ -130,7 +130,34 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     for (const path of roots) await read(path);
     const parts: { title: string; text: string }[] = [];
     const titles = roots.map(path => path.split("/").at(-1)!.replace(/\.md$/i, ""));
-    const sections = tools.slugs(titles);
+    const headingsOf = (path: string) => parse(loaded.get(path)!.text).roots.flatMap(b => b.kind === "heading" ? [b.title] : []);
+    const merged = !many && roots.length > 1;
+    const titleSlugs = new Map<string, string>();
+    const headingSlugs = new Map<string, { readonly heads: readonly string[]; readonly slugs: readonly string[] }>();
+    if (merged) {
+      const combined: string[] = [];
+      const offsets: { readonly path: string; readonly titleAt: number; readonly start: number; readonly heads: readonly string[] }[] = [];
+      for (const [i, rootPath] of roots.entries()) {
+        const heads = headingsOf(rootPath);
+        const titleAt = combined.length;
+        combined.push(titles[i]!);
+        const start = combined.length;
+        combined.push(...heads);
+        offsets.push({ path: rootPath, titleAt, start, heads });
+      }
+      const allSlugs = tools.slugs(combined);
+      for (const entry of offsets) {
+        titleSlugs.set(entry.path, allSlugs[entry.titleAt]!);
+        headingSlugs.set(entry.path, { heads: entry.heads, slugs: allSlugs.slice(entry.start, entry.start + entry.heads.length) });
+      }
+    } else {
+      const slugs = tools.slugs(titles);
+      for (const [i, rootPath] of roots.entries()) {
+        titleSlugs.set(rootPath, slugs[i]!);
+        const heads = headingsOf(rootPath);
+        headingSlugs.set(rootPath, { heads, slugs: tools.slugs(heads) });
+      }
+    }
     const keep = new Set(choices.properties);
     for (const [index, path] of roots.entries()) {
       const note = loaded.get(path)!, to = names.notes.get(path)!;
@@ -175,12 +202,14 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
         const target = destination(from, ref);
         if (!target || !names.notes.has(target) || ref.block) return null;
         const file = target !== path && many ? relativeLink(to, names.notes.get(target)!) : "";
-        if (!ref.heading) return file || (target !== path ? "#" + sections[roots.indexOf(target)] : null);
-        const heads = parse(loaded.get(target)!.text).roots.flatMap(b => b.kind === "heading" ? [b.title] : []);
-        const at = heads.indexOf(ref.heading);
-        return at < 0 ? null : file + "#" + encodeURIComponent(tools.slugs(heads)[at]!);
+        if (!ref.heading) return file || (target !== path ? "#" + encodeURIComponent(titleSlugs.get(target)!) : null);
+        const info = headingSlugs.get(target);
+        if (!info) return null;
+        let at = info.heads.indexOf(ref.heading);
+        if (at < 0 && ref.heading.includes("#")) at = info.heads.indexOf(ref.heading.split("#").at(-1)!.trim());
+        return at < 0 ? null : file + "#" + encodeURIComponent(info.slugs[at]!);
       };
-      const waysFor = (from: string, parents: readonly string[]): Ways & { inside(ref: NoteRef): Ways } => ({
+      const waysFor = (from: string, parents: readonly string[]): Ways => ({
         ...parents.length === 1 && { keep },
         along: ref => along(from, ref),
         link: ref => link(from, ref),

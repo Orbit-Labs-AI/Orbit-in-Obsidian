@@ -2,10 +2,18 @@ import type { ExportHostAdapter, ExportNoteRef, PdfDesktopBackend, PdfSettings }
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { counted, toast, type Screens, type Words } from "../../ui/index.ts";
 import { openSession } from "./dialog.ts";
+import type { ShowMarkdown } from "./markdown/look.ts";
+import type { MakeBundle, MarkdownPlace } from "./markdown/parts.ts";
 import { fontChoices } from "./pdf/fonts.ts";
 import { ExportPdfModule, type ExportMemory } from "./pdf/module.ts";
 import { inspectNotesForWord, runExportOperation, type ExportRunInput, type ExportRunOutput, type ExportRunProgress, type WordInspectionResult } from "./run.ts";
 import { notMade, wasSaved, type Format } from "./session.ts";
+
+export interface MarkdownRuntime {
+  readonly bundle: MakeBundle;
+  readonly place?: MarkdownPlace;
+  readonly show?: ShowMarkdown;
+}
 
 /** Everything that exports: the dialog, the command without one, and what scripts call. */
 export class ExportModule {
@@ -13,13 +21,15 @@ export class ExportModule {
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: ExportPdfModule;
   readonly ui: Pick<Screens, "host" | "here">;
+  readonly markdown: MarkdownRuntime | undefined;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
+  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory, markdown?: MarkdownRuntime) {
     this.adapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
     this.wordAdapter = wordAdapter;
     this.ui = ui;
     this.pdf = new ExportPdfModule(this.adapter, memory);
+    this.markdown = markdown;
   }
 
   get settings(): PdfSettings { return this.pdf.settings; }
@@ -35,7 +45,7 @@ export class ExportModule {
   open(files: readonly ExportNoteRef[], format?: Format, from = files[0]!.path): void {
     const folder = from === files[0]!.path ? null : from.split("/").at(-1) || this.adapter.getVaultName();
     const several = this.inLanguage(counted(files.length, "篇笔记", "note", "notes"));
-    openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), this.canPrint ? format ?? "pdf" : "docx");
+    openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), this.canPrint ? format ?? "pdf" : format === "md" ? "md" : "docx");
   }
 
   /** A PDF with the last options: it only asks where to save. */
@@ -69,7 +79,8 @@ export class ExportModule {
     return runExportOperation(input, {
       adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
       rememberDir: dir => this.pdf.rememberSettings(null, dir),
-      fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
+      fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))),
+      ...this.markdown ? { markdown: this.markdown } : {}, ...options,
     });
   }
 

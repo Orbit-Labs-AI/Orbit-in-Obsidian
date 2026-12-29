@@ -1,6 +1,9 @@
 import type { DesktopExportFiles, ExportHostAdapter, ExportNoteRef, PdfMultiMode } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
-import type { ExportOmission } from "./note.ts";
+import { taken, type Taken } from "../../shared/outgoing.ts";
+import { exportFolderPath } from "./markdown/look.ts";
+import type { MakeBundle, MarkdownChoices, MarkdownPlace } from "./markdown/parts.ts";
+import type { ExportOmission, ExportOmissionKind } from "./note/omissions.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
@@ -33,6 +36,7 @@ export interface ExportRunInput {
   readonly destination?: string;
   readonly openAfter?: boolean;
   readonly title?: string;
+  readonly markdown?: Partial<MarkdownChoices>;
 }
 
 export interface ExportRunProgress {
@@ -60,6 +64,7 @@ export interface ExportRunDeps {
   readonly lastDir?: string;
   /** The East Asian fonts of this device, which a Word file may name. */
   readonly fonts?: ReadonlySet<string>;
+  readonly markdown?: { readonly bundle: MakeBundle; readonly place?: MarkdownPlace };
 }
 
 const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readonly en: string }>> = {
@@ -88,6 +93,19 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
     en: "Export was cancelled.",
   },
 };
+
+function omissionKind(kind: Taken): ExportOmissionKind {
+  switch (kind) {
+    case "property": return "properties";
+    case "comment": case "review": return "comment";
+    case "block-id": return "block-id";
+    case "orbit-mark": case "card-mark": case "mention": return "orbit-mark";
+    case "vault-link": case "local-address": return "vault-link";
+    case "attachment": return "picture-missing";
+    case "embed": return "embed-missing";
+    case "query": case "live-block": return "orbit-block-fallback";
+  }
+}
 
 function isZhLang(lang: string): boolean {
   const n = lang.trim().toLowerCase();
@@ -163,7 +181,49 @@ export async function runExportOperation(
   const separate = notes.length > 1 && input.multiMode === "separate";
 
   if (input.format === "markdown") {
-    throw new ExportRefusalError("unsupported-format", REFUSALS["unsupported-format"], zh);
+    const md = deps.markdown;
+    if (!md?.bundle || !md.place) {
+      throw new ExportRefusalError("unsupported-format", REFUSALS["unsupported-format"], zh);
+    }
+    const controller = new AbortController();
+    const runSignal = signal ?? controller.signal;
+    const as = wordAdapter.isMobile ? "archive" : (input.markdown?.as ?? "folder");
+    const choices: MarkdownChoices = {
+      reader: input.markdown?.reader ?? "github",
+      as,
+      several: input.markdown?.several ?? (separate ? "separate" : "merge"),
+      properties: input.markdown?.properties ?? [],
+      ...input.markdown?.includeEmbeds === false ? { includeEmbeds: false } : {},
+    };
+    const bundle = await md.bundle(notes, title, choices, {
+      signal: runSignal,
+      onProgress: (done, total) => onProgress?.({ done, total, current: notes[Math.min(done, notes.length) - 1]?.path ?? "", stage: "freeze" }),
+    });
+    checkAborted(signal, zh);
+    const omissions = bundle.stays.map(({ kind, what }): ExportOmission => ({
+      kind: omissionKind(kind),
+      count: what.length,
+      samples: what.filter(Boolean).slice(0, 5),
+      message: { zh: `${taken[kind].zh}（${what.length} 项）`, en: `${taken[kind].en} (${what.length})` },
+    }));
+    const target = input.destination ?? await md.place.pick(bundle, as, deps.lastDir || "");
+    checkAborted(signal, zh);
+    if (!target) return { written: [], bytes: 0, omissions, warnings: [] };
+    const written = await md.place.write(bundle, as, target, {
+      signal: runSignal,
+      onProgress: (done, total) => onProgress?.({ done, total, current: bundle.name, stage: "write" }),
+    });
+    const encoder = new TextEncoder();
+    const bytes = bundle.texts.reduce((sum, entry) => sum + encoder.encode(entry.text).byteLength, 0)
+      + bundle.files.reduce((sum, entry) => sum + entry.bytes, 0);
+    if (!wordAdapter.isMobile && written.length) {
+      const desktop = await adapter.desktop();
+      if (desktop) {
+        await deps.rememberDir?.(as === "archive" ? desktop.dirnamePath(target) : target);
+        if (input.openAfter) desktop.openPath(as === "archive" ? written[0]! : exportFolderPath(target, written[0]!));
+      }
+    }
+    return { written, bytes, omissions, warnings: [] };
   }
 
   if (input.format === "pdf") {

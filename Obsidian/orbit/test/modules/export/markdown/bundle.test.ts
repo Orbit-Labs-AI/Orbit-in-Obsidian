@@ -109,7 +109,7 @@ test("export.markdown: resolve a nested picture in its own folder and remove the
     }
     const ref = link("details"), inner = ways?.embed?.(ref);
     if (!inner) return result(raw, [{ from: 0, to: raw.length, kind: "embed", ref, what: "details", does: "out", insert: "" }]);
-    const child = (ways as Ways & { inside?: (to: NoteRef) => Ways }).inside?.(ref) ?? ways;
+    const child = ways?.inside?.(ref) ?? ways;
     const inside = nested.outgo(inner, child);
     return result(raw, [{ from: 0, to: raw.length, kind: "embed", ref, what: "details", inner: inside, does: "brought in", insert: "> " + inside.text }]);
   } };
