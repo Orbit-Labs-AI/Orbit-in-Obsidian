@@ -7,8 +7,8 @@ import { Device, World } from "../../kit/world/world.ts";
 
 const guardedSplit = {
   ...splitModule,
-  needs: [...splitModule.needs ?? [], accessModule],
-  gives: [...splitModule.gives ?? [], recordRule(panes, "owner"), recordRule(places, "owner"), recordRule(vaultRules, "owner")],
+  needs: [accessModule],
+  gives: [...splitModule.gives, recordRule(panes, "owner"), recordRule(places, "owner"), recordRule(vaultRules, "owner")],
 };
 const accessMod: Module = { of: accessModule, load: () => import("../../../src/modules/access/index.ts") };
 

@@ -372,7 +372,7 @@ export class Gate {
       return no("forbidden", "rights cannot be checked", "无法检查权限");
     }
     const owner = this.#homes.get(operation.id)?.home;
-    if (owner && !owner.of.guards && owner.living?.may) {
+    if (owner && !this.#guards.includes(owner) && owner.living?.may) {
       try {
         const asked = freeze({ by, via, operation, input, ...(changes ? { changes } : {}), ...(past && { past }) });
         owner.living.may(asked);
