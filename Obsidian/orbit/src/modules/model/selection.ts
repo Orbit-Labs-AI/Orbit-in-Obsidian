@@ -125,7 +125,7 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
   };
 
   const planFor = (model: ChatModel, { pictures = 0, bytes = 0 }: Wanted, wanted: string | undefined): Plan | Blocked => {
-    const route = routes.find(one => one.provider === model.provider && one.api === model.api), providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
+    const route = routes.find(one => one.provider === model.provider && one.api === model.api && one.methods.includes("api-key")), providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
     if (!route || !model.maxTokens) {
       return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
     }

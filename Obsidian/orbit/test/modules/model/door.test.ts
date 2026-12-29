@@ -24,12 +24,12 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet" } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) });
-  fake.register("alphaino", listsModels);
+  fake.register("alphaino", worker);
   const vault = { waits: Promise.resolve() };
   const keychain: Secrets = {
     async get(name) { await world.pause(1); const found = raw.get(name); await vault.waits; return found; },
@@ -139,6 +139,21 @@ test("without secure storage after restart even a previously agreed phone accoun
   deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
 });
 
+test("a model with no output capacity is unavailable in the list and at the door without a charge", { tags: ["model.why-not", "model.cost-limit"] }, async t => {
+  const model = "google/gemini-2.5-pro";
+  const it = await open(t, { worker: api => listsModels({ ...api, post(message) {
+    const copy = structuredClone(message) as { snapshot: { providers: { id: string; models: { id: string; maxTokens: number }[] }[] } };
+    for (const one of copy.snapshot.providers) for (const row of one.models) if (`${one.id}/${row.id}` === model) row.maxTokens = 0;
+    api.post(copy);
+  } }) });
+  const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {}));
+  strictEqual(out.models.find(row => row.model === model)?.blocked?.why, "unsupported-provider");
+  const signal = new AbortController().signal;
+  await rejects(it.world.finish(it.got.door!.terms({ model, level: "high" }, signal)), code("unsupported-provider"));
+  await rejects(it.world.finish(it.got.door!.open({ model, level: "high", signal, request: "request:unsupported", seal: it.terms.seal, reply: () => {} })), code("unsupported-provider"));
+  deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
+});
+
 test("nothing is opened on terms that no longer hold, and a provider that the program can't speak to is refused before anything is agreed", { tags: ["model.disclosure", "model.why-not"] }, async t => {
   const silent = await open(t, { consent: false });
   await rejects(silent.begun(), code("consent"));
@@ -176,6 +191,25 @@ test("an account that is removed and added again with the same provider, name an
   strictEqual((await it.ask()).blocked?.why, "consent");
   strictEqual((await it.ask(terms.seal)).blocked?.why, "changed");
   await rejects(it.begun(), code("changed"));
+});
+
+test("a small thinking budget stays small and fits exactly beside the room set aside for the answer", { tags: ["model.longest-answer", "model.thinking"] }, async t => {
+  const it = await open(t, { model: "google/gemini-2.5-pro", longest: 2_000 }), run = await it.begun();
+  const send = () => run.send({ body: bodyOf(2_000, { generationConfig: { maxOutputTokens: 2_000, thinkingConfig: { thinkingBudget: 128 } } }) });
+  for (const [written, limit] of [[848, 2_000], [1, 1_152]] as const) {
+    const asked = await answered(it, { ...run, send }, id => known(id, { written, cost: 10 }));
+    deepStrictEqual(asked.parsed.generationConfig, { maxOutputTokens: limit, thinkingConfig: { thinkingBudget: 128 } });
+  }
+  send();
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length], [["answer-full"], 2]);
+});
+
+test("a malformed thinking option is refused without a reservation", { tags: ["model.thinking", "model.cost-limit"] }, async t => {
+  const it = await open(t), run = await it.begun();
+  run.send({ body: bodyOf(2_000, { generationConfig: { maxOutputTokens: 2_000, thinkingConfig: [] } }) });
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length, it.rows()], [["not-allowed"], 0, []]);
 });
 
 test("thinking fits into what is left of an answer on every turn, with room for words, and stops when there is none", { tags: ["model.longest-answer", "model.thinking"] }, async t => {

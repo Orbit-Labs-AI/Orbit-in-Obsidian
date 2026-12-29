@@ -9,6 +9,7 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { accountFacts } from "../../../src/contracts/model.ts";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
+import { anthropic } from "../../../src/shared/model/routes.ts";
 import { catalogue, facts, googleWork, opus, own, work } from "./pi.ts";
 
 const piModels = [...Object.values(ANTHROPIC_MODELS), ...Object.values(GOOGLE_MODELS), ...Object.values(OPENAI_MODELS)];
@@ -169,9 +170,15 @@ test("the same catalogue omits computer-only Bedrock routes on a phone and table
   deepStrictEqual(listed("tablet"), []);
 });
 
-test("a model without a known address releases nothing", { tags: ["model.disclosure"] }, () => {
-  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "somewhere-else" })) }));
-  strictEqual(why({ catalogue: { ...catalogue, providers } }), "unsupported-provider");
+test("a model needs a known address and one route matching provider, API and payment method together", { tags: ["model.disclosure", "model.why-not"] }, () => {
+  const routes: Facts["routes"] = [
+    { ...anthropic, provider: "google" },
+    { ...anthropic, api: "google-generative-ai" },
+    { ...anthropic, methods: ["plan"] },
+  ];
+  strictEqual(why({ routes }), "unsupported-provider");
+  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "google-generative-ai" })) }));
+  strictEqual(why({ catalogue: { ...catalogue, providers }, routes }), "unsupported-provider");
 });
 
 test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {
