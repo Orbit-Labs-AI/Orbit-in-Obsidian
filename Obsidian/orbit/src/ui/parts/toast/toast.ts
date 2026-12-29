@@ -3,7 +3,7 @@ import { createElement, createRef } from "preact";
 import { component, state, type Ground } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, isCovered, openLayer, roomOf, type Layer } from "../../layers.ts";
+import { claimKeys, isCovered, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -62,9 +62,9 @@ export const Toast = component({
   /** What goes from under a pointer hears nothing of its leaving. */
   life.own(() => { for (const why of ["pointer", "focus", "dialog"] as const) shelf.hold(why, false); });
   if (corner) {
-    const win = ground.win.peek(), { visualViewport } = win;
-    for (const type of ["resize", "scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
-    if (visualViewport) for (const type of ["resize", "scroll"]) life.on(visualViewport as EventTarget, type, soon);
+    const win = ground.win.peek();
+    watchRoom(win, life, soon);
+    for (const type of ["scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
   }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };

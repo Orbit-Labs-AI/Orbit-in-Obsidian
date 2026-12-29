@@ -3,7 +3,7 @@ import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
-export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
+export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }
@@ -128,11 +128,12 @@ export const itemKind = <const K extends string>(kind: K) => ({
 });
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
-export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
+/** A name says the same in both languages, such as several people or a part of a sentence. */
+export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
-export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number>> }
+export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -148,6 +149,8 @@ export interface Step {
   /** What goes along, always all of it, and its words behind what came of it: "with 12 subtasks". */
   readonly along?: { readonly name: Name; readonly items: readonly Seen[] };
   readonly act: (answer: Answer) => Act;
+  /** What takes it back where the history keeps it and nothing can be undone: a ballot that was withdrawn is cast again. */
+  readonly back?: () => Act;
 }
 const told = ({ words, with: values = {} }: Told, language: "zh" | "en") => words[language].replace(/\{(\w+)\}/g, (place, name: string) => String(values[name] ?? place));
 /** The one line that says a step is done, with everything that went along and what stayed. Nothing is asked before what this line can undo. */
@@ -162,7 +165,8 @@ interface Shown {
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
   readonly path: readonly { readonly title: string; readonly item?: Key }[];
-  readonly state: { readonly words: Name; readonly mark: Mark };
+  /** `whole`: the words are a sentence of their own, not one word that a step changes. */
+  readonly state: { readonly words: Name; readonly mark: Mark; readonly whole?: true };
   readonly lines: readonly Line[];
 }
 export type ItemNow =
@@ -198,7 +202,7 @@ export interface ItemCode {
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
   /** What the empty page of a new one begins with, from the settings of its module. What is known already comes before it. */
-  readonly begins?: (stay: Stay) => Values;
+  readonly begins?: (stay: Stay, known?: Values) => Values;
 }
 
 export const items = point<ItemData, ItemCode>({ id: "detail.items", feature: "detail.item", name: { zh: "能打开的条目", en: "Items that open" } });
@@ -285,7 +289,7 @@ export const openNote = operation({
   refuses: { missing: { zh: "这篇笔记不在这台设备上", en: "This note isn't on this device" } },
 });
 export const openNotes = setting({
-  id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", at: "general/work", order: 20, normal: "known",
+  id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", at: "general/work", order: 20, normal: "known",
   type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
   name: { zh: "从条目打开笔记", en: "Open notes from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
   what: { zh: "按住 Ctrl 或 ⌘ 点按，总是用新标签页。", en: "With Ctrl or ⌘ held, always in a new tab." },
