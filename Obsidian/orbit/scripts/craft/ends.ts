@@ -72,37 +72,35 @@ export function lostEnds(api: API, checker: Checker, sources: readonly Source[])
     }
   }
 
-  const kinds = new Map<number, { readonly name: string; readonly ends: boolean; readonly closes: boolean; readonly owns: boolean; readonly element: boolean; readonly bounded: boolean }>();
-  const typesOf = (nodes: readonly ts.Node[]) => {
-    const types = checker.getTypeAtLocation(nodes), fresh = [...new Map(types.filter(one => !kinds.has(one.id)).map(one => [one.id, one])).values()];
+  type Kind = { readonly name: string; readonly ends: boolean; readonly has: ReadonlySet<string> };
+  const ask = (nodes: readonly ts.Node[], members: boolean): Kind[] => {
+    const types = checker.getTypeAtLocation(nodes), fresh = [...new Map(types.map(one => [one.id, one])).values()], kinds = new Map<number, Kind>();
     const plain = api.batch(...fresh.map(one => checker.getNonNullableType.gen(one))) as Type[];
     const signatures = api.batch(...plain.map(one => checker.getSignaturesOfType.gen(one, SignatureKind.Call)));
     const symbols = api.batch(...plain.map(one => one.getSymbol.gen()));
-    const properties = api.batch(...plain.map(one => checker.getPropertiesOfType.gen(one)));
+    const properties = members ? api.batch(...plain.map(one => checker.getPropertiesOfType.gen(one))) : [];
     fresh.forEach((one, i) => {
-      const names = new Set(properties[i]!.map(own => own.name)), name = symbols[i]?.name ?? "";
-      kinds.set(one.id, {
-        name, element: names.has("closest"), bounded: names.has("signal") || names.has("once"),
-        ends: name === "EventRef" || signatures[i]!.some(own => own.parameters.length === 0), closes: enders.some(own => names.has(own)),
-        owns: owners.has(name) || names.has("own") && names.has("ended"),
-      });
+      const name = symbols[i]?.name ?? "";
+      kinds.set(one.id, { name, ends: name === "EventRef" || signatures[i]!.some(own => own.parameters.length === 0), has: new Set(properties[i]?.map(own => own.name)) });
     });
     return types.map(one => kinds.get(one.id)!);
   };
+  const owns = ({ name, has }: Kind) => owners.has(name) || has.has("own") && has.has("ended");
   const receiver = ({ call }: Discarded) => ts.isPropertyAccessExpression(call.expression) ? call.expression.expression : undefined;
 
-  const on = typesOf(listeners.map(one => receiver(one) ?? one.call.expression));
-  const options = listeners.filter(one => one.call.arguments?.[2]), bounded = new Set(typesOf(options.map(one => one.call.arguments![2]!)).flatMap((one, i) => one.bounded ? [options[i]] : []));
-  listeners.forEach((one, i) => { if (!on[i]!.element && !bounded.has(one)) report(one); });
+  const given = listeners.map(one => receiver(one) ?? one.call.expression), options = listeners.flatMap(one => one.call.arguments?.[2] ?? []);
+  const heard = ask([...given, ...options], true), bounded = new Set(options.filter((_, i) => ["signal", "once"].some(name => heard[given.length + i]!.has.has(name))));
+  listeners.forEach((one, i) => { if (!heard[i]!.has.has("closest") && !bounded.has(one.call.arguments?.[2]!)) report(one); });
 
-  const results = typesOf(calls.map(one => one.call));
-  const ending = calls.filter(({ call }, i) => results[i]!.ends || results[i]!.closes && (ts.isNewExpression(call) || starters.has(nameOf(call.expression))));
+  const results = ask(calls.map(one => one.call), false), started = calls.filter(({ call }) => ts.isNewExpression(call) || starters.has(nameOf(call.expression)));
+  const closing = ask(started.map(one => one.call), true), open = new Set(started.filter((_, i) => enders.some(name => closing[i]!.has.has(name))));
+  const ending = calls.filter((one, i) => results[i]!.ends || open.has(one));
   const parties = ending.map(one => [receiver(one), ...one.call.arguments ?? []].filter(node => node !== undefined));
-  const types = typesOf(parties.flat());
+  const kinds = ask(parties.flat(), true);
   let at = 0;
   ending.forEach((one, i) => {
-    const mine = types.slice(at, at += parties[i]!.length), from = receiver(one);
-    if (mine.some((type, n) => type.owns || type.name === "Stay" && !(from && n === 0)) || one.call.arguments?.some(arg => property(arg, "signal"))) return;
+    const mine = kinds.slice(at, at += parties[i]!.length), from = receiver(one);
+    if (mine.some((kind, n) => owns(kind) || kind.name === "Stay" && !(from && n === 0)) || one.call.arguments?.some(arg => property(arg, "signal"))) return;
     if (from && ts.isIdentifier(from) && (mine[0]!.name === "Stay" || mine[0]!.name === "Context") && handedOver(one.call, from, mine[0]!.name)) return;
     report(one);
   });

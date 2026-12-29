@@ -86,37 +86,66 @@ function shapeOf({ file, tree }: Source): Shape {
   return { uses, passes, passesAll, own, names };
 }
 
-/** Files and exports that nothing in the product comes to. What only a test uses is as dead as its test. */
-export function unreached(sources: readonly Source[], entries: (file: string) => boolean) {
-  const shapes = new Map(sources.map(one => [one.file, shapeOf(one)]));
-  const files = new Set<string>(), exports = new Set<string>(), queue: Link[] = [];
-  const open = (file: string) => {
-    const shape = shapes.get(file);
-    if (!shape || files.has(file)) return;
-    files.add(file);
-    queue.push(...shape.uses);
-  };
-  const use = ({ file, name }: Link): boolean => {
-    const shape = shapes.get(file);
-    if (!shape) return false;
-    if (name === every) {
-      const all = [...shape.own.map(one => one.name), ...shape.passes.keys()];
-      open(file);
-      queue.push(...all.map(one => ({ file, name: one })), ...shape.passesAll.map(one => ({ file: one, name: every })));
+/** What a test takes, read from its text: tests are many, and only their imports matter here. */
+export function taken(file: string, text: string): Link[] {
+  const links: Link[] = [], to = (name: string) => posix.join(posix.dirname(file), name);
+  for (const { 1: what = "", 2: name = "" } of text.matchAll(/\b(?:import|export)\s+([^"';]*?)\s*from\s*["'](\.[^"']+)["']/g)) {
+    const list = /\{([^}]*)\}/.exec(what)?.[1], rest = what.replace(/\{[^}]*\}/, "").replace(/^type\b/, "").replaceAll(",", "").trim();
+    for (const one of list?.split(",") ?? []) if (one.trim()) links.push({ file: to(name), name: one.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]! });
+    if (rest) links.push({ file: to(name), name: rest.includes("*") ? every : "default" });
+  }
+  for (const { 1: name = "" } of text.matchAll(/(?:\bimport\s*\(?|\bURL\()\s*["'`](\.[^"'`]+)["'`]/g)) links.push({ file: to(name), name: every });
+  return links;
+}
+
+/** Files and exports that nobody comes to, from the entries of the product and from what else is taken. */
+export class Reach {
+  readonly #sources: readonly Source[];
+  readonly #shapes: ReadonlyMap<string, Shape>;
+  readonly #entries: readonly Link[];
+
+  constructor(sources: readonly Source[], entry: (file: string) => boolean) {
+    this.#sources = sources;
+    this.#shapes = new Map(sources.map(one => [one.file, shapeOf(one)]));
+    this.#entries = sources.filter(one => entry(one.file)).map(({ file }) => ({ file, name: every }));
+  }
+
+  #from(links: readonly Link[]) {
+    const files = new Set<string>(), exports = new Set<string>(), queue = [...links];
+    const open = (file: string, shape: Shape) => {
+      if (files.has(file)) return;
+      files.add(file);
+      for (const one of shape.uses) queue.push(one);
+    };
+    const use = ({ file, name }: Link): boolean => {
+      const shape = this.#shapes.get(file), key = `${file}:${name}`;
+      if (!shape) return false;
+      if (exports.has(key)) return true;
+      if (name === every) {
+        exports.add(key);
+        open(file, shape);
+        for (const one of [...shape.own.map(own => own.name), ...shape.passes.keys()]) queue.push({ file, name: one });
+        for (const one of shape.passesAll) queue.push({ file: one, name: every });
+        return true;
+      }
+      const through = shape.passes.get(name);
+      if (name && !through && !shape.own.some(one => one.name === name) && !shape.passesAll.some(one => use({ file: one, name }))) return false;
+      exports.add(key);
+      open(file, shape);
+      if (through) queue.push(through);
       return true;
-    }
-    const key = `${file}:${name}`, through = shape.passes.get(name);
-    if (exports.has(key)) return true;
-    if (!name || shape.own.some(one => one.name === name)) { open(file); if (name) exports.add(key); return true; }
-    if (through) { exports.add(key); open(file); queue.push(through); return true; }
-    return shape.passesAll.some(one => use({ file: one, name }) && (open(file), exports.add(key), true));
-  };
-  for (const { file } of sources) if (entries(file)) { open(file); queue.push({ file, name: every }); }
-  for (let link = queue.pop(); link; link = queue.pop()) use(link);
-  return sources.flatMap(({ file, tree }): Spot[] => {
-    const { own, names } = shapes.get(file)!;
-    if (!files.has(file)) return [{ file, line: 1, what: "the whole file", size: own.length || 1 }];
-    return own.filter(({ name, at }) => !exports.has(`${file}:${name}`) && !names.get(name)?.some(pos => pos < at.pos || pos >= at.end))
-      .map(({ name, at }) => ({ file, line: lineOf(tree, at), what: name }));
-  });
+    };
+    for (let link = queue.pop(); link; link = queue.pop()) use(link);
+    return { files, exports };
+  }
+
+  missed(taken: readonly Link[] = []): Spot[] {
+    const { files, exports } = this.#from([...this.#entries, ...taken]);
+    return this.#sources.flatMap(({ file, tree }): Spot[] => {
+      const { own, names } = this.#shapes.get(file)!;
+      if (!files.has(file)) return [{ file, line: 1, what: "the whole file", size: own.length || 1 }];
+      return own.filter(({ name, at }) => !exports.has(`${file}:${name}`) && !names.get(name)?.some(pos => pos < at.pos || pos >= at.end))
+        .map(({ name, at }) => ({ file, line: lineOf(tree, at), what: name }));
+    });
+  }
 }

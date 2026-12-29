@@ -6,7 +6,7 @@ import { API } from "typescript/sync";
 import { workerEntries, workerShims } from "./build.ts";
 import { copies, dozen } from "./craft/copies.ts";
 import { lostEnds } from "./craft/ends.ts";
-import { unreached } from "./craft/reach.ts";
+import { Reach, taken } from "./craft/reach.ts";
 import type { Source, Spot } from "./craft/source.ts";
 import { looseState, looseTypes } from "./craft/types.ts";
 import { paths } from "./imports.ts";
@@ -15,7 +15,7 @@ const sitting = 700, step = 100, shown = 8;
 const listFile = "scripts/craft.json", reasonFile = "scripts/craft-reasons.json";
 
 const rules = {
-  unreached: "nothing in the product comes here, and tests do not count. Delete it with its tests, or land it with what calls it. If its caller lands later, name that in scripts/craft-reasons.json",
+  unreached: "nobody comes here, neither the product nor a test. Delete it, or land it with what calls it",
   copies: "the same dozen lines stand in two places. Keep one, in shared/, ui/ or the contract, and let both use it",
   long: "beyond 700 lines. Move the second thing in it to a file of its own, or say in scripts/craft-reasons.json why it is one thing",
   ends: "whoever starts it has to end it. Give it to an owner (life.own, context.defer, stay.leaving) or bind it to a signal; wait with the clock of the kernel, not with a bare timer",
@@ -25,11 +25,10 @@ const rules = {
 export type Rule = keyof typeof rules;
 type Counts = Readonly<Record<string, number>>;
 type Listed = Partial<Record<Rule, Counts>>;
-type Reasons = Partial<Record<Rule, Readonly<Record<string, string>>>>;
-type Spots = Record<Rule, readonly Spot[]>;
+type Reasons = Readonly<Record<string, string>>;
+type Spots = Record<Rule | "waiting", readonly Spot[]>;
 
 const names = Object.keys(rules) as Rule[];
-const reasoned = new Set<Rule>(["unreached", "long"]);
 const units: Partial<Record<Rule, (size: number) => number>> = {
   copies: lines => Math.floor(lines / dozen),
   long: lines => Math.ceil((lines - sitting) / step),
@@ -54,8 +53,12 @@ function look(dir: string): Spots {
     const program = api.createProgram(files.map(file => join(dir, file)), options), { checker } = program.getProject();
     const trees = api.batch(...files.map(file => program.getSourceFile.gen(join(dir, file))));
     const all: Source[] = files.map((file, i) => ({ file, tree: trees[i]! })), src = all.filter(one => one.file.startsWith("src/"));
+    const reach = new Reach(all, entries(dir)), inSource = (one: Spot) => one.file.startsWith("src/");
+    const tests = paths(dir, "test/**/*.{ts,mts,js,mjs}").flatMap(file => taken(file, readFileSync(join(dir, file), "utf8")));
+    const missed = reach.missed(tests).filter(inSource), known = new Set(missed.map(one => `${one.file}:${one.line}:${one.what}`));
     return {
-      unreached: unreached(all, entries(dir)).filter(one => one.file.startsWith("src/")),
+      unreached: missed,
+      waiting: reach.missed().filter(one => inSource(one) && !known.has(`${one.file}:${one.line}:${one.what}`)),
       copies: copies(src),
       long: src.flatMap(({ file, tree }) => {
         const size = tree.text.trimEnd().split("\n").length;
@@ -105,13 +108,9 @@ export function craft(dir: string) {
   const spots = look(dir), listed = read<Listed>(dir, listFile), reasons = read<Reasons>(dir, reasonFile), errors: string[] = [];
   const list = {} as Record<Rule, Counts>;
   let gone = 0;
+  for (const file of Object.keys(reasons)) if (!spots.long.some(one => one.file === file)) errors.push(`${reasonFile}: ${file}: the reason is no longer needed, take it out`);
   for (const rule of names) {
-    const excused = Object.keys(reasons[rule] ?? {}), covers = (key: string, file: string) => key.endsWith("/") ? file.startsWith(key) : key === file;
-    for (const key of excused) {
-      if (!reasoned.has(rule)) errors.push(`${reasonFile}: ${rule}: ${key}: this rule takes no reasons`);
-      else if (!spots[rule].some(one => covers(key, one.file))) errors.push(`${reasonFile}: ${rule}: ${key}: the reason is no longer needed, take it out`);
-    }
-    const left = spots[rule].filter(one => !excused.some(key => covers(key, one.file)));
+    const left = rule === "long" ? spots.long.filter(one => !Object.hasOwn(reasons, one.file)) : spots[rule];
     const now = list[rule] = count(rule, left), was = listed[rule] ?? {};
     for (const file of risen(dir, now, was)) {
       const here = left.filter(one => one.file === file), isNew = written(dir, file), fresh = isNew ? here.filter(one => isNew(one.line)) : [];
@@ -132,13 +131,13 @@ if (import.meta.main) {
   const dir = resolve(import.meta.dirname, ".."), { values } = parseArgs({ options: { renew: { type: "boolean" }, show: { type: "string" } } });
   const { errors, list, spots, gone } = craft(dir);
   if (values.show) {
-    if (!Object.hasOwn(rules, values.show)) throw new Error(`--show takes one of ${names.join(", ")}`);
-    console.log(spots[values.show as Rule].map(one => `${one.file}:${one.line}: ${one.what}`).join("\n"));
+    if (!Object.hasOwn(spots, values.show)) throw new Error(`--show takes one of ${Object.keys(spots).join(", ")}`);
+    console.log(spots[values.show as keyof Spots].map(one => `${one.file}:${one.line}: ${one.what}`).join("\n"));
   } else if (errors.length && !(values.renew && !existsSync(join(dir, listFile)))) {
     console.error(errors.join("\n"));
     process.exitCode = 1;
   } else {
     if (values.renew) renew(dir, list);
-    console.log(names.map(rule => `${rule} ${sum(Object.values(list[rule]))}`).join(", ") + (gone ? `; ${gone} fewer than listed` : ""));
+    console.log(names.map(rule => `${rule} ${sum(Object.values(list[rule]))}`).join(", ") + `; ${spots.waiting.length} wait for a caller besides their tests` + (gone ? `; ${gone} fewer than listed` : ""));
   }
 }

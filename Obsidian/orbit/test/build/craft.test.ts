@@ -3,14 +3,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { craft, renew, type Rule } from "../../scripts/craft.ts";
+import { craft, renew } from "../../scripts/craft.ts";
 import { fixture } from "./fixture.ts";
 
 const main = (...files: string[]) => files.map((file, i) => `import * as part${i} from "./${file}"; void part${i};`).join("\n");
-const spots = (root: string, rule: Rule) => craft(root).spots[rule].map(one => `${one.file.slice(4)}:${one.line} ${one.what}`);
+const spots = (root: string, rule: keyof ReturnType<typeof craft>["spots"]) => craft(root).spots[rule].map(one => `${one.file.slice(4)}:${one.line} ${one.what}`);
 const code = (...lines: string[]) => lines.join("\n");
 
-test("a file is dead when only tests or dead files come to it, and lives through an entry, a contract, a worker or its shim", t => {
+test("a file is dead when nobody or only a dead file comes to it, waits when only tests do, and lives through an entry, a contract, a worker or its shim", t => {
   const root = fixture(t, {
     "src/main.ts": 'import "./modules/index.ts"; void import("./platform/late.ts");',
     "src/modules/index.ts": 'import { live } from "./a/index.ts"; live();',
@@ -20,6 +20,8 @@ test("a file is dead when only tests or dead files come to it, and lives through
     "src/modules/a/features.ts": "export const features = [];",
     "src/modules/a/tested.ts": 'import { below } from "./below.ts"; export const tested = below;',
     "src/modules/a/below.ts": "export const below = 1;",
+    "src/modules/a/dead.ts": 'import { deeper } from "./deeper.ts"; export const dead = deeper;',
+    "src/modules/a/deeper.ts": "export const deeper = 1;",
     "src/platform/late.ts": "export const late = 1;",
     "src/contracts/coming.ts": 'import type { Shape } from "../shared/shape.ts"; export type Coming = Shape;',
     "src/shared/shape.ts": "export type Shape = string;",
@@ -30,12 +32,13 @@ test("a file is dead when only tests or dead files come to it, and lives through
     "test/a.test.ts": 'import { tested } from "../src/modules/a/tested.ts"; void tested;',
   });
   assert.deepEqual(spots(root, "unreached"), [
-    "modules/a/below.ts:1 the whole file", "modules/a/tested.ts:1 the whole file", "modules/a/unasked.ts:1 the whole file",
+    "modules/a/dead.ts:1 the whole file", "modules/a/deeper.ts:1 the whole file", "modules/a/unasked.ts:1 the whole file",
     "workers/alphaino/shims/unused.ts:1 the whole file",
   ]);
+  assert.deepEqual(spots(root, "waiting"), ["modules/a/below.ts:1 the whole file", "modules/a/tested.ts:1 the whole file"]);
 });
 
-test("an export is dead when no file of the product takes it and its own file does not need it", t => {
+test("an export is dead when nobody takes it and its own file does not need it, and waits when only a test takes it", t => {
   const root = fixture(t, {
     "src/main.ts": 'import { used, type Taken } from "./shared/a.ts"; import { kept } from "./shared/barrel.ts"; used(); kept(); export type T = Taken;',
     "src/shared/barrel.ts": 'export * from "./b.ts";',
@@ -44,11 +47,11 @@ test("an export is dead when no file of the product takes it and its own file do
       "export type Taken = string;", "export type Left = string;", "export function used() { return own(); }", "export function own() { return 1; }",
       "export function itself(): unknown { return itself(); }", "export const { one, two } = { one: 1, two: 2 }, three = two;", "const four = 4; export { four as five };",
     ),
-    "test/a.test.ts": 'import { itself } from "../src/shared/a.ts"; itself();',
+    "test/a.test.ts": 'import {\n  itself as again, type Left,\n} from "../src/shared/a.ts";\nagain();',
+    "test/b.test.mjs": 'const { passedOn } = await import("../src/shared/barrel.ts"); passedOn();',
   });
-  assert.deepEqual(spots(root, "unreached"), [
-    "shared/a.ts:2 Left", "shared/a.ts:5 itself", "shared/a.ts:6 one", "shared/a.ts:6 three", "shared/a.ts:7 five", "shared/b.ts:2 passedOn",
-  ]);
+  assert.deepEqual(spots(root, "unreached"), ["shared/a.ts:6 one", "shared/a.ts:6 three", "shared/a.ts:7 five"]);
+  assert.deepEqual(spots(root, "waiting"), ["shared/a.ts:2 Left", "shared/a.ts:5 itself", "shared/b.ts:2 passedOn"]);
 });
 
 const steps = (name: string, count = 12) => Array.from({ length: count }, (_, i) => `  const ${name}${i} = Math.max(${name}.length, ${i}) + ${i} * 2;`);
@@ -71,28 +74,15 @@ test("twelve lines that differ only in names and words are one copy too many; fe
 const long = (lines: number) => code(...Array.from({ length: lines }, () => "//"), "");
 
 test("a file beyond 700 lines needs a reason, and a reason goes with its need", t => {
-  const root = fixture(t, { "src/main.ts": main("shared/a.ts", "shared/b.ts"), "src/shared/a.ts": long(700), "src/shared/b.ts": long(701) });
+  const root = fixture(t, { "scripts/craft.json": "{}", "src/main.ts": main("shared/a.ts", "shared/b.ts"), "src/shared/a.ts": long(700), "src/shared/b.ts": long(701) });
   assert.deepEqual(spots(root, "long"), ["shared/b.ts:1 701 lines"]);
   assert.match(craft(root).errors.join("\n"), /^long: src\/shared\/b\.ts: 1, the list allows 0: .*craft-reasons\.json/);
 
-  const reason = (rule: string, file: string) => writeFileSync(join(root, "scripts/craft-reasons.json"), JSON.stringify({ [rule]: { [file]: "one table" } }));
-  fixtureFolder(root);
-  reason("long", "src/shared/b.ts");
+  const reason = (file: string) => writeFileSync(join(root, "scripts/craft-reasons.json"), JSON.stringify({ [file]: "one table" }));
+  reason("src/shared/b.ts");
   assert.deepEqual(craft(root).errors, []);
-  reason("long", "src/shared/a.ts");
+  reason("src/shared/a.ts");
   assert.match(craft(root).errors.join("\n"), /src\/shared\/a\.ts: the reason is no longer needed/);
-  reason("types", "src/shared/a.ts");
-  assert.match(craft(root).errors.join("\n"), /takes no reasons/);
-});
-
-test("a caller that lands later is named as a reason, for a file or for a folder", t => {
-  const root = fixture(t, {
-    "src/main.ts": "export {};", "src/shared/engine/a.ts": "export const a = 1;", "src/shared/engine/b.ts": "export const b = 1;",
-    "scripts/craft-reasons.json": JSON.stringify({ unreached: { "src/shared/engine/": "content-7 draws with it" } }),
-  });
-  assert.deepEqual(craft(root).errors, []);
-  writeFileSync(join(root, "src/main.ts"), 'import { a } from "./shared/engine/a.ts"; import { b } from "./shared/engine/b.ts"; void a; void b;');
-  assert.match(craft(root).errors.join("\n"), /no longer needed/);
 });
 
 test("the end of a subscription, a timer, a listener or a process belongs to somebody", t => {
@@ -166,10 +156,6 @@ test("a let at the top and a constant that a function changes are state; a table
 });
 
 const loose = (count: number) => code(...Array.from({ length: count }, (_, i) => `export const loose${i}: any = ${i};`), "");
-
-function fixtureFolder(root: string) {
-  writeFileSync(join(root, "scripts/craft.json"), "{}");
-}
 
 function listed(t: TestContext, files: Record<string, string>) {
   const root = fixture(t, { "scripts/craft.json": "{}", "src/main.ts": main(...Object.keys(files).map(file => file.slice(4))), ...files });
