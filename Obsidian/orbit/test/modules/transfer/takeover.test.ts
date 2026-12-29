@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Kept } from "../../../src/contracts/transfer.ts";
+import { handback, inspect, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
+import { offer, Orbit } from "../../../src/kernel/index.ts";
+import { Device as TestDevice, World } from "../../kit/world/world.ts";
+import transferImpl from "../../../src/modules/transfer/index.ts";
 import { Switch, type Device } from "../../../src/modules/transfer/engine.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
@@ -28,7 +31,7 @@ function setup(ids: readonly string[] = team) {
     },
     async save(value: Kept) { local = structuredClone(value); },
     async saved() { return structuredClone(local); },
-    local: () => storage, reload: () => puts.push("reload"), refreshKeys: async () => {},
+    local: (matches: (key: string) => boolean) => Object.fromEntries(Object.entries(storage).filter(([key]) => matches(key))), reload: () => puts.push("reload"), refreshKeys: async () => {},
   } satisfies Device;
   return { files, puts, storage, machine, start: () => new Switch(machine), list: () => JSON.parse(files.get(plugins)!) };
 }
@@ -60,6 +63,24 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       assert.deepEqual(d.puts, []);
     });
   }
+  it("a quota refusal or a lost proof at the last check leaves the old list authoritative", async () => {
+    const d = setup();
+    const original = d.files.get(plugins);
+    const store = d.machine.save;
+    d.machine.save = async () => { throw new Error("quota"); };
+    await assert.rejects(d.start().take(), /quota/);
+    assert.equal(d.files.get(plugins), original);
+    d.machine.save = store;
+    const replace = d.machine.replace;
+    d.machine.replace = (...args) => {
+      d.machine.support.carrierReady = () => false;
+      return replace(...args);
+    };
+    await assert.rejects(d.start().take(), { code: "preview" });
+    assert.equal(d.files.get(plugins), original);
+    assert.deepEqual(d.puts, []);
+    assert.equal(await d.start().sleep(), true);
+  });
   it("old Sync gets busy while keeping the list: no forced change and no pause", async () => {
     const d = setup();
     d.machine.save = async () => { d.machine.busy = () => "orbit-sync"; };
@@ -126,6 +147,53 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...JSON.parse(initial), [id]: changes[id], "other:added": [] });
     });
   }
+  it("a crash between shortcut replacement and remembering the read keeps the way back", async () => {
+    const d = setup();
+    const prior = { "orbit-board:open-board": [] };
+    d.files.set(keys, JSON.stringify(prior));
+    await d.start().take();
+    const save = d.machine.save;
+    d.machine.save = async value => {
+      if (value.sources) throw new Error("quit");
+      await save(value);
+    };
+    await assert.rejects(d.start().awake(), /quit/);
+    assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...prior, "orbit:board.open": [] });
+    d.machine.save = save;
+    await d.start().awake();
+    await d.start().back();
+    assert.deepEqual(JSON.parse(d.files.get(keys)!), prior);
+  });
+  it("an old list arriving while the dialog stays open cannot be overwritten by a stale handback", async () => {
+    const d = setup();
+    await d.start().take();
+    const next = d.start();
+    await next.awake();
+    d.files.set(plugins, '["orbit","orbit-personal"]');
+    await assert.rejects(next.back(), { code: "changed" });
+    assert.deepEqual(d.list(), ["orbit", "orbit-personal"]);
+  });
+  it("a real kernel lets an agent inspect but only the person hand back", async () => {
+    const d = setup();
+    await d.start().take();
+    const next = d.start(), world = new World(24);
+    const modules = [{ of: transferModule, load: async () => ({ default: transferImpl }) }];
+    const device = new TestDevice(world, modules, "linwei");
+    const orbit = await world.finish(Orbit.open(device.host(), modules, {
+      workspace: { kind: "team", name: "Synthetic Team" }, person: "linwei", language: "en",
+      services: [offer(transferHost, { inspect: () => next.inspect(), open() {}, handback: () => next.back() })],
+    }));
+    try {
+      await world.finish(orbit.still());
+      const agent = orbit.as({ person: "linwei", agent: { id: "alphaino" } }, "agent");
+      const view = (await world.finish(agent.call(inspect, {}))).out;
+      assert.deepEqual(view.installed, team);
+      await assert.rejects(world.finish(agent.call(handback, {})), { code: "person-only" });
+      assert.deepEqual(d.list(), ["outside", "orbit"]);
+      await world.finish(orbit.me.call(handback, {}, { press: orbit.press() }));
+      assert.deepEqual(d.list(), ["outside", ...team]);
+    } finally { await world.finish(orbit.close()); }
+  });
   it("old and shared manifests use the workspace answer when the edition is ambiguous", () => {
     assert.equal(edition(["orbit-board"], true), "team");
     assert.equal(edition(["orbit-board"], false), "personal");
@@ -138,6 +206,10 @@ describe("unsupported installations", { tags: ["transfer.legacy-personal-preflig
     const d = setup();
     d.files.set("Orbit/store-v1.json", "{}");
     await assert.rejects(d.start().take(), /0\.0\.1/);
+    const retired = setup(["orbit-service"]);
+    assert.ok(await retired.start().sleep());
+    await assert.rejects(retired.start().take(), /0\.0\.1/);
     assert.deepEqual(d.puts, []);
+    assert.deepEqual(retired.puts, []);
   });
 });

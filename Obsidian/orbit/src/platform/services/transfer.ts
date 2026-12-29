@@ -45,8 +45,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     config, installed, live, read, support, desktop: !!fs.getBasePath,
     current: () => !signal.aborted,
     exists: (path: string) => adapter.exists(path),
-    unsupported: () => installed().some(id => id === "orbit-service" || id === "orbit-core-service"
-      || (id === "orbit-personal" && /^0\.0\.1(?:$|[+-])/.test(plugins.manifests[id]!.version))),
+    unsupported: () => /^0\.0\.1(?:$|[+-])/.test(plugins.manifests["orbit-personal"]?.version ?? ""),
     async details() {
       const native = internalPlugins?.plugins.sync;
       return {
@@ -72,10 +71,11 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
       }
       return "";
     },
-    local() {
+    local(matches: (key: string) => boolean) {
       if (!appId) throw new Error("Missing Obsidian vault ID");
       const prefix = appId + "-";
-      return Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(k => [k.slice(prefix.length), localStorage.getItem(k)]));
+      return Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith(prefix) && matches(k.slice(prefix.length)))
+        .map(k => [k.slice(prefix.length), localStorage.getItem(k)]));
     },
     saved: () => device(async store => (await store.read([key])).get(key) as Kept | undefined),
     save: (value: Kept) => device(store => store.write(new Map([[key, value]]))),

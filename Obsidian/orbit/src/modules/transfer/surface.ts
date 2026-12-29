@@ -45,7 +45,7 @@ const TRACKED_STORAGE_PREFIXES = [
 export async function readSources(host: Device, ids: readonly string[]) {
   const plugins = host.config + "/plugins/";
   const files = [
-    ...ids.map(id => plugins + id + "/data.json"),
+    ...ids.filter(id => id !== "orbit-pdf").map(id => plugins + id + "/data.json"),
     ...["device", "local", "config-state"].map(name => plugins + "orbit-sync/" + name + ".json"),
     plugins + "obsidian-git/data.json", ".git/orbit-sync/local.json", ...TEAM_MANAGED_FILES,
   ];
@@ -55,8 +55,7 @@ export async function readSources(host: Device, ids: readonly string[]) {
   }));
   const snapshots = plugins + "orbit-projects/snapshots";
   if (await host.exists(snapshots)) found.add(snapshots);
-  for (const [key, value] of Object.entries(host.local())) {
-    if (value !== null && (TRACKED_STORAGE_EXACT.some(name => name === key) || TRACKED_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix)))) found.add(key);
-  }
+  const wanted = (key: string) => TRACKED_STORAGE_EXACT.some(name => name === key) || TRACKED_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix));
+  for (const [key, value] of Object.entries(host.local(wanted))) if (value !== null) found.add(key);
   return [...found].sort();
 }

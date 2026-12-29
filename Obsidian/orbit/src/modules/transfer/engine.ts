@@ -1,7 +1,7 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { Refusal } from "../../kernel/index.ts";
 import { restoreHotkeys, translateHotkeys } from "./commands.ts";
-import { isLegacyPluginId } from "./plugins.ts";
+import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
 import { readSources } from "./surface.ts";
 
 export interface Device {
@@ -15,7 +15,7 @@ export interface Device {
   current(): boolean;
   read(path: string): Promise<string | null>;
   exists(path: string): Promise<boolean>;
-  local(): Record<string, string | null>;
+  local(matches: (key: string) => boolean): Record<string, string | null>;
   saved(): Promise<Kept | undefined>;
   save(value: Kept): Promise<void>;
   replace(path: string, before: string, after: string, check: () => void): Promise<void>;
@@ -61,7 +61,8 @@ export class Switch {
   }
 
   async unsupported() {
-    return this.device.unsupported() || await this.device.exists("Orbit/store-v1.json") || await this.device.exists(".orbit-personal-v1");
+    return this.device.unsupported() || this.installed().some(id => RETIRED_V001_PLUGIN_IDS.has(id))
+      || await this.device.exists("Orbit/store-v1.json") || await this.device.exists(".orbit-personal-v1");
   }
 
   check(taking: boolean) {
@@ -126,6 +127,7 @@ export class Switch {
         await d.save({ list: list.filter(id => id !== "orbit") });
         next = list.filter(id => !legacy(id));
       } else {
+        if (!list.includes("orbit") || list.some(isLegacyPluginId)) throw changed();
         const kept = await d.saved();
         const restored = kept?.list ?? d.installed().filter(legacy);
         if (!restored.some(isLegacyPluginId)) throw changed();
