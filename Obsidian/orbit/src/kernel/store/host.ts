@@ -41,7 +41,10 @@ export interface Profile { readonly prefix: string; readonly author?: string; re
 export async function profile(local: Disk, person: string, solo: boolean, assigned: boolean): Promise<Profile> {
   const key = "owner.json", raw = await local.read(key);
   const anonymous = (id: string) => id === "me" || /^[a-f0-9]{32}$/.test(id);
-  const root = raw && JSON.parse(raw);
+  const old = !raw && JSON.parse(await local.read("kernel/head.json") ?? "null");
+  const prior = old?.personal?.owner ?? old?.more?.soloPerson;
+  const root = raw ? JSON.parse(raw) : prior && { prefix: "", person: prior, solo: old.more?.soloPerson === prior };
+  if (root && !raw) await writeWhole(local, key, JSON.stringify(root));
   if (root?.person === person) return root;
   if (root?.solo && anonymous(root.person) && !solo && !anonymous(person)) {
     const head = JSON.parse(await local.read("kernel/head.json") ?? "null");
@@ -49,12 +52,13 @@ export async function profile(local: Disk, person: string, solo: boolean, assign
     await writeWhole(local, key, JSON.stringify(mine));
     return mine;
   }
-  if (!root && (solo || !assigned || anonymous(person))) {
-    const mine = { prefix: "", person, solo };
+  const prefix = "people/p-" + encodeURIComponent(person) + "/";
+  if (!root) {
+    const mine = { prefix: solo || !assigned || anonymous(person) ? "" : prefix, person, solo };
     await writeWhole(local, key, JSON.stringify(mine));
     return mine;
   }
-  return { prefix: "people/p-" + encodeURIComponent(person) + "/" };
+  return { prefix };
 }
 
 export function within(disk: Disk, prefix: string): Disk {

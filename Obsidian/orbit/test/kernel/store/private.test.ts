@@ -440,6 +440,24 @@ test("a named sign-in links the solo private log even before the first team edit
   await back.orbit.close();
 });
 
+test("two offline solo groups remain linked if the image is lost before signing in", async () => {
+  const phone = await start({}, false, "1".repeat(32)), mac = await start({}, false, "2".repeat(32));
+  const { out } = await phone.me.call(write, secret);
+  await phone.orbit.close();
+  await mac.me.call(write, { ...secret, title: "Offline" });
+  for (const [name, text] of phone.disk.data) mac.disk.data.set(name, text);
+  await mac.orbit.store.look();
+  await mac.me.call(write, { ...secret, title: "Together" });
+  await mac.orbit.close();
+  mac.local.data.delete("kernel/head.json");
+  const host = { disk: mac.disk, privacy: { git: async () => "excluded" as const } };
+  const first = await start({ ...host, local: mac.local }, true, "ann");
+  await first.orbit.close();
+  const back = await start(host, true, "ann");
+  assert.equal(back.me.get(notes, out)?.title, secret.title);
+  await back.orbit.close();
+});
+
 test("solo devices witness each other only in private acts and an unknown profile gets no access", async () => {
   const phone = await start({}, false, "phone");
   const note = await phone.me.call(write, secret);

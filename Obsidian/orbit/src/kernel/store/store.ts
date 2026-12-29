@@ -201,10 +201,8 @@ export class Store {
 
   async verified(head: Head | undefined): Promise<Head | undefined> {
     if (!head?.personal) return head;
-    const text = await this.#host.local.read(head.personal.ids);
-    if (text === undefined) return;
     let ids: unknown;
-    try { ids = JSON.parse(text); } catch { return; }
+    try { ids = JSON.parse(await this.#host.local.read(head.personal.ids) ?? "null"); } catch { return; }
     if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) return;
     this.#order.privateIds = new Set(ids);
     return head;
@@ -341,7 +339,9 @@ export class Store {
       for (const c of what.do) this.#pendingIds.add(c.id);
     } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
     const n = mine ? this.#personalN = Math.min(LAST_N, this.#personalN + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
-    const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(mine && this.log.privacy.owner === undefined && { solo: this.log.soloGroup() }) };
+    const solo = mine && this.log.privacy.owner === undefined;
+    const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(solo && { solo: this.log.soloGroup() }),
+      ...(solo && this.log.groups.size > 1 && { link: { author: this.person, groups: [...this.log.groups] } }) };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
       if (!local) { this.#receive(act, false, mine); this.#tell(); }
