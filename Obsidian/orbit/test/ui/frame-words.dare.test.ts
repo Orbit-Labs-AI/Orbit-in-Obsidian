@@ -19,14 +19,15 @@ const dialogKey: DraftKey = ["ui", "dialog", "account:home"];
 const listKey: DraftKey = ["config", "shared.folders", "alice"];
 
 async function slowDevice(key: DraftKey = dialogKey) {
-  const durable = new Map<string, DraftRecord>(), writes: string[] = [], waiting: Array<() => void> = [];
+  const durable = new Map<string, DraftRecord>(), writes: string[] = [], waiting: Array<(error?: Error) => void> = [];
   const port: EditorDraftPort = {
     list: async () => [...durable.values()],
     get: async id => durable.get(JSON.stringify(id)),
     put(record, options) {
       assert.equal(options?.replace, false);
       writes.push(JSON.stringify(record));
-      return new Promise<void>(resolve => waiting.push(() => {
+      return new Promise<void>((resolve, reject) => waiting.push(error => {
+        if (error) { reject(error); return; }
         durable.set(JSON.stringify(record.key), structuredClone(record));
         resolve();
       }));
@@ -40,10 +41,10 @@ async function slowDevice(key: DraftKey = dialogKey) {
   };
   return {
     ...await device(), durable, writes, waiting, restart: async () => (await device()).keep,
-    async answer() {
+    async answer(error?: Error) {
       const next = waiting.shift();
       assert.ok(next, "a write has reached the device");
-      next();
+      next(error);
       await turn();
       await turn();
     },
@@ -69,6 +70,17 @@ function editor(env: ReturnType<typeof domHost>) {
   });
   assert.ok(layer?.open);
   return { layer, form, owner };
+}
+
+async function discardAndClose(env: ReturnType<typeof domHost>) {
+  const questions = () => env.dom.document.querySelectorAll('[role="alertdialog"]');
+  assert.equal(questions().length, 1);
+  const discard = [...questions()[0]!.querySelectorAll("button")].find(button => button.textContent?.includes("Discard and close")) as HTMLButtonElement | undefined;
+  assert.ok(discard);
+  discard.click();
+  await turn();
+  env.flushFrames();
+  assert.equal(questions().length, 0);
 }
 
 describe("what survives the end of a field", () => {
@@ -177,6 +189,27 @@ describe("what survives the end of a field", () => {
     assert.doesNotMatch(env.dom.document.body.textContent ?? "", /what you typed is kept/i);
   });
 
+  it("double Escape during a failed write asks once, and discarding clears the draft on reopen", async t => {
+    const env = windowOf(t), disk = await slowDevice();
+    Object.assign(env.host, { unsent: disk.unsent });
+    const { form, layer } = editor(env);
+    form.fields.title.value = "do not restore";
+    await turn();
+    env.pressKey("Escape");
+    env.pressKey("Escape");
+    await disk.answer(new Error("full"));
+    await turn();
+    env.flushFrames();
+    assert.ok(layer.open);
+    await discardAndClose(env);
+    assert.equal(disk.waiting.length, 0);
+    await disk.unsent.flush();
+    assert.equal(layer.open, false);
+    assert.equal(form.changed.peek(), false);
+    assert.equal(editor(env).form.fields.title.value, "");
+    assert.equal(disk.unsent.read(dialogKey), undefined);
+  });
+
   it("not one write contains a secret, and Escape asks before it abandons one", async t => {
     const env = windowOf(t), writes: string[] = [];
     const original = env.keep.write.bind(env.keep);
@@ -196,6 +229,10 @@ describe("what survives the end of a field", () => {
     assert.doesNotMatch(writes.join("\n"), /not-for-the-device/);
     assert.doesNotMatch(env.dom.document.body.textContent ?? "", /not-for-the-device/);
     assert.ok(layer.open);
+    await discardAndClose(env);
+    assert.equal(layer.open, false);
+    assert.equal(form.changed.peek(), false);
+    assert.equal(editor(env).form.fields.title.value, "");
   });
 
   it("if the owner goes before the device answers, the last edit is still written after the first", async t => {
