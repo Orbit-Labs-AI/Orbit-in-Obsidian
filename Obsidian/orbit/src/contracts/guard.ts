@@ -56,7 +56,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
-  id: "guard.private-folder", feature: "guard.private-folder", for: "team", normal: null,
+  id: "guard.private-folder", feature: "guard.private-folder", for: "team", normal: "",
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
     const name = oldFolder(raw);
@@ -66,11 +66,11 @@ export const privateFolder = setting({
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
   level: "advanced", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享。重置会暂停团队发送。如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Enter one folder name. Matching folders at any depth stay private. Reset pauses team uploads. Choose “No additional private folders” if there are none." },
+  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name. Matching folders at any depth stay private. Defaults to none while 私有, 私人, private and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },
-    undecided: { zh: "额外的私有文件夹：{尚未决定}。", en: "Additional private folder: {not decided}." },
+    undecided: { zh: "旧保护清单无法读取，额外的私有文件夹{尚未确认}。", en: "The legacy protection file could not be read, so the additional private folder is {not confirmed}." },
   },
 });
 
@@ -155,8 +155,8 @@ export const decideDeletions = operation({
 
 export const setupFolder = {
   says: {
-    zh: "暂不发送文件，请维护者在团队设置中填写额外的私有文件夹名，或留空并确认没有其他私有文件夹。",
-    en: "Sending is paused until a maintainer sets the additional private folder in team settings or confirms there is none by saving an empty name.",
+    zh: "旧保护清单无法读取，暂不发送文件。请维护者在团队设置中确认额外的私有文件夹，或选择没有额外的私有文件夹。",
+    en: "The legacy protection file could not be read, so sending is paused until a maintainer confirms the additional private folder or selects none.",
   },
   operation: updateSettings.id, input: { for: "team", set: { "guard.private-folder": "" } }, role: "maintainer",
 } as const;

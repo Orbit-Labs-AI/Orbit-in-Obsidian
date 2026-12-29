@@ -135,6 +135,7 @@ export const maintainerRoster = collection({
   key: { roster: key("roster") },
   fields: {
     members: each(personId, MOST_MAINTAINERS, { zh: "当前维护者", en: "Current maintainers" }),
+    written: list(personId, MOST_MAINTAINERS, { zh: "最近一次保存的维护者名单快照（用于发现并发分歧与防止双方互删后变空）", en: "Last saved maintainer list snapshot (detects concurrent divergence and prevents empty mutual removals)" }),
     logins: named(personId, MOST_MAINTAINERS, loginName, { zh: "旧版 GitHub 登录名与成员编号的对应", en: "Mapping from legacy GitHub login to person ID" }),
     genesis: maybe(oidText),
     source: one({
@@ -268,24 +269,7 @@ export type PrivateMovePass = Rec<typeof privateMoves>;
 
 const teamComputerGit = { workspace: "team", device: "computer", carrier: "git" } as const;
 
-/** Matches Obsidian/orbit/scripts/settings/register.jsonl ("guard.trusted-key"). */
-export const trustedKey = setting({
-  id: "guard.trusted-key", feature: "guard.maintainer-signatures", for: "device", level: "advanced",
-  at: "team/team-ways", order: 30, when: teamComputerGit,
-  type: text(120, { zh: "粘贴维护者公布的密钥指纹", en: "Paste the maintainer key fingerprint" }),
-  normal: "",
-  replaces: [{ key: "team/orbit-sync/setting/signersPin" }],
-  name: { zh: "信任的维护者密钥", en: "Trusted maintainer key" },
-  what: { zh: "粘贴维护者公布的密钥指纹。", en: "Paste the fingerprint of the key that the maintainers have published." },
-  words: [
-    { zh: "签名 密钥 指纹 安全 验证 维护者", en: "signer key fingerprint pin verify security trust" },
-    { zh: "团队设置提示未验证 密钥不匹配", en: "team settings unverified signer mismatch" },
-  ],
-  says: {
-    none: { zh: "这台设备{还没有固定}维护者的密钥。", en: "This device {hasn't fixed} a maintainer key yet." },
-    some: { zh: "这台设备只信任用密钥 {<text>} 签名的团队设置。", en: "This device trusts only team settings signed with the key {<text>}." },
-  },
-});
+/* Trusted maintainer keys come from the team's own signed records (guard.signers + guard.signer-pin), never pasted by hand (#8496). */
 
 export const autoSortPrivate = setting({
   id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced",
@@ -502,7 +486,7 @@ export const handOverMaintainers = operation({
     confirmDiverged: maybe(flag({ zh: "确认将当前有效维护者名单重新写齐", en: "Confirm saving the resolved maintainer list as canonical" })),
   }),
   output: shape({ maintainers: list(personId, MOST_MAINTAINERS), diverged: flag() }),
-  writes: [writes(maintainerRoster, { create: true, fields: ["members", "logins", "source"] })],
+  writes: [writes(maintainerRoster, { create: true, fields: ["members", "written", "logins", "source"] })],
   refuses: {
     empty: { zh: "维护者名单不能为空，至少保留一位维护者。", en: "The maintainer list cannot be empty. Keep at least one maintainer." },
     unverified: { zh: "此设备尚未验证当前维护者名单，请先完成验证。", en: "This device has not verified the current maintainers yet." },
@@ -569,8 +553,8 @@ export const pinSignersOp = operation({
   replaces: ["team/orbit-sync/operation/sync.signers"],
   name: { zh: "信任或固定维护者签名密钥", en: "Trust or pin maintainer signing keys" },
   what: {
-    zh: "在本机固定维护者公布的 SSH 密钥指纹，或确认信任某个候选密钥版本。",
-    en: "Pin a published maintainer SSH key fingerprint on this device, or confirm trusting a candidate key version.",
+    zh: "按团队自己的签名记录固定维护者密钥，或在出现多个候选初始版本时确认信任哪一版。",
+    en: "Trust maintainer signing keys from the team's own signed records, or choose which candidate root version to trust when ambiguous.",
   },
   input: shape({
     action: pinAction,
@@ -579,8 +563,8 @@ export const pinSignersOp = operation({
   }),
   output: shape({ state: one(signerStates), fingerprints: list(fingerprintText, protectionLimits.maxSigners) }),
   refuses: {
-    "missing-target": { zh: "请指定要信任的候选版本或要固定的密钥指纹。", en: "Specify the candidate commit to trust or the fingerprint to pin." },
-    "invalid-fingerprint": { zh: "指纹格式无效，请粘贴 SHA256:... 格式的 SSH 密钥指纹。", en: "Invalid fingerprint. Paste an SSH key fingerprint starting with SHA256:." },
+    "missing-target": { zh: "请指定要信任的候选密钥版本或团队记录中的密钥指纹。", en: "Specify the candidate commit to trust or a key fingerprint from the team's records." },
+    "invalid-fingerprint": { zh: "密钥指纹格式无效，必须以 SHA256: 开头。", en: "Invalid SSH key fingerprint format; expected SHA256:..." },
     "unknown-candidate": { zh: "找不到对应的密钥候选版本，请刷新后重试。", en: "That candidate key version was not found. Refresh and try again." },
   },
   says: ({ action }, language) => pinAction.options[action][language],
@@ -684,7 +668,7 @@ export const signersDialog = dialog({
 
 export const guardTeamToBuild = {
   collections: [maintainerRoster, protectedRules, teamSigners, signerPin, approvedBuilds, heldConfig, privateMoves],
-  settings: [trustedKey, autoSortPrivate],
+  settings: [autoSortPrivate],
   signals: [maintainersChanged, signersChanged, heldConfigChanged],
   points: [maintainers],
   operations: {
