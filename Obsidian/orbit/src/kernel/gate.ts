@@ -387,8 +387,11 @@ export class Gate {
       };
       if (change.made) allowed(direct.some(([, rule]) => rule.create), "create");
       const requireOne = (options: typeof rules) => {
-        const choices = options.map(([op]) => op);
-        const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
+        const choices = options.map(([op]) => op).filter(op => {
+          const available = this.#available(caller, op);
+          return available.yes || available.code !== "off";
+        });
+        const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0] ?? options[0]?.[0];
         if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };
       for (const [path, value] of Object.entries(change.set)) {
