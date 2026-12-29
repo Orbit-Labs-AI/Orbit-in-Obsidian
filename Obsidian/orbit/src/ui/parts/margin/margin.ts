@@ -52,7 +52,7 @@ export interface MarginLines {
   onMoved(run: () => void): End;
 }
 
-const MARK_PX = 24, FINGER_PX = 44, GUESS_PX = 84, STEP_PX = 10, MARK_EDGE_PX = 4, REST_MS = 400, TYPE_QUIET_MS = 800;
+const MARK_PX = 24, FINGER_PX = 44, GUESS_PX = 84, STEP_PX = 10, MARK_EDGE_PX = 4, MARKS_BESIDE_PX = 64, REST_MS = 400, TYPE_QUIET_MS = 800;
 
 /** Changes the width of the text and keeps the first line that can be seen where it is. */
 function still({ scroller, text }: MarginLines, change: () => void) {
@@ -228,7 +228,7 @@ export const Margin = component({
     if (way) { event.preventDefault(); ui.props.peek().onWidth(clamp(width.peek() + way * STEP_PX, LEAST_WIDTH, MOST_WIDTH)); }
   };
   const edge = () => {
-    if (asMarks.value) return MARK_EDGE_PX;
+    if (asMarks.value) return text.value === null || finger.value ? MARK_EDGE_PX : Math.max(MARK_EDGE_PX, (pane.value.width - text.value) / 2 - MARKS_BESIDE_PX);
     if (room.value !== "free" || text.value === null) return GUTTER;
     const side = (pane.value.width - text.value) / 2;
     return side - width.value - Math.min(48, Math.max(GUTTER, (side - width.value) / 2));

@@ -314,8 +314,8 @@ export const searchMoved = signal<Of<(typeof reading)["notes"]>>({ id: "search.m
 
 export const replaceMagnifier = setting({
   id: "search.replace-magnifier", feature: "search.magnifier", type: flag(), normal: true, for: "device", level: "main", agent: "may", at: "files/search", order: 10,
-  name: { zh: "放大镜打开 Orbit 搜索", en: "Use Orbit for the magnifier" },
-  what: { zh: "放大镜也能找到任务和评论；要更换快捷键，请在 Obsidian 的快捷键设置中搜索“打开搜索”。", en: "The magnifier also finds tasks and comments; to change the shortcut, find “Open search” in Obsidian’s Hotkeys settings." },
+  name: { zh: "放大镜中的 Orbit 搜索", en: "Orbit search in the magnifier" },
+  what: { zh: "放大镜打开 Orbit 搜索，除笔记外还能找到任务和评论；停用后打开 Obsidian 自带的搜索。要更换快捷键，请在 Obsidian 的快捷键设置中搜索“打开搜索”。", en: "The magnifier opens Orbit's search, which finds tasks and comments besides notes; when off, it opens Obsidian's own. To change the shortcut, find “Open search” in Obsidian’s Hotkeys settings." },
   words: [{ zh: "放大镜 搜索 替换 自带 恢复 原来的搜索", en: "magnifier search replace builtin native restore obsidian search" }],
   says: {
     on: { zh: "在这台设备上，放大镜打开 {Orbit 的搜索}。", en: "On this device, the magnifier opens {Orbit's search}." },
@@ -337,7 +337,7 @@ export const closedFolders = setting({
 
 export const keepRecent = setting({
   id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", agent: "may", at: "files/search-more", order: 30,
-  name: { zh: "记住最近的搜索", en: "Remember recent searches" },
+  name: { zh: "最近的搜索记录", en: "Remember recent searches" },
   what: { zh: "保存最近的搜索词以便再次使用。记录只保存在这台设备上，可以随时清除。", en: "Keeps recent searches so that you can use them again. They stay on this device and can be cleared at any time." },
   words: [{ zh: "搜索 历史 记录 清除", en: "search history recent clear" }],
   says: {

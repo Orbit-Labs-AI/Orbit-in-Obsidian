@@ -10,7 +10,7 @@ import { freeBeside } from "./free.ts";
 export const UnfoldingAction = component({
   id: "unfolding-action",
   name: ["展开操作", "Unfolding action"],
-  purpose: ["工具栏、行内和边上的操作：平时只有图标，指针或键盘靠近时文字在旁边展开，旁边的东西不动；手指操作时文字一直在。", "An action in a toolbar, a row or at an edge: an icon whose words unfold beside it when pointer or keyboard comes near, while nothing around it moves. For fingers the words always stand there."],
+  purpose: ["工具栏、行内和边上的操作：平时只有图标，指针或键盘靠近时文字在旁边展开，旁边的东西不动；手指按住时说出名称。", "An action in a toolbar, a row or at an edge: an icon whose words unfold beside it when pointer or keyboard comes near, while nothing around it moves. To a finger that is held on it, it says its name."],
   props: {
     icon: s.icon(),
     label: s.words(),
@@ -53,13 +53,14 @@ export const UnfoldingAction = component({
     side.value = freeBeside(at, width, toward) ? toward : freeBeside(at, width, other) ? other : "none";
   };
   ui.life.effect(() => { if (turn.value === "mine") look(); });
+  const byFinger = () => ui.ground.win.peek().matchMedia?.("(hover: none)").matches ?? false;
   let told = false;
   ui.drawn(() => {
     if (told || !button.current) return;
     told = true;
     hint(ui.ground, ui.life, button.current, {
       turn, soon: true,
-      text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || words === "icon" || side.peek() === "none" || brief.peek() ? ui.say(label) : null; },
+      text: () => { const { blocked, label, words } = ui.props.peek(); return blocked ? ui.say(blocked) : words === "slip" || words === "icon" || (words === "unfold" || words === "row") && byFinger() || side.peek() === "none" || brief.peek() ? ui.say(label) : null; },
       side: () => { const { words, toward } = ui.props.peek(); return words !== "slip" ? "below" : toward === "start" ? "before" : "after"; },
     });
   });

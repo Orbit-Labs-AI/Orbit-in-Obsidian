@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getPassage, moveAnchor, passages, type AnchorKey } from "../../../src/contracts/anchor.ts";
+import { anchors, getPassage, moveAnchor, passages, type AnchorKey, type Anchors } from "../../../src/contracts/anchor.ts";
 import { deleteThread, replyTo, restoreThread, threads } from "../../../src/contracts/comment.ts";
-import type { ContextPacket, ContextSource } from "../../../src/contracts/context.ts";
+import { packer, type ContextPacket, type ContextSource, type Packer } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import type { FileKey } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
-import type { Guard, Key } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, type AgentEntry, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
+import { questionFor } from "../../../src/modules/alphaino/question.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 
 const NOTE = "Notes/Harbour.md", WORDS = "nine of them pay", ASK = "@AlphainO is this right?";
@@ -249,4 +250,140 @@ for (const [what, change] of Object.entries(changes)) test(`a passage keeps a pa
   assert.deepEqual([kinds(packet), env.isCurrent(packet)], [["thread", "passage"], true], JSON.stringify(packet.omitted));
   await change({ ...at, deny, hidden });
   assert.equal(env.isCurrent(packet), false);
+});
+
+async function askedWithAgent(options: Parameters<typeof openHarness>[0] = {}) {
+  let entry!: AgentEntry;
+  const host = contract({ id: "agent", name: { en: "Entry", zh: "入口" }, uses: [agentEntry] });
+  const extra: Module[] = [
+    ...(options.extra ?? []),
+    { of: host, load: async () => ({ default: implement(host, ctx => { entry = ctx.use(agentEntry); return {}; }) }) },
+  ];
+  const at = await asked([WORDS], { ...options, extra });
+  Object.assign(at.env.vault.service, { for: () => at.env.vault.service });
+  let engine!: Anchors;
+  at.env.orbit.me.items(anchors, ([one]) => { if (one?.code) engine = one.code; });
+  const code = await at.env.world.finish(new Promise<Packer>((resolve, reject) => {
+    at.env.orbit.me.items(packer, items => {
+      const found = items.find(i => i.module === "context");
+      if (found) found.load().then(resolve, reject);
+    });
+  }));
+  const openRun = (stop = new AbortController()) => ({
+    stop,
+    run: entry.open({ from: at.env.orbit.me, agent: { id: "alphaino" }, signal: stop.signal, bounds: () => ({ yes: true }) }),
+  });
+  return { ...at, engine, code, openRun };
+}
+
+test("a passage is still read when anchor is busy saving its place while the packet is made", { tags: ["context.pack", "anchor.agent-read"] }, async t => {
+  const { env, file, ask, engine, code, openRun } = await askedWithAgent();
+  t.after(env.close);
+  const entered = Promise.withResolvers<void>();
+  const write = env.device.local.write.bind(env.device.local);
+  let held = false;
+  env.device.local.write = async (path, text) => {
+    if (!held && path.includes("anchor.seen")) {
+      held = true;
+      entered.resolve();
+      await env.world.pause(80);
+    }
+    return write(path, text);
+  };
+  const unwatch = engine.watch(file, () => {});
+  t.after(unwatch);
+  await env.world.run(env.world.now + 25);
+  await entered.promise;
+  const { run } = openRun();
+  const packet = await env.world.finish(code.pack(env.orbit.stay(run, run.signal), ask, 60_000));
+  assert.match(only(packet).text, new RegExp(WORDS + "$"));
+  assert.deepEqual(packet.omitted, []);
+});
+
+test("a passage that the agent may not read stays out and is asked for once without waiting", { tags: ["context.pack", "anchor.agent-read", "context.privacy"] }, async t => {
+  const { env, thread, comment, code, openRun } = await askedWithAgent({ guard: denies(new Set([getPassage.id])) });
+  t.after(env.close);
+  const { run } = openRun(), stay = env.orbit.stay(run, run.signal);
+  let calls = 0;
+  const wrapped = {
+    ...stay,
+    speaker: stay,
+    call: ((operation, input, options) => {
+      if (operation === getPassage) calls++;
+      return stay.call(operation, input, options);
+    }) as typeof stay.call,
+  };
+  const before = env.world.now;
+  const packet = await env.world.finish(code.pack(wrapped, makeAsk(ASK, [item(comment)]), 60_000));
+  const [anchor] = env.orbit.me.get(threads, thread)!.anchors;
+  assert.deepEqual(passagesIn(packet), []);
+  assert.deepEqual(packet.omitted.find(({ address }) => address === anchor), { kind: "passage", address: anchor, title: null, why: "not-allowed", seen: null, private: false, detail: "not allowed" });
+  assert.equal(calls, 1);
+  assert.equal(env.world.now, before);
+});
+
+test("if anchor stays busy past one second, the passage is omitted as unavailable and the question says so", { tags: ["context.pack", "anchor.agent-read"] }, async t => {
+  const { env, file, thread, ask, engine, code, openRun } = await askedWithAgent();
+  t.after(env.close);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const write = env.device.local.write.bind(env.device.local);
+  let held = false;
+  env.device.local.write = async (path, text) => {
+    if (!held && path.includes("anchor.seen")) {
+      held = true;
+      entered.resolve();
+      await release.promise;
+    }
+    return write(path, text);
+  };
+  const unwatch = engine.watch(file, () => {});
+  t.after(() => { release.resolve(); unwatch(); });
+  await env.world.run(env.world.now + 25);
+  await entered.promise;
+  const { run } = openRun(), began = env.world.now;
+  let packet!: ContextPacket, ended = 0;
+  const done = code.pack(env.orbit.stay(run, run.signal), ask, 60_000).then(result => { packet = result; ended = env.world.now; });
+  await env.world.run(began + 1_100);
+  await done;
+  const waited = ended - began;
+  release.resolve();
+  await env.world.finish(env.orbit.work.rest());
+  const [anchor] = env.orbit.me.get(threads, thread)!.anchors;
+  assert.ok(waited <= 1_050 && waited >= 900, "expected busy wait around 1s, got " + waited + "ms");
+  assert.deepEqual(passagesIn(packet), []);
+  assert.deepEqual(packet.omitted.find(({ address }) => address === anchor)?.why, "unavailable");
+  const prompt = questionFor({ answer: "reply" }, packet, { length: "as-needed", instructions: "" });
+  assert.match(prompt, /Not everything could be read\. Missing here: passage because it can't be read now\./);
+});
+
+test("cancelling a question while waiting on a busy module stops packing at once", { tags: ["context.pack", "anchor.agent-read"] }, async t => {
+  const { env, file, ask, engine, code, openRun } = await askedWithAgent();
+  t.after(env.close);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const write = env.device.local.write.bind(env.device.local);
+  let held = false;
+  env.device.local.write = async (path, text) => {
+    if (!held && path.includes("anchor.seen")) {
+      held = true;
+      entered.resolve();
+      await release.promise;
+    }
+    return write(path, text);
+  };
+  const unwatch = engine.watch(file, () => {});
+  t.after(() => { release.resolve(); unwatch(); });
+  await env.world.run(env.world.now + 25);
+  await entered.promise;
+  const { stop, run } = openRun(), began = env.world.now;
+  const packing = code.pack(env.orbit.stay(run, run.signal), ask, 60_000);
+  let settled = false, stoppedAt = 0;
+  const outcome = packing.then(() => { settled = true; return "ok"; }, () => { settled = true; stoppedAt = env.world.now; return "stopped"; });
+  await env.world.run(began + 10);
+  assert.equal(settled, false);
+  stop.abort();
+  await env.world.run(began + 20);
+  assert.equal(await outcome, "stopped");
+  assert.ok(stoppedAt - began < 100, "expected immediate stop, took " + (stoppedAt - began) + "ms");
+  release.resolve();
+  await env.world.finish(env.orbit.work.rest());
 });

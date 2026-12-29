@@ -39,7 +39,7 @@
 | `""` | 导出的 PDF 不加自己写的 CSS。 |
 | 文本 | 导出的 PDF 加上你写的 CSS。 |
 
-### 替换自带 PDF 导出 (`export.replace-builtin-pdf`)
+### Orbit 的 PDF 导出 (`export.replace-builtin-pdf`)
 
 让这台设备上的“导出为 PDF”命令打开 Orbit 的导出弹窗，以支持纸张版式、字体、页眉页脚与书签设置。停用后恢复使用 Obsidian 自带的 PDF 导出。
 

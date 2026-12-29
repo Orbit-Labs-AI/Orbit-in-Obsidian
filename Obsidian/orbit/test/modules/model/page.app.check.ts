@@ -6,6 +6,7 @@ import { asks } from "../../../src/contracts/mention.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { agentsPage, SECRET_FIELD as secret, TEXT_FIELD as text } from "../../kit/model-account.ts";
 
 const [scenario = "first", shots] = process.argv.slice(2), zh = scenario === "own" || scenario === "looks-zh", own = scenario === "own";
 const key = sampleKeys.google, second = "AIza-sample-0002-not-a-key", wrong = "AIza-sample-0666-not-a-key";
@@ -15,33 +16,21 @@ const session = await openOrbitApp({ name: "agents-page-" + scenario, deadlineMs
 const folder = shots && join(shots, scenario + "-"), hand = new Hand((method, params) => session.host.cdp!.send(method, params), folder);
 /** Where the settings are: the first window, or the one of their own. */
 let pane = hand;
-const t = (chinese: string, english: string) => zh ? chinese : english, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
-/** What stands below the edge of its page or dialog comes into sight first, as a wheel would bring it. */
-const press = async (label: string, words: string) => {
-  const find = (words: string, look: boolean) => {
-    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
-    if (found && !look) found.scrollIntoView({ block: "center" });
-    return !!found;
-  };
-  await pane.until(label + ": no " + words, find, words, true);
-  await pane.run(find, words, false);
-  if (scenario !== "phone") return pane.press(label, words);
-  await wait(300);
-  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=menuitemcheckbox]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
-  for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
-};
-const flat = () => document.body.innerText.replace(/\s+/g, " ");
-const says = async (words: string) => {
-  let seen = "";
-  for (const end = Date.now() + 9_000; Date.now() < end; await wait(60)) if ((seen = await pane.run(flat)).includes(words)) return;
-  await pane.picture("missing").catch(() => {});
-  assert.fail(`"${words}" is not on the page: ${seen.slice(-1_200)}`);
-};
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+const { t, press, flat, says, into, closed, titled, connect, chooseModel, agree, readAndAgree, connectAndUse } = agentsPage({
+  hand: () => pane,
+  zh,
+  phone: scenario === "phone",
+  touch: (type, touchPoints) => session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints }),
+  providers,
+  onTerms: () => pane.picture("terms"),
+});
 const open = async (dark = false) => {
   await hand.run((own, dark) => { const { app } = window as any; app.vault.setConfig("settingsPopoutWindow", own); app.changeTheme(dark ? "obsidian" : "moonstone"); }, own, dark);
   const go = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "agents" }); });
   if (own) pane = await otherWindow(session, go, folder); else await go();
   await says(t("管理模型账号", "Manage model accounts"));
+  await pane.until("the settings page has settled", () => !document.querySelector(".setting-page.is-sliding") && (document.querySelector<HTMLElement>(".orbit-setting-row, .orbit-setting-state, .orbit-setting-item")?.getBoundingClientRect().width ?? 0) > 0);
 };
 const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
@@ -54,36 +43,20 @@ const begin = async () => {
   await session.relaunch();
   await ready();
 };
-const into = async (selector: string, words: string, replace: string | null = null) => {
-  await pane.until("the field " + selector, (selector, replace) => {
-    const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1];
-    return !!field && (replace === null || field.value === replace);
-  }, selector, replace);
-  await pane.run(selector => { const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1]!; field.focus(); field.select(); }, selector);
-  await pane.type(words);
-};
-const secret = '.orbit-dialog input[type="password"]', text = '.orbit-dialog input[type="text"]';
-const closed = () => pane.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
-/** The first Escape gives back what was typed, the next one closes. */
-const leave = async () => { for (let turn = 0; turn < 3 && await pane.run(() => !!document.querySelector(".orbit-dialog")); turn += 1) { await pane.key("Escape", "Escape", 27); await wait(250); } await closed(); };
-/** A dialog that follows another stands in its place, so its title says which one it is. */
-const titled = (words: string) => pane.until("the dialog " + words, words => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes(words), words);
-const connect = async (typed: string) => {
-  const controls = [t("连接账号", "Connect an account"), t("连接", "Connect")];
-  const there = (labels: string[]) => labels.some(words => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)));
-  await pane.until("the connect control", there, controls);
-  const which = await pane.run(labels => labels.find(words => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)))!, controls);
-  await press("connect", which);
-  await pane.until("the provider choice", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="radio"]')].some(one => {
-    const { left, top, width, height } = one.getBoundingClientRect();
-    return one.innerText.trim() === "Google" && one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-  }));
-  await press("the provider", "Google");
-  await pane.until("Google chosen", () => document.querySelector<HTMLElement>('.orbit-dialog [role="radio"][aria-checked="true"]')?.innerText.trim() === "Google");
-  await into(secret, typed);
+const discardKey = async (picture?: string) => {
+  await pane.key("Escape", "Escape", 27);
+  await says(t("关闭并放弃未保存的密钥？", "Close without saving the key?"));
+  if (picture) await pane.picture(picture);
+  await press("discard", t("放弃并关闭", "Discard and close"));
+  await closed();
 };
 /** On a computer the actions stand side by side, on a phone behind More. */
 const act = async (row: string, name: string) => {
+  await pane.until("the row " + row + " has settled", row => {
+    if (document.querySelector(".setting-page.is-sliding")) return false;
+    const line = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-item-name")?.innerText.trim() === row);
+    return !!line && line.getBoundingClientRect().width > 0;
+  }, row);
   const isBehind = await pane.run((row, name, more) => {
     const line = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-item-name")!.innerText.trim() === row);
     if (!line) throw new Error("There is no " + row + ": " + [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].map(one => one.innerText).join("\n"));
@@ -95,29 +68,11 @@ const act = async (row: string, name: string) => {
   }, row, name, t("更多", "More"));
   const where = () => pane.run(() => document.querySelector("[data-hand]")!.getBoundingClientRect().toJSON()) as Promise<DOMRect>;
   let box = await where();
-  for (let still = 0; still < 2;) { await wait(60); const next = await where(); still = next.left === box.left && next.top === box.top && next.width === box.width ? still + 1 : 0; box = next; }
+  for (let still = 0; still < 2;) { await wait(60); const next = await where(); still = next.width > 0 && next.height > 0 && next.left === box.left && next.top === box.top && next.width === box.width ? still + 1 : 0; box = next; }
   const { left, top, width, height } = box;
   await pane.run(() => { delete document.querySelector<HTMLElement>("[data-hand]")!.dataset.hand; });
   await pane.click(left + width / 2, top + height / 2);
   if (isBehind) await press(name, name);
-};
-const chooseModel = async (find: string, byKey = false) => {
-  await titled(t("选择模型", "Choose a model"));
-  await pane.until("a model of the account is marked", () => !!document.querySelector(".orbit-dialog [role=option][aria-selected=true]"));
-  await into('.orbit-dialog input[role="combobox"]', find);
-  await pane.until("the model is found", find => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(find), find);
-  if (byKey) await pane.key("Enter", "Enter", 13); else await pane.clickOn(".orbit-dialog [role=option]");
-  const before = providers.asked.length;
-  await press("use", t("用 ", "Use ") + find);
-  await titled(t("内容发给谁", "Who receives what you ask"));
-  assert.equal(providers.asked.length, before, "nothing leaves the device before he agrees");
-};
-const agree = async () => {
-  await titled(t("内容发给谁", "Who receives what you ask"));
-  await says(t("会发给 Google", "go to Google"));
-  await pane.picture("terms");
-  await press("agree", t("同意发送", "Agree"));
-  await closed();
 };
 const kept = async (words: readonly string[]) => {
   const found: string[] = [];
@@ -128,7 +83,6 @@ const kept = async (words: readonly string[]) => {
   }
   return found;
 };
-const readAndAgree = async () => { await press("read", t("查看并决定", "Read and decide")); await agree(); };
 const everyKey = [key, second, wrong];
 const nowhere = async (label: string) => {
   assert.ok((await kept([label])).length, "the search finds nothing at all, so it proves nothing");
@@ -143,31 +97,51 @@ const flow: [string, () => Promise<void>][] = [
     await open();
     await says(t("尚未连接模型账号", "No model account connected yet"));
     await pane.picture("empty");
-    await connect(key);
-    await pane.picture("connect");
-    if (scenario === "phone") await press("save the key", "Connect");
-    else await pane.key("Enter", "Enter", 13);
-    await chooseModel("Gemini 4 Neon", scenario !== "phone");
-    await agree();
-    await pane.until("nothing is left to do", () => !!document.querySelector('.orbit-setting-state[data-tone="good"]'));
+    await connectAndUse({
+      key,
+      model: "Gemini 4 Neon",
+      byKey: scenario !== "phone",
+      submitByEnter: scenario !== "phone",
+      onConnect: () => pane.picture("connect"),
+    });
     await pane.picture("done");
     if (scenario === "phone") {
       const room = await pane.run(() => {
         const item = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(row => row.innerText.includes("Google"))!;
         const status = item.querySelector<HTMLElement>(".orbit-setting-item-beside")!, box = status.getBoundingClientRect();
         const bounds = item.getBoundingClientRect();
-        const controls = [...item.querySelectorAll("button")].map(button => {
-          const rect = button.getBoundingClientRect(), words = button.querySelector(".orbit-unfolding-action-words:not([data-unseen])");
-          if (!words || getComputedStyle(words).visibility !== "visible" || !words.getClientRects().length) return rect;
-          const range = document.createRange();
-          range.selectNodeContents(words);
-          const text = range.getBoundingClientRect();
-          return { left: Math.min(rect.left, text.left), right: Math.max(rect.right, text.right), top: rect.top, bottom: rect.bottom };
-        }).filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+        const buttons = [...item.querySelectorAll("button")].map(button => {
+          const touch = button.getBoundingClientRect();
+          const parts: { left: number; right: number; top: number; bottom: number }[] = [];
+          const icon = button.querySelector<HTMLElement>(".orbit-icon svg, .orbit-icon");
+          if (icon && getComputedStyle(icon).visibility !== "hidden") {
+            const sign = icon.getBoundingClientRect();
+            if (sign.width > 0 && sign.height > 0) parts.push(sign);
+          }
+          const words = button.querySelector(".orbit-unfolding-action-words:not([data-unseen])");
+          if (words && getComputedStyle(words).visibility === "visible" && words.getClientRects().length) {
+            const range = document.createRange();
+            range.selectNodeContents(words);
+            const text = range.getBoundingClientRect();
+            if (text.width > 0 && text.height > 0) parts.push(text);
+          }
+          const seen = parts.length ? {
+            left: Math.min(...parts.map(one => one.left)), right: Math.max(...parts.map(one => one.right)),
+            top: Math.min(...parts.map(one => one.top)), bottom: Math.max(...parts.map(one => one.bottom)),
+          } : touch;
+          const area = {
+            left: Math.min(touch.left, seen.left), right: Math.max(touch.right, seen.right),
+            top: Math.min(touch.top, seen.top), bottom: Math.max(touch.bottom, seen.bottom),
+          };
+          return { touch, seen, area };
+        }).filter(({ touch }) => touch.right > touch.left && touch.bottom > touch.top);
+        const controls = buttons.map(({ area }) => area);
         const overlap = controls.some((a, index) => [box, ...controls.slice(index + 1)].some(b => Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) && Math.min(a.right, b.right) > Math.max(a.left, b.left)));
-        return { lines: Math.round(box.height / parseFloat(getComputedStyle(status).lineHeight)), overlap, outside: controls.some(rect => rect.right > bounds.right + 1 || rect.left < bounds.left - 1) };
+        const outside = buttons.some(({ seen }) => seen.right > bounds.right + 1 || seen.left < bounds.left - 1);
+        const offScreen = buttons.some(({ touch }) => touch.right > window.innerWidth + 1 || touch.left < -1);
+        return { lines: Math.round(box.height / parseFloat(getComputedStyle(status).lineHeight)), overlap, outside, offScreen };
       });
-      assert.deepEqual(room, { lines: 1, overlap: false, outside: false });
+      assert.deepEqual(room, { lines: 1, overlap: false, outside: false, offScreen: false });
       await act("Google", "More");
       await pane.until("all account actions in one menu", () => document.querySelectorAll(".orbit-menu-line").length === 4);
       const labels = await pane.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].map(line => line.innerText.trim()));
@@ -235,10 +209,10 @@ const trouble: [string, () => Promise<void>][] = [
     await agree();
   }],
   ["a pasted key shows whose it is, so that nobody has to say it", async () => {
-      await press("connect", "Connect");
+    await press("connect", "Connect");
     await into(secret, second);
     await pane.until("the provider is chosen", () => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")?.innerText.trim() === "Google");
-    await leave();
+    await discardKey("discard-key");
   }],
   ["a key of another provider never leaves", async () => {
     const before = providers.asked.length;
@@ -246,8 +220,7 @@ const trouble: [string, () => Promise<void>][] = [
     await press("connect", "Connect");
     await says("looks like a key of Anthropic");
     assert.equal(providers.asked.length, before);
-    await pane.key("Escape", "Escape", 27);
-    await closed();
+    await discardKey();
   }],
   ["a provider that is busy or gives no usable answer is said, and Check again goes on", async () => {
     for (const [mood, words, name] of [["busy", "is temporarily rate-limiting requests", "Google 2"], ["portal", "returned no usable response", "Google 3"]] as const) {

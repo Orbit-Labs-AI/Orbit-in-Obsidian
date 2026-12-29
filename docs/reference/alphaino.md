@@ -55,7 +55,7 @@ When enabled, Enter sends and Shift with Enter starts a new line; otherwise use 
 
 ### Instructions for AlphainO (`alphaino.instructions`)
 
-Shared chats omit personal instructions; re-enter any earlier instructions, which are no longer used but may remain in shared history.
+AlphainO reads this text before each answer to you, such as which language to use and what to say first. It counts in your own chats only and is never sent in shared chats.
 
 | Property | Value |
 | --- | --- |

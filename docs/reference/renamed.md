@@ -481,7 +481,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/record/Tools/obsidian/protection.json` | Record | [`guard.protected`](guard.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/sync.json` | Record | [`guard.maintainers`](guard.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
-| `team/orbit-sync/setting/enabled` | Setting | [`sync.method`](sync.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | Setting | [`git.check-interval`](git.md) | — |
 | `team/orbit-sync/setting/gitBinary` | Setting | [`git.program`](git.md) | — |
 | `team/orbit-sync/setting/keepsAppearance` | Setting | [`config.keep-own-appearance`](config.md) | — |
@@ -601,6 +600,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team | `orbit-projects` | `openIn` | Remembered automatically |
 | Team | `orbit-projects` | `projects.json` | Stored as record |
 | Team | `orbit-split-explorer` | `author` | Removed |
+| Team | `orbit-sync` | `enabled` | Decided by Orbit |
 | Team | `orbit-sync` | `obsidianGit` | Stored as state |
 | Team | `orbit-sync` | `signersPin` | Stored as record |
 | Team | `orbit-sync` | `sync.json:plugins.*.defaults` | Merged into `config.team-policy` |

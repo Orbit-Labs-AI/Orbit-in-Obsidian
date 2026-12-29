@@ -12,7 +12,7 @@ export interface Reference {
   /** Null: it can go. Otherwise why it stays, in one sentence for a person. */
   readonly stays: Words | null;
   /** What goes along by the rule of its own module, such as the open subtasks of a task. */
-  readonly along?: readonly Words[];
+  readonly along?: readonly Words[] | undefined;
   take(tx: Tx, action: Action): void;
   /** Hangs it on another note; left out where that makes no sense. */
   attach?(tx: Tx, from: FileKey, to: FileKey): void;

@@ -188,7 +188,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     }
     const says = runs && describe(runs), named = choices().find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
-    if (own) {
+    if (own && !(not && lacks(reading) && !match()?.program && !payers.value.length)) {
       const drawPopover = () => {
         const nowName = nameOf(agents.value, agent);
         const nowReading = offers.of(agent, choice.wish).value;
@@ -219,7 +219,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         : fill(choiceWords.pending, { agent: name, model: on, account: not ? [not.zh, not.en] : words.looking });
       return h(UnfoldingAction, {
         icon: "chevron-down", words: "shown", label: shownLabel,
-        ...says && { short: fill(choiceWords.briefShort, { agent: name, model: says.model, account: says.account, to: says.to }) },
+        short: says ? fill(choiceWords.briefShort, { agent: name, model: says.model, account: says.account, to: says.to }) : name,
         onPress: popover({ title: choiceWords.which, draw: drawPopover }),
       });
     }

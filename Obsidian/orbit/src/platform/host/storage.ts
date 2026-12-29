@@ -159,7 +159,9 @@ export async function recover(files: Storage, local: Local, changed: () => void,
 
 export function offline(disk: Disk, kind: () => "git" | "obsidian-sync" | "folder" = () => "folder"): Pick<Host, "disk" | "carrier"> {
   return { disk, carrier: {
-    get kind() { return kind(); }, most: Number.MAX_SAFE_INTEGER,
+    get kind() { return kind(); },
+    get configured() { return kind() !== "folder"; },
+    most: Number.MAX_SAFE_INTEGER,
     carries: () => ({ yes: true }), arrived: () => "not-yet", nudge() {},
   } };
 }

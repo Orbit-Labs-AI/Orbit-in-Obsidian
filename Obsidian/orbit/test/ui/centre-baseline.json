@@ -395,14 +395,6 @@
     "page": "gallery/heatmap#0",
     "size": "390x844",
     "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/heatmap#0",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "accent",
     "count": 4,
     "limit": 2

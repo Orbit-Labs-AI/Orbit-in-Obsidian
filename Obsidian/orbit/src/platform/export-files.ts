@@ -39,17 +39,99 @@ export interface VaultTarget {
   createFolder?(path: string): Promise<unknown>;
 }
 
-const sharedPlaceWords = {
+export const sharedPlaceWords = {
   zh: "仓库里的这个保存位置是共享的或会被备份的，私有笔记不能默认写到这里。请改选私有文件夹，或在系统保存窗口中选择仓库外的位置。",
   en: "This place in the vault is shared or backed up, so a private note is not saved here by default. Choose a private folder, or pick a place outside the vault in the save dialog.",
 };
 
+export interface ExportPlaceCheck {
+  readonly privateCopy?: boolean;
+  readonly kind: "file" | "folder";
+  readonly vaultRoot?: string | null;
+  readonly platform?: string;
+  readonly resolve?: (path: string) => Promise<string>;
+}
+
+function isWindowsPath(value: string): boolean {
+  return /^(?:[a-zA-Z]:(?:[\\/]|$)|\\\\|\/\/[?.]\/)/.test(value);
+}
+
+function normalizeSegments(raw: string): string[] {
+  const parts: string[] = [];
+  for (const seg of raw.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts;
+}
+
+function segKey(part: string, windows: boolean): string {
+  const folded = part.normalize("NFC").toLowerCase().normalize("NFC");
+  return windows ? folded.replace(/[. ]+$/u, "") : folded;
+}
+
+function parseDiskPath(raw: string, windows: boolean): { readonly root: string; readonly parts: readonly string[] } | null {
+  if (!raw) return null;
+  if (windows) {
+    let clean = raw.replaceAll("\\", "/");
+    if (/^\/\/[?.]\/unc\//i.test(clean)) clean = "//" + clean.slice(8);
+    else if (/^\/\/[?.]\//.test(clean)) clean = clean.slice(4);
+    const drive = /^([a-zA-Z]):(?:\/(.*)|$)/.exec(clean);
+    if (drive) return { root: drive[1]!.toLowerCase() + ":", parts: normalizeSegments(drive[2] ?? "") };
+    const unc = /^\/\/([^/]+)\/([^/]+)(?:\/(.*)|$)/.exec(clean);
+    if (!unc) return null;
+    return {
+      root: "//" + segKey(unc[1]!, true) + "/" + segKey(unc[2]!, true),
+      parts: normalizeSegments(unc[3] ?? ""),
+    };
+  }
+  if (!raw.startsWith("/")) return null;
+  return { root: "/", parts: normalizeSegments(raw) };
+}
+
+export function relativeInVault(target: string, vaultRoot: string, platform?: string): string | null {
+  const windows = platform === "win32" || (!platform && (isWindowsPath(vaultRoot) || isWindowsPath(target)));
+  const root = parseDiskPath(vaultRoot, windows);
+  const place = parseDiskPath(target, windows);
+  if (!root || !place || root.root !== place.root || place.parts.length < root.parts.length) return null;
+  for (let i = 0; i < root.parts.length; i++) {
+    if (segKey(place.parts[i]!, windows) !== segKey(root.parts[i]!, windows)) return null;
+  }
+  return place.parts.slice(root.parts.length).join("/");
+}
+
+export async function checkPrivateExportPlace(target: string, options: ExportPlaceCheck): Promise<void> {
+  if (!options.privateCopy) return;
+  let folder: string;
+  if (options.vaultRoot) {
+    const [root, place] = options.resolve
+      ? await Promise.all([options.resolve(options.vaultRoot), options.resolve(target)])
+      : [options.vaultRoot, target];
+    const rel = relativeInVault(place, root, options.platform);
+    if (rel === null) return;
+    if (options.kind === "folder") folder = rel;
+    else {
+      const slash = rel.lastIndexOf("/");
+      folder = slash < 0 ? "" : rel.slice(0, slash);
+    }
+  } else {
+    const clean = normalizeSegments(target.replaceAll("\\", "/")).join("/");
+    if (options.kind === "folder") folder = clean;
+    else {
+      const slash = clean.lastIndexOf("/");
+      folder = slash < 0 ? "" : clean.slice(0, slash);
+    }
+  }
+  if (!privateVaultFolder(folder)) throw new Refusal("shared-destination", sharedPlaceWords);
+}
+
 export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal, check?: () => void, privateCopy?: boolean) {
   const clean = folderPath?.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "") ?? "";
   let dir = clean || "/";
-  if (privateCopy && !privateVaultFolder(clean)) {
-    if (clean) throw new Refusal("shared-destination", sharedPlaceWords);
-    dir = "Private";
+  if (privateCopy) {
+    if (clean) await checkPrivateExportPlace(clean, { privateCopy: true, kind: "folder" });
+    else dir = "Private";
   }
   if (privateCopy && !(await vault.adapter.exists(dir))) await vault.createFolder?.(dir);
   const { files, folders } = await vault.adapter.list(dir);

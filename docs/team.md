@@ -109,13 +109,13 @@ A team workspace in Orbit in Obsidian runs in the same plugin (`orbit`) that one
 
 ## How a team space works
 
-Orbit recognizes the workspace kind from files in the vault; there is no package switch to buy or install. A personal vault that gains team records opens in team mode, and the **Workspace** row under **General** settings shows the result. Inside a team workspace there are two member roles — **Maintainer** and **Member** — plus a single designated **Super administrator** for handover of maintainer authority (see below). These vault roles are separate from GitHub repository access: Orbit cannot grant or revoke GitHub permissions for you.
+Orbit recognizes the workspace kind from files in the vault; there is no package switch to buy or install. A personal vault that gains team records opens in team mode, and the **Workspace** row under **General** settings shows the result. A new team can't be founded inside Orbit yet: the records of a team have to be in the vault already, as in a clone of a team's repository or a vault from an earlier Team version. Inside a team workspace there are two member roles — **Maintainer** and **Member** — plus a single designated **Super administrator** for handover of maintainer authority (see below). These vault roles are separate from GitHub repository access: Orbit cannot grant or revoke GitHub permissions for you.
 
 A team workspace syncs with Git on a computer and a shared Git remote. Follow [Set up a team space](guide/lead-start.md) and these invariants:
 
 1. Disconnect Obsidian Sync from that vault in Obsidian's native settings before using Git sync. While Obsidian Sync remains connected to a team vault, Git sync stays blocked. Obsidian Sync is for personal vaults in Orbit's workspace model.
 2. Use a computer with Git installed, with the vault folder as the root of the Git repository, Git name and email configured, a remote set, and the branch pushed once.
-3. On each additional computer, clone the repository with full history (not shallow) and open that folder as a vault. Shallow clones fail Orbit's private-folder history proof.
+3. On each additional computer, clone the repository with full history (not shallow) and open that folder as a vault. Shallow clones fail Orbit's private-folder history proof. On Windows, clone with `--config core.autocrlf=false`, because Orbit doesn't share through a repository that [converts line endings](troubleshooting.md#git-sync-is-blocked-holding-files-or-showing-a-branch-conflict).
 4. Keep the vault's records root `Orbit-Ob/` unignored in Git (shared event logs live in `Orbit-Ob/log/`) while keeping `/Orbit-Ob/private/` and legacy `/Orbit/private/` ignored.
 5. Phones and tablets cannot run Git child processes. In team work they participate only through the paths declared in [What works where](reference/platforms.md), or by working in a personal vault synced separately; Git sync controls and commit holds belong to computers.
 

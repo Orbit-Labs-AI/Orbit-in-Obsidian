@@ -1,5 +1,4 @@
 import { talk } from "./talk.ts";
-import { oldDecisions } from "./old.ts";
 import { foundDecisions } from "./found.ts";
 import { decisionList, decisionModule } from "../../contracts/decision.ts";
 import { implement } from "../../kernel/index.ts";
@@ -52,7 +51,7 @@ export default implement(decisionModule, context => {
       "decision.board": decisionBoardCode(context, who),
       "decision.counted": countedDecisions(context, who), "decision.dated": datedDecisions(context, who), "decision.draft-place": decisionDraftPlace(context), "decision.found": foundDecisions(context), "decision.happened": finishedVotes(context, who),
       "decision.item": page(context, receipts, notes, who), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
-      "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context, who), "decision.old": oldDecisions,
+      "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context, who),
       "decision.progress": progressDecisions(context, notes, who), "decision.reference": decisionReferences(context, who), "decision.slash": slash(context, notes), "decision.talk": talk, "decision.ties": source(context, notes, who), "decision.waiting": waitingDecisions(context, notes, who),
     },
   };
