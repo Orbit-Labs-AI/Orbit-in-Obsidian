@@ -76,6 +76,7 @@ export class GitCarrier implements Carrier, Transport {
     if (this.#run) this.#begin(this.#run);
     await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
     this.#run?.abort();
+    for (const tell of this.#waiters.splice(0)) tell();
     await this.#ended;
   }
 
@@ -91,6 +92,7 @@ export class GitCarrier implements Carrier, Transport {
     if (on === !!this.#run) return;
     if (!on) {
       this.#run!.abort();
+      for (const tell of this.#waiters.splice(0)) tell();
       this.#run = undefined;
       this.#show(this.#says(new Trouble("off")));
       this.#port?.proven();
@@ -174,7 +176,7 @@ export class GitCarrier implements Carrier, Transport {
     const signal = AbortSignal.any([run.signal, this.#life!]);
     this.#ask = this.#all = true;
     this.#soon = -Infinity;
-    this.#ended = this.#ended.then(() => this.#loop(signal)).finally(() => { for (const tell of this.#waiters.splice(0)) tell(); });
+    this.#ended = this.#ended.then(() => this.#loop(signal));
   }
 
   async #loop(signal: AbortSignal): Promise<void> {
