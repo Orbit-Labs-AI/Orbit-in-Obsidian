@@ -110,6 +110,53 @@ export const words: readonly Proof[] = [
     }
     assert.deepEqual(idle, []);
   } },
+  { name: "the focus ring of an Editable word in a wrapped sentence at 360 px never cuts through neighbouring text", async run({ screen }) {
+    await screen.size(360, 640, true);
+    for (const width of [320, 220]) {
+      await screen.run(() => { orbit.clear(); });
+      await screen.run((width: number) => {
+        const value = orbit.state("none");
+        orbit.stand("wrap", () => orbit.sentence(
+          ["导出 PDF 时{css}。", "When exporting PDF, {css}."],
+          { css: orbit.createElement(orbit.EditableWord, {
+            name: ["自定义 CSS", "Custom CSS"],
+            change: { value, options: [{ id: "none", label: ["不加自己写的 CSS", "do not include custom CSS"] }] },
+          }) },
+        ), `width:${width}px;padding:20px`);
+      }, width);
+      await screen.key("Tab");
+      await screen.rest(40);
+      const overlap = await screen.run(() => {
+        const p = document.querySelector("#wrap .orbit-sentence-pattern")!;
+        const word = p.querySelector<HTMLElement>(".orbit-editable-word")!;
+        const s = getComputedStyle(word);
+        const outW = s.outlineStyle === "none" ? 0 : parseFloat(s.outlineWidth);
+        const outOff = parseFloat(s.outlineOffset) || 0;
+        const expand = outOff + outW;
+        const rings = [...word.getClientRects()].map(r => ({
+          left: r.left - expand, right: r.right + expand, top: r.top - expand, bottom: r.bottom + expand,
+        }));
+        const textRects: { text: string; left: number; right: number; top: number; bottom: number }[] = [];
+        for (const node of p.childNodes) {
+          if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) textRects.push({ text: node.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        }
+        const hits: string[] = [];
+        for (const ring of rings) {
+          for (const t of textRects) {
+            const xOver = Math.min(ring.right, t.right) - Math.max(ring.left, t.left);
+            const yOver = Math.min(ring.bottom, t.bottom) - Math.max(ring.top, t.top);
+            if (xOver > 0.5 && yOver > 0.5) hits.push(`cuts "${t.text}" by ${xOver.toFixed(1)}x${yOver.toFixed(1)}px`);
+          }
+        }
+        return { outW, outOff, ringCount: rings.length, hits };
+      });
+      assert.ok(overlap.outW >= 2, `width ${width}: focus ring must be visible: ${JSON.stringify(overlap)}`);
+      assert.deepEqual(overlap.hits, [], `width ${width}: ${JSON.stringify(overlap)}`);
+    }
+  } },
   { name: "a slip shows what the word means, where it counts, and Use default puts it back", async run({ screen }) {
     await shelf(screen, "editable-word", 8);
     await screen.key("Tab");
