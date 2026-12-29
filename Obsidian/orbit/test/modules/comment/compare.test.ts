@@ -160,3 +160,41 @@ test("a chosen passage names who chose it and leads back to the original", { tag
   await h.view.press("Go back to the original");
   assert.equal(h.me.get(passages, h.anchor)!.chosen ?? null, null);
 });
+
+test("a comparison begins folded after leaving the thread and coming back", { tags: ["comment.passage-state", "anchor.compare"] }, async t => {
+  const h = await stand(t);
+  const story = "Same words, but the paragraph around them changed";
+  const more = () => h.view.all(".orbit-thread-passage-more").length;
+  await h.tell({ now: { is: "here", version: SINCE, text: "40 crowns", length: 9, headings: [], words: "same", around: "changed" } });
+  await h.open(h.thread);
+  assert.equal(more(), 0, "a story begins folded");
+  await h.view.press(story);
+  assert.equal(more(), 1, "one press opens it");
+  await h.view.press("All threads");
+  assert.match(h.view.text(), /Is 40 right\?/);
+  h.view.row(h.thread).click();
+  await h.settle();
+  assert.equal(more(), 0, "coming back to the thread, the story is folded again");
+  await h.view.press(story);
+  assert.equal(more(), 1, "one press opens it again");
+  assert.ok(h.view.all(".orbit-diff").length > 0, "the comparison is drawn");
+});
+
+test("a passage chosen anew begins with its story folded after its loss is undone", { tags: ["comment.passage-state", "anchor.choose-again"] }, async t => {
+  const h = await stand(t);
+  const more = () => h.view.all(".orbit-thread-passage-more").length;
+  await h.tell({});
+  await h.open(h.thread);
+  told.now = [{ anchor: h.anchor, choices: [], now: { is: "gone", version: SINCE, last: { version: "v0", at: "2026-12-01T10:00:00.000Z", text: "words 26 and more" } } }];
+  await h.tell({ standing: { is: "gone", near: null }, span: null, now: { is: "gone", version: SINCE, near: null, last: null, history: null } });
+  await h.view.press("Not found again so far");
+  assert.equal(more(), 1, "the lost story is open");
+  await h.tell({});
+  assert.equal(more(), 0, "once nothing is wrong, its story has gone");
+  await h.world.finish(h.me.call(moveAnchor, { anchor: h.anchor, to: { at: h.file, since: SINCE, span: { from: 11, to: 16 } } }));
+  await h.tell({});
+  assert.match(h.view.text(), /You chose the passage again/);
+  assert.equal(more(), 0, "the story of the new choice begins folded");
+  await h.view.press("You chose the passage again");
+  assert.match(h.view.text(), /Original passage/);
+});

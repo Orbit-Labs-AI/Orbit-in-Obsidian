@@ -84,12 +84,14 @@ export function discussionOf(around: Around, surface: Surface<KernelScreen, Stay
   life.effect(() => { on.value ??= all.value.find(row => row.thread === shown.value)?.on ?? null; });
 
   const env = createCommentEnv(around, surface, on, options.place);
+  const passageSet = createPassages(env, picked, pointed, writing);
 
   const show = (next: WindowInput) => {
     const thread = next.thread ?? null, selection = next.selection ?? null;
     env.report(null);
     env.clearPressed();
     if (offered.peek() !== selection) letGo();
+    if (shown.peek() !== thread) passageSet.close();
     together(() => {
       asked.value = next;
       selected.value = next.selected === true;
@@ -128,7 +130,6 @@ export function discussionOf(around: Around, surface: Surface<KernelScreen, Stay
     trashChanged: env.bumpTrash,
     onThreadDeleted: deletedId => { if (shown.peek() === deletedId) back(); },
   });
-  const passageSet = createPassages(env, picked, pointed, writing);
   const write = (selection: SelectionKey) => show({ on: on.peek(), selection });
 
   const threadDrawer = createThreadDrawer({
