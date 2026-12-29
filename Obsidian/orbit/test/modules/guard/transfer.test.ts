@@ -1,7 +1,11 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
-import { keptVersions, listKept, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
+import { keptVersions, listKept, portable, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
+import { commentModule, comments, createComment } from "../../../src/contracts/comment.ts";
+import { ensureFile, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { VaultDevice } from "../document/harness.ts";
 import { explained } from "../../../src/modules/config/stay.ts";
 import { problemOf } from "../../../src/modules/config/value.ts";
 import { splitSentence } from "../../../src/modules/config/sentence.ts";
@@ -321,20 +325,81 @@ test("three people move 150 notes, and only actual losses beside the move requir
   }
 });
 
-test("a blocked destination keeps the source, and copies at existing paths do not disguise deletions", { tags: ["guard.mass-deletion", "guard.private-folder"] }, async t => {
+for (const kind of ["solo", "team"] as const) {
+  test(`a local note named Why?.md accepts a comment in a ${kind} workspace even though Git cannot carry its name`, { tags: ["guard.private-folder", "guard.excluded-folders", "comment.write"] }, async t => {
+    const world = new World(), path = "Notes/Why?.md";
+    let guard: Guard | undefined, register: FileRegister;
+    const device = new VaultDevice(world, [...modules.filter(m => m.of.id === "guard"), {
+      of: commentModule,
+      load: async () => ({ default: createCommentModule({
+        privacy(target) {
+          const info = register.about(target as FileKey);
+          return info.is === "here" && guard ? guard.privacy(info.path) : "unknown";
+        },
+      }) }),
+    }]);
+    const setup = device.setup.bind(device);
+    device.setup = () => ({ ...setup(), workspace: { kind, name: "Vault" } });
+    device.vault.seed(path, "Question");
+    const orbit = await device.open();
+    t.after(() => device.close());
+    orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+    if (kind === "team") await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    register = await device.register();
+    ok(guard);
+    const { file: item } = (await world.finish(orbit.me.call(ensureFile, { path }))).out;
+    const { comment } = (await world.finish(orbit.me.call(createComment, { on: { item }, text: "A reason" }))).out;
+    strictEqual(orbit.me.get(comments, comment)?.said.text, "A reason");
+    for (const name of ["Why?.md", 'A "test".md', "NUL", "lPt2.md", "A*B", "left<right", "A|B"]) {
+      strictEqual(portable(name), false);
+      strictEqual(guard.privacy(name), "shared");
+      strictEqual(guard.excluded(name + "/note.md"), false);
+    }
+    strictEqual(guard.excluded(path), false);
+    strictEqual(guard.privacy(path, null), "unknown");
+    strictEqual(guard.privacy(path, true), "private");
+  });
+}
+
+test("ambiguous destinations hold their sources in both directions; Windows-only restrictions do not decide privacy", { tags: ["guard.mass-deletion", "guard.private-folder"] }, async t => {
   const { guard, set } = await open(t);
   await set({ [privateFolder.id]: "Diary", [deletionLimit.id]: 0 }, "person");
   for (const folder of ["Private ", "DIARY. ", "Diary ", "私有 "]) strictEqual(guard.privacy(folder + "/x.md"), "private");
-  for (const folder of ["CON", "lPt2.md", "notes.", "NUL", "a?"]) strictEqual(guard.privacy(folder + "/x.md"), "unknown");
+  for (const folder of ["CON", "lPt2.md", "notes.", "NUL", "a?"]) await rejects(set({ [privateFolder.id]: folder }, "person"));
   for (const check of [guard.going, guard.coming]) {
-    for (const path of ["private/a", "bad?/x", "CON/x", "a. /x"]) {
+    for (const path of ["A//x.md", ".hidden/x.md", "A:/x.md", "A\u0001/x.md", "A./x.md", "A /x.md"]) {
+      strictEqual(guard.excluded(path), true);
+      strictEqual(guard.privacy(path), "unknown");
       const held = await check([file(path, { version: "a", created: true }), gone("original")], signal);
-      strictEqual(held.size, 2);
-      ok(held.get("original") !== "many");
+      strictEqual(held.get("original"), "unknown", path);
+      strictEqual(held.get(path), "unknown");
     }
     const held = await check([gone("a"), gone("b"), file("c", { version: "a", created: true }), file("d", { version: "a" })], signal);
     deepStrictEqual([...held], [["b", "many"]]);
   }
+});
+
+test("moving into a private or Git-ignored folder deletes the public copy on send, never on receipt", { tags: ["guard.mass-deletion", "guard.private-folder"] }, async t => {
+  const { guard, set, status, decide } = await open(t, "team");
+  await set({ [privateFolder.id]: "Diary", [deletionLimit.id]: 2 });
+  const moves = ["Private/a.md", "Ignored/b.md", "Diary/c.md"].flatMap((path, i) => [
+    gone("Shared/" + i + ".md", String(i)),
+    file(path, { version: String(i), created: true, ignored: i === 1 }),
+  ]);
+  const held = await guard.going(moves.slice(0, 4), signal);
+  deepStrictEqual([...held], [["Private/a.md", "private"], ["Ignored/b.md", "excluded"]]);
+  strictEqual((await status()).waiting.length, 0);
+  const incoming = await guard.coming(moves, signal);
+  strictEqual(incoming.size, 6);
+  for (const i of [0, 1, 2]) strictEqual(incoming.get("Shared/" + i + ".md"), "unknown");
+  const outgoing = await guard.going(moves, signal);
+  for (const i of [0, 1, 2]) strictEqual(outgoing.get("Shared/" + i + ".md"), "many");
+  const { waiting } = await status();
+  strictEqual(waiting.length, 1);
+  strictEqual(waiting[0]!.direction, "going");
+  deepStrictEqual(waiting[0]!.files.map(row => row.path), ["Shared/0.md", "Shared/1.md", "Shared/2.md"]);
+  await decide(waiting[0]!.batch, "confirm");
+  deepStrictEqual([...(await guard.going(moves, signal)).keys()], ["Private/a.md", "Ignored/b.md", "Diary/c.md"]);
 });
 
 test("earlier versions have their own threshold and restoring server deletions needs one decision only", { tags: ["guard.mass-deletion"] }, async t => {

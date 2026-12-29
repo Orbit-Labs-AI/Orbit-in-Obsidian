@@ -67,15 +67,19 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   strictEqual(item(now({ by: ["obsidian-sync"] })).words, null);
   deepStrictEqual(item(now({ phase: "working", waiting: 3 })), { words: ["3 个文件待发出", "3 files to send"], tone: "quiet" });
   deepStrictEqual(item(now({ phase: "offline", waiting: 1, cause: "offline" })), { words: ["离线，1 个文件待发出", "Offline, 1 file to send"], tone: "quiet" });
+  for (const [phase, words] of [["paused", "Sync waits, 2 files to send"], ["stopped", "Sync has stopped, 2 files to send"], ["failed", "Sync didn't finish, 2 files to send"], ["not-set-up", "Sync isn't ready, 2 files to send"]] as const)
+    strictEqual(item(now({ phase, waiting: 2, cause: "held" })).words![1], words, "what waits is said in every state");
   deepStrictEqual(item(now({ phase: "stopped", cause: "authentication" })), { words: ["同步已停止", "Sync has stopped"], tone: "attention" });
   deepStrictEqual(item(now({ phase: "not-set-up", cause: "no-git" })), { words: ["同步未就绪", "Sync isn't ready"], tone: "attention" });
-  deepStrictEqual(item(now({ asks: 2 })), { words: ["已同步 · 2 项等你决定", "Synced · 2 for you to decide"], tone: "attention" });
+  deepStrictEqual(item(now({ held: 2, asks: 2 })), { words: ["2 个文件未同步 · 2 项等你决定", "2 files held back · 2 for you to decide"], tone: "attention" });
   const at = now({ since: settled.since as Status["since"] }), asking = now({ phase: "working", since: "2026-12-29T10:09:00.000Z" as Status["since"] });
   deepStrictEqual(calm(at, asking), at);
+  const apart = { ...at, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
+  deepStrictEqual(calm(apart, asking), apart, "what the carrier has to say doesn't vanish while it asks for news");
   strictEqual(calm(at, now({ phase: "working", waiting: 1 })).phase, "working");
   strictEqual(calm(null, asking).phase, "working");
   strictEqual(calm(now({ phase: "offline" }), asking).phase, "working");
-  deepStrictEqual(said(now({ held: 1 })).long, ["其余内容都已同步。", "Everything else is in step."], "a page never says that all is out above a file that isn't");
+  deepStrictEqual(said(now({ held: 1 })).long, ["1 个文件未同步", "1 file held back"], "a page never says that all is out above a file that isn't");
   ok(said(at).short.every(words => /\d\d/.test(words)));
 });
 
@@ -92,13 +96,14 @@ test("the state names the carrier, the cause and how many things wait for a pers
 test("held files come with what a person can choose first, a hundred at a time, and a choice reaches only what was shown", { tags: ["sync.skipped-files"] }, async t => {
   const { road, call } = await open(t);
   for (let n = 0; n < 120; n++) road.files.set("p/" + String(n).padStart(3, "0") + ".md", "private");
-  road.files.set("z.md", "clash").set("y.md", "open");
+  road.files.set("a.md", "many").set("z.md", "clash").set("y.md", "open");
   road.versions.set("z.md", "one");
   const first = await call(syncHeld, {}), second = await call(syncHeld, { offset: 100 });
-  deepStrictEqual([first.total, first.files.length, second.files.length], [122, 100, 22]);
+  deepStrictEqual([first.total, first.files.length, second.files.length], [123, 100, 23]);
   deepStrictEqual(first.files[0], { path: "z.md", why: "clash", says: heldReasons.clash, version: "one", actions: ["send", "take"] });
   deepStrictEqual([first.files[1]!.path, first.files[1]!.actions], ["y.md", []]);
-  strictEqual(new Set([...first.files, ...second.files].map(({ path }) => path)).size, 122);
+  strictEqual(new Set([...first.files, ...second.files].map(({ path }) => path)).size, 123);
+  strictEqual(second.files.at(-1)!.path, "a.md", "deletions, which are decided together, stand last");
   road.versions.set("z.md", "two");
   deepStrictEqual(await call(syncChoose, { path: "z.md", version: "one", action: "take" }), { accepted: false });
   deepStrictEqual([road.chosen, road.files.has("z.md")], [[], true]);
@@ -124,4 +129,11 @@ test("a phone, which has no Git, still says what keeps it in step", { tags: ["sy
   deepStrictEqual((await alone.call(syncStatus, {})).by, []);
   deepStrictEqual((await native.call(syncStatus, {})).by, ["obsidian-sync"]);
   await rejects(alone.call(syncHeld, {}), (error: Refusal) => error.code === "off");
+});
+
+test("held files are never labelled Synced after a completed round", { tags: ["sync.status-bar"] }, () => {
+  const status = now({ held: 2, since: settled.since as Status["since"], says: heldReasons["type-off"] });
+  strictEqual(said(status).mark, "waiting");
+  deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "attention" });
+  strictEqual(said(now({ waiting: 1 })).mark, "waiting");
 });

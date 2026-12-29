@@ -6,7 +6,7 @@ import {
   ActionRow, AlertBar, asWritten, Button, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, sentence, state, StateMark, type From, type Words,
 } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
-import { calm, said, troubled, turns, type Status } from "./said.ts";
+import { calm, said, stillHere, together, troubled, turns, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
 
 type Held = Of<typeof syncHeld.output>;
@@ -21,7 +21,7 @@ const carriers = {
   both: ["这台设备同时开着 Obsidian Sync 和 Git。", "Obsidian Sync and Git are both on here."],
 } as const satisfies Record<string, Words>;
 const groups = [
-  { id: "you", name: ["等你决定", "For you to decide"] }, { id: "orbit", name: ["稍后自动继续", "Goes on by itself"] }, { id: "rule", name: ["只留在这台设备上", "Stays on this device"] },
+  { id: "you", name: ["等你决定", "For you to decide"] }, { id: "orbit", name: ["正在等待", "Waiting"] }, { id: "rule", name: ["只留在这台设备上", "Stays on this device"] },
 ] as const;
 
 export const page: Draw = (screen, stay) => {
@@ -58,29 +58,31 @@ export const page: Draw = (screen, stay) => {
     const openSetting = attempt(() => stay.call(openSettings, { page: "sync" }));
 
     const deletions = (one: Waiting) => h(Disclosure, {
-      key: one.batch, place: "sync:" + one.batch, title: one.direction === "going" ? ["这里删除的文件", "Files deleted here"] : ["别处删除的文件", "Files deleted elsewhere"],
+      key: one.batch, place: "sync:" + one.batch, title: one.earlier ? ["这里退回旧版或删除的文件", "Files set back or deleted here"] : one.direction === "going" ? ["这里删除的文件", "Files deleted here"] : ["别处删除的文件", "Files deleted elsewhere"],
       summary: [one.count + " 个", String(one.count)], note: pair(one.says),
     }, list({
-      label: ["删除的文件", "Deleted files"], place: "sync.deletions." + one.direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
-      more: ({ record }) => record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
+      label: ["涉及的文件", "The files concerned"], place: "sync.deletions." + one.direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
+      more: ({ record, earlier }) => earlier ? ["退回到了以前的版本", "Set back to an earlier version"] : record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
     }));
     const answers = (one: Waiting) => one.decided
-      ? h(StateMark, { state: "running", label: ["已选择，正在处理", "Chosen, under way"] })
-      : h(ActionRow, { label: ["怎样处理这些删除", "What to do about these deletions"] },
-        h(Button, { label: ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
-        h(Button, { label: ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") }));
+      ? h(StateMark, { state: "waiting", label: ["已选择，正在处理", "Chosen, under way"] })
+      : h(ActionRow, { label: ["怎样处理这些文件", "What to do about these files"] },
+        h(Button, { label: one.earlier ? ["采用服务器上的版本", "Use the server's version"] : ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
+        h(Button, { label: one.earlier ? ["发出这些改动", "Send these changes"] : ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") }));
 
-    const files = ({ total, files }: Held) => [
-      list({
+    const files = ({ total, files: all }: Held) => {
+      const files = waiting.value.length ? all.filter(({ why }) => !together(why)) : all, more = files.length === all.length && offset.value + heldPage < total;
+      return [files.length > 0 && list({
         label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", rows: files, id: ({ path }) => path, name: ({ path }) => path,
         group: ({ why }) => turns[why], groups, more: ({ says }) => pair(says), empty: null,
         facts: files.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
           row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
       }),
-      total > heldPage && h(ActionRow, { label: ["翻页", "Pages"] },
+      (more || offset.value > 0) && h(ActionRow, { label: ["翻页", "Pages"] },
         offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
-        offset.value + heldPage < total && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) })),
-    ];
+        more && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) })),
+      ];
+    };
 
     const none = (computer: boolean) => h(EmptyState, {
       kind: "off", icon: "refresh-cw", reason: ["这台设备上的修改只留在这里。", "Changes stay on this device."],
@@ -95,12 +97,12 @@ export const page: Draw = (screen, stay) => {
         h(StateMark, { key: "state", state: said(status).mark, label: said(status).long }),
         status.says && h(AlertBar, { key: "says", text: pair(status.says) }),
       ];
-      return h(FailedState, {
-        density: "inline", tone: out.by === "nobody" ? "warn" : "crit", live: out.by === "nobody" ? "region" : "alert",
+      return [h(FailedState, {
+        key: "stop", density: "inline", tone: out.by === "nobody" ? "warn" : "crit", live: out.by === "nobody" ? "region" : "alert",
         cause: fill(["{says}。{does}", "{says}. {does}"], { says: pair(status.says ?? { zh: said(status).short[0], en: said(status).short[1] }), does: out.does }),
         ...out.step && { retry: button(out.step) }, exits: out.by === "helper" ? [button("off")] : [],
         details: { raw: status.says?.en ?? "", code: status.cause!, module: "sync", ...status.since && { at: status.since } },
-      });
+      }), status.waiting > 0 && h(StateMark, { key: "waiting", state: "waiting", label: stillHere(status.waiting) })];
     };
 
     return () => {

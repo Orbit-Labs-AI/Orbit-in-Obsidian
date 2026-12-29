@@ -17,7 +17,7 @@ test("flattenOneLine joins LF and CRLF lines and strips leading horizontal white
   assert.equal(flattenOneLine("single line"), "single line");
 });
 
-test("oneLine flattens input.merge, input.complete, byOrbit, input.paste, input.type and set transactions", { tags: ["editor.line-field"] }, () => {
+test("oneLine flattens input.merge, input.complete, byOrbit, input.paste, input.type and set transactions", { tags: ["editor.line-field", "editor.paste-in-field"] }, () => {
   const allowedEvents = ["input.merge", "input.complete", "input.paste", "input.drop", "input.type", "set"] as const;
   for (const userEvent of allowedEvents) {
     const state = EditorState.create({ doc: "Old title", extensions: [oneLine] });
