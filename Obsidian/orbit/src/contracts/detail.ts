@@ -55,6 +55,8 @@ export interface FieldData {
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
 }
+/** The unit that goes with a number: one working day, two working days. */
+export const unitOf = (value: number, { one, many }: NonNullable<FieldData["unit"]>): Name => value === 1 ? one : many;
 export interface Sentence { readonly has?: readonly string[]; readonly for?: Workspace; readonly words: Name }
 
 export interface PartData {

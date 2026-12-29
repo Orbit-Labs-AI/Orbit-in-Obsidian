@@ -1,6 +1,6 @@
 import { computed, signal } from "@preact/signals";
 import { Component, MarkdownRenderChild, Platform, type Plugin, type WorkspaceLeaf } from "obsidian";
-import { dialogs, fences, offer, Refusal, statusItems, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type StatusData, type ViewData } from "../../kernel/index.ts";
+import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
@@ -14,11 +14,11 @@ import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
-import type { Language, Words } from "../words.ts";
+import { pair, type Language, type Words } from "../words.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
-import { absence, gone, pair, unnamed } from "./absence.ts";
+import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
@@ -42,7 +42,6 @@ export class Shell extends Component {
   readonly #declared: ReadonlyMap<unknown, Declared>;
   readonly #contracts: ReadonlyMap<string, Contract>;
   readonly #fences = new Map<Declared, () => void>();
-  readonly #statusEnds = new Map<string, () => void>();
   readonly #offers = computed((): Offers | null => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
     return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
@@ -108,6 +107,7 @@ export class Shell extends Component {
         return shell.#running.stay(shell.#running.me, until);
       },
       pressed: this.pressed,
+      again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
@@ -164,40 +164,11 @@ export class Shell extends Component {
       if (all.length === 3) this.#given.value = new Set(all.flatMap(one => one ?? []));
     });
     stay.items(ways, items => { this.#ways.value = items; });
-    if (typeof this.#plugin.addStatusBarItem === "function") {
-      stay.items(statusItems, items => {
-        const active = new Set(items.map(one => one.id));
-        for (const [id, end] of [...this.#statusEnds]) {
-          if (!active.has(id)) { end(); this.#statusEnds.delete(id); }
-        }
-        for (const item of items) {
-          if (this.#statusEnds.has(item.id)) continue;
-          const el = this.#plugin.addStatusBarItem();
-          el.classList.add("mod-clickable", "orbit-status-item");
-          el.style.display = "none";
-          const data = item.data as StatusData;
-          const stopClick = this.host.life.on(el, "click", () => { if (data.opens) void this.open(data.opens).catch(err => this.host.report(err, this.here)); });
-          const sub = new AbortController();
-          const itemStay = orbit.stay(orbit.me, AbortSignal.any([attached.signal, sub.signal]));
-          const show = (next: { readonly words: string; readonly tone?: "quiet" | "attention" }) => {
-            el.textContent = next.words;
-            el.style.display = next.words ? "" : "none";
-            el.dataset["tone"] = next.tone ?? "quiet";
-          };
-          void (item.code ? Promise.resolve(item.code) : item.load()).then(fn => {
-            if (!sub.signal.aborted && typeof fn === "function") fn(itemStay, show);
-          }).catch(err => this.host.report(err, this.here));
-          this.#statusEnds.set(item.id, () => { sub.abort(); stopClick(); el.remove(); });
-        }
-      });
-    }
     stay.rights(() => { this.#turn.value += 1; });
     stay.modules(all => { this.#turn.value += 1; this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id)); });
   }
   /** There is no kernel now; with words, because it could not open. */
   detach(why: Words | null = null) {
-    for (const end of this.#statusEnds.values()) end();
-    this.#statusEnds.clear();
     this.#attached?.abort();
     this.#orbit.value = why;
     this.#given.value = null;

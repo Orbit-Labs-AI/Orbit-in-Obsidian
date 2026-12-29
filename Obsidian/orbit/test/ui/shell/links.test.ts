@@ -255,9 +255,9 @@ test("old review links go through module review guards without overwriting the a
   const openedNotes: string[] = [], openedViews: Array<{ id: string; input: Json | undefined }> = [], told: unknown[] = [];
   const fakeScreens = offer(screens, {
     host: {} as never, here: {} as never, note: {} as never, stay: () => ({}) as never, pressed: () => undefined, lines: () => [],
-    notes: { picked: () => null, text: async () => null, async show(path) { openedNotes.push(path); } },
-    async open(what, input) { openedViews.push({ id: what.id, input }); },
-  } as Screens);
+    notes: { picked: () => null, text: async () => null, async show(path: string) { openedNotes.push(path); } },
+    async open(what: { readonly id: string }, input?: Json) { openedViews.push({ id: what.id, input }); },
+  } as unknown as Screens);
 
   const world = new World(2), vault = new VaultFiles(() => world.now, () => {});
   vault.seed("Notes/A.md", "# A\n", 1000);

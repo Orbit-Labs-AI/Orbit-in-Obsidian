@@ -4,7 +4,7 @@ import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.t
 import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
-import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
+import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskFields, taskModule, tasks, updateTask } from "./task.ts"
 
 export interface Name {
   readonly zh: string
@@ -165,7 +165,7 @@ export interface LayoutData {
  * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
  */
 export interface LayoutSeat<Rows, Read> {
-  /** What the view shows, as List, Table and Columns get it. */
+  /** What the view shows, as List, Table and Columns get it. The `id` of a row is the key of its record, as in `read`. */
   readonly rows: Rows
   /** The one reading of all tasks, also of those that the view leaves out. */
   readonly read: Read
@@ -252,7 +252,7 @@ export const taskKind = {
     acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "order", "filter"], width: 124 },
     parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "order", "filter"], width: 180 },
     start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 136, rare: true },
-    estimate: { name: said("预计工作日", "Estimate (working days)"), none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
+    estimate: { name: taskFields.estimate, none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
     askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "order", "filter"], width: 124, rare: true },
     created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 136, rare: true },
     changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 136, rare: true },
@@ -303,7 +303,16 @@ export const moveCard = operation({
       to.status && statuses[to.status][language], to.priority && priorities[to.priority][language],
       to.project !== undefined && (to.project === null ? taskKind.fields.project.none[language] : nameOf(to.project)),
       to.parent !== undefined && (to.parent === null ? noParent[language] : nameOf(to.parent)),
-      ...(to.assignees?.add ?? []).map(one => `+ ${nameOf(one.to === "agent" ? one.agent : one.person)}`), ...(to.assignees?.remove ?? []).map(one => `− ${nameOf(one.to === "agent" ? one.agent : one.person)}`),
+      ...(to.assignees?.add ?? []).map(one => {
+        if (one.to === "agent") return `+ ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `+ ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
+      ...(to.assignees?.remove ?? []).map(one => {
+        if (one.to === "agent") return `− ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `− ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
       to.rank !== undefined && taskKind.fields.rank.name[language],
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`
