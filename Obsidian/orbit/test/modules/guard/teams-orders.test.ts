@@ -819,3 +819,77 @@ test("a founder alone with one device stays administrator through a repeated beg
   assert.deepEqual(observe(second).people, ["admin"]);
   assert.equal(second.maint?.maintains("admin"), true);
 });
+
+test("the same acts in any order, in any portions and with restarts in between give the same roster, rules and values everywhere", async t => {
+  const net = new Net(4901, ["admin"]);
+  const seats: Seat[] = [];
+  for (const [person, name] of [["admin", "Admin-1"], ["admin", "Admin-2"], ["bob", "Bob-1"], ["bob", "Bob-2"], ["carol", "Carol-1"]] as const) seats.push(await net.open(t, person, name));
+  const [admin1, admin2, bob1, bob2, carol1] = seats as [Seat, Seat, Seat, Seat, Seat];
+  await net.syncAll(...seats);
+  await net.trustAll(seats);
+  await net.syncAll(...seats);
+  const start = [...net.union(seats)] as File[], known = new Set(start.map(([name]) => name));
+
+  await admin1.handOver({ add: ["bob"] });
+  await net.syncAll(...seats);
+  await bob1.protect(["Secrets/"]);
+  await bob1.setTeam({ [deletionLimit.id]: 7 });
+  await net.syncAll(...seats);
+  const pinned = bob1.acts().find(act => act.op === updateProtectedPaths.id)!;
+  await admin2.remove(admin1);
+  await bob2.remove(bob1);
+  await admin1.handOver({ add: ["mallory"], remove: ["admin"], successor: "mallory" });
+  await bob1.approve("inflight", { "main.js": "c".repeat(64), "manifest.json": "d".repeat(64) });
+  await net.syncAll(admin2, bob2, carol1);
+  await admin2.handOver({ add: ["carol"], remove: ["bob"] });
+  await net.syncAll(admin2, bob2, carol1);
+  await carol1.approve("team-plugin", { "main.js": "a".repeat(64), "manifest.json": "b".repeat(64) });
+  await bob2.setTeam({ [deletionLimit.id]: 99 }).catch(() => {});
+  const [writer, num] = String(pinned.act).split(".") as [string, string];
+  const foreign = [
+    unsignedFile({ ...pinned, n: 1, device: "roguedev", by: { person: "nobody" } }, "roguedev", writer, num),
+    unsignedFile({ ...pinned, do: [{ in: maintainerRoster.id, id: TEAM_ROSTER_KEY, seen: ["zzzzzzzzzzzz.1"], set: { administrator: "nobody" } }] }, "roguedev", writer, num),
+  ];
+  const later = [...[...net.union(seats)].filter(([name]) => !known.has(name)), ...foreign] as File[];
+  const expected = { administrator: "admin", people: ["admin", "carol"], paths: ["Secrets/"], builds: ["team-plugin"], deletionLimit: 7 };
+  const read = (seat: Seat) => { const { administrator, people, paths, builds, deletionLimit } = observe(seat); return { administrator, people, paths, builds, deletionLimit }; };
+
+  await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(async seed => {
+    const seat = await net.open(t, "dave", "Dave-" + seed), pick = random(seed * 31), files = shuffled(later, seed);
+    await seat.receive(start);
+    for (const other of seats) await seat.trust(other);
+    while (files.length) {
+      await seat.receive(files.splice(0, 1 + pick(5)));
+      if (!pick(3)) await seat.restart();
+    }
+    assert.deepEqual(read(seat), expected, "live, seed " + seed);
+    await seat.restart();
+    assert.deepEqual(read(seat), expected, "after a restart, seed " + seed);
+  }));
+  for (const seat of [admin2, bob2, carol1]) {
+    await seat.receive(shuffled(later, 9));
+    assert.deepEqual(read(seat), expected, seat.name);
+    await seat.restart();
+    assert.deepEqual(read(seat), expected, seat.name + " after a restart");
+  }
+});
+
+test("what a removed device wrote before its removal but sent too late counts once its person confirms it on a device that counts", async t => {
+  const net = new Net(4902, ["admin"]);
+  const admin1 = await net.open(t, "admin", "Admin-1"), admin2 = await net.open(t, "admin", "Admin-2"), carol1 = await net.open(t, "carol", "Carol-1");
+  await net.syncAll(admin1, admin2, carol1);
+  await net.trustAll([admin1, admin2, carol1]);
+  await net.syncAll(admin1, admin2, carol1);
+  await admin1.protect(["Secrets/"]);
+  await admin2.remove(admin1);
+  await net.syncAll(admin1, admin2, carol1);
+  for (const seat of [admin2, carol1]) assert.deepEqual(observe(seat).paths, [], seat.name + " waits");
+  await admin2.orbit.me.call(removeDevice, { key: admin1.key(), late: true }, { press: admin2.orbit.press() });
+  await admin2.rest();
+  await admin1.approve("inflight", { "main.js": "c".repeat(64), "manifest.json": "d".repeat(64) });
+  await net.syncAll(admin1, admin2, carol1);
+  for (const seat of [admin2, carol1]) {
+    assert.deepEqual(observe(seat).paths, ["Secrets/"], seat.name + " takes what was confirmed");
+    assert.deepEqual(observe(seat).builds, [], seat.name + " takes nothing written since");
+  }
+});

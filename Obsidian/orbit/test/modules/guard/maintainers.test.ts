@@ -24,6 +24,11 @@ import { Pages } from "../../ui/shell/pages.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { oldKinds } from "../../../src/contracts/old-records.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import * as rules from "../../../src/modules/identity/rules.ts";
+import type { Card, ThisDevice } from "../../../src/contracts/identity.ts";
+import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
+import { Judge } from "../../../src/modules/access/judge.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => {
   strictEqual((error as Refusal).reason, wanted, String(error));
@@ -1127,4 +1132,40 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     stop.abort();
     await dev.close();
   });
+});
+
+test("a maintainer who replaces her Mac and removes the old one keeps the folder rules she wrote on it", { tags: ["guard.maintainer-chain"] }, async () => {
+  const [newMac, oldMac] = (await Promise.all([thisDeviceOf(projection()), thisDeviceOf(projection())])) as [ThisDevice, ThisDevice];
+  const cardOf = (d: ThisDevice, person: string): Card => ({ n: 1, key: d.key!, device: d.id, person, name: person, form: "computer", called: "", agents: [], knows: [], gone: [] });
+  const me: rules.Me = { key: newMac.key!, device: newMac.id, person: "ann" };
+  const found = new Map([[oldMac.key!, (await rules.Proven.read(await oldMac.sign("identity", JSON.stringify(cardOf(oldMac, "ann")))))!]]);
+  let list: rules.List = rules.begin(me, { name: "Ann new Mac", form: "computer", called: "Ann" });
+  const put = (row: rules.Row | rules.No | null) => { if (typeof row === "string") throw new Error(row); if (row) list = new Map(list).set(row.source, row); };
+  put(rules.trust(list, me, oldMac.key!, found.get(oldMac.key!), "ann", []));
+  const world = new World(77), id = fakeIdentityModule({ mine: () => ["ann"], author: wrote => rules.author(list, me, wrote) }), guard = makeGuardTestModule();
+  const mac = new WorkspaceDevice(world, [id.module, guard.module], "ann", "team", { role: "maintainer" });
+  const orbit = await mac.open();
+  await world.finish(orbit.part("identity").start());
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.me.call(seedRosterOp, { administrator: "ann", members: ["ann"], written: ["ann"], logins: {}, source: "store" }));
+  await world.finish(orbit.still());
+  const api = guard.getApi()!;
+  const wrote: Stamp = { act: "oldmac.7", n: 7, at: "2026-12-01T09:00:00.000Z", device: oldMac.id, by: { person: "ann" } };
+  const look = () => {
+    const maintained = api.maintained(wrote), by = maintained === null ? null : { person: "ann", maintained };
+    const judge = new Judge([{ path: "Projects", folder: true, locked: false, agents: null, duty: "", priority: null, waits: false, owners: [], editors: [], edits: { is: "everyone", by, old: false } }],
+      { enforced: true, people: () => ({ owner: null, unclear: false, authors: [] }), maintainers: () => ["ann"], nameOf: p => ({ zh: p, en: p }) });
+    const may = judge.may({ does: "edit", path: "Projects/a.md" }, { person: "bob", solo: false, maintains: false } as never);
+    return { annMaintains: api.maintains("ann"), maintained, bobMayEdit: may.yes || may.code };
+  };
+  const before = look();
+  const seen = { acts: { oldmac: 7 }, sums: [] };
+  put(rules.remove(list, me, oldMac.key!, undefined, seen));
+
+  await world.finish(orbit.still());
+  const after = look();
+  deepStrictEqual(after, before);
+  strictEqual(api.maintained({ ...wrote, act: "oldmac.8", n: 8 }), null, "what the removed Mac writes afterwards has no author");
+  const unnamed = new Map(list).set(oldMac.key!, { ...list.get(oldMac.key!)!, until: null });
+  strictEqual(rules.author(unnamed, me, wrote), "ann", "a removal by an older Orbit names nothing and takes nothing away here");
 });

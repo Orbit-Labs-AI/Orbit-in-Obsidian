@@ -49,6 +49,8 @@ export interface Review {
   refused(): readonly TeamWrite[];
   /** Whether another change of the very same act counts; the act of somebody else under the same ID says nothing. */
   accepted(of: string, id: string, write: TeamWrite): boolean;
+  /** The accepted acts of a record, each after all that it had seen. No clock has a part in it. */
+  inOrder(of: string, id: string): readonly ActId[];
   sumsOf(wrote: Stamp): string[];
   sums(keep: (write: TeamWrite, accepted: boolean) => boolean): string[];
 }
@@ -161,9 +163,9 @@ export class TeamRights {
 
   waiting(name: string, id: string): readonly Act[] { return this.#shelves.get(name)?.waiting.get(id) ?? []; }
 
-  /** Signed acts whose device is known here, whatever their writer might do with them. */
+  /** Every act with a true signature, whoever's it is and whether it counts or not. */
   signed(): TeamAct[] {
-    return [...this.#nodes()].flatMap(({ known, write: { signedBy, wrote, sum } }) => known && signedBy && wrote.device && wrote.by
+    return [...this.#nodes()].flatMap(({ write: { signedBy, wrote, sum } }) => signedBy && wrote.device && wrote.by
       ? [{ key: signedBy, device: wrote.device, person: wrote.by.person, sum }] : []);
   }
 
@@ -307,6 +309,7 @@ export class TeamRights {
       reconsider,
       accepted: (of, id, { wrote, signedBy }) => this.#shelves.get(of)?.records.get(id)?.get(wrote.act)
         ?.some(node => node.accepted && node.write.signedBy === signedBy && node.write.wrote.by?.person === wrote.by?.person) === true,
+      inOrder: (of, id) => this.#shelves.get(of)?.folded.get(id)?.map(node => node.act.act) ?? [],
       sumsOf: ({ act, by }) => [...this.#acts.get(act) ?? []].flatMap(({ accepted, write: { wrote, sum } }) => accepted && wrote.by?.person === by?.person ? [sum] : []),
       sums: keep => [...new Set([...this.#nodes()].filter(node => node.known && keep(node.write, node.accepted)).map(node => node.write.sum))],
       refused: () => [...this.#nodes()].filter(node => !node.accepted).map(node => node.write),

@@ -170,10 +170,17 @@ export function createMaintainersPart(
     scheduleKeepErases();
   };
 
+  /** Who came and went before whom is read from the acts: two administrators' clocks may differ, or tie. */
+  const inOrder = (roster: ResolvedRoster): ResolvedRoster => {
+    if (!review || roster.terms.length < 2) return roster;
+    const place = new Map(review.inOrder(maintainerRoster.id, TEAM_ROSTER_KEY).map((act, i) => [act, i]));
+    const at = ({ id }: RosterTerm) => place.get(context.wrote(maintainerRoster, TEAM_ROSTER_KEY, "terms", id)?.act ?? "") ?? -1;
+    return { ...roster, terms: [...roster.terms].sort((a, b) => at(a) - at(b)) };
+  };
   const recompute = (): void => {
     const next: ResolvedRoster = solo
       ? { verified: true, administrator: null, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
-      : resolveRoster(currentRecord, gitSnapshot);
+      : inOrder(resolveRoster(currentRecord, gitSnapshot));
 
     state = next;
     review?.reconsider();
@@ -338,7 +345,10 @@ export function createMaintainersPart(
     }
     return maintained(wrote, write) === true;
   };
-  if (!solo) review = context.reviewTeamWrites(write => signed(write) && allowed(write), signed);
+  if (!solo) {
+    review = context.reviewTeamWrites(write => signed(write) && allowed(write), signed);
+    recompute();
+  }
 
   const people = (): readonly string[] => (state.verified === true ? state.maintainers : []);
 

@@ -210,16 +210,17 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     /** Which acts a removal had seen is read before it is written: whatever arrives in between comes after it. */
-    const arrived = async (keys: readonly KeyText[], eye: Eye) => {
+    const arrived = async (keys: readonly KeyText[], eye: Eye, late = false) => {
       if (!keys.length) return new Map<KeyText, SeenActs>();
       const signed = await context.teamActs(), found = foundIn(eye), list = listOf(eye);
+      if (late) for (const key of keys) if (list.has(key)) list.set(key, { ...list.get(key)!, until: null });
       return new Map(keys.map(key => {
         const device = key === me.key ? me.device : (list.get(key)?.card ?? found.get(key)?.card)?.device;
         return [key, rules.arrived(list, me, found, key, device ? context.heldFrom(device) : {}, signed)];
       }));
     };
-    const byHand = <I>(change: (list: List, input: I, found: Found, tx: Tx, seen: ReadonlyMap<KeyText, SeenActs>) => Row | Row[] | No, leaving: (input: I) => readonly KeyText[] = () => []) => ({
-      async look(input: I, eye: Eye) { await read(input, eye); return arrived(leaving(input), eye); },
+    const byHand = <I>(change: (list: List, input: I, found: Found, tx: Tx, seen: ReadonlyMap<KeyText, SeenActs>) => Row | Row[] | No, leaving: (input: I) => { readonly key: KeyText; readonly late?: boolean } | undefined = () => undefined) => ({
+      async look(input: I, eye: Eye) { await read(input, eye); const gone = leaving(input); return arrived(gone ? [gone.key] : [], eye, gone?.late); },
       do(tx: Tx, input: I, seen: ReadonlyMap<KeyText, SeenActs>) {
         const found = foundIn(tx), list = open(tx, found);
         if (!list) throw new Refusal("over", identityRefusals.over);
@@ -438,7 +439,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           throw new Refusal("off", identityModule.name);
         },
         removeDevice: byHand<Of<typeof removeDevice.input>>((list, { key, late }, found, _, seen) =>
-          rules.remove(list, me, key, found.get(key), seen.get(key), late === true), ({ key }) => [key],
+          rules.remove(list, me, key, found.get(key), seen.get(key), late === true), ({ key, late }) => ({ key, late: late === true }),
         ),
         renewDevice: byHand<Of<typeof renewDevice.input>>((list, { before, person }, _, tx, seen) => {
           if (before === "other" && person !== undefined && !host.others?.some(one => one.id === person)) {
@@ -447,7 +448,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           const lost = before === "me" && !!tx.get(devices, me.key)?.$.open.some(one => one.is === "incomplete");
           if (lost) tx.say(context.say(listLost));
           return rules.renew(list.get(me.key)!, me, before, lost, before === "other" ? person : undefined, seen.get(me.key));
-        }, ({ before }) => before === "me" ? [me.key] : []),
+        }, ({ before }) => before === "me" ? { key: me.key } : undefined),
         setDevice: {
           async look(_, eye) {
             const own = over() ? undefined : listOf(eye).get(me.key), record = eye.get(devices, me.key), at = eye.get(known, me.key)?.$.revision;
