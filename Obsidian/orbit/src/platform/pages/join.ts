@@ -1,5 +1,6 @@
 import { isDay } from "../../shared/day.ts";
-import { diffKeys, plain } from "./text.ts";
+import { diffKeys } from "../../shared/diff.ts";
+import { plain } from "./text.ts";
 
 export interface Clash {
   readonly kind: "text" | "frontmatter";

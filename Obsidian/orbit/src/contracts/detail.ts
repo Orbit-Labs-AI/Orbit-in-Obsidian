@@ -1,5 +1,6 @@
-import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, writes } from "../kernel/index.ts";
+import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
+import { clipboard } from "./services.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
@@ -19,6 +20,24 @@ export function sends(speaker: Pick<Speaker, "call">, pressed: (event: unknown) 
   };
 }
 
+export interface Left<T> { readonly one: T; readonly why: Name }
+/**
+ * Of several that were chosen, those that may go into one act, and those that stay out, each with the reason that its refusal would give.
+ * Each is tried by itself and writes nothing, so rights, circles and what somebody has just changed are judged where they always are.
+ */
+export async function sift<T>(speaker: Pick<Speaker, "call">, all: readonly T[], actOf: (one: T) => Act): Promise<{ readonly goes: readonly T[]; readonly left: readonly Left<T>[] }> {
+  const tried = await Promise.all(all.map(async one => {
+    const { by, input, expect } = actOf(one);
+    try { await speaker.call(by, input, { expect, dry: true }); } catch (error) { if (error instanceof Refusal) return { one, why: error.says }; throw error; }
+    return { one };
+  }));
+  return { goes: tried.filter(one => !("why" in one)).map(({ one }) => one), left: tried.filter(one => "why" in one) as Left<T>[] };
+}
+export const severalWords = {
+  some: { zh: "{done} 项已改，{left} 项没有改", en: "{done} changed, {left} not" }, none: { zh: "{left} 项都没有改", en: "None of the {left} changed" }, why: { zh: "看看原因", en: "See why" },
+} as const satisfies Record<string, Name>;
+export const noRoom: Name = { zh: "两项的顺序相同，请先移动其中一项", en: "The two have the same place; move one of them first" };
+
 export type Change<T> = T extends Each<infer M> ? ListChange<M> : Of<T> | null;
 export type Workspace = "solo" | "team";
 export type Values = Readonly<Record<string, unknown>>;
@@ -31,6 +50,7 @@ export interface FieldData {
   readonly shown?: "always" | "set";
   readonly for?: Workspace;
   readonly empty?: Name;
+  readonly unit?: { readonly one: Name; readonly many: Name };
   readonly fits?: (value: never, workspace: Workspace) => boolean;
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
@@ -44,7 +64,7 @@ export interface PartData {
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
-  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, one: Seen<never>, rank: string) => Act };
+  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
 export interface Moved { readonly rank: string; readonly order: readonly string[] }
@@ -90,7 +110,7 @@ function sound(data: ItemData): ItemData {
 export const itemKind = <const K extends string>(kind: K) => ({
   field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
   part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
-    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, one: Seen<Key<C>>, rank: string) => Act };
+    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, all: readonly Seen<Key<C>>[], rank: string) => Act };
     readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;
   }) => more as PartData,
   item: (data: Omit<ItemData, "kind">) => sound({ kind, ...data }),
@@ -146,7 +166,8 @@ export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
 }
-export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark }
+/** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
+export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }
 export interface ItemCode {
   readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
@@ -154,6 +175,8 @@ export interface ItemCode {
   readonly parts: Readonly<Record<string, PartCode>>;
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
+  /** What the empty page of a new one begins with, from the settings of its module. What is known already comes before it. */
+  readonly begins?: (stay: Stay) => Values;
 }
 
 export const items = point<ItemData, ItemCode>({ id: "detail.items", feature: "detail.item", name: { zh: "能打开的条目", en: "Items that open" } });
@@ -218,7 +241,73 @@ export const dropBlank = operation({
   writes: [writes(blanks, { delete: true })],
 });
 
+export const copyLink = operation({
+  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "never", uses: [clipboard],
+  name: { zh: "复制链接", en: "Copy link" },
+  what: { zh: "把条目的链接放进剪贴板；写了位置，打开后就停在那里。", en: "Puts a link to the item into the clipboard; with a place it opens there." },
+  input: place, says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
+});
+
+const file = key("file", { zh: "笔记的持久编号", en: "The lasting key of the note" });
+export const openNote = operation({
+  id: "detail.open-note", feature: "detail.place", does: "read", agent: "may",
+  name: { zh: "打开笔记的原处", en: "Show a place in a note" },
+  what: { zh: "打开笔记，展开并标出那一处；文字移动过也会找到。找不到时说明原因，不当作已看过。", en: "Opens a note, unfolds and marks the place, also when its words have moved. When it is gone, that is said and doesn't count as seen." },
+  input: shape({
+    file, line: maybe(whole(0, 10_000_000, { zh: "第几行，从 0 数起", en: "Its line, counted from 0" })), block: maybe(text(100, { zh: "块编号，不带 ^", en: "The ID of its block, without ^" })),
+    words: maybe(text(2_000, { zh: "那里原来的文字；行变了就靠它找", en: "What stood there; by it the place is found when the line is another one" })), beside: maybe(flag({ zh: "一定用新标签页", en: "Always in a new tab" })),
+  }),
+  output: shape({ shown: one({ place: { zh: "已停在原处", en: "At the place" }, note: { zh: "笔记已打开，但那一处不在了", en: "The note is open, but the place is gone" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  refuses: { missing: { zh: "这篇笔记不在这台设备上", en: "This note isn't on this device" } },
+});
+export const openNotes = setting({
+  id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", at: "general/work", order: 20, normal: "known",
+  type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
+  name: { zh: "从条目打开笔记", en: "Open notes from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
+  what: { zh: "按住 Ctrl 或 ⌘ 点按，总是用新标签页。", en: "With Ctrl or ⌘ held, always in a new tab." },
+  words: [
+    { zh: "标签页 打开方式 新标签 当前", en: "tab open mode new current reuse" },
+    { zh: "点通知时把正在看的笔记换掉了", en: "a click on a notice replaces the note I am reading" },
+  ],
+  says: {
+    known: { zh: "从条目和通知打开的笔记，用{已打开它的标签页}。", en: "A note opened from an item or a notice uses {the tab that shows it already}." },
+    current: { zh: "从条目和通知打开的笔记，用{当前标签页}。", en: "A note opened from an item or a notice uses {the current tab}." },
+    new: { zh: "从条目和通知打开的笔记，用{新标签页}。", en: "A note opened from an item or a notice uses {a new tab}." },
+  },
+});
+
+export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: place });
+
+const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(20_000);
+export const listChanges = operation({
+  id: "detail.list-changes", feature: "task.history", does: "read", agent: "may",
+  name: { zh: "查看条目的历史", en: "List the changes of an item" },
+  what: { zh: "谁在什么时候把哪个字段从什么改成了什么，以及附上的理由；新的在前。", en: "Who changed which field from what to what, when, and the reason that was given; the latest first." },
+  input: shape({ item, after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
+  output: shape({
+    changes: list(shape({
+      act: text(80), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
+      fields: list(shape({ field: text(60), name: text(200), from: value, to: value }), 60),
+    }), 100),
+    more: orNull(text(200)),
+  }),
+  refuses: { missing: { zh: "找不到这一条", en: "This item can't be found" } },
+  example: { input: { item: "task:it12bhwxblp5xmmv", limit: 10 } },
+});
+
 export const showing = signal<{ readonly item: Key; readonly open: boolean }>({ id: "detail.showing", feature: "detail.next", name: { zh: "正在显示的条目", en: "The item that is shown" } });
+
+// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
+
+export const toBuild = {
+  "detail-beside": {
+    operations: { openNote }, settings: [openNotes], gives: [sideView],
+    takes: { "detail.open": { beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })) } },
+    shown: { side: { zh: "在侧边栏里", en: "At the side" } },
+  },
+  "board-links": { operations: { copyLink } },
+  "task-past": { operations: { listChanges } },
+} as const;
 
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },

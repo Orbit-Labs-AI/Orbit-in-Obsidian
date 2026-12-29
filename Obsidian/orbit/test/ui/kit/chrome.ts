@@ -7,7 +7,7 @@ import type { Socket } from "node:net";
 import { Screen } from "./screen.ts";
 
 const places = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"];
-const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--disable-popup-blocking", "--use-mock-keychain"];
+const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--disable-popup-blocking", "--use-mock-keychain", "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2"];
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 type Answer = { id?: number; result?: Record<string, unknown>; error?: { message: string }; method?: string; params?: Record<string, unknown>; sessionId?: string };
 type Call = { done(value: Record<string, unknown>): void; fail(error: Error): void; readonly method: string; readonly sessionId: string | undefined; readonly timer: NodeJS.Timeout };
