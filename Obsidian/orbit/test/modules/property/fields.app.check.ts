@@ -1,4 +1,4 @@
-// People and agents in Obsidian's own properties, in the real Obsidian with an isolated profile and vault: node test/modules/property/fields.app.check.ts [team|solo|phone] [folder for pictures]
+// People and agents in Obsidian's own properties, in the real Obsidian with an isolated profile and vault: node test/modules/property/fields.app.check.ts [team|solo|phone|credit] [folder for pictures]
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -53,7 +53,74 @@ async function ready() {
   }
 }
 
-if (scenario === "team") {
+if (scenario === "credit") {
+  const origin = async (word: string) => {
+    await hand.until(word + " reported", word => (window as any).changes.some((e: any) => e.after.includes(word) && !e.before?.includes(word)), word);
+    return hand.run(word => (window as any).changes.find((e: any) => e.after.includes(word) && !e.before?.includes(word)).origin, word);
+  };
+  step("a paste by a plugin is not typing", async () => {
+    await open(COAST);
+    await says("Author", ["Marta Silva"]);
+    await hand.run(paths => {
+      const w = window as any, { app } = w;
+      const bridge = app.plugins.plugins.orbit.services.bridge, emit = bridge.emit;
+      w.changes = [];
+      bridge.emit = (signal: any, value: any) => {
+        if (signal.id === "host.pageChanged" && paths.includes(value.path)) w.changes.push(value);
+        return emit(signal, value);
+      };
+      const cm = app.workspace.activeEditor.editor.cm, from = cm.state.doc.length;
+      cm.focus();
+      cm.dispatch({ changes: { from, insert: "Plugin." }, userEvent: "input.paste", selection: { anchor: from + 7 } });
+    }, [COAST, DELTA]);
+    assert.equal((await origin("Plugin.")).is, "other");
+  });
+  step("typed words add credit; one editor undo removes it", async () => {
+    await open(DELTA);
+    await says("Author", ["Ben Lind", "Gus Nan left the team"]);
+    await hand.run(() => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      cm.dispatch({ selection: { anchor: cm.state.doc.length } });
+      cm.focus();
+    });
+    await hand.type(" Draft.");
+    assert.deepEqual(await origin("Draft."), { is: "typed" });
+    await says("Author", ["Ben Lind", "Gus Nan left the team", "Ada Okafor"]);
+    await hand.picture("typed");
+    await hand.key("z", "KeyZ", 90, MOD);
+    await hand.until("undo reported", () => (window as any).changes.some((e: any) => e.before?.includes("Draft.") && !e.after.includes("Draft.")));
+    const undo = await hand.run(() => (window as any).changes.find((e: any) => e.before?.includes("Draft.") && !e.after.includes("Draft.")));
+    assert.deepEqual(undo.origin, { is: "typed", history: true });
+    assert.ok(undo.after.endsWith(body));
+    await says("Author", ["Ben Lind", "Gus Nan left the team"]);
+  });
+  step("a trusted paste is marked as pasted and credited", async () => {
+    await hand.run(() => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      cm.focus();
+      const data = new DataTransfer();
+      data.setData("text/plain", " Pasted.");
+      window.addEventListener("paste", event => { Object.defineProperty(event, "clipboardData", { value: data }); }, { capture: true, once: true });
+    });
+    await session.host.cdp!.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", modifiers: MOD, windowsVirtualKeyCode: 86, commands: ["Paste"] });
+    await session.host.cdp!.send("Input.dispatchKeyEvent", { type: "keyUp", key: "v", code: "KeyV", modifiers: MOD, windowsVirtualKeyCode: 86 });
+    assert.deepEqual(await origin("Pasted."), { is: "typed", pasted: true });
+    await says("Author", ["Ben Lind", "Gus Nan left the team", "Ada Okafor"]);
+    await hand.picture("pasted");
+  });
+  step("a trusted plain text drop has the same mark", async () => {
+    const target = await hand.run(() => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      cm.focus();
+      const at = cm.coordsAtPos(cm.state.doc.length);
+      return { x: at.left, y: (at.top + at.bottom) / 2 };
+    });
+    const data = { items: [{ mimeType: "text/plain", data: " Dropped." }], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await session.host.cdp!.send("Input.dispatchDragEvent", { type, ...target, data });
+    assert.deepEqual(await origin("Dropped."), { is: "typed", pasted: true });
+    await hand.picture("drop");
+  });
+} else if (scenario === "team") {
   step("the rows name the people, Obsidian knows the kinds, and nothing is written for either", async () => {
     await open(DELTA);
     await says("Author", ["Ben Lind", "Gus Nan left the team"]);
