@@ -15,7 +15,7 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import type { Host, Language, Line, Words } from "../../ui/index.ts";
+import { derived, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import { featureRows, switchable } from "./switches.ts";
@@ -397,13 +397,14 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
-  let pages: ReadonlyMap<string, string> = new Map();
+  const catalog = state({ modules: latestModules, pages: new Map<string, string>() });
   const { finds, stay, tab, host, mod = "⌘" } = options;
-  const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, latestModules), modules: () => latestModules, pages: () => pages });
+  const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, catalog.value.modules), modules: () => catalog.value.modules, pages: () => catalog.value.pages });
 
   /** The list of pages makes room for the results. */
   const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
-    pages = new Map(groups.flatMap(({ rows }) => rows.map(({ id, desc }) => [id, desc] as const)));
+    const pages = new Map(groups.flatMap(({ rows }) => rows.map(({ id, desc }) => [id, desc] as const)));
+    catalog.value = { modules: latestModules, pages };
     if (!searches || !pages.size) return groups;
     const idle = () => !finds.now.query.peek().trim();
     return [
@@ -440,13 +441,11 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     latestParts = next;
     rebuild();
   });
-  const stopLang = options.host.language.subscribe(() => {
-    rebuild();
-  });
+  const stopEnvironment = derived(() => [host.language.value, stay.carrier]).subscribe(rebuild);
 
   return () => {
     active = false;
-    stopLang();
+    stopEnvironment();
     stopParts();
     stopModules();
   };

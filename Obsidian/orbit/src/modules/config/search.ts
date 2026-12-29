@@ -1,6 +1,6 @@
 import { switchModule } from "../../kernel/index.ts";
 import type { Finding, ModuleState, PageId, SettingsStay, SettingsTab } from "../../contracts/config.ts";
-import { asWritten, Button, component, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
+import { asWritten, Button, component, derived, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
 import { featureOf, finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
 import type { Reason, Trouble } from "./finds.ts";
 import { SettingRowView } from "./rows.ts";
@@ -89,7 +89,10 @@ const Results = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const { around } = ui.props.peek(), { now, stay, tab, mod } = around, asked = state(now.asked);
-  let ask: ((words: string) => Answer) | null = null, asks: readonly ModuleState[] | null = null, shown = Boolean(now.query.peek().trim());
+  const ask = derived(() => finder({
+    env: around.env(), modules: around.modules(), pages: around.pages(), commands: around.commands().filter(({ id }) => id !== "config.open"),
+  }));
+  let shown = Boolean(now.query.peek().trim());
   ui.life.effect(() => {
     const typed = Boolean(now.query.value.trim());
     if (typed === shown) return;
@@ -120,12 +123,7 @@ const Results = component({
     });
   };
   const found = (typed: string): Child => {
-    const modules = around.modules();
-    if (!ask || asks !== modules) {
-      asks = modules;
-      ask = finder({ env: around.env(), modules, pages: around.pages(), commands: around.commands().filter(({ id }) => id !== "config.open") });
-    }
-    const { trouble, hits } = ask(typed);
+    const { trouble, hits } = ask.value(typed);
     const leads = trouble && (trouble.leads || asked.value === trouble.of.id), causes = leads ? trouble.of.causes.flatMap(cause => "setting" in cause ? [cause.setting] : []) : [];
     const near = hits.filter(hit => hit.kind !== "setting" || !causes.includes(hit.of.id)), others = near.filter(hit => hit.kind !== "setting");
     return [

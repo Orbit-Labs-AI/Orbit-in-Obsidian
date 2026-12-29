@@ -1,5 +1,6 @@
 import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
-import { belongs } from "../../ui/index.ts";
+import { surroundingsChanged } from "../../contracts/services.ts";
+import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 
 export interface Ways {
@@ -32,10 +33,12 @@ const shown = (state: ModuleState["state"]) => state === "off" || state === "fai
 /** The kernel as the pages of the settings see it. */
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
+  const carrier = state(device.carrier);
+  stay.on(surroundingsChanged, next => { carrier.value = next.carrier; });
   let operations: ReadonlyMap<string, AnyOperation> = new Map();
   const own: SettingsStay = {
     me: stay.me, signal: stay.signal, form: device.form,
-    get carrier() { return device.carrier; },
+    get carrier() { return carrier.value; },
     get workspace() {
       return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
