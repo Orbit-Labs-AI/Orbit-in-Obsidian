@@ -1364,4 +1364,37 @@ export const fields: readonly Proof[] = [
     }), { value: "2026-10-14", commits: 1 }, "Escape discards the picked day");
     await screen.run(() => { delete (window as unknown as { df48?: unknown }).df48; });
   } },
+  { name: "gallery still slips fit at 360 px for DateField and draw real content without empty slips for Picker", async run({ screen }) {
+    await screen.size(360, 760, true);
+    const stills = await screen.run(async () => {
+      const g = orbit.openGallery(orbit.host, orbit.box("gal-stills", "width:320px"), ["date-field", "picker"], true);
+      await new Promise(r => setTimeout(r, 500));
+      const out = [...document.querySelectorAll(".gallery-example")].map(fig => {
+        const still = fig.querySelector<HTMLElement>(".gallery-still");
+        const layer = still?.querySelector<HTMLElement>(".orbit-layer");
+        const lr = layer?.getBoundingClientRect();
+        const applyBtn = layer?.querySelector<HTMLElement>(".orbit-date-field-slip-foot [data-tone=main]");
+        const sunCell = layer?.querySelector<HTMLElement>(".orbit-date-field-slip-row :last-child");
+        return {
+          part: fig.getAttribute("data-part"),
+          hasStill: Boolean(still),
+          hasLayer: Boolean(layer),
+          textLen: layer?.textContent?.trim().length ?? 0,
+          clippedX: layer ? layer.scrollWidth > layer.clientWidth + 1 : false,
+          sunInside: lr && sunCell ? sunCell.getBoundingClientRect().right <= lr.right + 1 : null,
+          applyInside: lr && applyBtn ? applyBtn.getBoundingClientRect().right <= lr.right + 1 && applyBtn.getBoundingClientRect().bottom <= lr.bottom + 1 : null,
+        };
+      });
+      g.end();
+      return out;
+    });
+    const withStills = stills.filter(s => s.hasStill);
+    assert.equal(withStills.length, 4, `expected 4 press stills (2 picker, 2 date-field): ${JSON.stringify(stills)}`);
+    for (const s of withStills) {
+      assert.ok(s.textLen > 10, `still slip must not be empty: ${JSON.stringify(s)}`);
+      assert.equal(s.clippedX, false, `still slip must not clip horizontally: ${JSON.stringify(s)}`);
+      if (s.sunInside !== null) assert.equal(s.sunInside, true, `Sunday must fit inside still: ${JSON.stringify(s)}`);
+      if (s.applyInside !== null) assert.equal(s.applyInside, true, `Apply must fit inside still: ${JSON.stringify(s)}`);
+    }
+  } },
 ];
