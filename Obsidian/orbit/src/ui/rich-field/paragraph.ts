@@ -18,6 +18,7 @@ export function paneIdOf(view: EditorView): NotePaneId {
 }
 
 export interface OpenNoteInfo {
+  readonly file: object;
   readonly note: string;
   readonly mode: Exclude<NoteViewMode, "reading">;
 }
@@ -27,10 +28,11 @@ export function noteInfoOf(state: EditorState): OpenNoteInfo | null {
     | { file?: { path?: string } | null; orbitField?: true }
     | null
     | undefined;
-  if (!info || info.orbitField) return null;
+  if (!info?.file?.path || info.orbitField) return null;
   const live = Boolean(state.field(editorLivePreviewField as unknown as StateField<boolean>, false));
   return {
-    note: info.file?.path ?? "",
+    file: info.file,
+    note: info.file.path,
     mode: live ? "live" : "source",
   };
 }

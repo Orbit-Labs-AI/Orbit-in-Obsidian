@@ -399,10 +399,10 @@ class NotePaneHarness {
     this.#renderDecorations();
   }
 
-  switchNote(note: string, newDoc?: string): void {
+  switchNote(note: string | { path: string }, newDoc?: string): void {
     this.dispatch({
       ...(newDoc !== undefined ? { changes: { from: 0, to: this.state.doc.length, insert: newDoc } } : {}),
-      effects: this.#infoComp.reconfigure(editorInfoField.init(() => ({ file: { path: note } }) as never)),
+      effects: this.#infoComp.reconfigure(editorInfoField.init(() => ({ file: typeof note === "string" ? { path: note } : note }) as never)),
     });
   }
 
@@ -594,6 +594,35 @@ for (const method of ["waiting", "onPicks"] as const) {
     pane.destroy();
   });
 }
+
+test("moving the same file keeps the waiting name, and reusing its old path does not inherit it", { tags: ["editor.live-field"] }, async () => {
+  const updates: PicksUpdate[] = [];
+  const runs: string[] = [];
+  const trigger: Trigger<string> = { ...mention, onPicks: update => updates.push(update), act: run => { runs.push(run.note); } };
+  const host = createNoteHost();
+  host.activate({ triggers: () => [trigger], noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false });
+  const pane = new NotePaneHarness("@Ada ", host.extension);
+  const file = (pane.state.field(editorInfoField) as unknown as { file: { path: string } }).file;
+  pane.dispatch({ effects: addPicks.of([ada]) });
+  file.path = "Folder/Moved.md";
+  pane.dispatch({ changes: { from: 5, insert: "x" } });
+  await flushMicrotasks();
+  assert.equal(pane.mountedWidgets.length, 1);
+  assert.equal(updates.at(-1)?.note, file.path);
+  assert.ok(!updates.some(update => update.why === "closed"));
+  const event = new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS });
+  assert.ok(pane.fireDom("keydown", event));
+  assert.deepEqual(runs, [file.path]);
+  pane.switchNote(file.path, "@Ada x");
+  await flushMicrotasks();
+  assert.equal(picksOf(pane.state).length, 0);
+  file.path = "Another.md";
+  pane.switchNote(file, "@Ada x");
+  await flushMicrotasks();
+  assert.equal(picksOf(pane.state)[0]?.id, ada.id);
+  assert.equal(updates.at(-1)?.note, file.path);
+  pane.destroy();
+});
 
 test("onPicks can set a panel during an update and a failed watcher leaves no panel", { tags: ["editor.live-field"] }, async () => {
   const faults: string[] = [];
