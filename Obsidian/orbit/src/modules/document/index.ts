@@ -13,6 +13,7 @@ import {
   type FileRegister,
   type RegisterChange,
 } from "../../contracts/document.ts";
+import { guardModule, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import {
   digest,
   files,
@@ -61,7 +62,9 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 }
 
 export default implement(documentModule, context => {
-  const privacy = (path: string) => pagePrivacy(context.workspace, path);
+  const guarded = context.isOn(guardModule);
+  let guard: Guard | undefined;
+  const privacy = (path: string) => guarded && !guard ? "unknown" : pagePrivacy(context.workspace, path, guard);
   const requireScope = (path: string, mine?: boolean) => {
     const scope = privacy(path);
     if (scope === "unknown" || mine !== undefined && mine !== (scope === "private")) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -307,6 +310,7 @@ export default implement(documentModule, context => {
   };
 
   const register: FileRegister = {
+    privacy,
     keyOf(path) {
       if (privacy(path) === "unknown") return undefined;
       syncIndexFromStore();
@@ -384,6 +388,27 @@ export default implement(documentModule, context => {
       emitChange({ moved: movedList, keys: [...touchedKeys] });
     }
   });
+
+  const recheck = () => {
+    notifyWatchers();
+    if (!snapshot.pending.size) return;
+    context.work.once("pending-moves", "soon", () =>
+      context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
+        syncIndexFromStore();
+        const moved = [...snapshot.pending].flatMap(([key, to]) => {
+          const from = index.rowOf(key)?.path;
+          return from && !findFileInfo(vault, from) && findFileInfo(vault, to) ? [{ from, to }] : [];
+        });
+        await applyPlan({ ...emptyPlan, moved }, speaker);
+      }));
+  };
+  if (guarded) {
+    context.items(transferGuard, items => {
+      guard = items.find(item => item.module === guardModule.id)?.code;
+      recheck();
+    });
+    context.hear(policyChanged, recheck);
+  }
 
   context.hear(filesChanged, (change, from) =>
     context.work.run({ keys: [RECONCILE], lane: "now", from }, async speaker => {

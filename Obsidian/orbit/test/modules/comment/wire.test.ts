@@ -51,6 +51,7 @@ const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
 
 function fakeRegister(states: Record<string, FileState>): FileRegister {
   return {
+    privacy: () => "unknown",
     keyOf: path => {
       for (const entry of Object.values(states)) {
         if (entry.is === "here" && entry.path === path) return entry.key;

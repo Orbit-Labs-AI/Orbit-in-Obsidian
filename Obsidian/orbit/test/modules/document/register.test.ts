@@ -23,10 +23,12 @@ import {
   Refusal,
   shape,
   text,
+  updateSettings,
   writes,
   type Key,
   type Module,
 } from "../../../src/kernel/index.ts";
+import { privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { expectState, VaultDevice } from "./harness.ts";
@@ -275,6 +277,58 @@ test("a folder segment decides privacy for every key request; unknown paths get 
     for (const path of [...personal, ...hidden]) ok(!shared.includes(path));
     await device.close();
   }
+});
+
+test("a team registers only what the live guard has classified: undecided, one private folder, then none", { tags: ["document.move-tracking", "guard.private-folder"] }, async t => {
+  const notices: string[] = [];
+  const world = new World(91), device = new class extends VaultDevice {
+    override host() { return { ...super.host(), privacy: { tell: (words: { en: string }) => { notices.push(words.en); } } }; }
+    override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Harbour" } }; }
+  }(world, appModules.filter(m => m.of.id === "guard"));
+  const diary = "Archive/Diary/Plans.md", report = "Notes/Report.md", ignored = "Notes/Local.md", reserved = "私有/Salary.md";
+  for (const path of [diary, report, ignored, reserved]) device.vault.seed(path, "local");
+  const orbit = await device.open(), { me } = orbit, register = await device.register();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  me.items(transferGuard, items => { guard = items[0]?.code; });
+  await world.finish(orbit.still());
+  ok(guard);
+  const ensure = (path: string) => world.finish(me.call(ensureFile, { path }, { key: "key:" + path }));
+  const choose = async (folder: string | null) => {
+    await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }).then(() => {
+      strictEqual(register.privacy(diary), folder === null ? "unknown" : folder ? "private" : "shared");
+    }));
+    await world.finish(orbit.still());
+  };
+  await rejects(ensure(report), { code: "private" });
+  strictEqual((await world.finish(me.became(ensureFile, "key:" + report))).is, "never");
+  await choose("Diary");
+  const key = (await ensure(report)).out.file;
+  const mine = (await ensure(diary)).out.file;
+  strictEqual(me.get(registeredFiles, key)?.$.private, false);
+  strictEqual(me.get(registeredFiles, mine)?.$.private, true);
+  strictEqual(register.privacy(diary), "private");
+  strictEqual(register.keyOf(diary), mine);
+  guard.ignoresChanged(() => null);
+  strictEqual(register.privacy(ignored), "unknown");
+  await rejects(ensure(ignored), { code: "private" });
+  guard.ignoresChanged(path => path === ignored);
+  strictEqual(me.get(registeredFiles, (await ensure(ignored)).out.file)?.$.private, true);
+  await choose(null);
+  strictEqual(register.about(key).is, "unknown");
+  device.vault.rename(report, "Notes/Moved.md");
+  await world.run();
+  strictEqual(me.get(registeredFiles, key)?.path, report);
+  await choose("");
+  await world.run();
+  strictEqual(register.keyOf("Notes/Moved.md"), key);
+  strictEqual(register.privacy(diary), "shared");
+  strictEqual(register.about(mine).is, "unknown");
+  strictEqual(me.get(registeredFiles, (await ensure(reserved)).out.file)?.$.private, true);
+  const shared = device.disk.names("log/").map(file => device.disk.peek(file)).join("");
+  for (const word of [mine, diary, ignored, reserved]) ok(!shared.includes(word), word);
+  strictEqual(notices.length, 1);
+  ok(device.local.names("").some(file => device.local.peek(file)?.includes(diary)));
 });
 
 test("a rename of unknown scope waits in the device snapshot even after another rename, edits and a restart", async () => {

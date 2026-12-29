@@ -18,7 +18,7 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
 ## Behaviour
 
-- Use `pagePrivacy(workspace, path)` before attaching records. Hidden paths and the vault’s `Orbit/` folder are unknown. A folder named `Private` (any case), `私有` or `私人` at any depth is private. Other files, including archives, are shared in a solo workspace. In a team they are unknown until classified. Unknown paths get no new key. Until both paths have a known sharing scope, a move stays in this device’s snapshot. The register does not move the key or mark the file missing.
+- Ask `register.privacy(path)` before attaching records. The register uses the [sync guard](../guard/README.md), including Git exclusions and the team’s choice of an additional private folder. In a team, choosing none allows ordinary pages to get shared keys. Leaving the choice undecided does not. Hidden paths and the vault’s `Orbit/` folder cannot get keys. If either end of a move is unknown, the register remembers it on the device and checks again when the rules change.
 - A shared file moving into a private folder leaves its old key behind as gone. Only the new private record names the new path. A folder move registers the new private paths in one batch. A file that returns to its old shared path regains its old key immediately. A move out of a private folder never publishes a key or copies private text. Create a new shared record only after an explicit decision.
 
 - Keys are allocated on first need without writing to vault files. When the vault is available, a missing path or folder cannot get a key.

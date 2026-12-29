@@ -68,21 +68,31 @@ function policy(context: Context) {
 export default implement(guardModule, context => {
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[] }>();
-  let next = 0, rules = policy(context), generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), rules = policy(context);
+  let announced = rules, next = 0, generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const current = () => {
+    const team = context.newest(settings), local = context.newest(deviceSettings);
+    if (team !== teamStamp || local !== localStamp) {
+      rules = policy(context);
+      teamStamp = team;
+      localStamp = local;
+    }
+    return rules;
+  };
   const changed = () => {
     generation++;
     reviews.clear();
     context.emit(policyChanged, null);
   };
   const refresh = () => {
-    const updated = policy(context);
-    if (JSON.stringify(updated) === JSON.stringify(rules)) return;
-    rules = updated;
+    const updated = current();
+    if (JSON.stringify(updated) === JSON.stringify(announced)) return;
+    announced = updated;
     changed();
   };
   for (const table of [settings, deviceSettings]) context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh);
   changed();
-  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...rules, ignored });
+  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored });
 
   const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal, logs) => {
     signal.throwIfAborted();

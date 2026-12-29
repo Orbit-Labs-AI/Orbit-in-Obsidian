@@ -22,14 +22,14 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { FileInfo, Key, Of } from "../kernel/index.ts";
+import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
-export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string): "private" | "shared" | "unknown" {
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
   const parts = path.replaceAll("\\", "/").split("/");
   if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
-  if (parts.slice(0, -1).some(part => /^(?:private|私有|私人)$/i.test(part))) return "private";
-  return workspace?.kind === "solo" ? "shared" : "unknown";
+  return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
 export const fileKey = key("file", {
@@ -54,6 +54,7 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
+  privacy(path: string): ReturnType<typeof pagePrivacy>;
   keyOf(path: string): FileKey | undefined;
   about(key: FileKey): FileState;
   canonical(key: FileKey): FileKey;
