@@ -8,7 +8,7 @@ import { pair, type Board } from "./board.ts"
 
 const words = {
   about: ["关于 {note}", "About {note}"], gone: ["关于 {note}（已删除）", "About {note} (deleted)"], within: ["{folder} 中的笔记", "Notes in {folder}"], both: ["{view} · {place}", "{view} · {place}"],
-  open: ["{n} 项未完成", "{n} open"], late: ["{n} 项未完成，{late} 项逾期", "{n} open, {late} overdue"], none: ["没有未完成的任务", "Nothing open"], deleted: ["已删除", "deleted"],
+  open: ["{n} 项未完成", "{n} open"], late: ["{n} 项未完成，{late} 项逾期", "{n} open, {late} overdue"], deleted: ["已删除", "deleted"],
   openNote: ["打开这篇笔记", "Open the note"], openProject: ["打开项目", "Open project"], archived: ["已归档的项目", "Archived projects"], said: ["{one} · {other}", "{one} · {other}"],
 } as const satisfies Record<string, Words>
 
@@ -26,10 +26,12 @@ export function titled(board: Board, view: Words, all: boolean): Words {
   return !name ? view : all ? name : fill(words.both, { view, place: name })
 }
 
-const loadWords = (load: Load | undefined): Words => {
+/** What is to be done there; where there is nothing, nothing is said. */
+const loadWords = (load: Load | undefined): readonly Words[] => {
   const n = (load?.all ?? 0) - (load?.done ?? 0), late = load?.overdue ?? 0
-  return !n ? words.none : late ? fill(words.late, { n, late }) : fill(words.open, { n })
+  return !n ? [] : [late ? fill(words.late, { n, late }) : fill(words.open, { n })]
 }
+const inOne = (facts: readonly Words[]) => facts.length ? { note: facts.reduce((one, other) => fill(words.said, { one, other })) } : {}
 
 /** The way from the board to the project or the note of which it speaks. */
 export function placeLines(board: Board): Line[] {
@@ -54,13 +56,13 @@ export function belongsLines(board: Board): Line[] {
     const names = new Map<string, number>()
     for (const { name } of shown) names.set(name, (names.get(name) ?? 0) + 1)
     for (const { note, name, path } of shown.sort((a, b) => a.name.localeCompare(b.name, language) || (a.path ?? "").localeCompare(b.path ?? "", language))) {
-      const facts = [...board.notes.value.is(note) === "deleted" ? [words.deleted] : names.get(name)! > 1 && path?.includes("/") ? [asWritten(path.slice(0, path.lastIndexOf("/")))] : [], loadWords(about.get(note))]
-      add(`note.${note}`, asWritten(name), { icon: note === chosen ? "check" : "file-text", current: note === chosen, ...level && { level }, note: facts.reduce((one, other) => fill(words.said, { one, other })), onPress: () => board.narrow(pressed(place, { note })) })
+      const facts = [...board.notes.value.is(note) === "deleted" ? [words.deleted] : names.get(name)! > 1 && path?.includes("/") ? [asWritten(path.slice(0, path.lastIndexOf("/")))] : [], ...loadWords(about.get(note))]
+      add(`note.${note}`, asWritten(name), { icon: note === chosen ? "check" : "file-text", current: note === chosen, ...level && { level }, ...inOne(facts), onPress: () => board.narrow(pressed(place, { note })) })
     }
   }
   const projectLine = (project: ProjectKey | null): Omit<Line, "id" | "label"> => {
     const chosen = place.project === project
-    return { icon: chosen ? "check" : project === null ? "circle-dashed" : "folder", current: chosen, note: loadWords(loads.get(project)), onPress: () => board.narrow(pressed(place, { project })) }
+    return { icon: chosen ? "check" : project === null ? "circle-dashed" : "folder", current: chosen, ...inOne(loadWords(loads.get(project))), onPress: () => board.narrow(pressed(place, { project })) }
   }
   const project = (key: ProjectKey | null, name: Words) => {
     add(`project.${key ?? ""}`, name, projectLine(key))

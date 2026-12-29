@@ -15,7 +15,7 @@ import { BoardCache, sameDeleted } from "../cache.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { placeBeyond, placed, placeOf, type Place } from "../belongs.ts"
-import { Notes, type NoteFiles } from "../notes.ts"
+import { noteFiles, type NoteFiles } from "../notes.ts"
 import { builtins, viewOf } from "../views.ts"
 import { titled } from "./belongs.ts"
 import { Opened, type Back } from "./opened.ts"
@@ -76,7 +76,7 @@ export class Board {
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
   /** What the register of files says; a new one when a note was moved, renamed or deleted. */
-  readonly notes: State<NoteFiles>
+  readonly notes: Live<NoteFiles>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
@@ -122,8 +122,8 @@ export class Board {
       const view = row ? asWritten(row.name) : pair(builtins(stay.workspace.kind).find(one => one.start === opened.start.value)!.name)
       return titled(this, view, opened.start.value === "all")
     })
-    const book = cache?.canUse(stay.by) ? cache.notes : new Notes(stay)
-    this.notes = state(book.now)
+    const shared = cache && cache.canUse(stay.by) ? cache : undefined, ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
+    this.notes = derived(() => { changed.value; this.#rights.value; return shared ? shared.notes : noteFiles(ties.register, stay) })
     life.effect(() => { screen.title(this.name.value[host.language.value === "zh" ? 0 : 1]) })
     let sizes = "", sized: Widths = {}
     this.widths = state(sized)
@@ -140,8 +140,6 @@ export class Board {
       for (const [box, value] of late) box.value = value as never
       late.clear()
     })
-    life.own(book.hear(() => show(this.notes, book.now)))
-    const shared = cache && cache.canUse(stay.by) ? cache : undefined
     const actorKey = `${stay.workspace.kind}|${stay.me}|${stay.by?.agent?.id ?? ""}`
     const cachedDeleted = shared?.deleted(actorKey)
     if (cachedDeleted) this.deleted.value = cachedDeleted
@@ -203,7 +201,6 @@ export class Board {
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
 
-    const ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
     life.own(shared ? shared.onTies(() => show(changed, changed.peek() + 1)) : ties.watch(stay, () => show(changed, changed.peek() + 1)))
     let before: Tasks | undefined
     this.tasks = derived(() => {

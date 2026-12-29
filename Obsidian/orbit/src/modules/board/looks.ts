@@ -1,4 +1,5 @@
 import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Filter, type Layout, type LayoutData, type Order, type ShownField } from "../../contracts/board.ts"
+import { placeOf, type Place } from "./belongs.ts"
 import type { NoteFiles } from "./notes.ts"
 
 export type Guests = readonly LayoutData[]
@@ -47,8 +48,11 @@ export const askedOf = (asked: BoardView, guests: Guests = [], notes?: Pick<Note
   const view = byKey(asked, notes), layout = layoutOf(view, guests)
   if (layout === "today") return TODAY
   const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : layout === "columns" ? view : rest, layout }
-  return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
+  if (layout === "columns") return merged.group === null ? { ...merged, group: "status" } : merged
+  return merged.group === "project" && view.group === undefined && isProject(placeOf(view)) ? { ...merged, group: null } : merged
 }
+/** In one project a heading would only say its name again. */
+const isProject = ({ project, note, folder }: Place) => project !== undefined && note === undefined && folder === undefined
 
 export const orderBy = (field: string, down: boolean): readonly Order[] => field === "rank" ? [{ field }] : [{ field, direction: down ? "desc" : "asc" }, { field: "rank" }]
 

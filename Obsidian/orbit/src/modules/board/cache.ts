@@ -3,7 +3,7 @@ import type { ItemCode } from "../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../contracts/project.ts"
 import { tasks as taskRecords, type Assignee, type DeletedPlace, type Task, type TieSources } from "../../contracts/task.ts"
 import type { By, Stop, Watch } from "../../kernel/index.ts"
-import { Notes, type NoteFiles } from "./notes.ts"
+import { noteFiles, type NoteFiles } from "./notes.ts"
 import { boardRows, tally, type BoardRows, type TallyAsk } from "./rows/rows.ts"
 import { knownIn, sourceOf, Tasks, type Asking, type Item, type Naming } from "./tasks.ts"
 
@@ -92,7 +92,6 @@ interface CountsEntry {
 export class BoardCache {
   readonly me: string
   readonly ties: TieSources
-  readonly notes: Notes
   readonly #watch: Watch
   readonly #stops: Stop[] = []
   readonly #tieListeners = new Set<() => void>()
@@ -111,17 +110,20 @@ export class BoardCache {
   #sourceEntry: SourceEntry | null = null
   #shownEntry: ShownEntry | null = null
   #countsEntry: CountsEntry | null = null
+  #notes: NoteFiles | null = null
 
   constructor(watch: Watch, ties: TieSources, me: string) {
     this.#watch = watch
     this.ties = ties
-    this.notes = new Notes(watch)
     this.me = me
   }
 
   get disposed(): boolean { return this.#disposed }
   get taskRows(): readonly Task[] | null { return this.#taskRows }
   get projectRows(): readonly Project[] | null { return this.#projectRows }
+
+  /** Notes as the person at this window sees them; the same object until the register or his rights have changed. */
+  get notes(): NoteFiles { return this.#notes ??= noteFiles(this.ties.register, this.#watch) }
 
   canUse(by: By | undefined): boolean { return !this.#disposed && !!by && by.person === this.me && !by.agent }
 
@@ -307,6 +309,7 @@ export class BoardCache {
   }
 
   #clearAll(): void {
+    this.#notes = null
     this.#tasksEntry = null
     this.#deletedEntry = null
     this.#clearDerived()
