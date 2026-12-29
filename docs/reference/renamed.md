@@ -12,6 +12,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-board/command/new-task` | Command | [`task.new`](task.md) | — |
 | `personal/orbit-board/command/open-board` | Command | [`board.open`](board.md) | — |
 | `personal/orbit-board/command/refresh-board` | Command | Retired | The board stays fresh by itself. |
+| `personal/orbit-board/command/refresh-board` | Command | [`board.refresh`](board.md) | — |
 | `personal/orbit-board/link/obsidian://orbit-board` | Link | [`board.link`](board.md) | — |
 | `personal/orbit-board/view/orbit-board` | View | [`board.main`](board.md) | — |
 | `personal/orbit-diagrams/command/redraw` | Command | Retired | Diagrams redraw by themselves when the theme changes. |
@@ -26,7 +27,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/command/mark-notices-read` | Command | [`inbox.open`](inbox.md) | — |
 | `personal/orbit-notify/command/open-activity` | Command | [`activity.open`](activity.md) | — |
 | `personal/orbit-notify/command/open-inbox` | Command | [`inbox.open`](inbox.md) | — |
-| `personal/orbit-notify/command/send-test-banner` | Command | Retired | Settings, Notifications, Send a test banner. |
+| `personal/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `personal/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
 | `personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
@@ -34,6 +35,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
 | `personal/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
+| `personal/orbit-notify/view/orbit-notify-activity` | View | [`activity.main`](activity.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
 | `personal/orbit-pdf/command/export` | Command | [`export.open`](export.md) | — |
 | `personal/orbit-pdf/command/quick-export` | Command | [`export.run`](export.md) | — |
@@ -57,12 +59,16 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/command/text-width-wider` | Command | [`layout.widen-text`](layout.md) | — |
 | `personal/orbit-personal/command/toggle-margin` | Command | [`comment.toggle-margin`](comment.md) | — |
 | `personal/orbit-personal/command/undo-normalize-document-properties` | Command | [`ops.undo`](ops.md) | — |
+| `personal/orbit-personal/event/orbit-board-layout:changed` | Event | [`graph.card-moved`](graph.md) | — |
 | `personal/orbit-personal/event/orbit-comments:changed` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:changes` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:open-thread` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:ready` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:unload` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:views` | Event | Retired | — |
+| `personal/orbit-personal/fence/orbit-choice` | Code block | [`component.old-choice`](component.md) | — |
+| `personal/orbit-personal/operation/board.layout.get` | Operation | [`graph.list-places`](graph.md) | — |
+| `personal/orbit-personal/operation/board.layout.set` | Operation | [`graph.move-card`](graph.md) | — |
 | `personal/orbit-personal/operation/choice.archive` | Operation | [`decision.archive`](decision.md) | — |
 | `personal/orbit-personal/operation/choice.conclude` | Operation | [`decision.conclude`](decision.md) | — |
 | `personal/orbit-personal/operation/choice.create` | Operation | [`decision.create`](decision.md) | — |
@@ -84,12 +90,18 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/comment.thread` | Operation | [`comment.get`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
 | `personal/orbit-personal/operation/document.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/document.attachments` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/document.delete` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/document.health` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/document.normalize` | Operation | [`property.tidy`](property.md) | — |
 | `personal/orbit-personal/operation/document.normalizeAll` | Operation | [`property.tidy-all`](property.md) | — |
+| `personal/orbit-personal/operation/document.restore` | Operation | [`lifecycle.restore`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/document.undoNormalize` | Operation | [`property.undo-tidy`](property.md) | — |
 | `personal/orbit-personal/operation/lifecycle.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/lifecycle.health` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/lifecycle.restore` | Operation | [`lifecycle.restore`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/lifecycle.scan` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-personal/operation/review.approve` | Operation | [`review.approve`](review.md) | — |
 | `personal/orbit-personal/operation/review.changes` | Operation | [`review.send-back`](review.md) | — |
@@ -101,6 +113,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/task.toggle` | Operation | [`task.finish`](task.md) | — |
 | `personal/orbit-personal/operation/task.unlink` | Operation | [`task.update`](task.md) | — |
 | `personal/orbit-personal/operation/task.update` | Operation | [`task.update`](task.md) | — |
+| `personal/orbit-personal/operation/workspace.canvas` | Operation | [`graph.create-canvas`](graph.md) | — |
 | `personal/orbit-personal/operation/workspace.query` | Operation | [`task.list`](task.md) | — |
 | `personal/orbit-personal/property/Agent` | Property | [`Agent`](property.md) | — |
 | `personal/orbit-personal/property/Types` | Property | [`Types`](property.md) | — |
@@ -109,6 +122,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/property/updated` | Property | [`updated`](property.md) | — |
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | Record | [`decision.decisions`](decision.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
+| `personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | Record | [`task.tasks`](task.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
@@ -121,11 +135,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/setting/textWidthSlider` | Setting | [`layout.status-bar-entries`](layout.md) | — |
 | `personal/orbit-personal/setting/watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `personal/orbit-projects/command/bind-folder` | Command | Retired | In the dialog of the project or the menu of the folder. |
-| `personal/orbit-projects/command/open-projects` | Command | [`project.open`](project.md) | — |
+| `personal/orbit-projects/command/open-projects` | Command | [`forge.open`](forge.md) | — |
 | `personal/orbit-projects/command/publish-note` | Command | [`forge.publish-note`](forge.md) | — |
 | `personal/orbit-projects/operation/projects.list` | Operation | [`project.list`](project.md) | — |
 | `personal/orbit-projects/operation/projects.status` | Operation | [`project.list`](project.md) | — |
+| `personal/orbit-projects/record/Orbit/data/publications/<uuid>.json` | Record | [`forge.publications`](forge.md) | — |
 | `personal/orbit-projects/record/Orbit/projects.json` | Record | [`project.projects`](project.md) | — |
+| `personal/orbit-projects/view/orbit-projects-view` | View | [`forge.github`](forge.md) | — |
 | `personal/orbit-split-explorer/command/move-to-agent` | Command | [`split.move-to-agent`](split.md) | — |
 | `personal/orbit-split-explorer/command/move-to-folder` | Command | Retired | Obsidian has the same command: Move current file to… |
 | `personal/orbit-split-explorer/command/move-to-human` | Command | [`split.move-to-human`](split.md) | — |
@@ -159,8 +175,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-board/command/new-task` | Command | [`task.new`](task.md) | — |
 | `team/orbit-board/command/open-board` | Command | [`board.open`](board.md) | — |
 | `team/orbit-board/command/refresh-board` | Command | Retired | The board stays fresh by itself. |
+| `team/orbit-board/command/refresh-board` | Command | [`board.refresh`](board.md) | — |
 | `team/orbit-board/link/obsidian://orbit-board` | Link | [`board.link`](board.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | Record | [`task.tasks`](task.md) | — |
+| `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `team/orbit-board/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
@@ -188,6 +206,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-decisions/command/insert-decision` | Command | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/command/open-decision` | Command | [`decision.open`](decision.md) | — |
 | `team/orbit-decisions/command/start-vote` | Command | [`decision.create`](decision.md) | — |
+| `team/orbit-decisions/fence/orbit-decision` | Code block | [`component.old-decision`](component.md) | — |
 | `team/orbit-decisions/operation/decision.apply` | Operation | [`decision.apply`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.conclude` | Operation | [`decision.conclude`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.create` | Operation | [`decision.create`](decision.md) | — |
@@ -204,12 +223,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-diagrams/fence/mermaid` | Code block | Retired | — |
 | `team/orbit-diagrams/setting/fit` | Setting | [`diagram.fit-width`](diagram.md) | — |
 | `team/orbit-diagrams/setting/fullView` | Setting | [`diagram.full-size-button`](diagram.md) | — |
-| `team/orbit-diagrams/setting/language` | Setting | Retired | — |
 | `team/orbit-diagrams/setting/language` | Setting | [`ui.language`](ui.md) | — |
 | `team/orbit-diagrams/setting/theme` | Setting | [`diagram.orbit-theme`](diagram.md) | — |
 | `team/orbit-diagrams/view/settings:orbit-diagrams` | View | Retired | — |
 | `team/orbit-identity/command/archive-document` | Command | [`lifecycle.archive`](lifecycle.md) | — |
-| `team/orbit-identity/command/create-attributed-note` | Command | Retired | Every new note records its author. |
 | `team/orbit-identity/command/create-attributed-note` | Command | [`document.create`](document.md) | — |
 | `team/orbit-identity/command/normalize-all-document-properties` | Command | Retired | Settings, Maintenance, Tidy the properties of all notes. |
 | `team/orbit-identity/command/normalize-document-properties` | Command | [`property.tidy`](property.md) | — |
@@ -226,8 +243,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/command/text-width-narrower` | Command | [`layout.narrow-text`](layout.md) | — |
 | `team/orbit-identity/command/text-width-reset` | Command | [`layout.reset-text-width`](layout.md) | — |
 | `team/orbit-identity/command/text-width-wider` | Command | [`layout.widen-text`](layout.md) | — |
+| `team/orbit-identity/event/orbit-board-layout:changed` | Event | [`graph.card-moved`](graph.md) | — |
 | `team/orbit-identity/event/orbit-identity:changed` | Signal | [`identity.updated`](identity.md) | — |
 | `team/orbit-identity/event/orbit-reviews:changed` | Event | [`review.changed`](review.md) | — |
+| `team/orbit-identity/operation/board.layout.get` | Operation | [`graph.list-places`](graph.md) | — |
+| `team/orbit-identity/operation/board.layout.set` | Operation | [`graph.move-card`](graph.md) | — |
 | `team/orbit-identity/operation/comment.add` | Operation | [`comment.create`](comment.md) | — |
 | `team/orbit-identity/operation/comment.capture` | Operation | [`comment.open-new`](comment.md) | — |
 | `team/orbit-identity/operation/comment.open` | Operation | [`comment.open`](comment.md) | — |
@@ -249,20 +269,28 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/document.normalize` | Operation | [`property.tidy`](property.md) | — |
 | `team/orbit-identity/operation/document.normalizeAll` | Operation | [`property.tidy-all`](property.md) | — |
 | `team/orbit-identity/operation/document.owner` | Operation | [`property.hand-over`](property.md) | — |
+| `team/orbit-identity/operation/document.restore` | Operation | [`lifecycle.restore`](lifecycle.md) | — |
 | `team/orbit-identity/operation/document.reviewers` | Operation | [`property.update-people`](property.md) | — |
 | `team/orbit-identity/operation/identity.get` | Operation | [`identity.get`](identity.md) | — |
 | `team/orbit-identity/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `team/orbit-identity/operation/lifecycle.health` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.log` | Operation | [`lifecycle.result`](lifecycle.md) | — |
+| `team/orbit-identity/operation/lifecycle.retry` | Operation | [`lifecycle.retry`](lifecycle.md) | — |
+| `team/orbit-identity/operation/lifecycle.scan` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
+| `team/orbit-identity/operation/lifecycle.settle` | Operation | [`lifecycle.settle`](lifecycle.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-identity/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `team/orbit-identity/operation/review.list` | Operation | [`review.list`](review.md) | — |
 | `team/orbit-identity/operation/review.request` | Operation | [`review.submit`](review.md) | — |
 | `team/orbit-identity/operation/review.revised` | Operation | [`review.revise`](review.md) | — |
+| `team/orbit-identity/operation/review.timeline` | Operation | [`review.list-steps`](review.md) | — |
 | `team/orbit-identity/operation/task.create` | Operation | [`task.create`](task.md) | — |
 | `team/orbit-identity/operation/task.link` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/task.toggle` | Operation | [`task.finish`](task.md) | — |
 | `team/orbit-identity/operation/task.unlink` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/task.update` | Operation | [`task.update`](task.md) | — |
+| `team/orbit-identity/operation/team.get` | Operation | [`transfer.list-devices`](transfer.md) | — |
+| `team/orbit-identity/operation/workspace.canvas` | Operation | [`graph.create-canvas`](graph.md) | — |
 | `team/orbit-identity/operation/workspace.query` | Operation | [`task.list`](task.md) | — |
 | `team/orbit-identity/property/Agent` | Property | [`Agent`](property.md) | — |
 | `team/orbit-identity/property/Author` | Property | [`Author`](property.md) | — |
@@ -289,16 +317,17 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/command/mark-all-read` | Command | [`inbox.open`](inbox.md) | — |
 | `team/orbit-notify/command/open-bulletin` | Command | [`activity.open`](activity.md) | — |
 | `team/orbit-notify/command/open-inbox` | Command | [`inbox.open`](inbox.md) | — |
-| `team/orbit-notify/command/request-permission` | Command | Retired | Settings, Notifications, Send a test banner. |
+| `team/orbit-notify/command/request-permission` | Command | [`notify.send-test`](notify.md) | — |
 | `team/orbit-notify/command/resend-mentions` | Command | Retired | In the menu of the note: Tell the people named here again. |
-| `team/orbit-notify/command/retry-banners` | Command | Retired | Settings, Notifications, Send a test banner. |
-| `team/orbit-notify/command/send-test-banner` | Command | Retired | Settings, Notifications, Send a test banner. |
+| `team/orbit-notify/command/retry-banners` | Command | [`notify.send-test`](notify.md) | — |
+| `team/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `team/orbit-notify/operation/notify.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.archive` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.identities` | Operation | [`identity.list-agents`](identity.md) | — |
 | `team/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.restore` | Operation | [`inbox.update`](inbox.md) | — |
+| `team/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
 | `team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
 | `team/orbit-notify/setting/enabled` | Setting | [`notify.system-banners`](notify.md) | — |
 | `team/orbit-notify/setting/foldMinutes` | Setting | [`notify.group-minutes`](notify.md) | — |
@@ -310,18 +339,21 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.task` | Setting | [`notify.tasks`](notify.md) | — |
 | `team/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
+| `team/orbit-notify/view/orbit-notify-bulletin` | View | [`activity.main`](activity.md) | — |
 | `team/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
 | `team/orbit-projects/command/bind-folder` | Command | Retired | In the dialog of the project or the menu of the folder. |
 | `team/orbit-projects/command/clear-cache` | Command | Retired | Settings, Maintenance, Repair Orbit. |
 | `team/orbit-projects/command/connect` | Command | Retired | Settings, GitHub. |
-| `team/orbit-projects/command/open` | Command | [`project.open`](project.md) | — |
+| `team/orbit-projects/command/open` | Command | [`forge.open`](forge.md) | — |
 | `team/orbit-projects/command/publish` | Command | [`forge.publish-note`](forge.md) | — |
 | `team/orbit-projects/command/refresh` | Command | Retired | The projects view stays fresh; it has Reload inside. |
 | `team/orbit-projects/operation/projects.list` | Operation | [`project.list`](project.md) | — |
 | `team/orbit-projects/operation/projects.status` | Operation | [`project.list`](project.md) | — |
+| `team/orbit-projects/record/Collaboration/records/publications/<uuid>.json` | Record | [`forge.publications`](forge.md) | — |
 | `team/orbit-projects/record/Tools/obsidian/projects.json` | Record | [`project.projects`](project.md) | — |
 | `team/orbit-projects/setting/apiBase` | Setting | [`forge.api-address`](forge.md) | — |
 | `team/orbit-projects/setting/source` | Setting | [`forge.auth-source`](forge.md) | — |
+| `team/orbit-projects/view/orbit-projects` | View | [`forge.github`](forge.md) | — |
 | `team/orbit-split-explorer/command/move-to-agent` | Command | [`split.move-to-agent`](split.md) | — |
 | `team/orbit-split-explorer/command/move-to-folder` | Command | Retired | Obsidian has the same command: Move current file to… |
 | `team/orbit-split-explorer/command/move-to-human` | Command | [`split.move-to-human`](split.md) | — |
@@ -358,6 +390,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/event/orbit-sync:changed` | Signal | [`sync.changed`](sync.md) | — |
 | `team/orbit-sync/operation/sync.deletions` | Operation | [`guard.deletions`](guard.md) | — |
 | `team/orbit-sync/operation/sync.now` | Operation | [`sync.now`](sync.md) | — |
+| `team/orbit-sync/operation/sync.signers` | Operation | [`guard.pin-signers`](guard.md) | — |
 | `team/orbit-sync/operation/sync.status` | Operation | [`sync.status`](sync.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | Record | [`layout.team-template`](layout.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
@@ -493,8 +526,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 
 | Previous origin | Now |
 | --- | --- |
-| `content/component.choice-block` | `component.decision-block` |
-| `content/component.vote-block` | `component.decision-block` |
+| `content/component.choice-block` | [`component.decision-block`](component.md) |
+| `content/component.vote-block` | [`component.decision-block`](component.md) |
 | `content/diagram.buttons` | [`diagram.buttons`](diagram.md) |
 | `content/diagram.cache` | [`diagram.cache`](diagram.md) |
 | `content/diagram.check` | [`diagram.check`](diagram.md) |
@@ -549,10 +582,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `content/export.pdf-quick` | [`export.pdf-quick`](export.md) |
 | `content/export.pdf-replace` | [`export.pdf-replace`](export.md) |
 | `content/export.pdf-standalone` | Retired |
-| `content/export.publish-issue` | [`export.publish-issue`](export.md) |
-| `content/export.publish-page` | [`export.publish-pr`](export.md) |
-| `content/export.publish-record` | [`export.publish-record`](export.md) |
-| `content/export.published-list` | [`export.published-list`](export.md) |
+| `content/export.publish-issue` | [`forge.publish-issue`](forge.md) |
+| `content/export.publish-page` | [`forge.publish-pr`](forge.md) |
+| `content/export.publish-record` | [`forge.publish-record`](forge.md) |
+| `content/export.published-list` | [`forge.published-list`](forge.md) |
+| `content/lint.conflict-guard` | [`lint.conflict-guard`](lint.md) |
 | `content/property.edit-credit` | [`property.edit-credit`](property.md) |
 | `content/property.model` | [`property.model`](property.md) |
 | `content/property.normalize-all` | [`property.normalize-all`](property.md) |
@@ -564,6 +598,20 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `content/property.type-names` | [`property.type-names`](property.md) |
 | `content/property.undo` | [`property.undo`](property.md) |
 | `discuss/access.comment-moderation` | [`access.admin-threads`](access.md) |
+| `discuss/activity.aggregate` | [`activity.aggregate`](activity.md) |
+| `discuss/activity.delivery-retry` | [`activity.delivery-retry`](activity.md) |
+| `discuss/activity.edit-notifications` | [`activity.edit-notifications`](activity.md) |
+| `discuss/activity.filters` | [`activity.filters`](activity.md) |
+| `discuss/activity.history-catchup` | [`activity.history-catchup`](activity.md) |
+| `discuss/activity.outside-feed` | [`activity.outside-feed`](activity.md) |
+| `discuss/activity.partial-history` | [`activity.partial-history`](activity.md) |
+| `discuss/activity.personal-log` | [`activity.personal-log`](activity.md) |
+| `discuss/activity.personal-source` | [`activity.personal-source`](activity.md) |
+| `discuss/activity.personal-timeline` | [`activity.timeline`](activity.md) |
+| `discuss/activity.retired-startup` | [`activity.startup`](activity.md) |
+| `discuss/activity.startup` | [`activity.startup`](activity.md) |
+| `discuss/activity.timeline` | [`activity.timeline`](activity.md) |
+| `discuss/activity.visit` | [`activity.visit`](activity.md) |
 | `discuss/agent.notification-attribution` | [`agent.notification-attribution`](agent.md) |
 | `discuss/anchor.cached-locations` | [`anchor.restart`](anchor.md) |
 | `discuss/anchor.compare` | [`anchor.compare`](anchor.md) |
@@ -683,6 +731,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/detail.inbox-object` | [`detail.item`](detail.md) |
 | `discuss/detail.notify-navigation` | [`detail.place`](detail.md) |
 | `discuss/detail.notify-open-mode` | [`detail.open-mode`](detail.md) |
+| `discuss/forge.pull-request-alerts` | [`forge.alerts`](forge.md) |
 | `discuss/history.comment-markers` | [`history.comment-versions`](history.md) |
 | `discuss/history.highlight-diff` | [`history.highlight-diff`](history.md) |
 | `discuss/history.late-edits` | [`history.since-last-look`](history.md) |
@@ -777,6 +826,23 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/metrics.personal-word-delta` | [`metrics.personal-word-delta`](metrics.md) |
 | `discuss/metrics.score-population` | [`metrics.score-population`](metrics.md) |
 | `discuss/metrics.team-facts` | [`metrics.team-facts`](metrics.md) |
+| `discuss/notify.banner-preview` | [`notify.banner-preview`](notify.md) |
+| `discuss/notify.banner-test` | [`notify.banner-test`](notify.md) |
+| `discuss/notify.blocked-storage` | [`notify.blocked-storage`](notify.md) |
+| `discuss/notify.enable-native` | [`notify.enable-native`](notify.md) |
+| `discuss/notify.folding` | [`notify.folding`](notify.md) |
+| `discuss/notify.held-vote` | [`notify.held-vote`](notify.md) |
+| `discuss/notify.initial-baseline` | [`notify.initial-baseline`](notify.md) |
+| `discuss/notify.kind-settings` | [`notify.kind-settings`](notify.md) |
+| `discuss/notify.managed-settings` | [`notify.managed-settings`](notify.md) |
+| `discuss/notify.native-open-focus` | [`notify.native-open-focus`](notify.md) |
+| `discuss/notify.personal-device-migration` | [`notify.personal-device-migration`](notify.md) |
+| `discuss/notify.receipts` | [`notify.receipts`](notify.md) |
+| `discuss/notify.retry-native` | [`notify.retry-native`](notify.md) |
+| `discuss/notify.review-delay` | [`notify.review-delay`](notify.md) |
+| `discuss/notify.system-banners` | [`notify.system-banners`](notify.md) |
+| `discuss/notify.test-confirmation` | [`notify.banner-test`](notify.md) |
+| `discuss/notify.vote-end` | [`notify.vote-end`](notify.md) |
 | `discuss/presence.editor-indicators` | [`sync.presence-editing`](sync.md) |
 | `discuss/review.agent-request` | [`review.agent-notice`](review.md) |
 | `discuss/review.comment-timeline` | [`review.trajectory`](review.md) |
@@ -824,6 +890,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/access.task-guards` | [`access.task-guards`](access.md) |
 | `identity/access.team-admin-tasks` | [`access.team-admin-tasks`](access.md) |
 | `identity/access.vote-block` | [`access.vote-block`](access.md) |
+| `identity/activity.people` | [`activity.filters`](activity.md) |
+| `identity/activity.solo-provenance` | [`activity.personal-source`](activity.md) |
 | `identity/agent.activity-credit` | [`agent.activity-credit`](agent.md) |
 | `identity/board.author-view` | [`board.shared-views`](board.md) |
 | `identity/board.canvas-credit` | [`graph.canvas-export`](graph.md) |
@@ -852,6 +920,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/document.agent-authorship` | [`document.agent-create-update`](document.md) |
 | `identity/document.attributed-new` | [`document.create-attributed`](document.md) |
 | `identity/document.local-attribution` | [`document.auto-attribution`](document.md) |
+| `identity/forge.account-relevance` | [`forge.scope`](forge.md) |
+| `identity/forge.external-reviewers` | [`forge.actions`](forge.md) |
 | `identity/guard.attributes` | [`guard.git-attributes`](guard.md) |
 | `identity/guard.authority-history` | [`guard.maintainer-chain`](guard.md) |
 | `identity/guard.exclusions` | [`guard.excluded-folders`](guard.md) |
@@ -897,6 +967,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/mention.complete` | [`mention.choose`](mention.md) |
 | `identity/mention.concurrent-conversion` | [`mention.convert`](mention.md) |
 | `identity/mention.convert` | [`mention.convert`](mention.md) |
+| `identity/mention.delivery` | [`notify.mention-delivery`](notify.md) |
 | `identity/mention.discussion` | [`comment.find`](comment.md) |
 | `identity/mention.document-assignment` | [`task.note-assignment`](task.md) |
 | `identity/mention.editor-chip` | [`mention.name-button`](mention.md) |
@@ -923,6 +994,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/message.agent-withdraw` | [`message.withdraw`](message.md) |
 | `identity/message.co-senders` | [`message.co-senders`](message.md) |
 | `identity/message.recipient-picker` | [`message.recipients`](message.md) |
+| `identity/notify.device-receipts` | [`notify.receipts`](notify.md) |
 | `identity/ops.operator` | [`ops.operator-attribution`](ops.md) |
 | `identity/ops.writer-history` | [`ops.audit-writes`](ops.md) |
 | `identity/policy.admin-receipt` | [`ops.admin-receipt`](ops.md) |
@@ -1123,8 +1195,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `settings/config.identity-new-note-settings` | [`document.auto-attribution`](document.md) |
 | `settings/config.identity-settings-tab` | [`config.unified-settings`](config.md) |
 | `settings/config.identity-team-decisions` | [`decision.tie-breaker`](decision.md) |
+| `settings/config.notify-settings` | [`notify.kind-settings`](notify.md) |
 | `settings/config.pdf-settings` | [`export.pdf-replace`](export.md) |
 | `settings/config.personal-settings-tab` | [`config.unified-settings`](config.md) |
+| `settings/config.projects-settings` | [`forge.settings`](forge.md) |
 | `settings/config.setting-flip-guard` | [`config.loop-stop`](config.md) |
 | `settings/config.split-view-settings` | [`config.unified-settings`](config.md) |
 | `settings/config.sync-settings` | [`sync.method-choice`](sync.md) |
@@ -1132,6 +1206,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `settings/decision.commands-and-menus` | [`decision.quick`](decision.md) |
 | `settings/diagram.commands-and-menus` | [`diagram.buttons`](diagram.md) |
 | `settings/export.pdf-commands-and-menus` | [`export.pdf-replace`](export.md) |
+| `settings/forge.commands-and-menus` | [`forge.view`](forge.md) |
 | `settings/history.personal-history-entry` | [`history.note-timeline`](history.md) |
 | `settings/identity.commands-and-menus` | [`identity.overview`](identity.md) |
 | `settings/layout.account-open-tabs` | [`layout.account-tabs`](layout.md) |
@@ -1142,6 +1217,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `settings/layout.team-startup-views` | [`layout.startup-views`](layout.md) |
 | `settings/layout.text-width` | [`layout.text-width`](layout.md) |
 | `settings/lifecycle.archive-restore-menus` | [`lifecycle.archive`](lifecycle.md) |
+| `settings/notify.commands-and-menus` | [`notify.commands`](notify.md) |
 | `settings/property.personal-normalize-commands` | [`property.normalize-all`](property.md) |
 | `settings/split.commands-and-menus` | [`split.pane-options`](split.md) |
 | `settings/sync.commands` | [`sync.control-commands`](sync.md) |
@@ -1510,13 +1586,46 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `work/detail.router` | [`detail.item`](detail.md) |
 | `work/detail.show-place` | [`detail.place`](detail.md) |
 | `work/detail.task` | [`detail.item`](detail.md) |
-| `work/export.guard` | [`export.publish-guard`](export.md) |
-| `work/export.publish` | [`export.publish-pr`](export.md) |
-| `work/export.publish-issue` | [`export.publish-issue`](export.md) |
-| `work/export.published-list` | [`export.published-list`](export.md) |
-| `work/export.record-follows` | [`export.publish-record`](export.md) |
+| `work/export.guard` | [`forge.publish-guard`](forge.md) |
+| `work/export.publish` | [`forge.publish-pr`](forge.md) |
+| `work/export.publish-issue` | [`forge.publish-issue`](forge.md) |
+| `work/export.published-list` | [`forge.published-list`](forge.md) |
+| `work/export.record-follows` | [`forge.publish-record`](forge.md) |
 | `work/export.redact` | [`export.redact`](export.md) |
-| `work/export.resume` | [`export.publish-resume`](export.md) |
+| `work/export.resume` | [`forge.publish-resume`](forge.md) |
+| `work/forge.account-pinned` | [`forge.account-pinned`](forge.md) |
+| `work/forge.actions` | [`forge.actions`](forge.md) |
+| `work/forge.api` | [`forge.api`](forge.md) |
+| `work/forge.back-links` | [`forge.back-links`](forge.md) |
+| `work/forge.cards` | [`forge.cards`](forge.md) |
+| `work/forge.clear-cache` | [`forge.clear-cache`](forge.md) |
+| `work/forge.comment` | [`forge.comment`](forge.md) |
+| `work/forge.commit-pinned` | [`forge.commit-pinned`](forge.md) |
+| `work/forge.copy-open` | [`forge.copy-open`](forge.md) |
+| `work/forge.create-task` | [`forge.create-task`](forge.md) |
+| `work/forge.enterprise` | [`forge.settings`](forge.md) |
+| `work/forge.health` | [`forge.health`](forge.md) |
+| `work/forge.item` | [`forge.item`](forge.md) |
+| `work/forge.keyboard` | [`forge.keyboard`](forge.md) |
+| `work/forge.lazy-start` | [`forge.lazy-start`](forge.md) |
+| `work/forge.lists` | [`forge.lists`](forge.md) |
+| `work/forge.merge` | [`forge.merge`](forge.md) |
+| `work/forge.new-item` | [`forge.new-item`](forge.md) |
+| `work/forge.news` | [`forge.alerts`](forge.md) |
+| `work/forge.no-agent-posts` | [`forge.no-agent-posts`](forge.md) |
+| `work/forge.offline` | [`forge.offline`](forge.md) |
+| `work/forge.outbox` | [`forge.outbox`](forge.md) |
+| `work/forge.partial-lists` | [`forge.partial-lists`](forge.md) |
+| `work/forge.reactions` | [`forge.reactions`](forge.md) |
+| `work/forge.remote-head` | [`forge.remote-head`](forge.md) |
+| `work/forge.review` | [`forge.review`](forge.md) |
+| `work/forge.review-todos` | [`forge.alerts`](forge.md) |
+| `work/forge.safe-text` | [`forge.safe-text`](forge.md) |
+| `work/forge.scope` | [`forge.scope`](forge.md) |
+| `work/forge.snapshots` | [`forge.snapshots`](forge.md) |
+| `work/forge.switch-project` | [`forge.switch-project`](forge.md) |
+| `work/forge.threads` | [`forge.threads`](forge.md) |
+| `work/forge.view` | [`forge.view`](forge.md) |
 | `work/graph.canvas-export` | [`graph.canvas-export`](graph.md) |
 | `work/graph.connect-by-line` | [`graph.connect-by-line`](graph.md) |
 | `work/graph.cycle-mark` | [`graph.cycle-mark`](graph.md) |

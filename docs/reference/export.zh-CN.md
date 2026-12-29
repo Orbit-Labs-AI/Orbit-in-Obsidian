@@ -7,9 +7,9 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `export` |
-| 依赖 | `component`、[`docmodel`](docmodel.zh-CN.md) |
+| 依赖 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) |
 | 适用范围 | 始终启用 |
-| 平台 | 7 全平台，13 有差异（[详情](platforms.zh-CN.md)） |
+| 平台 | 3 全平台，14 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 
