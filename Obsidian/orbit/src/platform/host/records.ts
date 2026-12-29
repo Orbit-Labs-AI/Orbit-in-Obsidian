@@ -14,10 +14,13 @@ export async function beforeFirstStore(sync: ObsidianSyncRuntime, signal: AbortS
 
 type RecordCarrier = NonNullable<Host["carrier"]>;
 
-export const forRecords = (carrier: RecordCarrier & Required<Pick<RecordCarrier, "kind">>): RecordCarrier => ({
-  get kind() { return carrier.kind; },
-  get most() { return carrier.most; },
-  carries: (path, bytes) => carrier.carries("Orbit/" + path, bytes),
-  arrived: ({ path, ...piece }) => carrier.arrived({ ...piece, path: "Orbit/" + path }),
-  nudge: () => carrier.nudge(),
-});
+export function forRecords(carrier: RecordCarrier, sync?: ObsidianSyncRuntime): RecordCarrier {
+  const current = () => sync?.active ? sync : carrier;
+  return {
+    get kind() { return sync?.active ? "obsidian-sync" : carrier.kind ?? "folder"; },
+    get most() { return carrier.most; },
+    carries: (path, bytes) => current().carries("Orbit/" + path, bytes),
+    arrived: ({ path, ...piece }) => current().arrived({ ...piece, path: "Orbit/" + path }),
+    nudge: () => carrier.nudge(),
+  };
+}

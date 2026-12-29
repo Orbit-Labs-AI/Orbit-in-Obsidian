@@ -178,12 +178,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         return files.list(folder, before, also);
       },
     };
-    const { carrier } = offline(disk, () => options.carrier ?? setup.environment?.carrier ?? "folder");
+    const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
     const host: Running["host"] = {
       person: { ...who, id }, profile: account,
-      disk, carrier: sync.inspect().phase === "not-set-up" ? carrier : forRecords({
-        ...carrier, kind: "obsidian-sync", carries: sync.carries, arrived: sync.arrived,
-      }),
+      disk, carrier: forRecords(carrier, sync),
       local, device: identity, clock: time,
       privacy: { tell },
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,

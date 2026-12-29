@@ -15,7 +15,7 @@ If **Sync all other types** is off on this device, notes can arrive without task
 
 On a device without a stored identity, [startup](../host/start.ts) waits before opening the store. It can proceed when Sync is explicitly off or not configured, or when this device reports a completed download and no outstanding work. After one minute it offers **Check again** or, when available, **Open Obsidian Sync settings**. A timeout does not create a store.
 
-[The host](../host/records.ts) adds `Orbit/` to record paths. A record is eligible only if the native filter and the current size limit allow it. Eligibility is not a receipt. `arrived` returns:
+[The host](../host/records.ts) checks which service is in use each time. Without a connected remote vault, Obsidian Sync holds back no records. The host adds `Orbit/` to record paths. A record is eligible only if the native filter and the current size limit allow it. Eligibility is not a receipt. `arrived` returns:
 
 - `yes` only for a current, non-deleted file in the same remote vault with a valid version, matching path, either the original byte count or exactly 28 extra bytes for encryption, and a full SHA-256 digest matching the store's 20-digit hexadecimal prefix or the full requested digest. A pending change, including deletion, blocks proof.
 - `never` for a known exclusion, disabled type or size violation under the current settings.

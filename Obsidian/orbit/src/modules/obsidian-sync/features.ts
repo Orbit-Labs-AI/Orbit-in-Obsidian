@@ -5,7 +5,7 @@ export const features = [
     id: "obsidian-sync.adapter",
     zh: "Obsidian Sync 状态与文件承载适配",
     en: "Obsidian Sync carrier and state adapter",
-    what: "Read local Sync status and native file eligibility without polling, and check a record against the current server entry.",
+    what: "Read the live carrier, native filter and Sync status without polling. Check the record digest against the current server entry and accept only plain or encrypted lengths.",
   },
   {
     id: "obsidian-sync.first-start-wait",

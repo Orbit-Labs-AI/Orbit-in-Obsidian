@@ -1,6 +1,6 @@
 import type { Clock, Host, Name } from "../../kernel/index.ts";
 import type { ObsidianSyncAdapter, ObsidianSyncReport } from "../../contracts/obsidian-sync.ts";
-import { borrow } from "./borrowed.ts";
+import { borrow, usesSync } from "./borrowed.ts";
 
 const messages = {
   "not-set-up": { en: "Obsidian Sync is not set up for this vault on this device.", zh: "本机还没有为此仓库设置 Obsidian Sync。" },
@@ -20,6 +20,7 @@ const messages = {
 type Wait = { reason: "settled" | "not-set-up" | "timeout" | "aborted" };
 
 export interface ObsidianSyncRuntime extends ObsidianSyncAdapter, Pick<NonNullable<Host["carrier"]>, "arrived" | "carries"> {
+  readonly active: boolean;
   waitForFirstDownload(options?: { timeoutMs?: number }, signal?: AbortSignal): Promise<Wait>;
   refreshOnline(): void;
   dispose(): void;
@@ -81,6 +82,7 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
 
   return {
     inspect, watch, dispose, refreshOnline: changed,
+    get active() { return !stopped.aborted && usesSync(app); },
     openSettings: () => !stopped.aborted && sync.open(),
     enableOtherTypes() {
       const before = revision;

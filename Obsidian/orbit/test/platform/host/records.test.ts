@@ -46,6 +46,31 @@ test("aborting startup never grants permission to open a new store", { tags: ["o
   sync.dispose();
 });
 
+test("the same open host checks the current carrier before counting a held or arrived record", { tags: ["obsidian-sync.adapter"] }, () => {
+  const f = createFakeObsidianSyncApp({ vaultId: null });
+  const sync = createObsidianSyncAdapter({ app: f.app, clock: createFakeClock() });
+  const records = forRecords({
+    kind: "folder",
+    most: 100, nudge() {}, carries: () => ({ yes: true }), arrived: () => "not-yet",
+  }, sync);
+  const piece = { path: "log/dev/file.jsonl", bytes: 3, sum: sha256Hex("{}\n").slice(0, 20) };
+  assert.ok(records.carries(piece.path, 3).yes);
+  f.instance.vaultId = "first";
+  f.instance.server = { isConnected: () => true, perFileMax: 100 };
+  f.instance.syncStatus = "Fully synced";
+  f.pushServerFile("Orbit/" + piece.path, "{}\n");
+  assert.equal(records.kind, "obsidian-sync");
+  assert.equal(records.carries(piece.path, 3).yes, false);
+  f.instance.setSyncType("unsupported", true);
+  assert.equal(records.arrived(piece), "yes");
+  f.instance.vaultId = null;
+  assert.equal(records.kind, "folder");
+  assert.ok(records.carries(piece.path, 3).yes);
+  assert.equal(records.arrived(piece), "not-yet");
+  assert.equal(sync.inspect().phase, "not-set-up");
+  sync.dispose();
+});
+
 test("only the host translates a log name to the vault path used in Sync", { tags: ["obsidian-sync.adapter"] }, () => {
   const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"] });
   const sync = createObsidianSyncAdapter({ app: f.app, clock: createFakeClock() });

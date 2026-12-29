@@ -73,7 +73,6 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
   const sync = plugin.instance;
   const id = vault(sync), status = immediate(sync.getStatus());
   if (sync.initialized !== true || id === undefined) return "unknown";
-  if (original && id !== original) return "unknown";
   if (id === null) return status === "disconnected" ? "not-set-up" : "unknown";
   const { filter, server } = sync;
   if (!(filter.allowTypes instanceof Set) || ![...filter.allowTypes].every(t => typeof t === "string") ||
@@ -104,12 +103,21 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
   if (sync.pause || sync.error || Object.keys(sync.fileRetry).length) return "unknown";
   if (sync.initial || !sync.ready || sync.newServerFiles.length || status === "syncing" || sync.syncing) return "working";
   if (sync.syncStatus !== "Fully synced") return "unknown";
-  if (piece && (!original || !matches(sync, piece))) return "unknown";
+  if (piece && (id !== original || !matches(sync, piece))) return "unknown";
   return "settled";
 }
 
+const pluginOf = (app: unknown) => (app as { internalPlugins: { plugins: { sync: Plugin } } }).internalPlugins.plugins.sync;
+
+export function usesSync(app: unknown): boolean {
+  return read(() => {
+    const plugin = pluginOf(app);
+    return plugin.enabled === true && plugin.instance.initialized === true && typeof vault(plugin.instance) === "string";
+  }) === true;
+}
+
 export function borrow(app: unknown, online: () => boolean) {
-  const plugin = () => (app as { internalPlugins: { plugins: { sync: Plugin } } }).internalPlugins.plugins.sync;
+  const plugin = () => pluginOf(app);
   const native = () => plugin().instance;
   let original = read(() => vault(native()));
   function check(path?: string, bytes?: number, piece?: Piece) {
