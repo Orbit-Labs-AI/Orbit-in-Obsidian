@@ -749,10 +749,10 @@ export const editorModule = contract({
   collections: [drafts],
   operations: {
     deleteDraft,
+    focusPanel,
     listDrafts,
     setDraft,
     editorStatus,
-    focusPanel,
   },
   signals: [draftChanged],
   points: [noteMarks, notePanels, triggers],

@@ -209,8 +209,10 @@ export default implement(editorModule, context => {
           triggers: [...liveTriggers.keys()].sort(),
         };
       },
-      focusPanel() {
-        return { focused: mounted?.focusPanel?.() ?? false };
+      focusPanel: {
+        async run() {
+          return { focused: mounted?.focusPanel?.() ?? false };
+        },
       },
     },
   };

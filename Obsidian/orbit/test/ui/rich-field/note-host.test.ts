@@ -1648,14 +1648,14 @@ test(
     const plainTo = plainFrom + "Plain".length;
 
     const clicks: NoteMarkClick[] = [];
-    let currentHost: NoteMarkHost | null = null;
+    const markState: { host: NoteMarkHost | null } = { host: null };
     const owner: ContributedNoteMarks = {
       id: "comment.marks",
       data: { order: 1 },
       code: {
         watch(h) {
-          currentHost = h;
-          return () => { currentHost = null; };
+          markState.host = h;
+          return () => { markState.host = null; };
         },
         onClick(click) {
           clicks.push(click);
@@ -1725,8 +1725,9 @@ test(
     pane.dispatch({ selection: { anchor: plainFrom } });
     assert.equal(posAtDomCalls, 0, "a note without marks must not inspect widget DOM");
 
-    assert.ok(currentHost);
-    currentHost!.set(
+    assert.ok(markState.host);
+    const activeMarkHost = markState.host;
+    activeMarkHost.set(
       [
         { id: "m-table", from: tableFrom, to: tableTo, kind: "block", tone: "accent", title: "Whole table" },
         { id: "m-cell", from: annaFrom, to: annaTo, kind: "inline", tone: "accent", title: "Anna cell" },
@@ -1734,7 +1735,7 @@ test(
         { id: "m-callout", from: calloutFrom, to: calloutTo, kind: "block", tone: "muted", title: "Callout" },
         { id: "m-plain", from: plainFrom, to: plainTo, kind: "inline", tone: "accent" },
       ],
-      currentHost!.version,
+      activeMarkHost.version,
     );
     await flushMicrotasks();
 
@@ -1759,7 +1760,7 @@ test(
     const plainMark = pane.collectDecorations().marks.find(m => m.spec.attributes?.["data-orbit-mark-id"] === "m-plain");
     assert.ok(plainMark, "normal inline marks outside replaced widgets must remain unchanged");
 
-    currentHost!.set([], currentHost!.version);
+    activeMarkHost.set([], activeMarkHost.version);
     await flushMicrotasks();
     assert.equal(tableWidget.getAttribute("data-orbit-mark-owner"), null, "clearing marks strips widget attributes cleanly");
     assert.equal(annaCell.getAttribute("data-orbit-mark-owner"), null);
@@ -1777,7 +1778,7 @@ test(
   { tags: ["editor.submit-keys", "editor.live-field"] },
   async () => {
     const body = "First paragraph.\n\nSecond paragraph.";
-    let panelHost: NotePanelHost | null = null;
+    const panelState: { host: NotePanelHost | null } = { host: null };
     let stopBtn: MiniEl | null = null;
     let undoBtn: MiniEl | null = null;
     let secondBtn: MiniEl | null = null;
@@ -1788,8 +1789,8 @@ test(
       data: { order: 1 },
       code: {
         watch(h) {
-          panelHost = h;
-          return () => { panelHost = null; };
+          panelState.host = h;
+          return () => { panelState.host = null; };
         },
       },
     };
@@ -1809,8 +1810,8 @@ test(
     assert.equal(pane.fireDom("keydown", f6NoPanel), false, "F6 must not consume key when no panel is open");
     assert.equal(f6NoPanel.defaultPrevented, false);
 
-    assert.ok(panelHost);
-    panelHost!.set([
+    assert.ok(panelState.host);
+    panelState.host.set([
       {
         id: "p-1",
         at: 5,

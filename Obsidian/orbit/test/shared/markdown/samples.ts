@@ -15,7 +15,7 @@ export function random(seed: number) {
 
 export function* generated(seed: number, count: number) {
   const next = random(seed)
-  const pick = (values: string[]) => values[next(values.length)]!
+  const pick = <T>(values: readonly T[]): T => values[next(values.length)]!
   const words = () =>
     pick([
       "中文 𠮷",
