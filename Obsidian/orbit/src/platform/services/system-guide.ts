@@ -1,7 +1,7 @@
 import { TFile, type App } from "obsidian";
 import type { GuideHost } from "../../contracts/system-guide.ts";
 
-const PHONE_MENU = ".mobile-navbar-action.mod-ribbon";
+const PHONE_MENU = ".mobile-navbar-action-menu";
 const shown = (element: HTMLElement | null | undefined) => element?.isShown() ? element : null;
 
 /** What the tour points at. Obsidian draws the signs in the first window only. */
