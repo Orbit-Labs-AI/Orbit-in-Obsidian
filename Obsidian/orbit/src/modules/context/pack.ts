@@ -1,14 +1,14 @@
 import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes, type Visibility,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type PrivacyClassifier, type Reader, type Takes, type Visibility,
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
-import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
+import { documentModule, getFile, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Key, type Operation } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Item, type Key, type Operation } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
 import { passageText, recordOf, revisionNow, taskHeader } from "./format.ts";
@@ -33,7 +33,7 @@ const picked = ({ on, why, seen, words }: Handle): Picked => ({
 const different = (seen: string | null, revision: string) => !!seen && seen !== revision && seen !== digest(revision);
 const denied = () => new Refusal("not-allowed", "Not allowed");
 interface Privacy {
-  classify(key: Key, path?: string): Promise<boolean>;
+  classifiers(): readonly Item<Record<never, never>, PrivacyClassifier>[];
   scope(path: string): Visibility;
 }
 
@@ -58,7 +58,7 @@ export async function pack(...given: Given): Promise<ContextPacket> {
 }
 
 type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, { classify, scope }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
+async function compose(checks: Checks, ...[context, as, ask, limit, { classifiers, scope }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -84,6 +84,35 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
   const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
 
+  async function classify(key: Key, path?: string): Promise<boolean> {
+    const teamNote = !!path && context.workspace.kind === "team";
+    const rules = classifiers();
+    if (path) holds(classifiers, rules);
+    if (teamNote && !rules.length) return true;
+    for (const item of rules) {
+      if (!item.code) {
+        try { await item.load(); }
+        catch { return true; }
+      }
+      const verdict = () => {
+        try {
+          const value = item.code?.classify(key, path) ?? "private";
+          return typeof value === "string" ? value : value.catch(() => "private" as const);
+        } catch {
+          return "private" as const;
+        }
+      };
+      const initial = verdict();
+      if (path) {
+        if (typeof initial !== "string") return true;
+        holds(verdict, initial);
+      }
+      const visibility = await initial;
+      if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
+    }
+    return false;
+  }
+
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
     const [mark] = await marks([key]);
@@ -100,7 +129,11 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
     if (!context.isOn(documentModule)) throw denied();
     const { out } = await call(getFile, { file });
     if (out.is !== "here" || !out.key) throw new Refusal("missing", "Not found");
-    const hidden = await privacy(out.key, out.path);
+    const key = out.key, hidden = await privacy(key, out.path);
+    holds(() => {
+      const row = as.get(registeredFiles, key);
+      return row?.gone ? undefined : row?.path;
+    }, out.path);
     if (hidden && !own) throw denied();
     return { path: out.path, hidden };
   }
@@ -137,6 +170,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
       holds(() => as.get(passages, anchor)?.$.revision, row?.$.revision);
       try {
         if (!file) throw new Refusal("missing", "Not found");
+        if (row.$.private && !own) throw denied();
         if (!opened.has(file)) {
           const at = await open(file), moments = await stays(file, at.path);
           mayStays(getBlocks, { file });

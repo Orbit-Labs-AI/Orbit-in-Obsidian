@@ -151,6 +151,20 @@ for (const writer of ["patch", "remove", "managed", "growing", "properties", "bl
   })
 }
 
+test("inserting before a list preserves a lone CR and undo restores the original spacing", { tags: ["docmodel.patch"] }, async t => {
+  const raw = "Intro\r- first\n- second\n"
+  const one = await openDesk({ [DELTA]: raw })
+  t.after(() => one.close())
+  const { blocks, version } = await one.read({ file: DELTA })
+  const list = blocks.find(block => block.kind === "list")
+  assert.ok(list)
+  const done = await one.patch({ file: DELTA, since: version, edits: [{ do: "insert", at: list.at, where: "before", text: "New paragraph" }] })
+  const written = one.pages.files.get(DELTA)!
+  await one.patch({ file: DELTA, since: done.version, edits: done.back })
+  assert.equal(written, "Intro\r\r\nNew paragraph\n\n- first\n- second\n")
+  assert.equal(one.pages.files.get(DELTA), raw)
+})
+
 test("the same key and its inverse restore two different ends between blocks but not a new ending on disk", { tags: ["docmodel.patch"] }, async () => {
   const raw = "Alpha\r\n\nBeta\n\nGamma\r\n"
   for (const changed of [false, true]) {
