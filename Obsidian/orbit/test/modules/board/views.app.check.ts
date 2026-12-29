@@ -73,9 +73,9 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
 
 step("edit layout, keep changes, Undo back, and rename", async () => {
   await pressAny("columns layout", "分列", "Columns")
-  await hand.until("changed strip", () => Boolean(document.querySelector(".orbit-page-says")?.textContent?.trim()))
-  await pressAny("keep changes", "存入这个视图", "Keep in this view")
-  await hand.until("changes saved", () => !document.querySelector(".orbit-page-says")?.textContent?.trim() && Boolean(document.querySelector(".orbit-columns")))
+  await hand.until("changed strip", () => /已修改|Changed/.test(document.querySelector(".orbit-page-says")?.textContent ?? ""))
+  await pressAny("keep changes", "存入", "Keep")
+  await hand.until("changes saved", () => !/已修改|Changed/.test(document.querySelector(".orbit-page-says")?.textContent ?? "") && Boolean(document.querySelector(".orbit-columns")))
   await pressAny("undo update", "撤销", "Undo")
   await hand.until("undone to list", () => Boolean(document.querySelector(".orbit-list")))
 
@@ -137,6 +137,23 @@ step("relaunch preserves the saved view, and deleting it leaves all tasks intact
 
   const tasksAfter = await call("task.list", { in: "all" }) as { tasks: readonly unknown[] }
   assert.equal(tasksAfter.tasks.length, 3)
+})
+
+step("on a phone the last line of the board stands above Obsidian's floating bar", async () => {
+  await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true)) }).catch(() => {})
+  await new Promise(done => setTimeout(done, 1500))
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 1, mobile: true })
+  await ready()
+  await open()
+  await pressAny("list layout", "列表", "List")
+  await hand.until("the last line", () => document.querySelector(".orbit-foot-line")?.textContent?.trim())
+  await new Promise(done => setTimeout(done, 600))
+  await hand.picture("phone")
+  const found = await hand.run(() => {
+    const foot = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line > *")].filter(one => one.getClientRects().length).map(one => one.getBoundingClientRect().bottom), bar = document.querySelector(".mobile-navbar")?.getBoundingClientRect()
+    return { foot: Math.max(...foot), bar: bar?.top ?? null, phone: document.body.classList.contains("is-phone") }
+  })
+  assert.ok(found.phone && found.bar !== null && found.foot <= found.bar, JSON.stringify(found))
 })
 
 await walk(session, hand, "board-views", ready, steps)

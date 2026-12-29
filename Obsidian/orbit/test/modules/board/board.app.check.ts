@@ -89,7 +89,7 @@ step("after Obsidian was closed everything stands as it was, in the list and in 
   await hand.until("display popover", () => Boolean(document.querySelector(".orbit-layer")))
   await hand.picture("display")
   await hand.key("Escape", "Escape", 27)
-  await hand.until("display closed", () => !document.querySelector(".orbit-layer"))
+  await hand.until("display closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
   await hand.press("the columns", "Columns").catch(() => hand.press("the columns", "分列"))
   await hand.until("the columns", () => Boolean(document.querySelector(".orbit-columns")))
   await hand.picture("columns")

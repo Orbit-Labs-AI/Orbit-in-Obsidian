@@ -39,7 +39,7 @@ export const Page = component({
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
-  words: { close: ["关闭搜索", "Close the search"], seek: ["{label}：{typed}", "{label}: {typed}"] },
+  words: { close: ["关闭搜索", "Close the search"], seek: ["{label}，现在是“{typed}”", "{label}, now “{typed}”"] },
   role: "region",
   keys: [{ press: "Escape", does: ["在搜索框里：先清空，再回到原来的地方", "In the search: empties it, then goes back to where one was"] }],
   states: {

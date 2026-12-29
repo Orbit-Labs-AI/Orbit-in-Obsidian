@@ -16,10 +16,9 @@ export default implement(boardModule, context => {
   const ties = new TieSources(context)
   const info = () => ({ workspace: context.workspace.kind, me: context.me, device: context.device, say: (name: { readonly zh: string; readonly en: string }) => context.say(name) })
   /** Where the deleted tasks stood, once: only the module of the tasks reads them. What the caller may not see is left out by `Tasks`. */
-  const deleted = async (signal: AbortSignal) => {
-    const { promise, resolve, reject } = Promise.withResolvers<readonly DeletedPlace[]>(), stop = context.answer(deletedPlaces, {}, ({ places }) => resolve(places), reject), over = () => reject(signal.reason)
-    signal.addEventListener("abort", over, { once: true })
-    try { return await promise } finally { stop(); signal.removeEventListener("abort", over) }
+  const deleted = async () => {
+    const { promise, resolve, reject } = Promise.withResolvers<readonly DeletedPlace[]>(), stop = context.answer(deletedPlaces, {}, ({ places }) => resolve(places), reject)
+    try { return await promise } finally { stop() }
   }
   return {
     operations: {
@@ -66,7 +65,7 @@ export default implement(boardModule, context => {
         return { views: listViewsOf(eye, info(), info().say) }
       },
       async listBoard(input, eye) {
-        const places = await deleted(eye.signal)
+        const places = await deleted()
         return listBoardRows(eye, { ...info(), now: context.now(), ties, places }, input)
       },
     },
