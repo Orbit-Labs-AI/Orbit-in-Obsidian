@@ -1,4 +1,4 @@
-import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, unitOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
@@ -94,7 +94,7 @@ abstract class View {
     if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
     if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
     if (control === "words") return [(value as readonly string[]).join("、"), (value as readonly string[]).join(", ")];
-    if (typeof value === "number" && unit) { const each = value === 1 ? unit.one : unit.many; return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
+    if (typeof value === "number" && unit) { const each = unitOf(value, unit); return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
@@ -161,7 +161,7 @@ abstract class View {
       return undefined;
     };
     return h(PlainField, {
-      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate, first: true,
+      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many), unitOne: pair(unit.one) }), validate, first: true,
       onCommit: async (entered: string) => {
         const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen), held, close);
         const err = held.problem.peek();
