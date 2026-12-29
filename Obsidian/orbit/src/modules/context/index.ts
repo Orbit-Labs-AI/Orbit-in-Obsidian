@@ -35,10 +35,13 @@ export default implement(contextModule, async context => {
     return registers()[0]?.code?.privacy(path, context) === "shared";
   }
   async function classified(key: Key, path?: string): Promise<boolean> {
-    for (const item of classifiers()) {
+    const teamNote = !!path && context.workspace.kind === "team";
+    const checks = classifiers();
+    if (teamNote && !checks.length) return true;
+    for (const item of checks) {
       try {
         const visibility = await (item.code ?? await item.load()).classify(key, path);
-        if (visibility === "private" || (visibility === "unknown" && path && context.workspace.kind === "team")) return true;
+        if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
       } catch {
         return true;
       }
