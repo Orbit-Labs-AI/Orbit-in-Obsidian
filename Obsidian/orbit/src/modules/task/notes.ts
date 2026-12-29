@@ -16,7 +16,7 @@ export function notes(work: Work) {
   const { context } = work;
   const first = Promise.withResolvers<ManagedNotes>();
   let provider: ManagedNotes | undefined, source: Item<Record<never, never>, NoteMoments> | undefined;
-  context.items(noteMoments, items => { source = items[0]; });
+  context.defer(context.items(noteMoments, items => { source = items[0]; }));
   const open = async () => {
     if (!context.isOn(docmodelModule)) throw new Refusal("off", { en: "The document model is unavailable.", zh: "文档模型不可用。" });
     await work.sources.ready();
@@ -35,12 +35,12 @@ export function notes(work: Work) {
   const watch = () => {
     if (watching || !context.isOn(docmodelModule) || !context.has(files)) return;
     watching = true;
-    context.live(tasks, { where: row => !row.$.private }, rows => {
+    context.defer(context.live(tasks, { where: row => !row.$.private }, rows => {
       if (hasTasks || rows.length) changed();
       hasTasks = rows.length > 0;
-    });
+    }));
     context.hear(registerChanged, () => { if (hasTasks) changed(); });
-    context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); });
+    context.defer(context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); }));
   };
   function receive(next: ManagedNotes) {
     provider = next;
@@ -49,11 +49,11 @@ export function notes(work: Work) {
     if (hasTasks) changed();
   }
   const declared = Promise.withResolvers<number>();
-  context.modules(parts => {
+  context.defer(context.modules(parts => {
     watch();
     declared.resolve(parts.flatMap(({ of }) => of.gives ?? []).filter(gift =>
       gift.to === beside && "data" in gift && typeof gift.data === "object" && gift.data !== null && "readable" in gift.data && gift.data.readable === true).length);
-  });
+  }));
   let stops: Stop[] = [];
   const stop = () => { for (const end of stops) end(); stops = []; };
   context.defer(stop);

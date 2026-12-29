@@ -137,7 +137,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
 
-`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。清单缩短后，`npm run check:craft -- --renew` 会更新文件。请勿将这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
+`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。清单缩短后，`npm run check:craft -- --renew` 会更新文件。请勿将这个文件放进自己的提交。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)拒绝生成其他文件；`npm run check:budgets` 同时列出各部分的体积，并核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
@@ -160,6 +160,8 @@ npm run test:apps
 `node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：不同格式下标记是否落在指定文字上、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
 
 ## 同步与备份
+
+撤销修改或选择冲突版本时，Orbit 会核对你目前的权限。例如，如果你已不再是维护者，就不能撤销对团队启动列表的修改。[权限检查的范围](../../docs/guide/lead-rules.zh-CN.md)
 
 [Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
 

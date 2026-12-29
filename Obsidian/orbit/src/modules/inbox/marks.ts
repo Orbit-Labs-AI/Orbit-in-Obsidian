@@ -1,5 +1,16 @@
+import { recordAccess, type MayChange } from "../../contracts/access.ts";
+import { madeBy } from "../../shared/held.ts";
 import { limits, markOf, marks, updateEntries } from "../../contracts/inbox.ts";
 import { Refusal, type Of, type Tx } from "../../kernel/index.ts";
+
+export const mayChangeMark: MayChange<typeof marks> = (change, by) => {
+  const person = by.solo ? "" : by.person;
+  if (change.is === "create") return recordAccess(change.set.person === person);
+  const { before } = change;
+  return recordAccess(before.person === person && (by.solo || madeBy(before.$.made, by))
+    && (change.is !== "change" || change.field === "readMark" || change.field === "awayMark")
+    && (!by.restores || !by.agent || before.$.made.by?.agent?.id === by.agent.id));
+};
 
 export type MarkInput = Of<typeof updateEntries.input>;
 export type MarkChange = MarkInput["set"];
