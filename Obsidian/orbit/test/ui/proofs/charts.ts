@@ -5,6 +5,36 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench & { wear(theme: string, size: string): void };
 
 export const charts: readonly Proof[] = [
+  { name: "keyboard picks use the selected spark point and the actual weekly columns, not the original days", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("spark", () => orbit.h(orbit.TrendChart, {
+        title: ["趋势", "Trend"], variant: "sparkline", selected: "2",
+        points: [1, 2, 3].map(i => ({ key: String(i), label: [`第${i}天`, `Day ${i}`] as const })),
+        series: [{ id: "items", name: ["项", "Items"], values: [1, 5, 3] }],
+        onPick: (index, point) => { document.getElementById("spark")!.dataset.pick = `${index}:${point.key}`; },
+      }));
+      const bars = Array.from({ length: 120 }, (_, i) => {
+        const date = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+        return { id: date, date, label: [date, date] as const, value: 1 };
+      });
+      orbit.stand("weeks", () => orbit.h(orbit.BarChart, {
+        title: ["按周汇总", "Weekly totals"], orientation: "vertical", bars,
+        onPick: (bar, index) => { document.getElementById("weeks")!.dataset.pick = `${index}:${bar.id}:${bar.value}`; },
+      }), "width:300px");
+    });
+    await screen.rest();
+    const pick = (id: string) => screen.run((id: string) => document.getElementById(id)!.dataset.pick, id);
+    await screen.run(() => document.querySelector<HTMLElement>("#spark [role=img]")!.focus());
+    await screen.key("Enter");
+    assert.equal(await pick("spark"), "1:2");
+    await screen.key("ArrowLeft");
+    await screen.key("Enter");
+    assert.equal(await pick("spark"), "0:1");
+    await screen.run(() => document.querySelector<HTMLElement>("#weeks [role=img]")!.focus());
+    await screen.key("ArrowRight");
+    await screen.key("Enter");
+    assert.equal(await pick("weeks"), "1:2026-01-05:7");
+  } },
   { name: "a trend changing from a sparkline to a full plot follows its new width and keeps its data table out of a frozen view", async run({ screen }) {
     await screen.run(() => {
       const full = orbit.state(false), frozen = orbit.state(false);
