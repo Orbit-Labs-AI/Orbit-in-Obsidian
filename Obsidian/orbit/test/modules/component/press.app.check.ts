@@ -100,21 +100,22 @@ const steps: Parameters<typeof walk>[4] = [
     await open("Move.md");
     await fillIn(0, "红颈滨鹬", "40");
     await wait(200);
-    console.log("    typed:", await kept());
     const move = (to: string) => hand.run(async (to: string) => { const { app } = window as any; const folder = to.split("/")[0]!; if (!app.vault.getAbstractFileByPath(folder)) await app.vault.createFolder(folder); await app.fileManager.renameFile(app.workspace.getActiveFile(), to); }, to);
     await move("Log/Waders.md");
     await wait(800);
-    console.log("    moved:", await kept(), JSON.stringify(await typed(0)));
-    assert.deepEqual(await typed(0), ["红颈滨鹬", "40"], "the words went along");
+    assert.deepEqual(await typed(0), ["红颈滨鹬", "40"], "the words went along: " + await kept());
     await hand.reach("the button after the move", button, 0);
     await has("Log/Waders.md", "| 红颈滨鹬 | 40 |", 1);
     await fillIn(1, "蛎鹬", "7");
     await move("归档/Waders.md");
     await wait(800);
     const before = await file("归档/Waders.md");
-    await hand.reach("the button in the archive", button, 1).catch(() => {});
+    await hand.until("the form says why it is closed", () => [...document.querySelectorAll<HTMLElement>(".orbit-block-says")].filter(one => one.getClientRects().length).every(one => /归档|archived/.test(one.innerText)));
+    const { x, y } = await hand.run((form: number) => { const one = [...document.querySelectorAll<HTMLElement>("[data-orbit-form-submit] .orbit-button")].filter(one => one.getClientRects().length)[form]!; one.scrollIntoView({ block: "center" }); const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; }, 1);
+    await hand.click(x, y);
     await wait(500);
     assert.equal(await file("归档/Waders.md"), before);
+    assert.deepEqual(await typed(1), ["蛎鹬", "7"]);
     await hand.picture("5-archived");
   }],
   ["the app is killed: words half typed stand in their own form again, and a row that was sent stands there once or its words do", async () => {
