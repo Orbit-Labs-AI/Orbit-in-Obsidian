@@ -1,6 +1,11 @@
 import { posix } from "node:path";
 
-const approved = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0", "BlueOak-1.0.0", "Unlicense"]);
+import { APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
+
+export { APPROVED_LICENSES };
+export { PACKAGE_TEST_PATTERN } from "../Obsidian/orbit/scripts/test-files.ts";
+export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui", "rest"];
+const namedPackageTestGroups = new Set(["kernel", "modules", "ui"]);
 const testFile = /\.test\.[cm]?[jt]s$/;
 const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
@@ -15,6 +20,21 @@ const importUrl = /\bnew\s+URL\s*\(\s*["'](\.[^"']+)["']\s*,\s*import\.meta\.url
 const extensions = [".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".json"];
 const indexes = ["/index.js", "/index.cjs", "/index.mjs", "/index.ts"];
 
+export function packageTestGroupOf(file) {
+  const parts = file.split("/");
+  if (parts[0] !== "test") throw new Error(`Expected path under test/: ${file}`);
+  const folder = parts.length > 2 ? parts[1] : null;
+  return folder && namedPackageTestGroups.has(folder) ? folder : "rest";
+}
+
+export function partitionPackageTests(files) {
+  const groups = Object.fromEntries(PACKAGE_TEST_GROUPS.map(name => [name, []]));
+  for (const file of [...new Set(files)].sort()) {
+    groups[packageTestGroupOf(file)].push(file);
+  }
+  return groups;
+}
+
 export function checkLicenses(manifests, lock) {
   const packages = lock?.packages ?? {};
   for (const [name, manifest] of manifests) {
@@ -27,7 +47,7 @@ export function checkLicenses(manifests, lock) {
   for (const [name, entry] of Object.entries(packages)) {
     if (!name) continue;
     if (entry.link || !name.startsWith("node_modules/")) throw new Error(`Unexpected local dependency: ${name}`);
-    if (!approved.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
+    if (!APPROVED_LICENSES.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
   }
 }
 
@@ -157,8 +177,19 @@ export function plan(files, changed, reads = () => "") {
     const areas = new Set(existingSource.filter(file => !isInstaller(file)).map(areaOf));
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
   }
+  const isRegistryFile = file => !docs.test(file) && tsRoots.some(dir =>
+    file.startsWith(dir + "registry/") ||
+    file.startsWith(dir + "src/contracts/") ||
+    file === dir + "src/kernel/own.ts" ||
+    file.startsWith(dir + "test/registry/") ||
+    (file.startsWith(dir + "src/modules/") && file.endsWith("/features.ts"))
+  );
+  const scripts = root && (self || fullTests || product.length > 0);
+  const docsEnabled = root && checkDocs;
+  const registry = root && (scripts || checkDocs);
+  const registryTests = root && !fullTests && changed.some(isRegistryFile);
   return {
-    scripts: root && (self || fullTests || product.length > 0), docs: root && checkDocs, fullTests,
+    scripts, docs: docsEnabled, registry, registryTests, fullTests,
     oldBuild: runner && (self || legacy.length > 0) ? oldBuild : null,
     tests: [...selected].sort(), reasons
   };

@@ -22,14 +22,17 @@
   }
 
   .orbit-disclosure-heading {
+    min-inline-size: 0;
+    max-inline-size: 100%;
     font: inherit;
   }
 
   .orbit-disclosure-title {
-    display: flex;
-    flex-wrap: wrap;
+    display: inline-flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 0 6px;
+    max-inline-size: calc(100% + 8px);
     min-block-size: var(--orbit-target);
     margin-inline-start: -8px;
     padding: 3px 8px;
@@ -39,16 +42,24 @@
     cursor: pointer;
   }
 
+  .orbit-disclosure-title > span:first-child {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
   .orbit-disclosure-title:hover {
     background: var(--orbit-near);
   }
 
   .orbit-disclosure-title > .orbit-chip {
+    flex: none;
     margin-inline-start: 8px;
     font-weight: 400;
+    white-space: nowrap;
   }
 
   .orbit-disclosure-sign {
+    flex: none;
     display: flex;
     color: var(--orbit-soft);
     transition: rotate var(--orbit-quick);

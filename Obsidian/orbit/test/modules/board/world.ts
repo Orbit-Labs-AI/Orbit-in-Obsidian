@@ -33,7 +33,7 @@ export function reading(from: Data, me = from.workspace.me, change: (rows: Task[
   const states = new Set(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]), seen = new Set<string>()
   const usable = from.tasks.filter(one => (one.kind ?? "task") === "task" && states.has(one.status) && !seen.has(one.id) && seen.add(one.id))
   const ends = new Map(usable.map(one => [`task:${one.id}`, one.completed]))
-  const look = { wrote: (_of: unknown, key: string, field: string) => stamp(me, field === "status" ? `${ends.get(key) ?? "2026-10-01"}T08:00:00Z` : "2026-10-01T00:00:00Z") } as unknown as Look
+  const look = { get: (_of: unknown, key: string) => ({ key }), fate: () => "here", wrote: (_of: unknown, key: string, field: string) => stamp(me, field === "status" ? `${ends.get(key) ?? "2026-10-01"}T08:00:00Z` : "2026-10-01T00:00:00Z") } as unknown as Look
   const asking: Asking = { look, me, device: "mac", workspace: from.workspace.solo ? "solo" : "team", today: from.today }
   const rows = change(usable.map(one => recordOf(one, from))), tasks = new Tasks(rows, asking), known = knownIn(tasks.items, me, asking.workspace)
   const names = new Map([...from.people, ...from.agents].map(one => [one.id, one.name]))

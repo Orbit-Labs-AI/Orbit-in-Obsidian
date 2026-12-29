@@ -2,6 +2,7 @@ import { getLanguage, Notice, Plugin } from "obsidian";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
+import { layoutHost } from "./contracts/layout.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
@@ -121,8 +122,9 @@ export default class OrbitPlugin extends Plugin {
       import("./ui/shell/shell.ts"),
       import("./ui/editor-fields.ts"),
       import("./platform/services/settings-tab.ts"),
+      import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }]) => {
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
@@ -150,8 +152,15 @@ export default class OrbitPlugin extends Plugin {
         get carrier() { return services.surroundings.service.carrier; },
       } });
       active.register(() => tab.dispose());
-      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor };
+      const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
+      active.register(() => layout.dispose());
+      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
+        registerEditorExtension: extension => active.registerEditorExtension(extension),
+        report: (where, error) => {
+          void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
+        },
+      });
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;

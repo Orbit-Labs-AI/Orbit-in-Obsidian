@@ -1,15 +1,17 @@
 import { oldTaskWriter, taskModule } from "../../contracts/task.ts";
 import { implement } from "../../kernel/index.ts";
 import { oldTasks } from "./old/import.ts";
+import { datedTasks } from "./dated.ts";
 import { page } from "./page.ts";
 import { reads } from "./read.ts";
+import { waitingTasks } from "./waiting.ts";
 import { Work } from "./work.ts";
 import { writes } from "./write.ts";
 
 export default implement(taskModule, context => {
-  const work = new Work(context);
+  const work = new Work(context), item = page(work);
   return {
-    gives: { "task.item": page(work), "task.old": oldTasks(context) },
+    gives: { "task.dated": datedTasks(work), "task.item": item, "task.old": oldTasks(context), "task.waiting": waitingTasks(work, item) },
     operations: { ...reads(work), ...writes(work), importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
   };
 });

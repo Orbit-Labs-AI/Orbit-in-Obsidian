@@ -68,7 +68,7 @@ export type Spec<I, O, P> = ReadSpec<I, O, P> | WriteSpec<I, O, P> | SilentWrite
 type Token = { readonly kind: "operation" };
 export type Operation<I = any, O = any, P = any> = Spec<I, O, P> & Token;
 export type AnyOperation = Operation;
-export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer"; readonly module?: { readonly id: string } };
+export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer"; readonly module?: { readonly id: string }; readonly alone?: { readonly id: string } };
 const empty = checked<void>({ type: "null" }, value => {
   if (value != null) throw new Refusal("invalid", "this operation has no output");
 });
@@ -155,12 +155,12 @@ declare const personal: unique symbol;
 export interface Gesture { readonly [personal]: true }
 export interface Screen {
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
-  title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined;
+  title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
 }
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
-export interface ViewData extends Surface { readonly place: "main" | "side"; readonly input?: Type<unknown>; readonly type?: string }
+export interface ViewData extends Surface { readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string }
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
