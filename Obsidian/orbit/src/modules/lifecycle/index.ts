@@ -2,6 +2,7 @@ import { digest, files, implement, Refusal, type Eye, type Files, type Item, typ
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, moves, outcomes, receipt, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
+import { createLinkMarks } from "./marks.ts";
 
 const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
 const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
@@ -85,6 +86,7 @@ export default implement(lifecycleModule, async context => {
     gives: {
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
+      "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
       impact: async (input, eye) => (await preview(single(input), input.action, eye)).answer,

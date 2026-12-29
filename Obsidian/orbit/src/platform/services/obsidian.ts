@@ -45,7 +45,9 @@ import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
+import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
@@ -66,6 +68,7 @@ export interface HostServicesRuntime {
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
   readonly obsidianSync: ObsidianSyncRuntime;
+  readonly links: ObsidianLinksController;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -187,6 +190,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
+  const linksCtrl = createObsidianLinks({ app, clock: time, signal });
 
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
@@ -254,6 +258,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer<NoteLinks>(noteLinks, linksCtrl.service),
     offer(keptVersions, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
@@ -277,6 +282,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
+    linksCtrl.dispose();
     filesCtrl.dispose();
     surroundingsCtrl.dispose();
     netCtrl.dispose();
@@ -315,6 +321,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     printing: printingCtrl,
     leaving: leavingCtrl,
     obsidianSync: obsidianSyncCtrl,
+    links: linksCtrl,
     attach,
     dispose,
   };
