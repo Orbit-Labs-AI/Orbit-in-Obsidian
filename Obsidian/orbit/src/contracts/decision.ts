@@ -635,7 +635,7 @@ export const openDecisions = operation({
   input: shape({}), output: shape({ shown: one(["here", "offered"]) }),
 });
 
-export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, type: "orbit-decisions" });
+export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
 const metrics: readonly Metric[] = [
   { id: "decision.started", name: { zh: "提出的决策", en: "Decisions started" }, unit: units.decisions, how: { zh: "记下的待决定问题，算在记下的那一天和记下它的人名下。删除的不算。", en: "Questions that were written down, on that day and for whoever wrote them. Deleted ones don’t count." } },
