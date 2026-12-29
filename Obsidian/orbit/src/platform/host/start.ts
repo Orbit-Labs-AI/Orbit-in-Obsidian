@@ -1,10 +1,10 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { receiptScope } from "../../contracts/git-backup.ts";
+import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
-import { guardGit } from "../../contracts/guard-team.ts";
+import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
+import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { transport } from "../../contracts/sync.ts";
 import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
@@ -240,6 +240,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
+  let desk: { close(): Promise<void> } | undefined;
+  const stopCarrying = async () => {
+    lifetime.abort();
+    const active = desk;
+    desk = undefined;
+    await Promise.all([active?.close(), carrying]);
+  };
   let leavingDone: Promise<void> | undefined;
   let transitioning: Promise<void> | undefined;
   let closed = false;
@@ -251,8 +258,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       try { await orbit?.close(); }
       finally {
         orbit = undefined;
-        lifetime.abort();
-        await carrying;
+        await stopCarrying();
       }
     })();
     return leavingDone;
@@ -266,8 +272,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       await orbit?.close();
     } finally {
       orbit = undefined;
-      lifetime.abort();
-      try { await carrying; } finally { await memory.close(); }
+      try { await stopCarrying(); } finally { await memory.close(); }
     }
   }
 
@@ -501,6 +506,20 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const method = options.carrier ?? setup.environment?.carrier;
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
     if (git) configured.push(offerService(transport, git));
+    if (desktop && gitHost) {
+      const { root, configDir } = gitHost.options;
+      if (!configured.some(([key]) => key === vaultHistory)) configured.push(offerService(vaultHistory, desktop.createVaultHistory(root, lifetime.signal)));
+      if (!configured.some(([key]) => key === installPreflightHost)) configured.push(offerService(installPreflightHost, desktop.createInstallPreflightHost(root, { configDir })));
+      if (writable && modules.some(part => part.of.id === "git") && !configured.some(([key]) => key === gitDesk)) {
+        const backup = desktop.backupDesk({
+          ...gitHost, ...proof, local,
+          mixed: () => method === "obsidian-sync",
+          paused: () => !memory.writable() || status.paused() || gitHost.carrier.onHold,
+        });
+        desk = backup;
+        configured.push(offerService(gitDesk, backup));
+      }
+    }
     if (git && method === "git" && space.kind === "team") configured.push(offerService(guardGit, git.team));
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles

@@ -4,7 +4,7 @@
     text-decoration-style: dotted;
     text-decoration-thickness: 1.5px;
     text-underline-offset: 2px;
-    text-decoration-color: var(--orbit-warn, var(--text-warning, #b7791f));
+    text-decoration-color: var(--orbit-warn);
     cursor: pointer;
   }
 
@@ -73,7 +73,6 @@
     flex-direction: column;
     gap: 8px;
     padding-block-start: 8px;
-    border-block-start: 1px solid var(--background-modifier-border);
   }
 
   .orbit-lint-aside-head {

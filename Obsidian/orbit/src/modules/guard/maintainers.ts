@@ -146,7 +146,7 @@ export function createMaintainersPart(
     }
   };
 
-  context.items(identityReads, items => {
+  context.defer(context.items(identityReads, items => {
     const item = items[0];
     if (!item) {
       identity = undefined;
@@ -163,9 +163,8 @@ export function createMaintainersPart(
         recompute();
       }).catch(() => undefined);
     }
-  });
-
-  context.hear(identityChanged, () => { recompute(); });
+  }));
+  context.hear(identityChanged, recompute);
 
   const refreshGit = async (): Promise<void> => {
     if (solo || context.signal.aborted || !context.has(guardGit)) return;
@@ -198,10 +197,10 @@ export function createMaintainersPart(
   if (!solo) {
     currentRecord = context.get(maintainerRoster, TEAM_ROSTER_KEY);
     recompute();
-    context.live(maintainerRoster, { where: row => row.roster === TEAM_ROSTER_KEY }, rows => {
+    context.defer(context.live(maintainerRoster, { where: row => row.roster === TEAM_ROSTER_KEY }, rows => {
       currentRecord = rows[0];
       recompute();
-    });
+    }));
     if (context.has(guardGit)) void refreshGit();
   }
 

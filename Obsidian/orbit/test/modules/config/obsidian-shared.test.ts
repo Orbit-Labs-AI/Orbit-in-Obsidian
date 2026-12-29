@@ -97,6 +97,25 @@ function memoryObsidianFiles(initial: Record<string, string> = {}, configDir = "
   };
 }
 
+test("deep settings reject unexamined containers and scrub them without losing siblings", { tags: ["config.no-secrets"] }, () => {
+  for (const array of [false, true]) {
+    const nest = (value: unknown, count: number) => {
+      for (let i = 0; i < count; i++) value = array ? [value] : { next: value };
+      return value;
+    };
+    const safe = nest("public", 16);
+    assert.equal(hasBlockedSharedValue("options", safe), null);
+    assert.deepEqual(scrubSharedObject(safe).value, safe);
+    const unsafe = { theme: "dark", extra: nest({ token: "private marker" }, 18) };
+    assert.equal(hasBlockedSharedValue("options", unsafe), "too-deep");
+    const { value, removed } = scrubSharedObject(unsafe);
+    assert.equal(value.theme, "dark");
+    assert.equal(removed.length, 1);
+    assert.doesNotMatch(JSON.stringify(value), /private marker/);
+    assert.equal(hasBlockedSharedValue("options", value), null);
+  }
+});
+
 test("secrets, executable keys, and device paths are blocked from team and personal settings on write and read", { tags: ["config.no-secrets"] }, async () => {
   assert.equal(hasBlockedSharedValue("probe.apiToken", "ghp_secret123"), "secret");
   assert.equal(hasBlockedSharedValue("probe.gitPath", "git"), "executable");
