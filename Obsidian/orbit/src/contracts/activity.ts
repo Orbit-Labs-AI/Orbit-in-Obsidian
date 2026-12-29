@@ -63,6 +63,11 @@ export const noteChanged = operation({
 export const taskChanges = collection({
   id: "activity.task-changes", feature: "activity.partial-history", name: { zh: "旧版任务动态", en: "Earlier task activity" },
   key: { change: key("task-change") }, oldRights: {},
+  replaces: [
+    "personal/orbit-personal/record/Orbit/data/history/<YYYY-MM>/<device>.jsonl",
+    "team/orbit-identity/record/Collaboration/log/history/<uuid>.json",
+    "team/orbit-identity/record/Collaboration/log/packs/history/<uuid>.json",
+  ],
   fields: { task: tasks.key.key, event: one(["task.created", "task.updated", "task.finished", "task.submitted", "task.deleted", "task.restored", "task.moved"]) },
 });
 export const taskChangeWriter = oldWriter(taskChanges, "activity.partial-history");

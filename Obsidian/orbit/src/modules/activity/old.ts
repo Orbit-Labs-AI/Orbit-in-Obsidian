@@ -6,6 +6,7 @@ import { day, digest, type Context, type Eye, type Rec, type Tx } from "../../ke
 import { localDay } from "../../shared/day.ts";
 import { oldChanges, taskHistory, type OldChange } from "../../shared/old-history.ts";
 import { oldLines, plain, UUID } from "../../shared/old.ts";
+import { noteSlots } from "./notes.ts";
 import { isNote, type Things } from "./things.ts";
 
 function eventOf({ event, before, after }: OldChange): Rec<typeof taskChanges>["event"] {
@@ -60,7 +61,14 @@ async function readNotes(context: Context, things: Things, device: OldDevice, si
   if (device.activityDevice !== id) return { entries, left: [unread] };
   if (text === null) return result;
   const seen = new Map<string, string>();
-  const bad = () => { if (!left.length) left.push(unread); };
+  const bad = () => { if (!left.includes(unread)) left.push(unread); };
+  const newest = () => {
+    entries.sort((a, b) => b.note.last.localeCompare(a.note.last));
+    if (entries.length > limits.entries) {
+      entries.length = limits.entries;
+      if (!left.includes(full)) left.push(full);
+    }
+  };
   for (const { value, words, line } of oldLines(text)) {
     if (line % 128 === 0) await context.work.breathe();
     if (!plain(value) || typeof value.id !== "string" || !value.id || typeof value.at !== "number" ||
@@ -77,11 +85,12 @@ async function readNotes(context: Context, things: Things, device: OldDevice, si
       if (code === "T" || code === "V") continue;
       const is = code === "A" ? isNote(path) ? "created" : "attached" : code === "M" ? "changed" : code === "R" ? "moved" : code === "D" ? "deleted" : null;
       if (!is || path.length > limits.path || !things.tellsOf(path) || code === "R" && (typeof was !== "string" || !was || was.length > limits.path || !things.tellsOf(was))) { bad(); continue; }
-      if (entries.length >= limits.entries) return { entries, left: [...left, full] };
+      if (entries.length === limits.entries * 2) newest();
       const key = (source === "local" ? "here" : "outside") + "//" + digest(JSON.stringify([id, value.id, index])) + " " + path;
       entries.push({ date: date.value, key, note: { is, last: at, arrived: at, ...code === "R" && { was } } });
     }
   }
+  newest();
   return result;
 }
 
@@ -91,11 +100,11 @@ export function takeNotes(context: Context, things: Things) {
       return readNotes(context, things, context.use(oldDevice, eye), eye.signal);
     },
     do(tx: Tx, _: object, { entries, left }: Awaited<ReturnType<typeof readNotes>>): Taken {
-      const days = new Map([...tx.all(noteDays)].map(row => [row.day, row]));
+      const slots = noteSlots(tx), days = slots.byDate;
       let count = 0, taken = 0, occupied = days.size;
       for (const row of days.values()) count += Object.keys(row.notes).length;
       for (const [date, group] of Map.groupBy(entries, entry => entry.date)) {
-        const key = `day:${date}` as const, row = days.get(key);
+        const row = days.get(date);
         const notes: Record<string, Note> = {};
         let size = Object.keys(row?.notes ?? {}).length;
         for (const entry of group) {
@@ -108,9 +117,9 @@ export function takeNotes(context: Context, things: Things) {
           count++; size++; taken++;
         }
         if (!Object.keys(notes).length) continue;
-        if (row) tx.change(noteDays, key, { date, notes });
+        if (row) tx.change(noteDays, row.day, { notes });
         else {
-          tx.create(noteDays, { date, notes }, { key });
+          slots.add(date, notes);
           occupied++;
         }
       }
