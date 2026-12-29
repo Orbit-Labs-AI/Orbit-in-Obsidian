@@ -7,13 +7,21 @@ import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
-import { searchAction } from "../../../src/modules/model/page.ts";
+import { localRemoveName, searchAction } from "../../../src/modules/model/page.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { neon } from "./pi.ts";
+
+test("the local model removal action says before the press whether the file stays for another member or is freed, in both languages", { tags: ["model.search-models"] }, () => {
+  const shared = localRemoveName(325_000_000, true), last = localRemoveName(325_000_000, false);
+  match(shared.zh, /只移除我的选择.*模型文件留给其他成员/);
+  match(shared.en, /Remove only my choice.*model file kept for another member/);
+  match(last.zh, /移除本机模型.*释放 325\.0 MB/);
+  match(last.en, /Remove local model.*free 325\.0 MB/);
+});
 
 const real = own.filter(({ of }) => of === authModule || of === modelModule), google: string = sampleKeys.google, second = "AIza-sample-0002-not-a-key";
 
