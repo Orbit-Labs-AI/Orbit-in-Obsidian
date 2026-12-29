@@ -81,7 +81,7 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
       attr: {
         type: "range", min: String(TEXT_WIDTH_MIN), max: String(TEXT_WIDTH_MAX), step: "1",
         "aria-label": language === "zh" ? `正文宽度：${resolved.pixels} 像素（${resolved.value}）` : `Text width: ${resolved.pixels} px (${resolved.value})`,
-        "aria-valuetext": `${resolved.pixels} px`,
+        "aria-valuetext": language === "zh" ? `${resolved.pixels} 像素` : `${resolved.pixels} px`,
       },
     });
     input.value = String(resolved.fallbackValue);

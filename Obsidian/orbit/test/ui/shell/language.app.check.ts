@@ -34,7 +34,7 @@ const snapshot = () => hand.run(() => {
   const said = (css: string) => document.querySelector<HTMLElement>(css)?.innerText;
   return {
     dialog: said(".orbit-dialog"), menu: said(".orbit-menu"), board: said('[data-type="orbit-board.main"] .orbit-page'), tabs: [...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title")].map(one => one.innerText),
-    command: app.commands.commands["orbit:task.new"].name,
+    command: app.commands.commands["orbit:task.new"].name, badge: said(".orbit-text-width-badge"),
     kernel: app.plugins.plugins.orbit.running.orbit.me.say({ en: "English", zh: "中文" }),
     ribbon: [...document.querySelectorAll(".side-dock-ribbon-action")].map(el => el.getAttribute("aria-label")),
     hint: [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-placeholder")].map(one => one.textContent).join(" "),
@@ -134,6 +134,7 @@ await walk(session, hand, "language", ready, [
     assert.ok(before.tabs.includes("Today") && before.menu?.includes("In progress") && before.hint?.includes("Say what"));
     assert.ok(before.dialog?.includes("Alpha 甲") && before.board?.includes("New task") && before.ribbon.includes("Open the board"));
     assert.equal(before.kernel, "English");
+    assert.match(before.badge ?? "", /px/);
     const scroll = await pane.run(() => {
       const page = document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-editable-word)")!;
       page.style.maxHeight = "120px";
@@ -151,6 +152,7 @@ await walk(session, hand, "language", ready, [
     assert.ok(after.dialog?.includes("Alpha 甲") && after.hint?.includes("具体要求"));
     assert.ok(after.board?.includes("新建任务") && after.ribbon.includes("打开看板"));
     assert.equal(after.kernel, "中文");
+    assert.match(after.badge ?? "", /像素/);
     assert.ok(await hand.run(() => document.activeElement?.hasAttribute("data-held-focus")));
     assert.equal(await pane.run(() => document.querySelector<HTMLElement>(".setting-page-content:has(.orbit-editable-word)")!.scrollTop), scroll);
     assert.equal(await heading(pane), "通用");
