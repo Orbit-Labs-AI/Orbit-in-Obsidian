@@ -1,5 +1,7 @@
 import { enoughApprovals, type Enough, type ReviewTeam } from "../../contracts/review.ts";
 import type { Context, Day } from "../../kernel/index.ts";
+import { parse } from "../../shared/markdown/parser.ts";
+import { readYaml } from "../../shared/markdown/yaml.ts";
 import { localDay } from "../../shared/day.ts";
 import { teamOf, type Held } from "./rights.ts";
 import { refuse } from "./state.ts";
@@ -45,6 +47,26 @@ export class Reviewers {
       return found.key;
     }))];
   }
+  suggested(raw: string): readonly string[] {
+    const head = parse(raw).properties;
+    if (!head) return [];
+    const result = readYaml(raw.slice(head.body.from, head.body.to));
+    if (!result.ok) return [];
+    const reviewer = result.values.Reviewer;
+    const names = Array.isArray(reviewer) ? reviewer : [reviewer];
+    const members = this.#members(), found = new Set<string>();
+    const key = (name: string) => name.normalize("NFC").trim().replace(/^@/, "").toLowerCase();
+    for (const name of names) {
+      if (typeof name !== "string") continue;
+      const link = /^\[\[([^|#\]]+)(?:[|#][^\]]*)?\]\]$/.exec(name.trim());
+      const wanted = key(link ? link[1]!.split("/").at(-1)!.replace(/\.md$/i, "") : name);
+      if (!wanted) continue;
+      const matches = members.filter(one => !one.left && [one.key, one.name, ...one.ids, ...one.also].some(id => key(id) === wanted));
+      if (matches.length === 1) found.add(matches[0]!.key);
+    }
+    return [...found];
+  }
+
   team(held: Held): ReviewTeam {
     const members = this.#members(), map = new Map(members.flatMap(one => [one.key, ...one.ids].map(id => [id, one] as const)));
     const left = (id: string) => map.get(id)?.left ?? true;

@@ -5,7 +5,7 @@ import { identities } from "../../shared/held.ts";
 import { Reviewers, type Roster } from "./team.ts";
 import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
-import { canonicalFileKey, inOrder, notePrivacy, noteTitle, reviewsOf } from "./state.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, reviewsOf } from "./state.ts";
 import { seenVersionOf } from "./seen.ts";
 import { Versions } from "./versions.ts";
 
@@ -34,6 +34,14 @@ export class Reviews {
   }
   get vault(): Files { return this.#context.use(files); }
   get solo(): boolean { return this.#context.workspace.kind === "solo"; }
+
+  async suggested(path: string, look: Look = this.#context): Promise<readonly string[]> {
+    if (this.solo) return [];
+    const register = await this.register();
+    if (notePrivacy(path, look, register) !== "shared") return [];
+    const read = await readVaultFile(path, look, register, this.vault);
+    return read.is === "ok" ? this.reviewers.suggested(read.note.raw) : [];
+  }
 
   /** What holds of these records, and how they stand for this version, whatever has become of the note. */
   standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null) {

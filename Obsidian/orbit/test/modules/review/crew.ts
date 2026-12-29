@@ -31,6 +31,7 @@ export const alterText = operation({
 export async function teamDesk(t: TestContext, seed = 61, opened?: (path: string) => void) {
   const world = new World(seed), hub = new Hub(world);
   const members = ["alice", "bob", "carol", "dan", "former", "keeper"].map(key => ({ key, name: key, ids: [key], also: [] as string[], left: key === "former", maintains: key === "keeper" }));
+  const contexts = new Map<string, Context>();
   const teamMods = modules.map((m): Module => {
     if (m.of.id !== "review") return m;
     const { when: _soloOnly, ...team } = m.of;
@@ -38,6 +39,7 @@ export async function teamDesk(t: TestContext, seed = 61, opened?: (path: string
       of: { ...team, operations: { ...team.operations, alterText, batch } },
       load: async () => ({ default: async (context, caller) => {
         const here = opened ? Object.create(context, { use: { value: (service: typeof screens) => service === screens ? { notes: { show: opened } } : context.use(service) } }) as Context : context;
+        contexts.set(here.me, here);
         const real = await reviewFor(() => members)(here, caller);
         return { ...real, operations: { ...real.operations, batch: { do: (tx: Tx) => {
           for (const row of tx.all(reviews)) {
@@ -68,7 +70,7 @@ export async function teamDesk(t: TestContext, seed = 61, opened?: (path: string
     await world.finish(orbit.part(documentModule.id).start());
     await world.finish(orbit.part("review").start());
     await world.run();
-    return { dev, orbit, vault };
+    return { dev, orbit, vault, context: contexts.get(person)! };
   };
   return { world, hub, openDevice, members };
 }

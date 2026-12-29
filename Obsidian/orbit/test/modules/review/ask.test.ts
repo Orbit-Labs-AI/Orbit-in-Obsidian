@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
+import { Reviews } from "../../../src/modules/review/read.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import {
   approveReview, checkReview, enoughApprovals, giveBackReview, reopenReview, reviews, reviseReview,
@@ -11,12 +13,12 @@ import { teamDesk } from "./crew.ts";
 const path = "Notes/Plan.md", due = "2027-01-12" as const, notes = { [path]: "# Plan\nReview this." };
 async function desk(t: TestContext) {
   const crew = await teamDesk(t, 75), { world, openDevice } = crew;
-  const { orbit, dev } = await openDevice("alice", notes);
+  const { orbit, dev, vault, context } = await openDevice("alice", notes);
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
   const who = (person: string) => orbit.as({ person }, "window");
   const agent = (person: string) => orbit.as({ person, agent: { id: "alphaino" } }, "agent");
   const check = async () => (await world.finish(orbit.me.call(checkReview, { path }))).out;
-  return { ...crew, dev, orbit, who, agent, check };
+  return { ...crew, dev, orbit, vault, context, who, agent, check };
 }
 
 test("team submission requires a current member and a valid day, agents default to their own person, and the team sets a minimum", {
@@ -85,4 +87,63 @@ test("giving back changes the people, not the round, and withdrawal cancels the 
   assert.equal(withdrawn.state, "withdrawn");
   assert.deepEqual(withdrawn.turn, []);
   assert.equal(orbit.me.get(reviews, gone.out.review)!.requests.length, 3);
+});
+
+test("two devices asking concurrently keep both reviewers, the earlier due day and the stricter rule; an update reaches all copies", {
+  tags: ["review.request", "review.several", "review.two-devices"],
+}, async t => {
+  const { dev, world, hub, openDevice, orbit, check } = await desk(t);
+  const other = await openDevice("alice", notes);
+  const meet = async () => {
+    for (const side of [dev, other.dev, dev, other.dev]) await world.finish(hub.meet(side, "sync"));
+    await world.run();
+  };
+  await meet();
+  await world.finish(orbit.me.call(submitReview, { path, people: ["bob"], due, enough: "every" as const }));
+  await world.finish(other.orbit.me.call(submitReview, { path, people: ["carol"], due: "2027-02-14" as const, enough: "one" as const }));
+  await meet();
+  const now = await check();
+  assert.deepEqual(now.turn.toSorted(), ["bob", "carol"]);
+  assert.equal(now.due, due);
+  assert.equal(now.enough, "every");
+  await world.finish(orbit.me.call(updateReview, { path, enough: "one" as const, due: null }));
+  await meet();
+  const there = (await world.finish(other.orbit.me.call(checkReview, { path }))).out;
+  assert.equal(there.due, null);
+  assert.equal(there.enough, "one");
+  for (const row of other.orbit.me.all(reviews)) {
+    assert.equal(row.enough, "one");
+    assert.equal(row.due, null);
+  }
+});
+
+test("a departed member cannot answer or silently approve; if the asker has left, a maintainer acts", {
+  tags: ["review.new-reviewer", "review.several", "review.approve"],
+}, async t => {
+  const { world, orbit, members, check, who } = await desk(t);
+  const { version } = (await world.finish(orbit.me.call(submitReview, { path, people: ["bob", "carol"], enough: "every" as const }))).out;
+  await world.finish(who("bob").call(approveReview, { path, version }, { press: orbit.press() }));
+  members.find(one => one.key === "carol")!.left = true;
+  assert.deepEqual((await check()).turn, ["alice"]);
+  assert.equal((await check()).approved, false);
+  await assert.rejects(world.finish(who("carol").call(approveReview, { path, version }, { press: orbit.press() })), { code: "not-asked" });
+  members.find(one => one.key === "alice")!.left = true;
+  assert.deepEqual((await check()).turn, ["keeper"]);
+});
+
+test("suggested reviewers come only from the note's Reviewer property and active, unambiguous members", {
+  tags: ["review.request", "review.new-reviewer"],
+}, async t => {
+  const { world, orbit, vault, context, members } = await desk(t);
+  let register: FileRegister | undefined;
+  orbit.me.items(fileRegister, all => { register = all[0]?.code; });
+  await world.run();
+  const reads = new Reviews(context, async () => register, () => members);
+  members.find(one => one.key === "bob")!.also.push("Robert");
+  members.find(one => one.key === "alice")!.also.push("Sam");
+  members.find(one => one.key === "dan")!.also.push("Sam");
+  const raw = "---\nReviewer: [Robert, '[[Team/Carol]]', bob, former, unknown, Sam]\n---\nReviewer: dan";
+  vault.edit(path, raw);
+  assert.deepEqual(await world.finish(reads.suggested(path, orbit.me)), ["bob", "carol"]);
+  assert.equal(await vault.service.read(path), raw);
 });

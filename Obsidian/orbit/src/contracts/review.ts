@@ -542,7 +542,7 @@ export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
   when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
-  operations: { submitReview, approveReview, checkReview, giveBackReview, keepSeen, listReviews, openReview, reopenReview, reviseReview, sendBackReview, updateReview, withdrawReview },
+  operations: { approveReview, checkReview, giveBackReview, keepSeen, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview, updateReview, withdrawReview },
   settings: [enoughApprovals],
   events: [reviewChanged, reviewCreated],
   gives: [
