@@ -196,7 +196,7 @@ test("a concurrent request for changes beats approval for the same review", { ta
 
 test("log records, old indexes and unrecognized store bytes are retained rather than merged as prose", { tags: ["sync.merge-store"] }, async () => {
   const d = bench();
-  for (const path of ["Orbit/log/a/1.jsonl", "Orbit/unknown.json", "Agent/collaboration/log/a.json", "Collaboration/records/x.json"]) {
+  for (const path of ["Orbit-Ob/log/a/1.jsonl", "Orbit-Ob/unknown.json", "Agent/collaboration/log/a.json", "Collaboration/records/x.json"]) {
     assert.deepEqual(await d.merge(row("one","two","three",path)), { path, hold: "clash" });
   }
   assert.ok("hold" in await d.merge(row("one","two","three","Collaboration/state/index/a.json")));
@@ -273,10 +273,10 @@ test("a reused old path, revoked copy, missing original or racing writer cannot 
   }
 });
 
-test("only the generated area of Orbit/Tasks.md can come from either device; ordinary orbit-tasks blocks are prose", { tags: ["sync.merge-tasks", "sync.merge-text"] }, async () => {
+test("only the generated area of Orbit-Ob/Tasks.md can come from either device; ordinary orbit-tasks blocks are prose", { tags: ["sync.merge-tasks", "sync.merge-text"] }, async () => {
   const projection = (text: string) => "<!-- orbit-readable:begin -->\n<!-- " + digest(text + "\n") + " -->\n" + text + "\n\n<!-- orbit-readable:end -->";
   const base = "Before\n" + projection("Old") + "\nAfter\n";
-  const input = row(base, "New top\n" + projection("First") + "\nAfter\n", "Before\n" + projection("Second") + "\nNew end\n", "Orbit/Tasks.md");
+  const input = row(base, "New top\n" + projection("First") + "\nAfter\n", "Before\n" + projection("Second") + "\nNew end\n", "Orbit-Ob/Tasks.md");
   const d = bench();
   const joined = read(await d.merge(input));
   assert.ok([projection("First"),projection("Second")].some(block => joined === "New top\n" + block + "\nNew end\n"));
@@ -526,12 +526,12 @@ test("core-72 joins locally typed edits on the editing device, history refusals 
   }
 
   const b = bench();
-  b.keys.set("Orbit/Tasks.md", "file:tasks");
+  b.keys.set("Orbit-Ob/Tasks.md", "file:tasks");
   b.keys.set("Other.md", "file:other");
   b.switches.observed = true;
-  const tc = "Orbit/Tasks (Conflicted copy Bob 202610311405).md";
+  const tc = "Orbit-Ob/Tasks (Conflicted copy Bob 202610311405).md";
   const oc = "Other (Conflicted copy Bob 202610311405).md";
-  b.disk.set("Orbit/Tasks.md", side("<!-- orbit-readable:begin -->\nmanual\n<!-- orbit-readable:end -->", "a"));
+  b.disk.set("Orbit-Ob/Tasks.md", side("<!-- orbit-readable:begin -->\nmanual\n<!-- orbit-readable:end -->", "a"));
   b.disk.set(tc, side("<!-- orbit-readable:begin -->\nother\n<!-- orbit-readable:end -->", "b"));
   b.disk.set("Other.md", side(main, "a"));
   b.disk.set(oc, side(edit, "b"));
@@ -556,15 +556,15 @@ test("core-72 joins locally typed edits on the editing device, history refusals 
   assert.equal(decode(iso.disk.get("Other.md")!.bytes), "South\n\nJuly\n");
 });
 
-test("hand-edited or baseless Orbit/Tasks.md preserves verified copies and records a conflict instead of deadlocking", { tags: ["sync.merge-tasks", "sync.merge-text"] }, async () => {
+test("hand-edited or baseless Orbit-Ob/Tasks.md preserves verified copies and records a conflict instead of deadlocking", { tags: ["sync.merge-tasks", "sync.merge-text"] }, async () => {
   const projection = (text: string) => "<!-- orbit-readable:begin -->\n<!-- " + digest(text + "\n") + " -->\n" + text + "\n\n<!-- orbit-readable:end -->";
   const base = "Before\n" + projection("Old") + "\nAfter\n";
   const handEdited = base.replace("Old", "Edited by hand between marks");
   const regenerated = "Before\n" + projection("Updated task") + "\nAfter\n";
   const d = bench();
-  d.keys.set("Orbit/Tasks.md", "file:tasks");
+  d.keys.set("Orbit-Ob/Tasks.md", "file:tasks");
   const res = await d.merge({
-    path: "Orbit/Tasks.md", generation: "g1", base: encode(base),
+    path: "Orbit-Ob/Tasks.md", generation: "g1", base: encode(base),
     ours: side(handEdited, "a"), theirs: side(regenerated, "b"),
   });
   assert.ok("records" in res && res.records.length === 1);
@@ -575,7 +575,7 @@ test("hand-edited or baseless Orbit/Tasks.md preserves verified copies and recor
   assert.ok(kept.has(handEdited) && kept.has(regenerated));
 
   const noBase = await d.merge({
-    path: "Orbit/Tasks.md", generation: "g0", base: null,
+    path: "Orbit-Ob/Tasks.md", generation: "g0", base: null,
     ours: side("Before\n" + projection("A") + "\n", "a"),
     theirs: side("Before\n" + projection("B") + "\n", "b"),
   });
