@@ -252,6 +252,68 @@
 }
 ```
 
+### 查看本地搜索模型 (`model.local-info`)
+
+只查看本机的运行程序、模型大小和可用空间，不联网。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或智能体；依赖服务 `localEmbeddings` |
+| 所属功能 | `model.search-models` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `supported` | `boolean` | 是 | — |
+| `free` | `integer (>= 0)` | 是 | — |
+| `bytes` | `integer (>= 0)` | 是 | — |
+| `sha` | `string (<= 64)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
+
+### 管理本地搜索模型 (`model.manage-local`)
+
+查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `localEmbeddings` |
+| 所属功能 | `model.search-models` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `action` | `enum: review \| install \| remove` | 是 | — |
+| `ticket` | `string (<= 80)` | 否 | 下载确认编号，或要移除的文件的 SHA-256 |
+
+#### 返回
+
+`object | null`
+
+#### 示例
+
+```json
+{
+  "input": {
+    "action": "review"
+  }
+}
+```
+
 ### 为一次请求预留额度 (`model.reserve-request`)
 
 发送之前再核对一遍条件，并按最高可能的长度和费用记下这次请求。

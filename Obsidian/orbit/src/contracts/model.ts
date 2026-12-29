@@ -2,7 +2,7 @@ import { collection, contract, dialog, flag, give, key, list, maybe, moment, num
 import { keyUsers, otherWays } from "./auth.ts";
 import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
 import { rankers, vectorMakers } from "./search.ts";
-import { net, surroundings, workers } from "./services.ts";
+import { localEmbeddings, net, surroundings, workers } from "./services.ts";
 
 export { accountFacts, accountStates, supplies, type AccountFacts, type Supply, type SupplyRole, type Work } from "./door.ts";
 
@@ -286,6 +286,31 @@ export const checkServer = operation({
   refuses: { gone: goneServer, "no-key": { zh: "请先为这个服务填写密钥。", en: "Enter the key of this server first." } },
 });
 
+export const localInfo = operation({
+  id: "model.local-info", feature: "model.search-models", does: "read", agent: "may", uses: [localEmbeddings],
+  name: { zh: "查看本地搜索模型", en: "Check the local search model" },
+  what: { zh: "只查看本机的运行程序、模型大小和可用空间，不联网。", en: "Checks the runtime, model size and free space on this computer without going online." },
+  input: shape({}), output: shape({ supported: flag(), free: whole(0, most), bytes: whole(0, most), sha: text(64) }), example: { input: {} },
+});
+
+const localActions = {
+  review: { zh: "查看下载详情", en: "Check download details" },
+  install: { zh: "同意并下载", en: "Agree and download" },
+  remove: { zh: "移除本地模型", en: "Remove the local model" },
+};
+export const manageLocal = operation({
+  id: "model.manage-local", feature: "model.search-models", does: "reach", agent: "never", uses: [localEmbeddings],
+  name: { zh: "管理本地搜索模型", en: "Manage the local search model" },
+  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file." },
+  input: shape({ action: one(localActions), ticket: maybe(text(80, { zh: "下载确认编号，或要移除的文件的 SHA-256", en: "Download confirmation or SHA-256 of the file to remove" })) }),
+  output: orNull(shape({ bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80) })),
+  progress: whole(0, most), says: ({ action }, language) => localActions[action][language], example: { input: { action: "review" } },
+});
+
+export const localSearch = dialog({
+  id: "model.local-search", feature: "model.search-models", name: { zh: "本地按意思查找", en: "Find by meaning on this device" }, icon: "search", size: "medium", input: shape({}),
+});
+
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
 export const choosing = dialog({
   id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: shape({}),
@@ -306,7 +331,7 @@ export const modelModule = contract({
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers, servers],
   operations: {
-    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, reserveRequest, settleRequest, status, updateServer,
+    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, localInfo, manageLocal, reserveRequest, settleRequest, status, updateServer,
   },
   settings: [longestAnswer, monthLimit],
   points: [modelDoor, supplies],
@@ -314,6 +339,7 @@ export const modelModule = contract({
   gives: [
     accountsPart,
     give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),
+    localSearch,
     spending,
     give(otherWays, { id: "model.own-servers", feature: "model.own-server", data: {} }),
     choosing,

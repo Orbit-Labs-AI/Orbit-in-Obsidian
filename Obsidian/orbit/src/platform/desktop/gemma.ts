@@ -1,0 +1,173 @@
+import { createHash, randomUUID } from "node:crypto";
+import { localEmbeddings, type LocalEmbeddings, type LocalOffer, type NetAnswer } from "../../contracts/services.ts";
+import { Refusal, type ServiceCall } from "../../kernel/index.ts";
+import type { NetController } from "../services/net.ts";
+
+const repo = "ggml-org/embeddinggemma-2-GGUF";
+const host = "https://huggingface.co/";
+const reserve = 512 * 1024 * 1024;
+const changed = () => new Refusal("changed", { en: "The model or permission changed. Check the details again.", zh: "模型或许可已变，请重新查看详情。" });
+const broken = () => new Refusal("broken", { en: "Could not verify the model file or run it on this computer. Search by words still works.", zh: "无法验证模型文件或在这台电脑上运行。仍然可以按文字查找。" });
+const space = () => new Refusal("disk", { en: "There isn't enough free space for the model and its safety margin.", zh: "可用空间不足以容纳模型并留出安全余量。" });
+
+export interface GemmaFiles {
+  free(): Promise<number>;
+  current(): Promise<{ path: string; sha: string; bytes: number; stamp: string } | undefined>;
+  stage(): Promise<{
+    path: string;
+    append(bytes: Uint8Array): Promise<void>;
+    finish(): Promise<void>;
+    publish(sha: string): Promise<void>;
+    discard(): Promise<void>;
+  }>;
+  read(path: string): AsyncIterable<Uint8Array>;
+  remove(sha: string): Promise<void>;
+}
+
+export interface GemmaRuntime {
+  available(): Promise<boolean>;
+  run(path: string, texts: readonly string[], signal: AbortSignal, leaves: () => boolean): Promise<readonly (readonly number[])[]>;
+}
+
+interface Offer extends LocalOffer { readonly sha: string; readonly url: string }
+
+async function manifest(response: NetAnswer) {
+  const decoder = new TextDecoder();
+  let json = "";
+  for await (const part of response.out) json += decoder.decode(part, { stream: true });
+  if (response.status !== 200) throw broken();
+  const data = JSON.parse(json + decoder.decode()) as {
+    sha?: string; cardData?: { license?: string };
+    siblings?: { rfilename: string; lfs?: { sha256: string; size: number } }[];
+  };
+  const file = data.siblings?.find(one => /^[\w.-]*embeddinggemma-2[\w.-]*[.-]q8_0\.gguf$/i.test(one.rfilename) && !/mmproj/i.test(one.rfilename));
+  if (data.cardData?.license !== "apache-2.0" || !data.sha || !/^[a-f0-9]{40}$/.test(data.sha) || !file?.lfs) throw broken();
+  const { sha256: sha, size: bytes } = file.lfs;
+  if (!/^[a-f0-9]{64}$/.test(sha) || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 400_000_000) throw broken();
+  return { sha, bytes, url: `${host}${repo}/resolve/${data.sha}/${file.rfilename}` };
+}
+
+async function verify(files: GemmaFiles, path: string, sha: string, signal: AbortSignal) {
+  const hash = createHash("sha256");
+  for await (const chunk of files.read(path)) {
+    signal.throwIfAborted();
+    hash.update(chunk);
+  }
+  if (hash.digest("hex") !== sha) throw new Refusal("checksum", { en: "The SHA-256 check failed. Orbit cannot use this file.", zh: "SHA-256 校验失败，无法使用这个文件。" });
+}
+
+export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"]) {
+  let offer: Offer | undefined, busy = false, verified: string | undefined;
+  let installed = new AbortController();
+  const inspect = async () => {
+    const [file, supported, free] = await Promise.all([files.current(), runtime.available(), files.free()]);
+    return { supported, free, sha: file?.sha ?? "", bytes: file?.bytes ?? 0 };
+  };
+  return { for(who: ServiceCall): LocalEmbeddings {
+    if (who.module !== "model") throw changed();
+    const { signal } = who;
+    const consent = () => {
+      if (busy || signal.aborted || who.by.agent || !who.pressed || who.operation !== "model.manage-local" || !who.takePress()) throw changed();
+    };
+    return {
+      inspect,
+      async review() {
+        consent();
+        offer = undefined;
+        const { supported, free, sha } = await inspect();
+        if (!supported || sha) throw changed();
+        const meta = await manifest(await download(`${host}api/models/${repo}?blobs=true`, 0, 512_000, signal));
+        signal.throwIfAborted();
+        const seen = { ticket: randomUUID(), reserve, free, bytes: meta.bytes };
+        offer = { ...seen, ...meta };
+        return seen;
+      },
+      async *install(ticket) {
+        consent();
+        const item = offer;
+        if (!item || item.ticket !== ticket) throw changed();
+        busy = true;
+        offer = undefined;
+        try {
+          const { free, supported, sha } = await inspect();
+          if (sha || !supported) throw changed();
+          if (free < item.bytes + reserve) throw space();
+          signal.throwIfAborted();
+          const stage = await files.stage();
+          try {
+            let got = 0, reported = 0;
+            for (let attempt = 0; attempt < 2 && got < item.bytes; attempt++) {
+              signal.throwIfAborted();
+              const start = got, answer = await download(item.url, start, item.bytes - start, signal);
+              const valid = start === 0 ? answer.status === 200 : answer.status === 206 && answer.headers["content-range"] === `bytes ${start}-${item.bytes - 1}/${item.bytes}`;
+              const stream = answer.out[Symbol.asyncIterator]();
+              try {
+                for (;;) {
+                  let next;
+                  try { next = await stream.next(); }
+                  catch (error) {
+                    if (attempt || !got || signal.aborted || !(error instanceof Refusal && error.code === "failed")) throw error;
+                    break;
+                  }
+                  signal.throwIfAborted();
+                  if (!valid) throw broken();
+                  if (next.done) break;
+                  got += next.value.length;
+                  if (got > item.bytes) throw broken();
+                  await stage.append(next.value);
+                  if (got === item.bytes || got - reported >= 1_048_576) {
+                    if (await files.free() < item.bytes - got + reserve) throw space();
+                    yield reported = got;
+                  }
+                }
+              } finally { await stream.return?.(); }
+            }
+            if (got !== item.bytes) throw broken();
+            await stage.finish();
+            await verify(files, stage.path, item.sha, signal);
+            signal.throwIfAborted();
+            const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], signal, () => !signal.aborted);
+            if (!a || !b || !a.some((n, i) => n !== b[i])) throw broken();
+            signal.throwIfAborted();
+            if (await files.current()) throw changed();
+            signal.throwIfAborted();
+            await stage.publish(item.sha);
+          } finally { await stage.discard(); }
+        } finally { busy = false; }
+      },
+      async remove(sha) {
+        consent();
+        busy = true;
+        try {
+          if (!sha || (await files.current())?.sha !== sha) throw changed();
+          signal.throwIfAborted();
+          installed.abort();
+          installed = new AbortController();
+          verified = undefined;
+          offer = undefined;
+          await files.remove(sha);
+        } finally { busy = false; }
+      },
+      async embed(sha, texts, asking) {
+        const stop = AbortSignal.any([signal, installed.signal, asking.signal]);
+        const current = () => !busy && !stop.aborted && asking.leaves();
+        if (!current()) throw changed();
+        const file = await files.current();
+        if (!file || file.sha !== sha) throw broken();
+        if (verified !== file.stamp) {
+          await verify(files, file.path, sha, stop);
+          verified = file.stamp;
+        }
+        const rows: (readonly number[])[] = [];
+        for (let at = 0; at < texts.length; at += 4) {
+          if (!current()) throw changed();
+          rows.push(...await runtime.run(file.path, texts.slice(at, at + 4), stop, current));
+        }
+        if (!current()) throw changed();
+        return rows;
+      },
+    };
+  } };
+}
+
+export const unsupported = () => new Refusal("unavailable", localEmbeddings.missing);

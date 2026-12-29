@@ -22,6 +22,8 @@ If the model offers more than one **Thinking level**, pick one in that window or
 
 To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
 
+For search by meaning, open **Search by meaning: EmbeddingGemma 2 (local)** under **Model and accounts**. On a computer with llama.cpp’s `llama-embedding`, **Check size on Hugging Face** retrieves only the model details. Review Google’s Apache 2.0 licence, the Q8 file size and free space, then press **Agree and download**. Orbit reserves another 512 MiB. **Stop** discards the partial file. Check storage on the same row. Choose **Remove local model** from its menu to free that space. Search uses words on phones and tablets, or while the model is unavailable. It never switches to a server by itself.
+
 ## Know what leaves this device
 
 Review what leaves your notes before any question is sent.

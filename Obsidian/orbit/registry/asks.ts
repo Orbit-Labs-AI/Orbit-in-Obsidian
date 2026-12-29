@@ -168,6 +168,7 @@ export const stays = [
   { kind: "operation", id: "model.create-consent", gate: "never", zone: "agent", rule: "money", why: "Authorizes sending vault text to a paid provider under published terms, remembered until terms change." },
   { kind: "operation", id: "model.create-server", gate: "never", zone: "agent", rule: "internal", why: "Adds a model server on this device; only the person's own window calls it." },
   { kind: "operation", id: "model.delete-server", gate: "never", zone: "agent", rule: "internal", why: "Removes a model server from this device; only the person's own window calls it." },
+  { kind: "operation", id: "model.manage-local", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person on this device can accept the model licence and disk use or choose to remove the local model." },
   { kind: "operation", id: "model.update-server", gate: "never", zone: "agent", rule: "internal", why: "Changes a model server on this device; only the person's own window calls it." },
   { kind: "operation", id: "notify.confirm-test", gate: "never", zone: "talk", rule: "only-person-knows", why: "Only the person at the screen can say whether the test banner appeared; the system doesn’t tell." },
   { kind: "operation", id: "notify.keep-told", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device what has been told, so nothing is told twice; only the module itself calls it." },

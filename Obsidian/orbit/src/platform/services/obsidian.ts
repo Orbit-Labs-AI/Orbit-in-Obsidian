@@ -17,6 +17,7 @@ import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-c
 import {
   banners,
   clipboard,
+  localEmbeddings,
   net,
   web,
   printing,
@@ -28,6 +29,7 @@ import {
   themes,
   workers,
   type Clipboard,
+  type LocalEmbeddings,
   type Net,
   type Web,
   type Printing,
@@ -360,6 +362,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   }
   if (secretsSvc) entries.push(offer<Secrets>(secrets, access.secrets(secretsSvc)));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
+  if (desktop && processesCtrl && vault) {
+    const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl)));
+  }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
   if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));

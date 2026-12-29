@@ -103,6 +103,14 @@ export const platformSupport = {
       zh: "这台设备无法检查每一次跳转，因此只有你点按后才会加载预览。",
     } } },
   },
+  localEmbeddings: {
+    feature: "model.search-models",
+    name: { en: "Local search by meaning", zh: "本地按意思查找" },
+    platforms: { mobile: { kind: "another way", says: {
+      en: "Search by words, names and pinyin here. Local search by meaning needs a computer.",
+      zh: "这里按文字、名称和拼音查找。本地按意思查找需要电脑。",
+    } } },
+  },
   processes: {
     feature: "agent.programs", name: { en: "External programs", zh: "外部程序" },
     platforms: { mobile: { kind: "another way", says: {

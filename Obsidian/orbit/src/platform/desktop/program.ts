@@ -83,8 +83,8 @@ async function locate(name: string, vault?: string, first: readonly string[] = [
 }
 
 const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
-async function verifyNative(path: string) {
-  if (!agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
+async function verifyNative(path: string, embedding = false) {
+  if (embedding ? !/^llama-embedding(?:\.exe)?$/i.test(basename(path)) : !agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
   const file = await open(path, "r");
   try {
     const bytes = Buffer.alloc(4);
@@ -95,7 +95,38 @@ async function verifyNative(path: string) {
   } finally { await file.close(); }
 }
 
+const embeddings = new WeakMap<object, { file: string; check(): void }>();
+
+export async function embeddingProgram(vault: string) {
+  const windows = process.platform === "win32";
+  const directories = windows ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
+  for (const dir of directories) {
+    try {
+      const file = await outside(join(dir, windows ? "llama-embedding.exe" : "llama-embedding"), vault);
+      await access(file, windows ? 0 : 1);
+      return await verifyNative(file, true);
+    } catch (error) {
+      if (!absent(error) && !(error instanceof Refusal) && (error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+    }
+  }
+  return undefined;
+}
+
+export function embeddingCommand(file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand {
+  const files = Object.freeze({ "input.txt": texts.map(text => text.replace(/[\r\n]+/g, " ")).join("\n") });
+  embeddings.set(files, { file, check() {
+    if (!leaves()) throw new Refusal("changed", { en: "The source or model changed.", zh: "来源或模型已变。" });
+  } });
+  return { program: "llama-embedding", files, args: [] };
+}
+
 export async function entry(command: ProcessOpenCommand, vault?: string) {
+  const embedding = command.files && embeddings.get(command.files);
+  if (embedding && vault) {
+    const path = await embeddingProgram(vault);
+    if (!path) refused();
+    return { at: path, path, check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
+  }
   const { program, args } = command;
   if (!agents.test(basename(program)) && !script.test(program)) refused();
   const { at, file } = await locate(program, vault);

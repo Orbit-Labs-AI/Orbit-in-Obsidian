@@ -61,7 +61,7 @@ export class Meaning {
     this.#failures = 0;
     this.#waits = null;
     this.#context.work.forget(again);
-    if (!now) this.#questions.clear();
+    this.#questions.clear();
     const { device, me, workspace } = this.#context;
     this.#index.meaning({
       do: "meaning", home: digest(JSON.stringify([device, me, workspace.name])),
@@ -144,6 +144,7 @@ export class Meaning {
     if (signal.aborted) return null;
     try {
       const [vector] = await this.#chosen.within(QUESTION, on, signal, (code, asking) => code.make([words], "question", asking));
+      if (signal.aborted || this.#chosen.for(eye) !== on) return null;
       if (this.#waits && this.#works) this.#resume();
       return this.#questions.set(words, vector!);
     } catch { return signal.aborted ? null : "meaning-silent"; }

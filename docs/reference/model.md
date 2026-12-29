@@ -252,6 +252,68 @@ No input.
 }
 ```
 
+### Check the local search model (`model.local-info`)
+
+Checks the runtime, model size and free space on this computer without going online.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `localEmbeddings` |
+| Feature | `model.search-models` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `supported` | `boolean` | Yes | — |
+| `free` | `integer (>= 0)` | Yes | — |
+| `bytes` | `integer (>= 0)` | Yes | — |
+| `sha` | `string (<= 64)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
+### Manage the local search model (`model.manage-local`)
+
+Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only; uses `localEmbeddings` |
+| Feature | `model.search-models` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `enum: review \| install \| remove` | Yes | — |
+| `ticket` | `string (<= 80)` | No | Download confirmation or SHA-256 of the file to remove |
+
+#### Answer
+
+`object | null`
+
+#### Example
+
+```json
+{
+  "input": {
+    "action": "review"
+  }
+}
+```
+
 ### Reserve what a request can cost (`model.reserve-request`)
 
 Checks the terms once more before a request is sent, and records it at the most it can write and cost.
