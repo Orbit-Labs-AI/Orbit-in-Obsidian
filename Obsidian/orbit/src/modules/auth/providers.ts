@@ -76,8 +76,17 @@ export const ownServer = ({ provider: id, providerName: name, keyAt: address }: 
   id, name, address, begins: [], list: { path: "/models", holds: "data", missing: true },
   signIn: key => ({ authorization: `Bearer ${key}` }), refuses: status => status === 401,
 });
+function isJsonObject(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && Object.keys(parsed).length > 0;
+  } catch { return false; }
+}
 export const loginMaterial = (text: string): boolean =>
-  /(?:sk-ant-o(?:at|rt)\d*-|gh[our]_|github_pat_|ya29\.|1\/\/|eyJ[\w-]+\.eyJ[\w-]+\.|\bBearer\s|"(?:access|refresh|access_token|refresh_token|session_token|id_token)"\s*:)/i.test(text);
+  /(?:sk-ant-o(?:at|rt)\d*-|gh[our]_|github_pat_|ya29\.|1\/\/|eyJ[\w-]+\.eyJ[\w-]+\.|\bBearer\s|(?:^|[\s"'=:,;])(?:rt_[A-Za-z0-9._-]{8,}|sess-[A-Za-z0-9._-]{8,})|(?:__Secure-|__Host-)[A-Za-z0-9._-]+=|\b(?:Set-)?Cookie\s*:|(?:^|[\s"'`])[A-Za-z0-9._-]+=[^;\s]+;\s*[A-Za-z0-9._-]+=[^;\s]+|"(?:access|refresh|access_token|refresh_token|session_token|id_token|oauth|cookies?|credentials|token)"\s*:)/i.test(text)
+  || isJsonObject(text);
 export const looksLikeKey = (text: string): boolean => loginMaterial(text) || /(?:^|\s)sk-/.test(text) || providers.some(({ begins }) => begins.some(start => text.includes(start)));
 export const ownerOf = (key: string): Pick<Provider, "id" | "name"> | undefined => key.startsWith("sk-kimi-") ? kimiCode : providers.find(({ begins }) => begins.some(start => key.startsWith(start)));
 

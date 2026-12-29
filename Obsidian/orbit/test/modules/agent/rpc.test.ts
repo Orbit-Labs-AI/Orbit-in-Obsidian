@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { probes, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
+import { probes, programs, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask, listTasks } from "../../../src/contracts/task.ts";
 import { outside } from "../../../src/contracts/tool.ts";
 import { contract, give, implement, type Module, type Speaker } from "../../../src/kernel/index.ts";
@@ -48,7 +49,15 @@ async function doorway(t: TestContext) {
   return { calls, opened, part };
 }
 
-const select = (at: Desk, pi: PiSelection) => at.real(at.orbit.me.call(scanPrograms, { kinds: ["pi"], pi }, { press: at.orbit.press() }));
+const piFolderAt = (at: Desk, pi: PiSelection) => {
+  const owner = piOwner({ device: at.orbit.store.device, me: at.orbit.person });
+  const prior = at.orbit.me.get(programs, `program:pi-${owner}`)?.pi;
+  return folderFor(owner, selectPi(prior, pi));
+};
+const select = (at: Desk, pi: PiSelection, create = true) => {
+  if (create) mkdirSync(join(at.dir, piFolderAt(at, pi).slice(2)), { recursive: true });
+  return at.real(at.orbit.me.call(scanPrograms, { kinds: ["pi"], pi }, { press: at.orbit.press() }));
+};
 const checks = (at: Desk) => at.seen().flatMap(one => one.checked?.includes("auth") ? [one.checked] : []);
 
 test("Pi checks a subscription locally, asks only its own model and stops on sign-out without falling back", { tags: ["agent.programs"] }, async t => {
@@ -128,6 +137,26 @@ test("Pi status containing credentials is rejected without forwarding or recordi
   const saved: unknown[] = [at.seen(), profile, at.orbit.problems];
   for (const disk of [at.device.disk, at.device.local]) for (const file of disk.names()) saved.push(disk.peek(file));
   assert.equal(JSON.stringify(saved).includes("synthetic-private-value"), false);
+});
+
+test("a missing Pi profile folder fails closed on check and before RPC without creating it", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t);
+  await at.install("pi");
+  const slot0 = join(at.dir, piFolderAt(at, { slot: 0 }).slice(2));
+  rmSync(slot0, { recursive: true, force: true });
+  await at.check();
+  assert.equal(existsSync(slot0), false);
+  assert.equal((await at.about("pi")).act, "check");
+  await assert.rejects(at.connect("pi"), { code: "not-connected" });
+  mkdirSync(slot0, { recursive: true });
+  await at.check();
+  await at.connect("pi");
+  rmSync(slot0, { recursive: true, force: true });
+  const before = at.starts(), request = await at.ask("pi", "missing-dir");
+  assert.equal(await at.sends(request), null);
+  assert.equal((await at.over(request))[1], "signed-out");
+  assert.equal(at.starts(), before);
+  assert.equal(existsSync(slot0), false);
 });
 
 test("Pi answers over RPC without any tool, on the model that was chosen from its own list", { tags: ["agent.programs"] }, async t => {

@@ -228,9 +228,14 @@ test("a different member on the same device cannot list, spend, replace or delet
 
 test("a Pi credential, OAuth bearer or session export is not an API key or an account name", { tags: ["auth.api-key"] }, async () => {
   const it = await open();
-  for (const token of ["sk-ant-oat01-test-only", "gho_exampleonly", "ya29.exampleonly", "eyJabc.eyJabc.signature", '{"type":"oauth","access":"example"}']) {
-    await rejects(it.connect(token), code("bad-key"));
-    await rejects(it.connect(other, token), code("name-is-key"));
+  for (const token of [
+    "sk-ant-oat01-test-only", "gho_exampleonly", "ya29.exampleonly", "eyJabc.eyJabc.signature",
+    '{"type":"oauth","access":"example"}', '{"provider":"openai-codex","token":"synthetic"}',
+    "rt_synthetic_openai_refresh_token_12345", "sess-synthetic-openai-session-12345",
+    "__Secure-1PSID=g.a000syntheticcookievalue", "tid=abc123;exp=1999999999;sku=plus",
+  ]) {
+    await rejects(it.connect(token), code("bad-key"), token);
+    await rejects(it.connect(other, token), code("name-is-key"), token);
   }
   deepStrictEqual([await it.list(), it.vault.raw.size, it.providers.asked.length], [[], 0, 0]);
   await it.here.close();

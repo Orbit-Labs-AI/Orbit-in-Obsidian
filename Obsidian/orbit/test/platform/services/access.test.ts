@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probes } from "../../../src/contracts/crew.ts";
+import { agentModule } from "../../../src/contracts/agent.ts";
+import { connectProgram, probes, scanPrograms } from "../../../src/contracts/crew.ts";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
-import { contract, flag, implement, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, offer, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
+import { createFakeProcesses } from "../../kit/services/processes.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
@@ -143,14 +145,62 @@ test("usage has one receiver and method, and loses its one route the moment repo
   assert.equal(sent.length, 1);
 });
 
-test("the chosen program check can probe versions but cannot start an agent", { tags: ["host.offline-default", "agent.programs"] }, async () => {
+test("the chosen program check can probe versions and scoped Pi checks but not unscoped models or an agent", { tags: ["host.offline-default", "agent.programs"] }, async () => {
   const { sent, programs } = device();
   const scan = programs.for(call("agent", "agent.scan-programs"));
+  const folder = "~/.orbit-pi-12345678901234567890";
   await scan.run({ program: "program", args: ["--version"] }, signal);
-  await scan.run({ program: "program", args: probes.models }, signal);
+  await scan.run({ program: "program", args: ["--agent-dir", folder, ...probes.models] }, signal);
+  await scan.run({ program: "program", args: ["--agent-dir", folder, "auth", "check", "--provider", "openai-codex", "--json", "--no-refresh"] }, signal);
+  await assert.rejects(scan.run({ program: "program", args: probes.models }, signal), denied);
   await assert.rejects(scan.run({ program: "program", args: ["work"] }, signal), denied);
   await assert.rejects(scan.run({ program: "program", args: ["--list-models"] }, signal), denied);
   assert.throws(() => scan.open({ program: "program", args: [] }, signal), denied);
   await assert.rejects(programs.for(call("other", "agent.scan-programs")).run({ program: "program", args: ["--version"] }, signal), denied);
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
+});
+
+test("another member on a shared device does not inherit a connected Pi DeviceAccess grant", { tags: ["host.offline-default", "agent.programs"] }, async t => {
+  const world = new World(21);
+  const agent = modules.find(({ of }) => of === agentModule)!;
+  const here = new Device(world, [agent], "ada");
+  const life = new AbortController();
+  const access = new DeviceAccess();
+  const fake = createFakeProcesses({
+    signal: life.signal,
+    async run({ args }) {
+      if (args.includes("--version")) return { program: "/opt/bin/pi", code: 0, out: new TextEncoder().encode("1.12.0\n"), err: "" };
+      if (args.includes("--list-models")) return { program: "/opt/bin/pi", code: 0, out: new TextEncoder().encode("provider model context max-out thinking images\nlocal m 32K 8K no no\n"), err: "" };
+      return { program: "/opt/bin/pi", code: 0, out: new Uint8Array(), err: "" };
+    },
+    open() {
+      return { ended: Promise.resolve(0), out: (async function* () {})(), async write() {}, async closeInput() {} };
+    },
+  });
+  t.after(async () => { access.dispose(); life.abort(); await fake.dispose(); });
+  const baseHost = here.host.bind(here), baseSetup = here.setup.bind(here);
+  const startAs = async (person: string) => {
+    here.host = () => ({ ...baseHost(), profile: { prefix: "" } });
+    here.setup = () => ({ ...baseSetup(), person, services: [offer(processes, access.processes(fake.service))] });
+    here.orbit = await world.finish(Orbit.open(here.host(), [agent], here.setup()));
+    await world.finish(here.orbit.caughtUp());
+    access.attach(here.orbit);
+    await world.run();
+    await new Promise(setImmediate);
+  };
+  await startAs("ada");
+  const scanned = (await world.finish(here.orbit.me.call(scanPrograms, { kinds: ["pi"] }, { press: here.orbit.press() }))).out.programs;
+  const piRow = scanned.find(p => p.kind === "pi")!;
+  await world.finish(here.orbit.me.call(connectProgram, { kind: "pi", notice: piRow.notice.id }, { press: here.orbit.press() }));
+  await world.run();
+  await here.close();
+  await startAs("bob");
+  const bobProc = access.processes(fake.service).for({
+    by: { person: "bob" }, module: "agent", signal: life.signal, via: "window", pressed: false, takePress: () => false,
+  });
+  await assert.rejects(async () => {
+    const h = bobProc.open({ program: "/opt/bin/pi", args: ["--agent-dir", "~/.orbit-pi-12345678901234567890", "--mode", "rpc"] }, life.signal);
+    await h.ended;
+  }, error => error instanceof Refusal && error.code === "off");
+  await here.close();
 });
