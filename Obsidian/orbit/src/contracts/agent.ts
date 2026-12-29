@@ -11,7 +11,7 @@ import { below, comments, threads, visibleComment, visibleThread, type CommentKe
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
-import { eraseCopies } from "./erase.ts";
+import { eraseCopies, type EraseCopyData, type EraseCopyScrubber } from "./erase.ts";
 import { asked, digestOf, isWhole, stops, type Ask, type CannotAsk, type Handle, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
 
 export const BUILT_IN = "alphaino";
@@ -656,6 +656,27 @@ export const purgeAnswers = operation({
   refuses: { "not-trusted": refusals["not-trusted"] },
 });
 
+export const requestCopies = point<EraseCopyData, EraseCopyScrubber>({
+  id: "agent.request-copies", feature: "store.erase-copies", eager: true,
+  name: { zh: "抹除请求的本机副本", en: "Erase local copies of a request" },
+});
+
+export const purgeAskBack = operation({
+  id: "agent.purge-ask-back", feature: "agent.ask-back", does: "write", silent: true, agent: "never",
+  name: { zh: "抹除请求的追问", en: "Erase a follow-up question" },
+  what: { zh: "彻底抹除请求时，清理这台设备上的追问和答复。", en: "Remove the question and reply on this device when its request is erased." },
+  input: shape({ askBack: key("ask-back") }), writes: [writes(askBacks, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
+export const purgeProposal = operation({
+  id: "agent.purge-proposal", feature: "agent.proposals", does: "write", silent: true, agent: "never",
+  name: { zh: "抹除请求的修改建议", en: "Erase a proposed change" },
+  what: { zh: "彻底抹除请求时，清理这台设备上的修改建议。", en: "Remove the proposed change on this device when its request is erased." },
+  input: shape({ proposal: key("proposal") }), writes: [writes(proposals, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
 export const purgeRequests = operation({
   id: "agent.purge-requests",
   feature: "agent.progress",
@@ -711,10 +732,10 @@ export const agentModule = contract({
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
-    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, startRequest, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
+    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeAskBack, purgeProposal, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, startRequest, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
   },
   signals: [requestEnded],
-  points: [answering, belowAnswer, consents, desk, drivers, permission, programsHere, requestsView, runJournal],
+  points: [answering, belowAnswer, consents, desk, drivers, permission, programsHere, requestCopies, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
@@ -722,7 +743,7 @@ export const agentModule = contract({
     give(eraseCopies, {
       id: "agent.erase-copies",
       feature: "store.erase-copies",
-      data: { collections: [requests.id, answers.id], label: { en: "Agent requests and kept answers", zh: "Agent 请求与保留回答" } },
+      data: { collections: [requests.id, answers.id, askBacks.id, proposals.id], label: { en: "Agent requests, answers, questions and proposals", zh: "Agent 请求、回答、追问和修改建议" } },
     }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: { name: { zh: "Agent 请求", en: "Agent requests" } } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),

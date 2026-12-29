@@ -7,7 +7,7 @@ import { compare, plain, timeOf, UUID } from "./old.ts";
 export const personal = /^Orbit\/data\/comments\/.+\.json$/;
 export const hints = /\/(?:state\/)?anchors\/[^/]+\.json$/i;
 export const purges = /\/(?:log\/)?purged\/[^/]+\.json$/i;
-export const adminReceipts = /\/(?:log\/)?admin\/[^/]+\/[^/]+\.json$/i;
+export const adminReceipts = /\/(?:log\/)?admin\/(?:[^/]+\/)?[^/]+\.json$/i;
 export const acceptsPost = (path: string, event?: string) => event === "comment" || personal.test(path);
 export const acceptsAdmin = (path: string, event?: string) => adminReceipts.test(path) && event === "admin:comment";
 export const earlier = (a: OldEvent, b: OldEvent) => timeOf(a.at) - timeOf(b.at) || compare(b.id, a.id);
@@ -98,15 +98,15 @@ export interface DiscussionResult {
   purgedOrphans: { post: Post; rootId: string; place: string; hidden: boolean; at: string }[];
   privatePathOf(id: string): string | undefined;
 }
-interface AdminReceipt {
+export interface AdminReceipt {
   event: string; entity: string; entityId: string; admin: string; owner: string; at: string;
 }
 type Extra = (file: OldFile, value: Record<string, unknown>, privatePathOf: (id: string) => string | undefined) => boolean;
 
-function validAdminReceipt(v: unknown): v is AdminReceipt {
+export function validAdminReceipt(v: unknown, entity: "comment" | "decision" = "comment"): v is AdminReceipt {
   if (!plain(v)) return false;
   if (Object.keys(v).sort().join(",") !== "admin,at,entity,entityId,event,owner,schema") return false;
-  return v.schema === 1 && validId(v.event) && v.entity === "comment" && validId(v.entityId)
+  return v.schema === 1 && validId(v.event) && v.entity === entity && validId(v.entityId)
     && login(v.admin) && login(v.owner) && v.admin !== v.owner && typeof v.at === "string" && Number.isFinite(timeOf(v.at));
 }
 
@@ -314,6 +314,7 @@ export async function discussions(
         continue;
       }
       place = path;
+      await source.ensure?.(path, root!.state.heads[0]!.at);
       const file = source.file(path, root!.state.heads[0]!.at);
       hidden = isPrivatePath(source, path, root!.state.heads[0]!.at);
       on = file;

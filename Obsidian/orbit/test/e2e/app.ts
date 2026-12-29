@@ -16,29 +16,6 @@ const packageRoot = resolve(import.meta.dirname, "../..");
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const leaseFilename = ".orbit-app-lease.json";
 const defaultDeadlineMs = 120_000;
-/** Obsidian's iOS emulation reads the workspace root in the frame after a resize, and the root is empty until the layout is set; frames asked for meanwhile wait for it. */
-const framesWaitForRoot = `(() => {
-  if (window.__orbitFramesWait) return;
-  window.__orbitFramesWait = true;
-  const asked = window.requestAnimationFrame.bind(window), cancelled = window.cancelAnimationFrame.bind(window);
-  const opened = () => { const { app } = window; return !app?.isMobile || !app.workspace || !!app.workspace.rootSplit; };
-  const waiting = new Map();
-  let timer = 0, next = 0;
-  const flush = () => {
-    if (!opened()) return;
-    clearInterval(timer);
-    timer = 0;
-    const now = performance.now();
-    for (const [id, work] of [...waiting]) { waiting.delete(id); work(now); }
-  };
-  window.requestAnimationFrame = work => {
-    if (opened()) return asked(work);
-    waiting.set(--next, work);
-    timer ||= setInterval(flush, 4);
-    return next;
-  };
-  window.cancelAnimationFrame = id => { if (waiting.delete(id)) return; cancelled(id); };
-})();`;
 const defaultPollMs = 150;
 const storageWaitMs = 15_000;
 
@@ -563,7 +540,6 @@ export class OrbitAppSession {
       for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
       this.assertWithinDeadline("openVault");
       await host.openVault();
-      await host.cdp!.send("Page.addScriptToEvaluateOnNewDocument", { source: framesWaitForRoot });
       for (const row of await profileProcesses(this.userdata)) this.#ownedPids.add(row.pid);
 
       const enableOrbit = options.enableOrbit ?? false;

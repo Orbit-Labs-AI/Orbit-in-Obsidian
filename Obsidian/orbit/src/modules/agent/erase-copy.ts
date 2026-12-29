@@ -1,11 +1,10 @@
-import { purgeAnswers, purgeRequests, requests, type RequestRow } from "../../contracts/agent.ts";
+import { askBacks, proposals, purgeAnswers, purgeAskBack, purgeProposal, purgeRequests, requestCopies, requests, type AskBackRow, type ProposalRow, type RequestRow } from "../../contracts/agent.ts";
 import { answers, type KeptAnswer } from "../../contracts/answer.ts";
-import { eraseRequestKeys, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
-import type { RequestKey } from "../../contracts/mention.ts";
+import { eraseRequestKeys, eraseRows, stepReferences, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 
-function requestMatches(row: RequestRow, exact: ReadonlySet<string>, derivedRequests: ReadonlySet<string>): boolean {
-  if (exact.has(row.request) || derivedRequests.has(row.request)) return true;
+function requestMatches(row: RequestRow, exact: ReadonlySet<string>, matched: ReadonlySet<string>): boolean {
+  if (exact.has(row.request) || matched.has(row.request)) return true;
   if (row.answer && exact.has(row.answer)) return true;
   if (row.run && exact.has(row.run)) return true;
   for (const item of row.on) {
@@ -14,13 +13,7 @@ function requestMatches(row: RequestRow, exact: ReadonlySet<string>, derivedRequ
   return false;
 }
 
-function answerMatches(
-  row: KeptAnswer,
-  matchedRequests: ReadonlySet<string>,
-  exact: ReadonlySet<string>,
-  derivedRequests: ReadonlySet<string>,
-): boolean {
-  if (matchedRequests.has(row.request) || exact.has(row.request) || derivedRequests.has(row.request)) return true;
+function answerMatches(row: KeptAnswer, exact: ReadonlySet<string>): boolean {
   if (row.answer && exact.has(row.answer)) return true;
   for (const src of row.sources ?? []) {
     if (exact.has(src)) return true;
@@ -35,31 +28,55 @@ function answerMatches(
 }
 
 export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
-  const findMatches = (targets: readonly EraseRecordTarget[], matchedRequests = new Set<RequestKey>()) => {
+  const matches = (targets: readonly EraseRecordTarget[]) => {
+    const { exact: keys } = eraseRequestKeys(targets);
+    return (row: AskBackRow | ProposalRow) => keys.has(row.request) || !!row.run && keys.has(row.run)
+      || "steps" in row && stepReferences(keys, row.steps);
+  };
+  const questions = eraseRows<AskBackRow>(context, {
+    all: () => context.all(askBacks), current: row => context.get(askBacks, row.askBack), matches,
+    remove: (caller, row) => caller.call(purgeAskBack, { askBack: row.askBack }, { expect: row.$.revision }),
+  });
+  const changes = eraseRows<ProposalRow>(context, {
+    all: () => context.all(proposals), current: row => context.get(proposals, row.proposal), matches,
+    remove: (caller, row) => caller.call(purgeProposal, { proposal: row.proposal }, { expect: row.$.revision }),
+  });
+  const copies = async function* (original: readonly EraseRecordTarget[], matched: ReadonlySet<string>) {
+    if (!original.length) return;
+    const targets = [...original, ...[...matched].map(id => ({ in: requests.id, id }))];
+    const items: Promise<EraseCopyScrubber>[] = [];
+    context.items(requestCopies, all => {
+      for (const item of all) items.push(item.load());
+    })();
+    for (const scrubber of [...await Promise.all(items), questions, changes]) yield { scrubber, targets };
+  };
+  const findMatches = (targets: readonly EraseRecordTarget[], matchedRequests: Set<string>) => {
     const { exact, derivedRequests } = eraseRequestKeys(targets);
     if (!exact.size) return { requestRows: [] as RequestRow[], answerRows: [] as KeptAnswer[] };
+    for (const request of derivedRequests) matchedRequests.add(request);
+    const answerRows = [...context.all(answers)];
+    for (const row of answerRows) if (answerMatches(row, exact)) matchedRequests.add(row.request);
     const requestRows: RequestRow[] = [];
     for (const row of context.all(requests)) {
-      if (requestMatches(row, exact, derivedRequests)) {
+      if (requestMatches(row, exact, matchedRequests)) {
         matchedRequests.add(row.request);
         requestRows.push(row);
       }
     }
-    const answerRows: KeptAnswer[] = [];
-    for (const row of context.all(answers)) {
-      if (answerMatches(row, matchedRequests, exact, derivedRequests)) answerRows.push(row);
-    }
-    return { requestRows, answerRows };
+    return { requestRows, answerRows: answerRows.filter(row => matchedRequests.has(row.request)) };
   };
 
   return {
-    count(targets) {
-      const { requestRows, answerRows } = findMatches(targets);
-      return requestRows.length + answerRows.length;
+    async count(targets) {
+      const matched = new Set<string>();
+      const { requestRows, answerRows } = findMatches(targets, matched);
+      let total = requestRows.length + answerRows.length;
+      for await (const copy of copies(targets, matched)) total += await copy.scrubber.count?.(copy.targets) ?? 0;
+      return total;
     },
     async scrub(targets, signal) {
       signal.throwIfAborted();
-      const matched = new Set<RequestKey>();
+      const matched = new Set<string>();
       let scrubbed = 0;
       const purge = async <Row extends RequestRow | KeptAnswer>(
         rows: readonly Row[],
@@ -74,6 +91,10 @@ export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
         signal.throwIfAborted();
         const { requestRows, answerRows } = findMatches(targets, matched);
         try {
+          for await (const copy of copies(targets, matched)) {
+            signal.throwIfAborted();
+            scrubbed += (await copy.scrubber.scrub(copy.targets, signal)).scrubbed;
+          }
           await purge(answerRows, async rows => {
             const { out } = await context.work.run({ lane: "now", from: context.own }, caller =>
               caller.call(purgeAnswers, { answers: rows.map(row => row.request) }, { expect: rows.map(row => row.$.revision) }));

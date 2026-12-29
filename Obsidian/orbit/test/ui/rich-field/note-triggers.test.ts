@@ -225,6 +225,19 @@ test("a failing find leaves the next trigger on the same character available", {
   list.close();
 });
 
+test("an async find that yields nothing leaves the next trigger on the same character available", { tags: ["editor.insert-menu"] }, async () => {
+  const fake = makeFakeView("/chart", 6);
+  const list = new Triggers({ workspace: {} } as App);
+  const calls: string[] = [];
+  list.add({ id: "decision.slash", opens: "/", async find() { calls.push("decision.slash"); return []; }, show() {}, text: () => "" });
+  list.add({ id: "genui.insert", opens: "/", async find() { calls.push("genui.insert"); return ["chart"]; }, show() {}, text: item => item });
+  assert.ok(list.onTrigger({ line: 0, ch: 6 }, fake.editor));
+  const rows = await list.getSuggestions() as { trigger: { id: string }; item: string; query: string }[];
+  assert.deepEqual(rows.map(row => [row.trigger.id, row.item, row.query]), [["genui.insert", "chart", "chart"]]);
+  assert.deepEqual(calls, ["decision.slash", "genui.insert"]);
+  list.close();
+});
+
 test(
   "slash textCommands opens in notes as well as fields and allows only safe text-insert commands",
   { tags: ["editor.insert-menu"] },

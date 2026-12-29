@@ -103,7 +103,7 @@ try {
   const list = async () => JSON.parse(await readFile(listPath, "utf8")) as string[];
   await settled();
   await open();
-  await host.waitFor(() => /not both ready|尚未全部就绪|not finished saving|尚未保存/.test(document.body.innerText), [], { timeout: 6000, label: "preview refusal" });
+  await host.waitFor(() => /cannot yet import|还不能导入|not ready for the switch|还不能由新版接管|not confirmed running|尚未确认|not finished saving|尚未保存/.test(document.body.innerText), [], { timeout: 6000, label: "preview refusal" });
   console.log("closed", await dialog());
   assert.ok(!(await dialog()).join("").match(/Switch and reload|切换并重新加载/));
   await close();

@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a computer, use the status line to see what will change; where Obsidian hides the status bar (phones), a lasting toast offers “Review” to open the switch dialog. This build offers a preview only: it cannot yet verify the record importer and sync carrier, so keep using the old plugins. Old plugins stay installed and off in Settings → Community plugins after a switch; turning one back on pauses Orbit automatically, and uninstalling the old plugin folders ends the legacy line. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
+If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a computer, use the status line to see what will change; where Obsidian hides the status bar (phones), a lasting toast offers “Review” to open the switch dialog. The dialog names the first missing reader or sync requirement. It offers **Switch and reload** only after every reader is registered, sync is ready, nothing is waiting to be sent, and the plugin list stays on this device. Old plugins stay installed and off in Settings → Community plugins after a switch; turning one back on pauses Orbit automatically, and uninstalling the old plugin folders ends the legacy line. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
 
 ## On this device
 
@@ -18,13 +18,17 @@ Open the device list in the switch dialog to check versions and format compatibi
 
 ## Operations and tests
 
+Before preparing tasks, comments and access rules, the import reads the earlier protection rules, registers file moves in both stores and assigns keys only to notes those records reference. A preview does not create keys.
+
 When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running, and `transfer.open` opens the dialog. There is no switch-back operation, automatic recovery operation or shared transition record.
 
 With Orbit awake, choose **Check only** to count the historical records. Review the counts before pressing **Import records**. If the import stops, repeat the check and continue. The source files stay as they are. The import runs only on request; it does not follow later edits by an old plugin. **Needs review** shows unreadable or conflicting records on this device. **Reviewed, leave unchanged** dismisses one without changing the original.
 
+A matching decision receipt identifies the administrator who edited it. A deletion receipt from the original owner keeps an earlier decision deleted. Both monthly JSON task metadata and JSONL logs use the same writer checks.
+
 Old page history can identify the last name of a moved note and who deleted one. A replacement at the same path remains a separate note. Importing an archive does not move any files. Preview the restore and confirm it on this device. A partial operation stays for review. Earlier member labels are local history, not proof of membership or device trust.
 
-Choose **Import old drafts on this device** to recover unsent comments, discussion replies and personal drafts for the current account. Orbit leaves newer drafts in place, reports what it cannot import and does not send the words. Importing again does not restore a draft you deleted.
+Choose **Import old drafts on this device** to recover unsent comments, discussion replies and personal drafts for the current account. Orbit leaves newer drafts in place, reports what it cannot import and does not send the words. Importing again does not restore a draft you deleted. The report names earlier settings, layouts, tabs and outgoing queues that stay in place without quoting their contents. The record import also checks `.orbit-collab/events/` in team vaults.
 
 An agent can read progress (`transfer.status`), stop a run (`transfer.stop`) and list or dismiss nonprivate issues (`transfer.list-remarks` and `transfer.update-remark`). Starting a check or an import requires the person’s confirmation.
 
