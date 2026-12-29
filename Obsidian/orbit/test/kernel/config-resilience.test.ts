@@ -175,6 +175,10 @@ test("an invalid setting value in a record preserves the active valid value and 
   assert.equal(dev.orbit.me.setting(deviceWidth), 880);
   const reported = dev.orbit.problems.filter(p => p.where === "config.corrupt-guard");
   assert.equal(reported.length, 1);
+  await dev.close();
+  await dev.open();
+  assert.equal(dev.orbit.me.setting(deviceWidth), 880);
+  assert.equal(dev.orbit.me.explain(deviceWidth).wrote?.act, prevAct);
 
   await world.finish(dev.orbit.me.call(updateSettings, { set: { [deviceWidth.id]: null }, for: "device" }));
   assert.equal(dev.orbit.me.setting(deviceWidth), 600);

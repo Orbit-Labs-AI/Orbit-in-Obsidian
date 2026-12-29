@@ -20,11 +20,11 @@ const sync = async (hub, ...devices) => {
   }
 };
 
-test("A: a sole owner's historic five-dollar cap still applies after joining a team", async t => {
+test("A: a sole owner's historic five-dollar cap still applies after joining a team", { tags: ["model.cost-limit"] }, async t => {
   const { monthLimit, modelModule, choose, chooseAccount, status } = await import("../../../src/contracts/model.ts");
   const { workers } = await import("../../../src/contracts/services.ts");
   const { createFakeWorkers } = await import("../../../test/kit/services/workers.ts");
-  const { listsModels, sampleAccounts, putAccount } = await import("../../../test/kit/models.ts");
+  const { modelHost, listsModels, sampleAccounts, putAccount } = await import("../../../test/kit/models.ts");
   const { googleWork: work, googleOwn: own, neon } = await import("../../../test/modules/model/pi.ts");
   const world = new World(7);
   const older = contract({ id: "model", name: modelModule.name, settings: [{ ...monthLimit, for: "person" }] });
@@ -38,7 +38,7 @@ test("A: a sole owner's historic five-dollar cap still applies after joining a t
   const fake = createFakeWorkers({ signal: end.signal });
   fake.register("alphaino", listsModels);
   const model = { of: modelModule, load: () => import("../../../src/modules/model/index.ts") };
-  d.orbit = await world.finish(Orbit.open(d.host(), [model, sampleAccounts], { ...d.setup(), services: [offer(workers, fake.service)] }));
+  d.orbit = await world.finish(Orbit.open(d.host(), [model, sampleAccounts], { ...d.setup(), services: [offer(workers, fake.service), modelHost(end.signal, "computer")] }));
   t.after(async () => { await d.close(); end.abort(); });
   assert.equal(d.orbit.me.get(settings, "model@me").values[monthLimit.id], 5);
   const press = (op, input) => world.finish(d.orbit.me.call(op, input, { press: d.orbit.press() }));
@@ -50,7 +50,7 @@ test("A: a sole owner's historic five-dollar cap still applies after joining a t
   assert.equal(terms.month.limit, 5);
 });
 
-test("B: an out-of-range value from a previous build has the same last-good fallback live and after restart", async t => {
+test("B: an out-of-range value from a previous build has the same last-good fallback live and after restart", { tags: ["config.corrupt-guard"] }, async t => {
   const name = { en: "Width", zh: "宽度" };
   const width = max => setting({ id: "reader.width", feature: "config.corrupt-guard", name, what: name,
     level: "main", for: "team", type: whole(100, max), normal: 600 });
@@ -106,13 +106,13 @@ async function pair(t) {
   return { ...member, share, apply: () => world.finish(member.service.reconcile()) };
 }
 const appearance = ".obsidian/appearance.json";
-test("C: the live receiver applies an ordinary shared settings change without a manual reconcile", async t => {
+test("C: the live receiver applies an ordinary shared settings change without a manual reconcile", { tags: ["config.obsidian-shared"] }, async t => {
   const { data, share } = await pair(t);
   data.set(".obsidian/app.json", '{"strictLineBreaks":false}');
   await share("app.json", { strictLineBreaks: true });
   assert.equal(JSON.parse(data.get(".obsidian/app.json")).strictLineBreaks, true);
 });
-test("D: keep my appearance preserves my font size when it previously matched the team", async t => {
+test("D: keep my appearance preserves my font size when it previously matched the team", { tags: ["config.own-appearance"] }, async t => {
   const { d, data, share, apply } = await pair(t);
   await update(d, "device", keepOwnAppearance, true);
   data.set(appearance, JSON.stringify({ cssTheme: "Local", baseFontSize: 18 }));
@@ -122,7 +122,7 @@ test("D: keep my appearance preserves my font size when it previously matched th
   await apply();
   assert.deepEqual(JSON.parse(data.get(appearance)), { cssTheme: "Local", baseFontSize: 18 });
 });
-test("E: an incomplete local hotkeys file is not overwritten with only the team's keys", async t => {
+test("E: an incomplete local hotkeys file is not overwritten with only the team's keys", { tags: ["config.obsidian-shared"] }, async t => {
   const { data, share, apply } = await pair(t);
   const path = ".obsidian/hotkeys.json", partial = '{"mine:open":[{"modifiers":["Alt"],"key":"f"}],';
   data.set(path, partial);
@@ -130,7 +130,7 @@ test("E: an incomplete local hotkeys file is not overwritten with only the team'
   await apply();
   assert.equal([...data.values()].some(value => value.includes("mine:open")), true);
 });
-test("F: a member chooses the current team theme manually and does not get their former choice back", async t => {
+test("F: a member chooses the current team theme manually and does not get their former choice back", { tags: ["config.own-appearance"] }, async t => {
   const { d, data, share, apply } = await pair(t);
   await update(d, "device", keepOwnAppearance, true);
   data.set(appearance, JSON.stringify({ cssTheme: "Local" }));
@@ -145,7 +145,7 @@ const { monthLimit, longestAnswer, modelModule } = await import("../../../src/co
 const modelPrefs = inert(contract({ id: "model", name: modelModule.name, settings: [monthLimit, longestAnswer] }));
 const primary = "kernel/device.config.device-settings", backup = "kernel/backup/device.config.device-settings";
 
-test("G: one transient read outage cannot turn an unrelated edit into permanent loss of a saved spending cap", async t => {
+test("G: one transient read outage cannot turn an unrelated edit into permanent loss of a saved spending cap", { tags: ["config.corrupt-guard"] }, async t => {
   const world = new World(41), d = new Device(world, [modelPrefs]);
   await d.open();
   await update(d, "device", monthLimit, 5);
@@ -168,7 +168,7 @@ test("G: one transient read outage cannot turn an unrelated edit into permanent 
   assert.deepEqual([d.orbit.me.setting(monthLimit), ...retained], [5, true, true]);
 });
 
-test("H: a truncated backup alone does not displace the valid primary or its next edit", async t => {
+test("H: a truncated backup alone does not displace the valid primary or its next edit", { tags: ["config.corrupt-guard"] }, async t => {
   const world = new World(42), d = new Device(world, [modelPrefs]);
   const { writeWhole } = await import("../../../src/kernel/index.ts");
   await d.open();
@@ -187,7 +187,7 @@ test("H: a truncated backup alone does not displace the valid primary or its nex
   assert.equal(await world.finish(d.local.read(backup)), await world.finish(d.local.read(primary)));
 });
 
-test("I: a maintainer's lock takes precedence after receiver restart and unlocking restores the prior local value", async t => {
+test("I: a maintainer's lock takes precedence after receiver restart and unlocking restores the prior local value", { tags: ["config.team-policy"] }, async t => {
   const world = new World(43), hub = new Hub(world);
   const a = join(new Device(world, [modelPrefs], "lin"), "lin", "maintainer");
   const b = join(new Device(world, [modelPrefs], "ann"), "ann");
