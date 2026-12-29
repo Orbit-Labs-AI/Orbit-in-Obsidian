@@ -1,3 +1,5 @@
+import { noteTitle as noteNameOf } from "../../shared/path.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
@@ -5,7 +7,7 @@ import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
@@ -18,36 +20,11 @@ import { commentWindow, drawWindow, type Meant, type WindowInput } from "./windo
 import { unsentOn } from "./window/sending.ts";
 import { words } from "./window/words.ts";
 
-const noteNameOf = (path: string): string => {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
-};
-
 const dialogInput = (input: WindowInput): Record<string, Json> =>
   Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;
 
 const nameOf = ([zh, en]: Words) => ({ zh, en });
 const alike = (one: Evidence, other: Evidence) => one.version === other.version && one.span?.from === other.span?.from && one.span?.to === other.span?.to && one.sum === other.sum;
-
-/** The one code that a point has now. `ready` settles once it is known whether there is any. */
-function latest<Data, Code>(context: Context, point: Point<Data, Code>, changed: (code: Code | undefined) => void, matches: (data: Data) => boolean = () => true) {
-  let now: Code | undefined, turn = 0, known = false, tell = () => {};
-  const ready = new Promise<void>(resolve => { tell = resolve; });
-  const set = (code: Code | undefined) => {
-    known = true;
-    if (now !== code) { now = code; changed(code); }
-    tell();
-  };
-  const stop = context.items(point, items => {
-    const mine = ++turn, item = items.find(item => matches(item.data));
-    if (!item || item.code) return set(item?.code);
-    if (now) { now = undefined; changed(undefined); }
-    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); else tell(); }, () => { if (mine === turn) set(undefined); });
-  });
-  if (context.signal.aborted) tell();
-  context.defer(() => { turn += 1; stop(); tell(); });
-  return { ready, get now() { return now; }, get known() { return known || context.signal.aborted; } };
-}
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
@@ -55,14 +32,14 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const registerTick = state(0);
   const identityTick = state(0);
   const asker = state<Asker | null>(null);
-  latest(context, askingPoint, code => { asker.value = code ?? null; });
-  const identityPoint = latest(context, identityReads, () => { identityTick.value += 1; });
+  watchPoint(context, askingPoint, code => { asker.value = code ?? null; });
+  const identityPoint = watchPoint(context, identityReads, () => { identityTick.value += 1; });
   context.hear(identityChanged, () => { identityTick.value += 1; });
-  const register = latest(context, fileRegister, code => {
+  const register = watchPoint(context, fileRegister, code => {
     stopWatch?.();
     stopWatch = code?.watch(() => { registerTick.value += 1; });
     registerTick.value += 1;
-  }), anchors = latest(context, anchorsPoint, () => {
+  }), anchors = watchPoint(context, anchorsPoint, () => {
     registerTick.value += 1;
     for (const restart of readers) restart();
   });

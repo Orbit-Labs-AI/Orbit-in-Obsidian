@@ -32,7 +32,7 @@ PDF exports can keep readers moving inside the file, while links to outside note
 
 **Bookmarks from headings** starts on and creates a sidebar outline from your headings. Links to headings in the same note, footnotes, and other notes merged into the same PDF keep working inside the file.
 
-Under **More**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, the banner says **The PDF will hold the name of the vault and the paths of the linked notes.** Press **Text only** beside it before saving a file that leaves your vault.
+Under **More**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a quiet note beside **Export** warns that the PDF holds your vault name and linked note paths; press **Text only** in that line before saving a file that leaves your vault.
 
 ## Choose where the file goes
 
@@ -46,7 +46,7 @@ On a phone or tablet, there is no system save window. Orbit writes the `.docx` f
 
 When your layout is already settled, skip the preview window; when notes belong together, export a folder or selection in one run.
 
-On a computer, run **Export this note as last time** to go straight to the save window using your last PDF choices and folder. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. With separate files, the **Pages** control is hidden. Closing the window stops the batch after the current note finishes.
+On a computer, run **Export this note as last time** to go straight to the save window using your last PDF choices and folder. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **one file** or **one file for each note**. With separate files, the **Pages** control is hidden. Closing the window stops the batch after the current note finishes.
 
 On a computer, **Replace built-in PDF export** starts on in **Writing and export**, routing Obsidian's own PDF export command and note menu to Orbit. Turn it off to restore Obsidian's dialog; Orbit's **Export…** stays in the note menu. Orbit remembers your dialog choices and last save folder on this device.
 

@@ -1380,6 +1380,7 @@
   "git.interrupted-pull",
   "git.letter-case-rename",
   "git.linked-folder",
+  "git.live-backup",
   "git.name-clash",
   "git.obsidian-git-handover",
   "git.own-repository",
