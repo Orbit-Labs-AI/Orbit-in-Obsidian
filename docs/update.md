@@ -17,8 +17,8 @@ Replacing the three plugin files leaves your Markdown notes and the `Orbit/` rec
 
 ### What stays intact (verified scope)
 
-- Updating from preview `c129edc97` to `b845c33c1` was walked in isolated Obsidian: tasks, comments, decisions, reviews, inbox items, saved views, unsent drafts, and disabled feature switches all stayed intact.
-- Upgrading from `b845c33c1` to the next preview build has not yet been walked end to end in real Obsidian; check the release notes accompanying each zip for the exact verified upgrade path before updating.
+- In an isolated Obsidian test, upgrading from the fourth preview to the fifth preserved tasks, comments, decisions, reviews, inbox items, saved views, unsent drafts, and the choice of which features to disable.
+- The upgrade from the fifth preview to the next one has not been verified end to end in Obsidian. Before updating, check the release notes for your archive to see which upgrades were tested.
 
 ## Moving from earlier multi-plugin setups
 
@@ -34,7 +34,7 @@ The unified plugin recognizes these former plugin IDs (`Obsidian/orbit/src/modul
 | Former Personal setup (`orbit-personal`) | `orbit-personal`, `orbit-board`, `orbit-notify`, `orbit-split-explorer`, `orbit-diagrams`, `orbit-pdf`, plus optional `orbit-projects` and `orbit-tweet-card` |
 | Retired earlier IDs | `orbit-service`, `orbit-core-service` |
 
-### Current status in preview `b845c33c1`
+### Migration in the current preview
 
 Automatic migration is not ready for daily use in this preview build. If any recognized legacy plugin is enabled in `.obsidian/community-plugins.json`, the new `orbit` plugin deliberately stays asleep at startup without starting its kernel, views, commands, or writers (`Obsidian/orbit/src/modules/transfer/README.md`). It never enables or disables another plugin silently in a running window.
 
