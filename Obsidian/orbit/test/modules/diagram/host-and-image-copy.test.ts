@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 import type { App } from "obsidian";
 import type { Clipboard } from "../../../src/contracts/services.ts";
 import type { Language } from "../../../src/kernel/index.ts";
@@ -474,7 +474,166 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       delete (globalThis as any).__notices;
       delete (globalThis as any).__onLoadMermaid;
       delete (globalThis as any).__onModalOpen;
-      hooks.deregister();
     }
+  });
+
+  test("opening and closing a note with heatmaps 50 times leaves zero observers or handles behind", { tags: ["diagram.heatmap", "diagram.lazy", "diagram.no-trace"] }, async () => {
+    const runCycles = async (withMutationObserver: boolean) => {
+      const doc = new FakeDoc();
+      const ioInstances: { cb: (entries: any[]) => void; observed: Set<any>; disconnected: boolean }[] = [];
+      const roInstances: { cb: (entries: any[]) => void; observed: Set<any>; disconnected: boolean }[] = [];
+      const moInstances: { cb: (records: any[]) => void; target: any; disconnected: boolean }[] = [];
+      const win: any = {
+        innerHeight: 800,
+        devicePixelRatio: 1,
+        getComputedStyle: () => ({ color: "#222222", fontFamily: "sans-serif", paddingLeft: "0", paddingRight: "0", backgroundColor: "#ffffff", getPropertyValue: () => "" }),
+        IntersectionObserver: class {
+          inst: any;
+          constructor(cb: any) { this.inst = { cb, observed: new Set(), disconnected: false }; ioInstances.push(this.inst); }
+          observe(el: any) { this.inst.observed.add(el); }
+          unobserve(el: any) { this.inst.observed.delete(el); }
+          disconnect() { this.inst.disconnected = true; this.inst.observed.clear(); }
+        },
+        ResizeObserver: class {
+          inst: any;
+          constructor(cb: any) { this.inst = { cb, observed: new Set(), disconnected: false }; roInstances.push(this.inst); }
+          observe(el: any) { this.inst.observed.add(el); }
+          disconnect() { this.inst.disconnected = true; this.inst.observed.clear(); }
+        },
+        ...(withMutationObserver ? {
+          MutationObserver: class {
+            inst: any;
+            constructor(cb: any) { this.inst = { cb, target: null, disconnected: false }; moInstances.push(this.inst); }
+            observe(target: any) { this.inst.target = target; }
+            disconnect() { this.inst.disconnected = true; this.inst.target = null; }
+          },
+        } : {}),
+      };
+      doc.defaultView = win;
+
+      const origDOMParser = globalThis.DOMParser;
+      const origDocument = globalThis.document;
+      (globalThis as any).__testDoc = doc;
+      (globalThis as any).document = doc;
+      (globalThis as any).DOMParser = class {
+        parseFromString(html: string) {
+          const root = doc.createElement("div") as FakeEl;
+          const svg = doc.createElement("svg") as FakeEl;
+          svg.textContent = html;
+          root.appendChild(svg);
+          return { body: root };
+        }
+      };
+
+      try {
+        const wsHandlers = new Map<string, ((...a: any[]) => void)[]>();
+        const emitWs = (ev: string) => { for (const fn of wsHandlers.get(ev) ?? []) fn(); };
+        const app: any = {
+          vault: { getName: () => "Vault", getRoot: () => ({ path: "", name: "", children: [] }), getAbstractFileByPath: () => null, on: () => ({}), offref() {} },
+          workspace: {
+            on: (ev: string, fn: any) => { const list = wsHandlers.get(ev) ?? []; list.push(fn); wsHandlers.set(ev, list); return { ev, fn }; },
+            offref: (ref: any) => { const list = wsHandlers.get(ref.ev); if (list) list.splice(list.indexOf(ref.fn), 1); },
+            onLayoutReady() {},
+            trigger() {},
+            iterateAllLeaves() {},
+          },
+        };
+        let peleAlive = 0;
+        let peleUpdates = 0;
+        const basePele: PeleEngine = {
+          mount(el: any, text: string) {
+            peleAlive += 1;
+            const svg = doc.createElement("svg") as FakeEl;
+            el.replaceChildren(svg);
+            let alive = true;
+            return {
+              source: text,
+              result: { svg: svg.outerHTML, width: 200, height: 100, type: "flowchart" },
+              update() { peleUpdates += 1; },
+              refresh() {},
+              destroy() { if (alive) { alive = false; peleAlive -= 1; } },
+            };
+          },
+          render() { return { svg: "<svg></svg>", width: 100, height: 100 }; },
+        };
+        const globalObj: Record<string, unknown> = { pele: basePele };
+        const runtime = createObsidianDiagramAdapter({ app: app as App, getLanguage: () => "en", globalObject: globalObj });
+        runtime.start();
+        const wrappedPele = globalObj["pele"] as PeleEngine;
+
+        const activeRo = () => roInstances.filter(i => !i.disconnected).length;
+        const activeIo = () => ioInstances.filter(i => !i.disconnected).length;
+        const activeMo = () => moInstances.filter(i => !i.disconnected).length;
+
+        const roBefore = activeRo();
+        const ioBefore = activeIo();
+        const moBefore = activeMo();
+        assert.equal(roBefore, 0);
+        assert.equal(ioBefore, 0);
+        assert.equal(moBefore, 0);
+        assert.equal(peleAlive, 0);
+
+        const detachedHeatmaps: FakeEl[] = [];
+        for (let i = 0; i < 50; i += 1) {
+          const leaf = doc.body.createDiv({ cls: "workspace-leaf-content" });
+          const view = leaf.createDiv({ cls: "markdown-preview-view" });
+          const peleHmEl = view.createDiv({ cls: "mermaid" });
+          const deferredHmEl = view.createDiv({ cls: "mermaid" });
+          const flowEl = view.createDiv({ cls: "mermaid" });
+          const fenceHmEl = view.createDiv();
+          const hmCtrl = new AbortController();
+
+          const h1 = wrappedPele.mount(peleHmEl, `heatmap\ncolumns [A, B]\nrow R${i} [1, 2]`, {});
+          const h2 = wrappedPele.mount(deferredHmEl, `heatmap\ncolumns [A, B]\nrow D${i} [3, 4]`, {});
+          const h3 = wrappedPele.mount(flowEl, `flowchart LR\nA${i}-->B${i}`, {});
+          const activeIoInst = ioInstances.find(inst => !inst.disconnected);
+          activeIoInst?.cb([
+            { target: peleHmEl, isIntersecting: true, boundingClientRect: { top: 40, bottom: 140 } },
+            { target: flowEl, isIntersecting: true, boundingClientRect: { top: 200, bottom: 300 } },
+          ]);
+          runtime.host.mountHeatmap(fenceHmEl, `columns [A, B]\nrow F${i} [5, 6]`, hmCtrl.signal);
+          detachedHeatmaps.push(peleHmEl, fenceHmEl);
+
+          leaf.remove();
+          if (i % 3 === 0) {
+            h1.destroy();
+            h2.destroy();
+            h3.destroy();
+            hmCtrl.abort();
+          } else if (withMutationObserver) {
+            for (const mo of [...moInstances]) if (!mo.disconnected) mo.cb([{ removedNodes: [leaf] }]);
+          } else {
+            emitWs("layout-change");
+          }
+        }
+
+        assert.equal(activeRo(), roBefore, "ResizeObservers must return to baseline after 50 open/close cycles");
+        assert.equal(activeIo(), ioBefore, "IntersectionObservers must return to baseline after 50 open/close cycles");
+        assert.equal(activeMo(), moBefore, "MutationObservers must return to baseline after 50 open/close cycles");
+        assert.equal(peleAlive, 0, "Pele handles must return to baseline after 50 open/close cycles");
+
+        const updatesBefore = peleUpdates;
+        const svgCountBefore = detachedHeatmaps.map(el => el.querySelector("svg"));
+        emitWs("css-change");
+        runtime.host.redrawAll();
+        assert.equal(peleUpdates, updatesBefore, "detached diagrams must not restyle on redrawAll");
+        for (let i = 0; i < detachedHeatmaps.length; i += 1) {
+          assert.equal(detachedHeatmaps[i]!.querySelector("svg"), svgCountBefore[i], "detached heatmap must not redraw");
+        }
+
+        runtime.dispose();
+      } finally {
+        (globalThis as any).DOMParser = origDOMParser;
+        (globalThis as any).document = origDocument;
+        delete (globalThis as any).__testDoc;
+      }
+    };
+
+    await runCycles(true);
+    await runCycles(false);
+  });
+
+  after(() => {
+    hooks.deregister();
   });
 });
