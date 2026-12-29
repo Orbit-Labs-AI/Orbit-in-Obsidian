@@ -1167,5 +1167,5 @@ test("a maintainer who replaces her Mac and removes the old one keeps the folder
   deepStrictEqual(after, before);
   strictEqual(api.maintained({ ...wrote, act: "oldmac.8", n: 8 }), null, "what the removed Mac writes afterwards has no author");
   const unnamed = new Map(list).set(oldMac.key!, { ...list.get(oldMac.key!)!, until: null });
-  strictEqual(rules.author(unnamed, me, wrote), "ann", "a removal by an older Orbit names nothing and takes nothing away here");
+  strictEqual(rules.author(unnamed, me, wrote), null, "a removal by an older Orbit names nothing, so nothing of that Mac counts until she confirms it");
 });

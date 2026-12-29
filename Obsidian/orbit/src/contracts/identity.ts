@@ -46,8 +46,8 @@ const person = text(80), deviceId = text(64), keyText = text(60), agentId = text
 export const heardRoom = { keys: 500, by: 100 } as const;
 const heard = named(list(keyText, heardRoom.by), heardRoom.keys);
 
-/** What was here of a device when it was removed: the highest act of each of its runs, and digests of the team acts that counted by its word. */
-export const seenActs = shape({ acts: named(whole(1, 1e9), 5_000, text(64)), sums: list(text(32), 5_000) });
+/** What had counted of a device when it was removed: the highest act of each of its runs, and digests of its team acts and of those that counted by its word. `late`: its person confirmed here what came afterwards. */
+export const seenActs = shape({ acts: named(whole(1, 1e9), 5_000, text(64)), sums: list(text(32), 5_000), late: maybe(flag()) });
 export type SeenActs = Of<typeof seenActs>;
 
 export const localAgent = shape({ id: agentId, name: text(80), answers: flag() });
@@ -66,6 +66,8 @@ export const card = shape({
   gone: list(keyText, 500),
   heard: maybe(heard),
   until: maybe(named(seenActs, heardRoom.keys)),
+  /** Devices among `gone` that had been confirmed here. Only of these does `until` also vouch for what it names; of any other it just says what had been seen. */
+  knew: maybe(list(keyText, 500)),
   settles: maybe(list(text(100), 100)),
 });
 export type Card = Of<typeof card>;
