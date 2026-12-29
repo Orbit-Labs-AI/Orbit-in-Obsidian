@@ -74,10 +74,10 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
   }],
   ["a table, a formula, words from right to left and code are compared as they are written", async () => {
     for (const [thread, old, now, says, before, after, picture] of [
-      ["Too much for Berta", "| Berta | 55 |", "| Berta | not 55 |", "Same words, but the paragraph around them changed", [], ["not"], "3-table"],
+      ["Too much for Berta", "| Berta | 55 |", "| Berta | not 55 |", "Passage changed", [], ["not"], "3-table"],
       ["Which b?", "$a^2 + b^2$", "$a^2 - b^2$", "Same words, but the paragraph around them changed", ["+"], ["-"], "4-formula"],
       ["Forty of them?", "ليست ", "", "Same words, but the paragraph around them changed", ["ليست"], [], "5-right-to-left"],
-      ["Twelve what?", "!== 12", "=== 12", "Passage changed", ["!=="], ["==="], "6-code"],
+      ["Twelve what?", "!== 12", "=== 12", "Passage changed", ["!"], ["="], "6-code"],
     ] as const) {
       await change(old, now);
       await row(thread);

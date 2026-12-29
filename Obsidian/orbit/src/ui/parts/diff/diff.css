@@ -50,6 +50,10 @@
     gap: 8px;
   }
 
+  .orbit-diff[data-brief] [data-side] {
+    grid-column: 1;
+  }
+
   .orbit-diff[data-brief] .orbit-diff-line {
     display: block;
     padding: 0;

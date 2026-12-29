@@ -62,13 +62,14 @@ export function chooseBlock(host: Host, pointing: NotePointing, take: (text: str
   };
   const say = ([zh, en]: Words) => host.language.value === "zh" ? zh : en;
   strip.setAttribute("role", "application");
+  strip.setAttribute("aria-live", "polite");
   life.effect(() => { strip.setAttribute("aria-label", `${say(words.pick)}. ${say(words.keys)}`); });
   const strips = mount(host, strip, (): Child => chosen.value && [
     h(ActionRow, {
       key: "row", label: words.pick,
       end: [h(Button, { key: "take", label: words.take, tone: "main", onPress: go }), h(UnfoldingAction, { key: "leave", icon: "x", label: words.leave, toward: "start", onPress: () => { life.end(); } })],
     },
-      h("div", { class: "orbit", role: "status", key: "name", children: sentence(["{name}", "{name}"], { name: nameOf(chosen.value) }) }),
+      sentence(["{name}", "{name}"], { name: nameOf(chosen.value) }),
       h(Toolbar, { key: "steps", label: words.pick, edge: "start", actions: [
         { id: "larger", icon: "maximize-2", label: words.larger, onPress: () => step("out") },
         { id: "smaller", icon: "minimize-2", label: words.smaller, onPress: () => step("in") },

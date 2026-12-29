@@ -126,7 +126,7 @@ test("a table, a formula, two items in a row and a section are taken by key alon
 });
 
 test("it says what is chosen and where it stands, and Escape leaves nothing behind", { tags: ["comment.write"] }, t => {
-  const h = choosing(t, "one boat"), said = () => h.strip.querySelector("[role=status]")!.textContent;
+  const h = choosing(t, "one boat"), said = () => h.strip.querySelector(".orbit-sentence-pattern")!.textContent;
   assert.equal(said(), "List item · Harbour › Fees");
   h.keys("Shift+ArrowDown");
   assert.equal(said(), "2 blocks · Harbour › Fees");
