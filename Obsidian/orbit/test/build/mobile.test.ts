@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync, symlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { mobileErrors } from "../../scripts/mobile.ts";
-import { fixture } from "./fixture.ts";
+import { fixture, linkDependencies } from "./fixture.ts";
 
 test("even a desktop package referencing Node types does not expose globals to the UI or modules", t => {
   const root = fixture(t, {
@@ -17,7 +16,7 @@ test("even a desktop package referencing Node types does not expose globals to t
     "src/ui/os.ts": 'export const host = process.platform;',
     "src/modules/x/tool.ts": 'export const bytes = Buffer.from("x"); require("electron");',
   });
-  symlinkSync(resolve(import.meta.dirname, "../../../../node_modules"), join(root, "node_modules"), "junction");
+  linkDependencies(root);
   const errors = mobileErrors(root);
   for (const name of ["process", "Buffer", "require"]) assert.ok(errors.includes(`'${name}'`), errors);
   assert.ok(!errors.includes("desktop"), errors);

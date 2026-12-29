@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
-import { fixture } from "./fixture.ts";
+import { fixture, linkDependencies } from "./fixture.ts";
 
 test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
   const dir = fixture(t, {});
@@ -51,7 +51,7 @@ test("bundling the shared matcher stays within budget and carries verbatim third
   assert.ok(files.get("main.js")!.length > 90_000);
 });
 
-test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", async t => {
+test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
     "manifest.json": "{}",
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
@@ -63,9 +63,17 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/workers/math/label.ts": 'export const label = "求和";',
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
+  linkDependencies(root);
   const files = await buildPlugin(root);
   assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  let decodes = 0;
   const context = {
+    atob(payload: string) {
+      decodes++;
+      const binary = atob(payload);
+      assert.equal(binary.slice(0, 2), "\x1f\x8b");
+      return binary;
+    },
     module: { exports: {} as { startWorker: (id: string) => { source: Blob; url: string } } },
     Blob, URL,
     Worker: class {
@@ -79,10 +87,19 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     },
   };
   const code = files.get("main.js")!.toString();
-  assert.match(code, /求和/);
+  assert.doesNotMatch(code, /求和/);
   runInNewContext(code, context);
   const start = context.module.exports.startWorker;
+  assert.equal(decodes, 0);
+  const decode = context.atob;
+  context.atob = () => "broken payload";
+  assert.throws(() => start("math"), /gzip/i);
+  context.atob = decode;
   const worker = start("math");
+  assert.equal(decodes, 1);
+  assert.equal(await worker.source.text(), (await buildWorkers(root)).sources.math);
+  assert.equal(await start("math").source.text(), await worker.source.text());
+  assert.equal(decodes, 1);
   assert.equal(resolveObjectURL(worker.url), undefined);
   const messages: unknown[] = [];
   runInNewContext(await worker.source.text(), { postMessage: (value: unknown) => messages.push(value) });
