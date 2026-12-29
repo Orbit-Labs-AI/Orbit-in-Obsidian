@@ -2,11 +2,11 @@
 
 [English](update.md) | 简体中文
 
-本页说明两件事：把现有的 `0.1.0-dev.24` 测试仓库更新到更新的测试包，以及从旧版多插件组合（原协作版 `orbit-collab` 或原个人版 `orbit-personal`）迁移时的预期与回退方式。
+本页说明两件事：把现有的测试仓库更新到更新的测试包，以及从旧版多插件组合（原协作版 `orbit-collab` 或原个人版 `orbit-personal`）迁移时的预期与回退方式。
 
 > 写入后不要降级：新版本向 `Orbit/` 写入记录后，不要再换回旧测试包继续写入。旧版本可能无法读取新版本写入的记录。
 
-## 在 `0.1.0-dev.24` 测试包之间更新
+## 在测试包之间更新
 
 替换三个插件文件不会改动 Markdown 笔记，也不会清除 `Orbit/` 文件夹中的记录。如需完整备份，请先复制一份测试仓库文件夹。
 
@@ -34,7 +34,7 @@ Orbit in Obsidian 用单个插件（`orbit`）取代了原有的十插件协作�
 | 原个人版组合（`orbit-personal`） | `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`，以及可选的 `orbit-projects` 和 `orbit-tweet-card` |
 | 已停用的更早 ID | `orbit-service`、`orbit-core-service` |
 
-### `0.1.0-dev.24` 当前状态
+### 测试包 `b845c33c1` 当前状态
 
 当前测试版的自动迁移尚未达到日常使用条件。只要 `.obsidian/community-plugins.json` 中启用了任意旧版 Orbit 插件，新版 `orbit` 就会在启动时主动保持休眠，不启动内核、视图、命令或写入器（见 `Obsidian/orbit/src/modules/transfer/README.md`），也不会在运行期间自行启停其他插件。
 

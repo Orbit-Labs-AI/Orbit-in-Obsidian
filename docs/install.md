@@ -4,7 +4,7 @@ English | [简体中文](install.zh-CN.md)
 
 Orbit in Obsidian ships as one plugin for both personal and team vaults. This page covers requirements, exact file placement, one installation path for each platform, verification, and rollback. For your first tasks inside the plugin after installation, read [Start with Orbit](guide/start.md).
 
-> Preview build notice (`0.1.0-dev.24`, package `b845c33c1`): install this preview only in a new, empty test vault, never in a vault that holds real notes. It is unfinished, has not been released publicly, and does not yet import tasks, comments, or settings from earlier plugins. Do not place it beside earlier Orbit plugins.
+> Preview build notice (version in `Obsidian/orbit/manifest.json`, package `b845c33c1`): install this preview only in a new, empty test vault, never in a vault that holds real notes. It is unfinished, has not been released publicly, and does not yet import tasks, comments, or settings from earlier plugins. Do not place it beside earlier Orbit plugins.
 
 ## What you need
 
@@ -12,11 +12,11 @@ Orbit in Obsidian ships as one plugin for both personal and team vaults. This pa
 - The release or preview zip archive, which unpacks to one folder named `orbit` containing exactly three files: `main.js`, `manifest.json`, and `styles.css`.
 - Optional for AlphainO: an API key from Anthropic, OpenAI, or Google. Subscription sign-ins (Claude, ChatGPT, Google AI Ultra) are not supported.
 
-For the fifth preview archive (`orbit-0.1.0-dev.24-b845c33c1.zip`), verify the SHA-256 checksums before copying:
+For the fifth preview archive (package `b845c33c1`), verify the SHA-256 checksums before copying:
 
 | File | Size (bytes) | SHA-256 |
 | --- | --- | --- |
-| `orbit-0.1.0-dev.24-b845c33c1.zip` | archive | `2a488bdd71415bcb431a6e9b2567c31241e359e9831118574891a74034d9445e` |
+| preview archive (`b845c33c1`) | zip | `2a488bdd71415bcb431a6e9b2567c31241e359e9831118574891a74034d9445e` |
 | `orbit/main.js` | 3,968,821 | `f20c9ebf9a013db4484c76356632530bf917aa8d1d0e195720f016cd084d68da` |
 | `orbit/manifest.json` | 291 | `86355f4d5c13a2fd2a020b1ca416b08d576bb7dcc6fe40127dfe44e1cf5051ec` |
 | `orbit/styles.css` | 180,824 | `e8276d07848b8eac5694092cb83aa7ff0cfedeaeb9efef556cfaed6d1a6a87cd` |
@@ -40,7 +40,7 @@ After you enable Orbit and create data, Orbit writes its own records inside `Orb
 
 ## Platform status at a glance
 
-| Platform | Status for `0.1.0-dev.24` | Notes |
+| Platform | Status for preview `b845c33c1` | Notes |
 | --- | --- | --- |
 | macOS | Walked on Obsidian `1.16.2` | Install, notes, board, comments, export, and restart checked in English and Chinese. Finder folder step and system save dialog were not clicked interactively. |
 | Windows | Core path walked on Obsidian `1.16.2` | Clean install, Chinese note across restart, board List and Columns, subtasks, prerequisites, undo (`Ctrl+Z`), and relaunch after forced stop checked. Hidden-folder toggle, Chinese PDF/Word fonts, high contrast, and display scaling are not yet verified. |
@@ -60,7 +60,7 @@ After you enable Orbit and create data, Orbit writes its own records inside `Orb
 To check the archive hash on macOS before unpacking, run:
 
 ```sh
-shasum -a 256 orbit-0.1.0-dev.24-b845c33c1.zip
+shasum -a 256 orbit-<version>-b845c33c1.zip
 ```
 
 ## Install on Windows
@@ -75,7 +75,7 @@ shasum -a 256 orbit-0.1.0-dev.24-b845c33c1.zip
 To check the archive hash in PowerShell before unpacking, run:
 
 ```powershell
-Get-FileHash .\orbit-0.1.0-dev.24-b845c33c1.zip -Algorithm SHA256
+Get-FileHash .\orbit-<version>-b845c33c1.zip -Algorithm SHA256
 ```
 
 ## Install on Linux

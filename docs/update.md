@@ -2,11 +2,11 @@
 
 English | [简体中文](update.zh-CN.md)
 
-This page covers two tasks: updating an existing `0.1.0-dev.24` test vault to a newer preview build, and what to expect when moving from the former multi-plugin Team (`orbit-collab`) or Personal (`orbit-personal`) setups.
+This page covers two tasks: updating an existing preview test vault to a newer preview build, and what to expect when moving from the former multi-plugin Team (`orbit-collab`) or Personal (`orbit-personal`) setups.
 
 > Do not downgrade after writing: once a newer build writes records into `Orbit/`, do not revert to an older preview package to keep writing. Older builds may not read records written by newer builds.
 
-## Update between `0.1.0-dev.24` preview packages
+## Update between preview packages
 
 Replacing the three plugin files leaves your Markdown notes and the `Orbit/` record folder untouched. Make a copy of the test vault folder first if you want a full backup.
 
@@ -34,7 +34,7 @@ The unified plugin recognizes these former plugin IDs (`Obsidian/orbit/src/modul
 | Former Personal setup (`orbit-personal`) | `orbit-personal`, `orbit-board`, `orbit-notify`, `orbit-split-explorer`, `orbit-diagrams`, `orbit-pdf`, plus optional `orbit-projects` and `orbit-tweet-card` |
 | Retired earlier IDs | `orbit-service`, `orbit-core-service` |
 
-### Current status in `0.1.0-dev.24`
+### Current status in preview `b845c33c1`
 
 Automatic migration is not ready for daily use in this preview build. If any recognized legacy plugin is enabled in `.obsidian/community-plugins.json`, the new `orbit` plugin deliberately stays asleep at startup without starting its kernel, views, commands, or writers (`Obsidian/orbit/src/modules/transfer/README.md`). It never enables or disables another plugin silently in a running window.
 

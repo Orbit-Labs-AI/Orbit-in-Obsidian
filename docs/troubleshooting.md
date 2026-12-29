@@ -71,4 +71,4 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 ## Reporting a problem
 
-Include your operating system, Obsidian version, Orbit package ID (for example `0.1.0-dev.24` / `b845c33c1`), exact steps to reproduce, and whether the vault is solo or shared. Never include API keys, passwords, or private notes. See [CONTRIBUTING.md](../CONTRIBUTING.md) for issue guidelines.
+Include your operating system, Obsidian version, Orbit package ID (package `b845c33c1`, version from `Obsidian/orbit/manifest.json`), exact steps to reproduce, and whether the vault is solo or shared. Never include API keys, passwords, or private notes. See [CONTRIBUTING.md](../CONTRIBUTING.md) for issue guidelines.

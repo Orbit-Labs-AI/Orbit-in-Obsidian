@@ -71,4 +71,4 @@
 
 ## 提交问题反馈
 
-反馈时请附上操作系统、Obsidian 版本、Orbit 包编号（例如 `0.1.0-dev.24` / `b845c33c1`）、复现步骤以及是个人仓库还是团队仓库。切勿附带 API 密钥、密码或私人笔记。详情见 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)。
+反馈时请附上操作系统、Obsidian 版本、Orbit 包编号（测试包 `b845c33c1`，版本见 `Obsidian/orbit/manifest.json`）、复现步骤以及是个人仓库还是团队仓库。切勿附带 API 密钥、密码或私人笔记。详情见 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)。

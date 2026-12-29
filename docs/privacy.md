@@ -65,7 +65,7 @@ AlphainO sends requests only to the provider you connect, using your own API key
 - Monthly estimated cost limit: defaults to 20 USD per device (`model.month-limit`, range `0` to `10,000`, where `0` removes the limit). Orbit estimates cost from published prices; stopped requests or answers without complete usage counts remain charged at their highest estimate. Actual provider bills can differ. If Orbit has no price for a model, the monthly limit cannot enforce spending on it.
 - Removing an account: open Settings → Orbit in Obsidian → Agent and remove the account. Orbit deletes the key from this device's keychain immediately; the key stays valid at the provider until you revoke it there.
 
-> Preview caveat (`0.1.0-dev.24`, package `b845c33c1`): AlphainO has not yet been tested against live provider APIs in the preview notes; test with non-sensitive text first.
+> Preview caveat (package `b845c33c1`, version in `Obsidian/orbit/manifest.json`): AlphainO has not yet been tested against live provider APIs in the preview notes; test with non-sensitive text first.
 
 ## Other optional network features
 

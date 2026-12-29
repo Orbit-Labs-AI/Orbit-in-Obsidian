@@ -10,9 +10,9 @@ They are replaced by one plugin: Orbit in Obsidian (`orbit`). When you use it in
 
 No. Your notes remain ordinary Markdown files in your vault. Orbit stores its structured records (tasks, comments, decisions, reviews, settings) in the `Orbit/` folder inside the vault, separate from your note text.
 
-## Can I install `0.1.0-dev.24` in my main vault today?
+## Can I install the current preview in my main vault today?
 
-No. Preview `0.1.0-dev.24` (`b845c33c1`) is unfinished, does not yet import records from earlier Orbit plugins, and is meant only for a new, empty test vault. See [Install Orbit in Obsidian](install.md).
+No. The current preview (`b845c33c1`, version in `Obsidian/orbit/manifest.json`) is unfinished, does not yet import records from earlier Orbit plugins, and is meant only for a new, empty test vault. See [Install Orbit in Obsidian](install.md).
 
 ## Is Orbit open source, and what does it cost?
 

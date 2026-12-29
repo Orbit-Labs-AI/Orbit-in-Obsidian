@@ -4,7 +4,7 @@
 
 Orbit in Obsidian 以单个插件同时支持个人仓库和团队仓库。本页说明环境要求、文件放置位置、各平台的单一安装路径、验证方法以及回退方式。安装完成后的第一步操作见[开始使用 Orbit](guide/start.zh-CN.md)。
 
-> 测试版说明（`0.1.0-dev.24`，测试包 `b845c33c1`）：此测试包只能装进新建的空测试仓库，不要装进存有真实笔记的仓库。当前版本尚未完成、尚未正式发布，也暂不会导入旧插件的任务、评论和设置。请不要与旧版 Orbit 插件放在同一个仓库里。
+> 测试版说明（版本见 `Obsidian/orbit/manifest.json`，测试包 `b845c33c1`）：此测试包只能装进新建的空测试仓库，不要装进存有真实笔记的仓库。当前版本尚未完成、尚未正式发布，也暂不会导入旧插件的任务、评论和设置。请不要与旧版 Orbit 插件放在同一个仓库里。
 
 ## 环境要求
 
@@ -12,11 +12,11 @@ Orbit in Obsidian 以单个插件同时支持个人仓库和团队仓库。本�
 - 发布包或测试压缩包，解压后得到一个 `orbit` 文件夹，里面正好有三个文件：`main.js`、`manifest.json` 和 `styles.css`。
 - 使用 AlphainO 时需要 Anthropic、OpenAI 或 Google 的 API 密钥。目前不支持使用订阅账号（Claude、ChatGPT、Google AI Ultra）登录。
 
-安装当前第五个测试包（`orbit-0.1.0-dev.24-b845c33c1.zip`）前，可先核对文件大小和 SHA-256 校验值：
+安装当前第五个测试包（测试包 `b845c33c1`）前，可先核对文件大小和 SHA-256 校验值：
 
 | 文件 | 大小（字节） | SHA-256 |
 | --- | --- | --- |
-| `orbit-0.1.0-dev.24-b845c33c1.zip` | 压缩包 | `2a488bdd71415bcb431a6e9b2567c31241e359e9831118574891a74034d9445e` |
+| 第五个测试包（`b845c33c1`） | zip | `2a488bdd71415bcb431a6e9b2567c31241e359e9831118574891a74034d9445e` |
 | `orbit/main.js` | 3,968,821 | `f20c9ebf9a013db4484c76356632530bf917aa8d1d0e195720f016cd084d68da` |
 | `orbit/manifest.json` | 291 | `86355f4d5c13a2fd2a020b1ca416b08d576bb7dcc6fe40127dfe44e1cf5051ec` |
 | `orbit/styles.css` | 180,824 | `e8276d07848b8eac5694092cb83aa7ff0cfedeaeb9efef556cfaed6d1a6a87cd` |
@@ -40,7 +40,7 @@ Orbit Test/
 
 ## 各平台验证状态
 
-| 平台 | `0.1.0-dev.24` 状态 | 说明 |
+| 平台 | 测试包 `b845c33c1` 状态 | 说明 |
 | --- | --- | --- |
 | macOS | 已在 Obsidian `1.16.2` 走查 | 已用中英文核对安装、笔记、看板、评论、导出与重启。访达打开插件文件夹和系统保存弹窗未做人工点击核对。 |
 | Windows | 已在 Obsidian `1.16.2` 走查核心路径 | 已核对全新安装、重启保留中文笔记、看板列表和分列视图、子任务、前置任务、撤销（`Ctrl+Z`）以及强行退出后重启。显示隐藏文件夹开关、导出 PDF/Word 中文字体、高对比度和显示缩放尚未核对。 |
@@ -60,7 +60,7 @@ Orbit Test/
 解压前可在 macOS 终端核对校验值：
 
 ```sh
-shasum -a 256 orbit-0.1.0-dev.24-b845c33c1.zip
+shasum -a 256 orbit-<version>-b845c33c1.zip
 ```
 
 ## 在 Windows 上安装
@@ -75,7 +75,7 @@ shasum -a 256 orbit-0.1.0-dev.24-b845c33c1.zip
 解压前可在 PowerShell 核对校验值：
 
 ```powershell
-Get-FileHash .\orbit-0.1.0-dev.24-b845c33c1.zip -Algorithm SHA256
+Get-FileHash .\orbit-<version>-b845c33c1.zip -Algorithm SHA256
 ```
 
 ## 在 Linux 上安装
