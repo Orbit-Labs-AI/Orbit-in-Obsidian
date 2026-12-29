@@ -51,7 +51,7 @@ export const Head = component({
     goal: s.own<MapGoal>(), name: s.text(), label: s.text(), back: s.optional(s.text()), ask: s.optional(s.text()),
     others: s.flag(), marked: s.flag(), wrong: s.number(), faults: s.own<Words | null>(), told: s.flag(), doing: s.own<Heading>(),
     narrow: s.flag(),
-    ended: s.optional(s.words()), endedOpen: s.flag(),
+    ended: s.optional(s.words()), endedOpen: s.optional(s.flag()),
   },
 }, ui => {
   const { doing } = ui.props.peek(), { at } = doing, here: Here = { at, say: words => ui.say(words) }, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
