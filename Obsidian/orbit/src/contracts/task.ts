@@ -1,3 +1,4 @@
+import { itemRules } from "./comment.ts";
 import { dated } from "./calendar.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -164,14 +165,14 @@ export const taskRights = {
   finish: rule("task.finish", "never", ["edits", "accepts"], ["backlog", "todo", "in-progress"]),
   accept: rule("task.finish", "never", ["edits", "accepts"], ["in-review"]),
   "accept-again": rule("task.finish", "never", ["edits", "accepts"], ["done"]),
-  cancel: rule("task.cancel", "asks", ["edits"], open),
-  repeat: rule("task.set-repeat", "asks", ["edits"], open),
-  reopen: rule("task.reopen", "asks", ["edits"], ["done", "canceled"]),
+  cancel: rule("task.cancel", "may", ["edits"], open),
+  repeat: rule("task.set-repeat", "may", ["edits"], open),
+  reopen: rule("task.reopen", "may", ["edits"], ["done", "canceled"]),
 
-  archive: rule("task.archive", "asks", ["edits"]),
-  unarchive: rule("task.restore", "asks", ["edits"], ["archived"]),
-  delete: rule("task.delete", "asks", remove, [...all, "archived"]),
-  restore: rule("task.restore", "asks", remove, ["deleted"]),
+  archive: rule("task.archive", "may", ["edits"]),
+  unarchive: rule("task.restore", "may", ["edits"], ["archived"]),
+  delete: rule("task.delete", "may", remove, [...all, "archived"]),
+  restore: rule("task.restore", "may", remove, ["deleted"]),
   permission: rule("task.set-permission", "asks", owner),
   acceptor: rule("task.set-acceptor", "never", owner),
 } as const;
@@ -424,10 +425,10 @@ export const repeatTask = operation({
 export const reopenTask = operation({
   ...authority("reopen"), feature: "task.status", does: "write",
   name: { zh: "重新打开任务", en: "Reopen a task" },
-  what: { zh: "已完成或已取消的任务回到待处理；之前的完成留在历史里。", en: "A done or canceled task is Todo again; the first completion stays in the history." },
+  what: { zh: "已完成或已取消的任务回到待处理，之前的完成留在历史里。已验收的任务只能由人重新打开。", en: "Returns a done or canceled task to Todo and keeps the earlier completion in history. Only a person can reopen accepted work." },
   input: shape({ tasks: which, reason }),
   output: written,
-  writes: [writes(tasks, { only: { status: ["todo"], accepted: [null] }, takes: { status: ["done"], accepted: [true] } })],
+  writes: [writes(tasks, { only: { status: ["todo"], accepted: [null] }, takes: { status: ["done"] } })],
   says: says({ zh: "重新打开", en: "Reopen" }),
 });
 
@@ -796,6 +797,7 @@ export const taskModule = contract({
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
+    give(itemRules, { id: "task.talk", feature: "comment.in-item", data: { kind: "task" } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {
@@ -810,8 +812,8 @@ export const taskModule = contract({
     "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "undo-kept": { zh: "说明后来又改过，所以保留了子任务“{title}”，步骤没有丢。", en: "The description was changed since, so the subtask “{title}” stays and its step isn't lost." }, "made-task": { zh: "已转为任务", en: "Now a task" },
   },
   skill: {
-    zh: "先用 task.get 看任务，修改时把 revision 作为 expect 交回。说明超过 4,000 字时 task.get 只给 descriptionPreview 开头：要替换全文须先用 task.get-description 读取并传回 digest，添加或勾选步骤、修改一处文字则用 task.edit-description。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。先创建不重复的任务，再用 task.set-repeat 请求同意；更改或结束重复、取消、跳过、重新打开、归档、删除和恢复也要先得到同意。",
-    en: "Read a task with task.get and give its revision back as expect when you change it. When a description exceeds 4,000 characters, task.get returns only descriptionPreview: read it whole with task.get-description and pass back its digest to replace it, or use task.edit-description to add or tick a step or change one passage. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Create without a repeat, then ask with task.set-repeat. Changing or ending a repeat, canceling, skipping, reopening, archiving, deleting and restoring need a yes first.",
+    zh: "先用 task.get 看任务，修改时把 revision 作为 expect 交回。说明超过 4,000 字时 task.get 只给 descriptionPreview 开头：要替换全文须先用 task.get-description 读取并传回 digest，添加或勾选步骤、修改一处文字则用 task.edit-description。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。可以直接设置重复、取消、跳过、归档、删除、恢复和重新打开尚未验收的任务，所有修改均可撤销；已验收的任务只能由人重新打开，更改编辑权限需要先征得同意。",
+    en: "Read a task with task.get and give its revision back as expect when you change it. When a description exceeds 4,000 characters, task.get returns only descriptionPreview: read it whole with task.get-description and pass back its digest to replace it, or use task.edit-description to add or tick a step or change one passage. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. You can set repeats, cancel, skip, archive, delete, restore and reopen unaccepted work directly with Undo. Only a person can reopen accepted work, and changing editing permissions needs a yes first.",
   },
 });
 

@@ -1,5 +1,5 @@
 import { contract, give, point } from "../kernel/index.ts";
-import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Rec, Stamp, Watch } from "../kernel/index.ts";
+import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Rec, Stamp, Watch } from "../kernel/index.ts";
 
 export interface Actor extends By {
   readonly device: NonNullable<Stamp["device"]>;
@@ -25,6 +25,7 @@ declare const readsOf: unique symbol;
 export type RecordChange<C extends AnyCollection, R extends AnyCollection = never> = {
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
+  readonly visible?: Look;
   readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => Known<O> | "new" | null;
 } & (
   | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }

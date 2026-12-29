@@ -41,6 +41,76 @@ test("page after page gives every block once, from one version, although the not
   assert.ok(whole > 100)
 })
 
+test("a survey forgets the oldest closed notes first; a recent version, open editor and growing answer stay", { tags: ["docmodel.read-by-places", "docmodel.drafts"] }, async () => {
+  const pages = new MemoryPages(), notes = notesOn(pages)
+  const read = async (name: string) => {
+    pages.files.set(name, "The same paragraph.\n")
+    return reading(notes, name)
+  }
+  const open = await read("Open.md"), pane = pages.open("Open.md")
+  const growing = await read("Growing.md")
+  const draft = await notes.begin({ path: "Growing.md", since: growing.version, at: nameOf(growing.tree, growing.tree.roots[0]!), where: "after", key: "answer", by: AGENT })
+  assert.ok("drop" in draft)
+  const recent = await read("Recent.md"), oldest = await read("Oldest.md")
+  for (let i = 0; i < 100; i++) {
+    if (i % 10 === 0) assert.ok(notes.told("Recent.md", recent.version))
+    await read("Other " + i + ".md")
+  }
+  assert.ok(notes.told("Oldest.md", oldest.version) === null)
+  assert.ok(notes.told("Recent.md", recent.version))
+  assert.ok(notes.told("Open.md", open.version))
+  assert.ok(notes.told("Growing.md", growing.version))
+  const fresh = await read("Oldest.md")
+  assert.notEqual(fresh.version, oldest.version)
+  const edits = [{ do: "remove", at: nameOf(oldest.tree, oldest.tree.roots[0]!) } as const]
+  assert.ok(!(await notes.patch({ by: AGENT, path: "Oldest.md", since: oldest.version, edits })).ok)
+  assert.ok((await notes.patch({ by: AGENT, path: "Oldest.md", since: fresh.version, edits })).ok)
+  pages.close(pane)
+  draft.drop()
+  for (let i = 0; i < 100; i++) await read("Other " + i + ".md")
+  assert.ok(notes.told("Open.md", open.version) === null)
+  assert.ok(notes.told("Growing.md", growing.version) === null)
+})
+
+test("a write waiting for its turn keeps the version that proves its target", { tags: ["docmodel.patch", "docmodel.read-by-places"] }, async () => {
+  const pages = new MemoryPages(), notes = notesOn(pages)
+  pages.files.set(PATH, "Before\n")
+  const { tree, version } = await reading(notes)
+  const turn = pages.turn.bind(pages), waiting = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  pages.turn = async (...args) => {
+    if (args[0] === PATH) { waiting.resolve(); await resume.promise }
+    return turn(...args)
+  }
+  const pending = notes.patch({ path: PATH, by: AGENT, key: "wait", since: version, edits: [{ do: "replace", at: nameOf(tree, tree.roots[0]!), text: "After" }] })
+  await waiting.promise
+  try {
+    for (let i = 0; i < 80; i++) {
+      const path = "Survey " + i + ".md"
+      pages.files.set(path, "Other\n")
+      await reading(notes, path)
+    }
+  } finally { resume.resolve() }
+  assert.ok((await pending).ok)
+  assert.equal(pages.files.get(PATH), "After\n")
+})
+
+test("closed notes also have a character budget, and the one being read still has a next page", { tags: ["docmodel.read-by-places"] }, async () => {
+  const pages = new MemoryPages(), notes = notesOn(pages)
+  const text = "~~~\n" + "a".repeat(1_600_000) + "\n~~~\n\nLast\n"
+  let first, last
+  for (let i = 0; i < 6; i++) {
+    const path = i + ".md"
+    pages.files.set(path, text)
+    const now = await notes.now(path, AGENT)
+    assert.ok(now.ok)
+    first ??= now.version
+    last = now.version
+  }
+  assert.ok(first && last)
+  assert.ok(notes.told("0.md", first) === null)
+  assert.ok(notes.told("5.md", last))
+})
+
 test("the short name of a read is exact in its version: also for one of two equal lines, also after edits elsewhere", { tags: ["docmodel.read-by-places"] }, async () => {
   const text = "# A\n\n- [ ] call Anna\n- [ ] write minutes\n\n# B\n\n- [ ] call Anna\n\nThe end of it.\n", host = new MemoryPages(), notes = notesOn(host)
   host.files.set(PATH, text)

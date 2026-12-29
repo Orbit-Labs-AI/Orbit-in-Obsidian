@@ -4,14 +4,15 @@ import {
 } from "../../../contracts/anchor.ts";
 import {
   commentModule, comments, orderByMade, threads,
-  type Comment, type CommentKey, type CommentRead, type ItemRule, type Thread, type ThreadFilter, type ThreadKey,
+  type Comment, type CommentKey, type CommentRead, type ItemTalk, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import {
   pagePrivacy, registerChanged, registeredFiles,
   type FileKey, type FileRegister,
 } from "../../../contracts/document.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
-import { tasks, type TaskKey } from "../../../contracts/task.ts";
+import { scopedItemLook, type PrivateGate } from "../items.ts";
+export { createPrivateGate } from "../items.ts";
 import type { Context, Eye, Key, Look, Open, Rec, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorIdentity } from "../../../shared/author.ts";
 import type { PrivacyCheck } from "../privacy.ts";
@@ -40,7 +41,7 @@ export interface ReadEnv {
   readonly identity: () => Promise<IdentityReads | undefined>;
   readonly register: () => FileRegister | undefined | Promise<FileRegister | undefined>;
   readonly anchors: () => Anchors | undefined | Promise<Anchors | undefined>;
-  readonly itemRule: (kind: string) => Promise<ItemRule | undefined>;
+  readonly item: (on: Key, eye: Look, gate: PrivateGate) => Promise<ItemTalk>;
 }
 
 export interface AuthorTools {
@@ -53,67 +54,14 @@ export interface AuthorTools {
   readonly nameOf: (id: string) => string;
 }
 
-export interface PrivateGate {
-  readonly listScope: "shared" | undefined;
-  readonly check: () => boolean;
-}
-
-export function createPrivateGate(eye: Eye, me: string, forceSharedList = false): PrivateGate {
-  let allowed: boolean | undefined;
-  return {
-    listScope: forceSharedList || eye.by.person !== me ? "shared" : undefined,
-    check: () => allowed ??= eye.by.person === me && eye.readPrivate(),
-  };
-}
-
 export function scopedLook(eye: Eye, gate: PrivateGate, includeDeleted: boolean): CommentRead {
   return {
-    get: (of, key) => {
-      const row = eye.get(of, key);
-      if (!row) return undefined;
-      return !row.$.private || gate.check() ? row : undefined;
-    },
-    all: function* (of, requested) {
-      for (const row of eye.all(of, requested ?? gate.listScope)) {
-        if (!row.$.private || gate.check()) yield row;
-      }
-    },
+    ...scopedItemLook(eye, gate),
     deletedOf: function* (of) {
       if (!includeDeleted) return;
       for (const row of eye.deletedOf(of)) {
         if (!row.$.private || gate.check()) yield row;
       }
-    },
-    wrote: (of, key, field, member) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return null;
-      return eye.wrote(of, key, field, member);
-    },
-  };
-}
-
-function scopedItemLook(eye: Eye, gate: PrivateGate): Parameters<ItemRule["of"]>[1] {
-  return {
-    by: eye.by,
-    get: (of, key) => {
-      const row = eye.get(of, key);
-      if (!row) return undefined;
-      return !row.$.private || gate.check() ? row : undefined;
-    },
-    all: function* (of, requested) {
-      for (const row of eye.all(of, requested ?? gate.listScope)) {
-        if (!row.$.private || gate.check()) yield row;
-      }
-    },
-    fate: (of, key) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return "unknown";
-      return eye.fate(of, key);
-    },
-    wrote: (of, key, field, member) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return null;
-      return eye.wrote(of, key, field, member);
     },
   };
 }
@@ -265,7 +213,7 @@ export async function resolveTarget(
   env: ReadEnv,
   register: FileRegister | undefined,
   gate: PrivateGate,
-  ruleLookup?: (kind: string) => Promise<ItemRule | undefined>,
+  lookup?: (key: Key) => Promise<ItemTalk>,
 ): Promise<ResolvedTarget | null> {
   if (!on) return null;
   if (threadPrivate && !gate.check()) return null;
@@ -369,38 +317,9 @@ export async function resolveTarget(
     return { on, title: safeNameOf(eye, on), path: null, is: "unknown", canReadPassages: false };
   }
 
-  const colon = on.indexOf(":");
-  if (colon <= 0) return null;
-  const kind = on.slice(0, colon);
-  const rule = await (ruleLookup ? ruleLookup(kind) : env.itemRule(kind));
-  if (rule) {
-    const talk = rule.of(on, scopedItemLook(eye, gate));
-    if (talk.is === "missing" || talk.is === "deleted") {
-      return talk.is === "missing" ? null : { on, title: safeNameOf(eye, on), path: null, is: "deleted", canReadPassages: false };
-    }
-    if ("private" in talk && talk.private && !gate.check()) return null;
-    let title = safeNameOf(eye, on);
-    if (!title && kind === "task") {
-      const taskRow = eye.get(tasks, on as TaskKey);
-      if (taskRow && (!taskRow.$.private || gate.check())) title = sliceSafe(taskRow.title, 1_000);
-    }
-    return { on, title, path: null, is: "here", canReadPassages: false };
-  }
-
-  if (kind === "task") {
-    const row = eye.get(tasks, on as TaskKey);
-    if (row) {
-      if (row.$.private && !gate.check()) return null;
-      return { on, title: sliceSafe(row.title, 1_000), path: null, is: "here", canReadPassages: false };
-    }
-    const fate = eye.fate(tasks, on as TaskKey);
-    if (fate === "deleted" || fate === "on-its-way") {
-      return { on, title: "", path: null, is: fate, canReadPassages: false };
-    }
-    return null;
-  }
-
-  return null;
+  const talk = await (lookup ? lookup(on) : env.item(on, eye, gate));
+  if (talk.is === "missing" || "private" in talk && talk.private !== threadPrivate) return null;
+  return { on, title: safeNameOf(eye, on), path: null, is: talk.is === "deleted" ? "deleted" : "here", canReadPassages: false };
 }
 
 export async function resolveOnKeys(
@@ -409,6 +328,7 @@ export async function resolveOnKeys(
   env: ReadEnv,
   register: FileRegister | undefined,
   gate: PrivateGate,
+  lookup: (key: Key) => Promise<ItemTalk>,
 ): Promise<{ readonly keys: ReadonlySet<string>; readonly allShared: boolean }> {
   const keys = new Set<string>();
   const unresolvedPaths: string[] = [];
@@ -462,12 +382,8 @@ export async function resolveOnKeys(
     }
     const colon = entry.indexOf(":");
     if (colon > 0 && !entry.includes("/") && !entry.includes("\\")) {
-      if (entry.startsWith("task:")) {
-        const row = eye.get(tasks, entry as TaskKey);
-        if (!row || row.$.private) allShared = false;
-      } else {
-        allShared = false;
-      }
+      const talk = await lookup(entry as Key);
+      if (!("private" in talk) || talk.private) allShared = false;
       keys.add(entry);
       continue;
     }

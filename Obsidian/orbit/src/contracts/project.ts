@@ -1,3 +1,4 @@
+import { itemRules } from "./comment.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
@@ -47,12 +48,12 @@ const rule = <K extends string>(id: K, agent: "may" | "asks", roles: readonly st
 export const projectRights = {
   create: rule("project.create", "may", ["member"]),
   update: rule("project.update", "may", editable),
-  connect: rule("project.connect", "asks", ["maintains"]),
-  people: rule("project.set-people", "asks", ends),
-  archive: rule("project.archive", "asks", editable),
-  unarchive: rule("project.restore", "asks", editable, "archived"),
-  delete: rule("project.delete", "asks", ends, "any"),
-  restore: rule("project.restore", "asks", ends, "deleted"),
+  connect: rule("project.connect", "may", ["maintains"]),
+  people: rule("project.set-people", "may", ends),
+  archive: rule("project.archive", "may", editable),
+  unarchive: rule("project.restore", "may", editable, "archived"),
+  delete: rule("project.delete", "may", ends, "any"),
+  restore: rule("project.restore", "may", ends, "deleted"),
 };
 const authority = <K extends keyof typeof projectRights>(action: K) => ({ id: projectRights[action].id, agent: projectRights[action].agent });
 
@@ -65,7 +66,7 @@ const taken: Name = { zh: "已有这个名称的项目", en: "A project has this
 export const createProject = operation({
   ...authority("create"), feature: "project.record", does: "write",
   name: { zh: "新建项目", en: "New project" },
-  what: { zh: "重名时请先确认，不自动合并。个人空间中 Agent 可直接创建项目；团队空间中会将使用者设为项目负责人，需本人确认一次。", en: "Ask before reusing a name. An agent creates a project directly in a personal workspace; in a team, naming its owner as project lead requires one confirmation." },
+  what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights." },
   input: shape({
     name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files),
     again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),
@@ -277,6 +278,7 @@ export const projectModule = contract({
   gives: [
     command(createProject, { icon: "folder-plus" }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
+    give(itemRules, { id: "project.talk", feature: "comment.in-item", data: { kind: "project" } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

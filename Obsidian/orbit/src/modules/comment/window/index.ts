@@ -102,9 +102,9 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
   const backLabel = (): Words | null => {
     if (!on.value) return null;
     if (input.embedded) return words.taskBack;
-    if (env.taskKey.value) {
-      return env.taskRow.value?.title
-        ? fill(words.taskBackNamed, { name: env.taskRow.value.title })
+    if (env.item.value) {
+      return env.itemTitle.value
+        ? fill(words.taskBackNamed, { name: env.itemTitle.value })
         : words.taskBackGeneric;
     }
     return words.back;
@@ -140,7 +140,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
     if (!openThread) threadDrawer.clear();
     return [
       env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }),
-      openThread ? threadDrawer.draw(openThread) : writing.value ? passageSet.drawDraft(writing.value, show) : on.value && noteDrawer(on.value),
+      env.item.value?.is === "missing" ? null : openThread ? threadDrawer.draw(openThread) : writing.value ? passageSet.drawDraft(writing.value, show) : on.value && noteDrawer(on.value),
     ];
   };
 }

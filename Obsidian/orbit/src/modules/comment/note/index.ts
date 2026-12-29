@@ -1,10 +1,11 @@
-import type { Comment, SelectionKey, SelectionRow, Thread, ThreadKey } from "../../../contracts/comment.ts";
+import { resolveThread, type Comment, type SelectionKey, type SelectionRow, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { drafts } from "../../../contracts/editor.ts";
 import type { Key, Rec } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Disclosure, fill, h, ItemLink, Native, UnfoldingAction,
   type Child, type Live, type Words,
 } from "../../../ui/index.ts";
+import { mayResolveAll } from "../items.ts";
 import { standingOf } from "../rules.ts";
 import { writeKey, type CommentEnv } from "../thread/ground.ts";
 import type { ThreadProjection, ThreadRemoval } from "../thread/remove.ts";
@@ -114,6 +115,14 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
       }
     }
     const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
+    const open = visibleThreads.filter(entry => !resolved.includes(entry));
+    const item = env.item.value;
+    const ready = item?.is === "open" && mayResolveAll(stay, stay.by, item.resolveAll)
+      ? open.map(entry => entry.row).filter(row => canWrite(row)) : [];
+    const close = () => env.attempt(async () => {
+      const [first, ...others] = ready;
+      if (first) await stay.call(resolveThread, { thread: first.thread, also: others.map(row => row.thread) }, { expect: ready.map(row => row.$.revision) });
+    });
     const scope = privacy(aboutKey);
     return [
       env.trouble(),
@@ -140,7 +149,8 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
                   )(element, own),
               }),
       unsentList(aboutKey),
-      list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
+      list("open", words.open, open, true),
+      ready.length > 1 && h(UnfoldingAction, { key: "resolve-all", icon: "check-check", words: "shown", label: words.resolveAll, onPress: close }),
       list("resolved", words.resolved, resolved, false),
       trashSection(goneThreads, goneComments),
     ];
