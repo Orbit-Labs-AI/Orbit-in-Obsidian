@@ -250,6 +250,17 @@ export const printing: Service<Printing> = service<Printing>("printing", {
   zh: "仅桌面端支持 PDF 打印。",
 }, "named");
 
+/** The words a PDF holds, page by page. */
+export interface Pdf {
+  /** Gives one entry for every page in reading order. Refuses with the codes of `search.list-excerpts`: locked, damaged, too-large, stopped. */
+  read(bytes: Uint8Array, signal: AbortSignal): AsyncIterable<{ readonly page: number; readonly text: string }>;
+}
+
+export const pdf: Service<Pdf> = service<Pdf>("pdf", {
+  en: "PDF files can’t be read on this device.",
+  zh: "此设备无法读取 PDF 文件。",
+}, "named");
+
 export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */

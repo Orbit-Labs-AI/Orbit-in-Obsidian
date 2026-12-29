@@ -1,7 +1,9 @@
+import type { LeftOut } from "../../contracts/search.ts";
 import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex } from "../../shared/search/types.ts";
 import { atOnce } from "../../shared/search/types.ts";
 import { foldPath as fold } from "../../shared/search/closed.ts";
 import { Cursors, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
+import { wordsSheet } from "./word.ts";
 
 export type { Engine };
 
@@ -16,6 +18,7 @@ interface File {
   sheet: Sheet | undefined;
   loading: boolean;
   tried: boolean;
+  left: LeftOut | null;
   rank: number;
 }
 
@@ -31,11 +34,14 @@ class Shelf {
   #characters = 0;
   #room = 0;
   #eager = false;
+  #inside = true;
 
   status(): FromIndex {
     const readingAhead = this.#eager && this.#untried > 0 && this.#characters < this.#room;
     return { is: "holds", readingAhead, notes: { read: this.#read, all: this.#notes }, characters: this.#characters };
   }
+
+  get inside() { return this.#inside; }
 
   get ordered() {
     if (!this.#sorted) {
@@ -70,7 +76,7 @@ class Shelf {
   #drop(file: File) {
     if (!file.sheet) return;
     this.#characters -= file.sheet.text.length;
-    this.#read--;
+    if (isNote(file.meta.path)) this.#read--;
     file.sheet = undefined;
   }
 
@@ -78,9 +84,10 @@ class Shelf {
     while (this.#characters > this.#room && this.#last >= 0) this.#drop(this.ordered[this.#last--]!);
   }
 
-  hold(room: number, ahead: boolean) {
+  hold(room: number, ahead: boolean, inside = true) {
     this.#room = room;
     this.#eager = ahead;
+    this.#inside = inside;
     this.#trim();
     this.#ahead = 0;
   }
@@ -106,7 +113,7 @@ class Shelf {
         if (!old) this.#notes++;
         if (!old || old.tried) this.#untried++;
       }
-      this.#files.set(meta.path, { meta, sheet: undefined, loading: false, tried: false, rank: 0 });
+      this.#files.set(meta.path, { meta, sheet: undefined, loading: false, tried: false, left: null, rank: 0 });
       changed = true;
     }
     if (changed) { this.#sorted = undefined; this.#ahead = 0; }
@@ -114,11 +121,28 @@ class Shelf {
   }
 
   read(message: Extract<ToIndex, { do: "text" }>, engine: Engine) {
-    const { path, changed, bytes, text } = message;
+    const { path, changed, bytes, text, parts, left } = message;
     const file = this.get(path);
-    if (!file || file.meta.changed !== changed || file.meta.bytes !== bytes || !isNote(path)) return;
+    if (!file || file.meta.changed !== changed || file.meta.bytes !== bytes) return;
     this.ordered;
     file.loading = false;
+    if (!isNote(path)) {
+      this.#drop(file);
+      file.tried = true;
+      if (text === null) {
+        file.left = left ?? "unread";
+        return { file, sheet: wordsSheet(path, "", []), left: file.left };
+      }
+      const sheet = wordsSheet(path, text, parts ?? []);
+      file.left = null;
+      if (text.length <= this.#room) {
+        file.sheet = sheet;
+        this.#characters += text.length;
+        this.#last = Math.max(this.#last, file.rank);
+        this.#trim();
+      }
+      return { file, sheet, left: null as LeftOut | null };
+    }
     if (!file.tried) this.#untried--;
     file.tried = true;
     const sheet = engine.sheetOf(path, text ?? "", this.resolve);
@@ -130,7 +154,7 @@ class Shelf {
       this.#last = Math.max(this.#last, file.rank);
       this.#trim();
     }
-    return { file, sheet };
+    return { file, sheet, left: (text === null ? "unread" : null) as LeftOut | null };
   }
 
   next() {
@@ -147,6 +171,7 @@ interface Search {
   readonly ask: Ask;
   readonly words: ReadWords;
   readonly waiting: Set<File>;
+  readonly awaited: Set<File>;
   readonly sources: Map<File, readonly string[]>;
   readonly results: Results;
   readonly scan: Generator<void>;
@@ -183,7 +208,7 @@ export function createIndex(worker: Worker) {
       const file = shelf.get(shelf.resolve(source) ?? "");
       if (file && isNote(file.meta.path)) {
         if (file.sheet) sources.set(file, file.sheet.links);
-        else waitFor(waiting, file);
+        else { search.awaited.add(file); waitFor(waiting, file); }
       }
     }
     while (waiting.size) yield;
@@ -193,10 +218,14 @@ export function createIndex(worker: Worker) {
     }
     for (const file of ordered) {
       if (results.includes(file.meta)) {
-        if (!isNote(file.meta.path)) results.file(file.meta, worker.sheetOf(file.meta.path, "", shelf.resolve), false);
-        else {
+        if (!isNote(file.meta.path)) {
+          if (!shelf.inside) results.file(file.meta, wordsSheet(file.meta.path, "", []), "inside-on-computer");
+          else if (file.sheet) results.file(file.meta, file.sheet, null);
+          else if (file.tried && file.left) results.file(file.meta, wordsSheet(file.meta.path, "", []), file.left);
+          else waitFor(waiting, file);
+        } else {
           search.of++;
-          if (file.sheet) results.file(file.meta, file.sheet, false);
+          if (file.sheet) results.file(file.meta, file.sheet, null);
           else waitFor(waiting, file);
         }
       }
@@ -213,7 +242,7 @@ export function createIndex(worker: Worker) {
       return file ? sources.get(file) ?? file.sheet?.links ?? [] : [];
     };
     const results = new Results(ask, worker, words, links, cursors);
-    const search: Search = { ask, words, results, sources, scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, last };
+    const search: Search = { ask, words, results, sources, awaited: new Set(), scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, last };
     function* scanLater() { yield* scan(search); }
     active.set(ask.ask, search);
     schedule(search);
@@ -278,7 +307,7 @@ export function createIndex(worker: Worker) {
   return (message: ToIndex) => {
     switch (message.do) {
       case "hold":
-        shelf.hold(message.room, message.ahead);
+        shelf.hold(message.room, message.ahead, message.inside ?? true);
         moved = true;
         schedule();
         break;
@@ -291,11 +320,11 @@ export function createIndex(worker: Worker) {
       case "text": {
         const read = shelf.read(message, worker);
         if (!read) break;
-        const { file, sheet } = read;
+        const { file, sheet, left } = read;
         for (const search of active.values()) {
           if (!search.waiting.delete(file)) continue;
-          if (search.of === 0) search.sources.set(file, sheet.links);
-          else search.results.file(file.meta, sheet, message.text === null);
+          if (search.awaited.delete(file)) search.sources.set(file, sheet.links);
+          else search.results.file(file.meta, sheet, left);
           schedule(search);
         }
         moved = true;

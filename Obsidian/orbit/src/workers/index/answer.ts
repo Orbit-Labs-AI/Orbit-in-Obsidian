@@ -1,8 +1,9 @@
-import type { Answer, Findable, FindInput, Found, Place } from "../../contracts/search.ts";
+import type { Answer, Findable, FindInput, Found, LeftOut, Place } from "../../contracts/search.ts";
 import { addDays, localDay, weekday } from "../../shared/day.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { foldPath as fold } from "../../shared/search/closed.ts";
-import { blockKinds, type Fit, type NamedFile, type PlacesOf, type ReadQuestion, type ReadWords, type Sheet, type SheetOf, type Span, type ToIndex } from "../../shared/search/types.ts";
+import { blockKinds, isNote, type Fit, type NamedFile, type PlacesOf, type ReadQuestion, type ReadWords, type Sheet, type SheetOf, type Span, type ToIndex } from "../../shared/search/types.ts";
+import { wordsPlaces } from "./word.ts";
 
 export type Ask = Extract<ToIndex, { do: "ask" }>;
 export type Item = Findable & { readonly kind: string };
@@ -14,7 +15,16 @@ export interface Engine {
   scoreOf(sheet: Sheet, fit: Fit): number;
 }
 
-export const isNote = (path: string) => /\.md$/i.test(path);
+export { isNote };
+
+const pictures = /^(png|jpe?g|gif|webp|bmp|svg|avif|tiff?|ico|heic)$/i;
+
+function whatOf(path: string) {
+  const slash = path.lastIndexOf("/"), dot = path.lastIndexOf(".");
+  if (dot <= slash + 1) return null;
+  const ending = path.slice(dot + 1).toLowerCase();
+  return pictures.test(ending) ? "picture" : ending;
+}
 
 function dates(changed: FindInput["changed"], today: string) {
   if (!changed) return () => true;
@@ -95,8 +105,7 @@ export class Results {
   #found = 0;
   #matches = 0;
   #notes = 0;
-  #unread = 0;
-  #attachments = 0;
+  readonly #left = new Map<string, { why: LeftOut; what: string | null; count: number }>();
 
   constructor(ask: Ask, engine: Engine, words: ReadWords, links: (path: string) => readonly string[], cursors: Cursors) {
     this.#ask = ask;
@@ -154,11 +163,16 @@ export class Results {
     best.splice(lo, 0, { at, found: make(matches) });
   }
 
-  file(file: NamedFile, sheet: Sheet, unread: boolean) {
+  file(file: NamedFile, sheet: Sheet, why: LeftOut | null) {
     const note = isNote(file.path);
     if (note) this.#notes++;
-    else this.#attachments++;
-    if (unread) this.#unread++;
+    if (why) {
+      const what = note ? null : whatOf(file.path);
+      const key = why + "\u0000" + (what ?? "");
+      const entry = this.#left.get(key);
+      if (entry) entry.count++;
+      else this.#left.set(key, { why, what, count: 1 });
+    }
     let fit = this.#match(sheet);
     if (!fit) return;
     if (note && this.#kinds) {
@@ -169,11 +183,11 @@ export class Results {
     }
     const shown = fit;
     this.#offer(sheet, fit, file.path, file.changed, file.created, matches => {
-      const { version, places } = this.#engine.placesOf(sheet, shown, this.#places);
+      const { version, places } = note ? this.#engine.placesOf(sheet, shown, this.#places) : wordsPlaces(sheet, shown, this.#places);
       return {
         kind: note ? "note" : "file", file: file.path, item: null,
         title: sheet.title.slice(0, this.#ask.limits.title), where: file.path.slice(0, file.path.lastIndexOf("/") + 1) || null,
-        state: null, version: note && !unread ? version : null, changed: new Date(file.changed).toISOString(), matches, places,
+        state: null, version: why ? null : version, changed: new Date(file.changed).toISOString(), matches, places,
       };
     });
   }
@@ -210,9 +224,7 @@ export class Results {
   }
 
   snapshot(complete: boolean, of: number): Answer {
-    const left: Answer["left"][number][] = [];
-    if (this.#attachments) left.push({ why: "names-only", what: null, count: this.#attachments });
-    if (this.#unread) left.push({ why: "unread", what: null, count: this.#unread });
+    const left: Answer["left"][number][] = [...this.#left.values()].slice(0, 30);
     return { found: this.#best.map(entry => entry.found), all: { found: this.#found, matches: this.#matches },
       looked: { notes: this.#notes, of }, complete, left,
       next: this.#more ? this.#cursors.save(this.#best[this.#best.length - 1]!.at) : null };

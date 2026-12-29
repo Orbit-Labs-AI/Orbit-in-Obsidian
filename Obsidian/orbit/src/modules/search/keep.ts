@@ -1,18 +1,21 @@
 import { settingsTab } from "../../contracts/config.ts";
 import { noteScope, type NoteScope } from "../../contracts/document.ts";
 import { policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
-import { closedFolders, limits, searchMoved, type Answer, type FindInput } from "../../contracts/search.ts";
+import { closedFolders, limits, searchMoved, type Answer, type FindInput, type LeftOut } from "../../contracts/search.ts";
 import { workers, type Workers } from "../../contracts/services.ts";
 import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Point, type Stop } from "../../kernel/index.ts";
 import { closedBy, folderNames } from "../../shared/search/closed.ts";
-import { atOnce, type NamedFile, type ToIndex } from "../../shared/search/types.ts";
+import { atOnce, isNote, type NamedFile, type ToIndex, type WordPart } from "../../shared/search/types.ts";
 import { SearchLine } from "./line.ts";
 import { IndexStatus, unavailable } from "./status.ts";
 
+export type WordsRead = { readonly text: string; readonly parts: readonly WordPart[] } | { readonly text: null; readonly why: LeftOut };
+
 interface Home {
-  readonly vault: Pick<Files, "all" | "get" | "read">;
+  readonly vaultFiles: Pick<Files, "all" | "get" | "read">;
   readonly workers: Workers | undefined;
   readonly mobile: boolean;
+  readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>;
   readonly signal: AbortSignal;
   readonly work: {
     once(key: string, lane: "idle" | "soon", run: () => Promise<void>): void;
@@ -172,7 +175,7 @@ export class SearchKeep {
 
   #file(path: string): NamedFile | undefined {
     if (path.length > limits.path || this.closed(path)) return;
-    const file = this.#home.vault.get(path);
+    const file = this.#home.vaultFiles.get(path);
     if (file && !file.folder && file.path === path) {
       return { path, bytes: file.bytes, changed: file.changed, created: file.created ?? null };
     }
@@ -205,12 +208,12 @@ export class SearchKeep {
   }
 
   async #list(version: number) {
-    this.#line!.send({ do: "hold", room: this.#status.room, ahead: this.#ahead });
+    this.#line!.send({ do: "hold", room: this.#status.room, ahead: this.#ahead, inside: !this.#home.mobile });
     this.#failed = false;
     this.#awake = true;
     const seen = new Set<string>();
     let batch: string[] = [], checked = 0;
-    for (const { path, folder } of this.#home.vault.all()) {
+    for (const { path, folder } of this.#home.vaultFiles.all()) {
       if (!folder) { seen.add(path); batch.push(path); }
       if (++checked % atOnce === 0) {
         this.#send(batch);
@@ -291,13 +294,25 @@ export class SearchKeep {
       return false;
     };
     if (!current()) return;
-    let text: string | null;
-    try { text = await this.#home.vault.read(path); }
-    catch { text = null; }
+    const note = isNote(path);
+    let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined;
+    if (note) {
+      try { text = await this.#home.vaultFiles.read(path); }
+      catch { text = null; }
+    } else if (this.#home.readWords) {
+      try {
+        const read = await this.#home.readWords(file, this.#home.signal);
+        text = read.text;
+        if (read.text === null) why = read.why;
+        else parts = read.parts;
+      } catch { text = null; why = "unread"; }
+    } else why = "names-only";
     if (!current()) return;
-    if (text === null) this.#status.unread.add(path);
-    else this.#status.unread.delete(path);
-    this.#line!.send({ do: "text", path, changed, bytes, text });
+    if (note) {
+      if (text === null) this.#status.unread.add(path);
+      else this.#status.unread.delete(path);
+    }
+    this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why ? { left: why } : {}) });
   }
 
   sendItems(message: Extract<ToIndex, { do: "items" }>) {
@@ -347,11 +362,11 @@ export class SearchKeep {
   }
 }
 
-export async function keepSearch(context: Context) {
+export async function keepSearch(context: Context, options: { readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead> } = {}) {
   const keep = new SearchKeep({
-    vault: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
+    vaultFiles: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
     mobile: !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer",
-    signal: context.signal, now: context.now, work: context.work,
+    signal: context.signal, now: context.now, work: context.work, ...(options.readWords ? { readWords: options.readWords } : {}),
     moved: notes => context.emit(searchMoved, notes),
   });
   keep.folders(context.setting(closedFolders));

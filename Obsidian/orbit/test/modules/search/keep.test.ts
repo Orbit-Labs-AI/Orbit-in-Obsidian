@@ -46,7 +46,7 @@ function setup(mobile = false, scope = true) {
   const excluded = new Set<string>();
   let tell: (() => void) | undefined;
   const progress: string[] = [];
-  const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
+  const keep = new SearchKeep({ vaultFiles: vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
     moved(notes) { if (notes.read < notes.all) progress.push(keep.status().state); } });
   keep.guard({ privacy: path => path === "Unknown.md" ? "unknown" : pathPrivacy(path, { folder: "Personal", ignored: false }) });
   if (scope) keep.scope({

@@ -135,7 +135,7 @@ test("a file removed during a search and its delayed reply cannot appear in the 
   assert.deepEqual(v.answer().looked, { notes: 1, of: 1 });
 });
 
-test("reading ahead stops at capacity and does not read attachments as markdown", async () => {
+test("reading ahead stops at capacity and asks for an attachment's words only when a question looks for files", async () => {
   const v = vault(5, true), files = [note(5, "c.pdf"), note(2), note(1)];
   v.add(files);
   await v.world.run();
@@ -145,8 +145,12 @@ test("reading ahead stops at capacity and does not read attachments as markdown"
   assert.deepEqual(v.wants(), ["2.md"]);
   v.post(ask("found", { kinds: ["file"] }));
   await v.world.run();
-  assert.equal(v.answer().left.find(r => r.why === "names-only")?.count, 1);
-  assert.deepEqual(v.wants(), ["2.md"]);
+  assert.deepEqual(v.wants(), ["2.md", "c.pdf"]);
+  assert.equal(v.found().at(-1)?.answer.complete, false);
+  v.post({ do: "text", ...files[0]!, text: null, left: "names-only" });
+  await v.world.run(v.world.now + 50);
+  assert.deepEqual(v.answer().left.find(r => r.why === "names-only"), { why: "names-only", what: "pdf", count: 1 });
+  assert.equal(v.answer().complete, true);
 });
 
 test("file and date filters prune reads before a note is requested", async () => {
