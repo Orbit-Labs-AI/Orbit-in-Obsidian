@@ -117,9 +117,9 @@ type ListProps = {
   readonly onSelect: (option: PickerOption, event: Event) => void;
 });
 
-function optionTitle(option: PickerOption, say: (words: Words) => string) {
+function optionTitle(option: PickerOption, say: (words: Words) => string, separateDetail = false) {
   const p = option.person;
-  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: p.behalf, model: p.model, hue: p.hue, left: p.left, seal: true });
+  if (p) return createElement(PersonMark, { name: p.name, kind: p.kind, behalf: separateDetail ? undefined : p.behalf, model: separateDetail ? undefined : p.model, hue: p.hue, left: p.left, seal: true });
   if (option.state) return createElement(StateMark, { state: option.state, label: option.label });
   return [option.icon && createElement(Icon, { name: option.icon }), createElement("span", { class: "orbit" }, say(option.label))];
 }
@@ -139,6 +139,7 @@ export const PickerList = component({
     done: ["完成", "Done"],
     cancel: ["取消", "Cancel"],
     thinking: ["思考档位", "Thinking level"],
+    owner: ["{owner} 的 Agent", "{owner}’s agent"],
     ready: ["就绪", "ready"],
     off: ["离线", "off"],
     unresolved: ["尚未配置，暂无法请求", "Not configured; cannot be asked"],
@@ -452,7 +453,15 @@ export const PickerList = component({
         const grp = option.group ? ui.say(option.group) : null;
         const showGrp = !searching && grp !== null && grp !== lastGroup;
         if (grp !== null) lastGroup = grp;
-        const p = option.person;
+        const p = option.person, name = p?.name ?? ui.say(option.label);
+        const detail = [
+          refused && ui.say(refused),
+          p?.away && ui.say(p.away),
+          p?.kind === "agent" && p.behalf && ui.say(fill(ui.words("owner"), { owner: p.behalf })),
+          p?.status && ui.say(p.status),
+          p?.model,
+          option.note && ui.say(option.note),
+        ].filter(Boolean).join(" · ");
         return [
           showGrp && createElement("div", { ...ui.at("group"), key: `g:${grp}`, role: "presentation" }, grp),
           createElement("div", {
@@ -470,12 +479,10 @@ export const PickerList = component({
           },
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),
-            createElement("span", ui.at("title"),
-                  optionTitle(option, ui.say),
-              p?.status && createElement("span", ui.at("status", { status: p.status }), ui.say(p.status)),
-              p?.away && createElement("span", ui.at("away"), ui.say(p.away))),
-            option.note && createElement("span", ui.at("note"), ui.say(option.note)),
-            refused && createElement("span", { ...ui.at("refused"), id: `${optDomId}-why` }, ui.say(refused)))),
+            createElement("span", { ...ui.at("title"), title: name }, optionTitle(option, ui.say, true)),
+            detail && createElement("span", {
+              ...ui.at("note", { refused: !!refused, away: !!p?.away, status: p?.status }), title: detail, id: refused ? `${optDomId}-why` : undefined,
+            }, detail))),
         ];
       }),
       padBottom > 0 && createElement("div", { class: "orbit", style: { blockSize: `${padBottom}px` }, "aria-hidden": "true" }),
