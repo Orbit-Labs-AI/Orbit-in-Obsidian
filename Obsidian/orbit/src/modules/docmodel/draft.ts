@@ -33,14 +33,6 @@ export interface Desk {
 
 const clamp = ({ from, to }: Span, most: number): Span => { const start = Math.max(0, Math.min(from, most)); return { from: start, to: Math.max(start, Math.min(to, most)) } }
 
-/** A text that was cut off inside a code block, a formula or a comment gets its end, so that it swallows nothing. */
-export function ended(text: string): string {
-  const open = parse(text).issues.find(({ kind }) => kind.startsWith("unclosed"))
-  if (!open) return text
-  const mark = open.kind === "unclosed-comment" ? "%%" : open.kind === "unclosed-formula" ? "$$" : /^[ \t>]*(`{3,}|~{3,})/.exec(text.slice(open.from))?.[1] ?? "```"
-  return `${text.trimEnd()}\n${mark}`
-}
-
 /** One answer that grows beside its block in every editor of the note, and enters the text once, when it is finished. */
 export class Draft implements GrowingAnswer {
   readonly key: string
@@ -135,7 +127,7 @@ export class Draft implements GrowingAnswer {
   finish(): Promise<NoteWritten | NoteRefused> {
     if (this.state === "dropped" && !this.#finishing) return Promise.resolve({ version: null, refused: [{ edit: 0, why: "closed" }] })
     const reopen = () => { this.#finishing = undefined; if (this.#caller?.aborted) this.drop() }
-    return this.#finishing ??= this.#desk.write(ended(this.text)).then(answer => {
+    return this.#finishing ??= this.#desk.write(this.text).then(answer => {
       if ("refused" in answer) reopen()
       else this.#end("written")
       return answer
