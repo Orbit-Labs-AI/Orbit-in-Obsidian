@@ -270,6 +270,7 @@ export const saveRun = operation({
   input: shape({ run: runKey, ...runs.fields }), writes: [writes(runs, { create: true, fields: ["state", "steps", "stopped"] })],
 });
 
+export type SavedRun = Omit<Of<typeof saveRun.input>, "run">;
 const ran = {
   run: runKey, name: runs.fields.name, at: moment({ zh: "开始时间", en: "When it began" }), state: runs.fields.state,
   notes: count("涉及几篇笔记", "How many notes it is about"), left: count("其中几篇保持原样", "How many of them were left as they are"),

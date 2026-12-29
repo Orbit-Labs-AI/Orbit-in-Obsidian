@@ -4,9 +4,9 @@ import { patchNote } from "../../../src/contracts/docmodel.ts";
 import type { NoteChange } from "../../../src/contracts/docmodel.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
 import { creditNote, handOver, listChanges, runs, RUNS, saveHandover, saveRun, tidyAll, undoTidy, updatePeople } from "../../../src/contracts/property.ts";
-import type { RunKey, Tidied } from "../../../src/contracts/property.ts";
+import type { RunKey, SavedRun, Tidied } from "../../../src/contracts/property.ts";
 import { contract, implement, Refusal, signal } from "../../../src/kernel/index.ts";
-import type { Caller, Context, Module, Values } from "../../../src/kernel/index.ts";
+import type { Caller, Context, Module } from "../../../src/kernel/index.ts";
 import { bring as bringTo, stepOf } from "../../../src/modules/property/steps.ts";
 import { World } from "../../kit/world/world.ts";
 import { PropertyDesk } from "./desk.ts";
@@ -14,9 +14,8 @@ import type { Bring } from "./desk.ts";
 
 const DELTA = "Projects/Delta.md", COAST = "Projects/Coast.md";
 const OLD = "---\ncreated: 2026-12-28\nproject: Estuary\n---\n", NEW = "---\nadded: 2026-12-28\n---\n", BODY = "# Delta\n\nThe coast retreats.\n";
-type Run = Values<typeof runs>;
 const run = (name: string) => `run:${name}` as RunKey;
-const tidying = (state: Run["state"], ...texts: readonly (readonly [string, string])[]): Run =>
+const tidying = (state: SavedRun["state"], ...texts: readonly (readonly [string, string])[]): SavedRun =>
   ({ name: "2026-12-29 10:31 · Projects", state, stopped: false, steps: texts.map(([path, body]) => stepOf(path, OLD + body, { before: OLD, after: NEW })) });
 async function codeOf(desk: PropertyDesk, call: { readonly then: Promise<unknown>["then"] }): Promise<string | null> {
   const why = await desk.world.finish(call.then(() => null, (error: unknown) => error));
@@ -47,7 +46,7 @@ function keeping(world = new World()) {
     };
   };
   const desk = new PropertyDesk(bring, "solo", world);
-  return { desk, answered, hold, keep: (name: string, values: Run) => desk.finish(context.own.call(saveRun, { run: run(name), ...values })), own: () => context.own, states: () => [...context.own.all(runs)].reverse().map(({ key, state }) => [key, state]) };
+  return { desk, answered, hold, keep: (name: string, values: SavedRun) => desk.finish(context.own.call(saveRun, { run: run(name), ...values })), own: () => context.own, states: () => [...context.own.all(runs)].reverse().map(({ key, state }) => [key, state]) };
 }
 
 test("a run is kept with all its notes in one step, by the module alone: no agent, no tool and nobody in the window can write one", { tags: ["property.undo"] }, async () => {

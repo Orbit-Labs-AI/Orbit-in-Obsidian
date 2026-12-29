@@ -1,9 +1,9 @@
 import { continueTidy, MOST, reasons, refusals, runs, saveRun, tidyAll, tidyNote, undoTidy } from "../../contracts/property.ts";
-import type { RunKey, Step, Tidied } from "../../contracts/property.ts";
+import type { RunKey, SavedRun, Step, Tidied } from "../../contracts/property.ts";
 import { startsWithOrbit } from "../../contracts/config.ts";
 import type { ManagedWork } from "../../contracts/docmodel.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
-import type { Rec, Values } from "../../kernel/index.ts";
+import type { Rec } from "../../kernel/index.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import { lookAgain, lookingAt, refusedIn, rowOf, type MayRead, type Progress } from "./look.ts";
 import { oldRuns } from "./old-runs.ts";
@@ -11,7 +11,6 @@ import type { TidyPart } from "./parts.ts";
 import { bring, sideOf, stepOf, type Side } from "./steps.ts";
 
 type Run = Rec<typeof runs>;
-type Record = Values<typeof runs>;
 
 /** Why one note stays as it is. What has nothing to do with this note ends the run instead. */
 function whyLeft(error: unknown): NonNullable<Step["left"]> {
@@ -37,7 +36,7 @@ export const tidy: TidyPart = desk => {
     const when = new Date(at), two = (part: number) => String(part).padStart(2, "0");
     return [`${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`, ...place === undefined ? [] : [place]].join(" · ");
   };
-  const keep = async (run: RunKey, values: Record) => { await context.own.call(saveRun, { run, ...values }); };
+  const keep = async (run: RunKey, values: SavedRun) => { await context.own.call(saveRun, { run, ...values }); };
   const visible = (run: Run, mayRead: MayRead) => run.steps.every(({ path }) => mayRead(path));
   function kept(run: RunKey, mayRead: MayRead): Run {
     const found = context.own.get(runs, run);

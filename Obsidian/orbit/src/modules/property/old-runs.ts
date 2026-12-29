@@ -1,7 +1,7 @@
-import { HEAD, MOST, PATH, RUNS, runs, type RunKey, type Step } from "../../contracts/property.ts";
+import { HEAD, MOST, PATH, RUNS, runs, type RunKey, type SavedRun, type Step } from "../../contracts/property.ts";
 import { oldDevice, type Taken } from "../../contracts/transfer.ts";
 import type { MayRead } from "./look.ts";
-import { digest, files, type Caller, type Values, type Words } from "../../kernel/index.ts";
+import { digest, files, type Caller, type Words } from "../../kernel/index.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { Desk, TidyPart } from "./parts.ts";
 
@@ -22,7 +22,7 @@ function readRuns(raw: string): readonly OldRun[] | null {
     typeof one?.at === "string" && Number.isFinite(Date.parse(one.at)) && Array.isArray(one.notes) ? [{ at: one.at, notes: one.notes.filter(texts) }] : []);
 }
 
-export function oldRuns(desk: Desk, nameOf: (place: string | undefined, at: number) => string, keep: (run: RunKey, values: Values<typeof runs>) => Promise<void>, forCaller: (turn: Caller) => Promise<MayRead>): Pick<ReturnType<TidyPart>, "takeOver"> {
+export function oldRuns(desk: Desk, nameOf: (place: string | undefined, at: number) => string, keep: (run: RunKey, values: SavedRun) => Promise<void>, forCaller: (turn: Caller) => Promise<MayRead>): Pick<ReturnType<TidyPart>, "takeOver"> {
   const { context } = desk;
   return { takeOver: { async run(_, turn): Promise<Taken> {
     if (turn.by.agent && !context.look(turn).readPrivate()) return { taken: 0, left: [] };
