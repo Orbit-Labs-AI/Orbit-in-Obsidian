@@ -474,6 +474,7 @@ export interface MentionReads {
   written(target: Address, everyone?: string): string;
   writeInto(target: Address, meant: Meant, everyone?: string): { readonly text: string; readonly add: Meant };
   readWith(text: string, meant: Meant): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
+  called(before: string, after: string, by: string | null, opts?: { readonly again?: boolean }): readonly Address[];
   open(target: Address, event?: Event): void;
 }
 export const mentionReads = point<Record<never, never>, MentionReads>({
