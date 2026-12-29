@@ -4,27 +4,27 @@ export type Tell = (words: Name) => void;
 
 export const unavailable = {
   en: "Orbit cannot open device storage. Records in Orbit/ are read-only. Allow local storage or free space and reload Orbit.",
-  zh: "Orbit 无法打开本机存储，Orbit/ 中的记录仅供查看。请允许本机存储或腾出空间，然后重新加载 Orbit。",
+  zh: "Orbit 无法打开这台设备的本地存储，Orbit/ 中的记录仅供查看。请允许本地存储或腾出空间，然后重新加载 Orbit。",
 };
 export const lost = {
   en: "Orbit lost access to device storage. Your files are still in Orbit/. Check free space and reload Orbit to read them again.",
-  zh: "Orbit 无法继续访问本机存储。文件仍在 Orbit/ 中，请检查可用空间，重新加载 Orbit 以再次读取。",
+  zh: "Orbit 无法继续访问这台设备的本地存储。文件仍在 Orbit/ 中，请检查可用空间并重新加载 Orbit。",
 };
 export const rebuilt = {
   en: "No local copy was found. Orbit will read the records again. Check this device before asking another device to act.",
-  zh: "找不到本机副本。Orbit 将重新读取记录。请先确认本机身份，再请求其他设备执行操作。",
+  zh: "找不到这台设备的本地副本，Orbit 将重新读取记录。请先确认这台设备的身份，再请求其他设备执行操作。",
 };
 export const busy = {
   en: "Orbit is waiting for the previous session to finish using this device’s records.",
-  zh: "Orbit 正在等待上一次会话释放本机记录。",
+  zh: "Orbit 正在等待上一次会话释放这台设备的记录。",
 };
 export const blocked = {
   en: "Opening device storage is blocked. Close other windows using this vault.",
-  zh: "本机存储的打开请求受阻。请关闭使用此仓库的其他窗口。",
+  zh: "无法打开这台设备的本地存储，请关闭正在使用这个仓库的其他窗口。",
 };
 export const changed = {
   en: "A saved record differs from this device’s copy. Orbit kept both. Check the file in Orbit/log before restoring it.",
-  zh: "一条已保存的记录与本机副本不同，Orbit 已保留两份。请检查 Orbit/log 中的文件再还原。",
+  zh: "一条已保存的记录与这台设备的副本不同，Orbit 已保留两份。请检查 Orbit/log 中的文件后再恢复。",
 };
 export const failed = {
   en: "Orbit could not open the records. Check access to Orbit/ and reload the plugin.",

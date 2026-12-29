@@ -16,12 +16,12 @@ const words = {
   why: ["{name}？找出原因", "{name}? Find the cause"],
   unchecked: ["没有找到原因。", "No cause was found."],
   done: ["改好了。", "Done."],
-  unknown: ["没有找到原因。这些都看过：", "No cause was found. This was looked at:"],
-  mended: ["改好了。如果问题还在，这些也看过：", "Done. If it still happens, this was looked at too:"],
+  unknown: ["没有找到原因，已检查以下项目：", "No cause was found. Checked:"],
+  mended: ["已修复。如果问题仍在，以下项目也已检查：", "Fixed. If the issue persists, these were also checked:"],
   looking: ["正在查找原因…", "Looking for the cause…"],
-  failed: ["没能找完原因。", "The cause could not be looked for."],
-  perhaps: ["也许在找", "Perhaps you look for"],
-  view: ["查看", "Show it"],
+  failed: ["未能完成原因排查。", "Could not finish checking for the cause."],
+  perhaps: ["你可能在找", "You might be looking for"],
+  view: ["查看", "View"],
 } satisfies Record<string, Words>;
 const filled = ([zh, en]: Words, [a, b]: Words): Words => [zh.replace("{name}", a), en.replace("{name}", b)];
 

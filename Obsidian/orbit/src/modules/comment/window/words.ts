@@ -7,9 +7,9 @@ const both = ({ zh, en }: Name): Words => [zh, en], { labels } = commentModule, 
 
 export const onDevice = {
   isResolvedPrivate: ["这段讨论已解决，回复会重新打开它。只保存在这台设备上。", "This discussion is resolved; a reply opens it again. Kept on this device only."],
-  privateHere: ["这段讨论只保存在这台设备上。", "This discussion stays on this device."],
-  privateStart: ["新讨论只保存在这台设备上。", "New discussions stay on this device."],
-  formerlyShared: ["这段讨论仍在共享记录里，不能再回复或解决。新讨论只保存在这台设备上。", "This discussion is still shared. You can’t reply to it or resolve it. New discussions stay on this device."],
+  privateHere: ["这段讨论只保存在这台设备上。", "This thread stays on this device."],
+  privateStart: ["新讨论只保存在这台设备上。", "New threads stay on this device."],
+  formerlyShared: ["这段讨论仍在共享记录里，不能再回复或解决。新讨论只保存在这台设备上。", "This thread is still in shared records. You can’t reply to it or resolve it. New threads stay on this device."],
 } as const;
 
 export const words = {
@@ -53,13 +53,13 @@ export const words = {
   nothing: ["还没有选中文字", "Nothing is selected yet"],
   choose: both(passage.choose),
   privatePassage: both(commentRefusals.privatePassage),
-  privateHere: ["这段讨论和你的私密笔记保存在一起。", "This discussion is kept with your private notes."],
-  privateStart: ["新讨论会和你的私密笔记保存在一起。", "New discussions are kept with your private notes."],
-  formerlyShared: ["这段讨论早于笔记转为私密，仍在仓库的公共记录里，不能再回复或解决。新讨论会和你的私密笔记保存在一起。", "This discussion began before the note was private. It stays in the vault's common records. You can’t reply to it or resolve it. New discussions are kept with your private notes."],
-  earlierLocation: ["这段讨论保留在原位置。请在笔记现在的位置新建讨论。", "This discussion belongs to an earlier location. Start a new discussion on the note here."],
-  formerlyPrivate: ["这段讨论仍是私密的，只能阅读。新讨论会写入共享记录。", "This discussion is still private and is now read-only. New discussions go in the shared log."],
-  startPrivate: ["新建私密讨论", "Start a private discussion"],
-  startShared: ["新建共享讨论", "Start a shared discussion"],
+  privateHere: ["这段讨论和你的私密笔记保存在一起。", "This thread is kept with your private notes."],
+  privateStart: ["新讨论会和你的私密笔记保存在一起。", "New threads are kept with your private notes."],
+  formerlyShared: ["这段讨论早于笔记转为私密，仍在仓库的共享记录里，不能再回复或解决。新讨论会和你的私密笔记保存在一起。", "This thread began before the note became private and stays in the vault’s shared records. You can’t reply to it or resolve it. New threads are kept with your private notes."],
+  earlierLocation: ["这段讨论保留在原位置。请在笔记现在的位置新建讨论。", "This thread belongs to an earlier location. Start a new thread on the note here."],
+  formerlyPrivate: ["这段讨论仍是私密的，只能阅读。新讨论会写入共享记录。", "This thread is still private and is now read-only. New threads are saved in shared records."],
+  startPrivate: ["新建私密讨论", "Start a private thread"],
+  startShared: ["新建共享讨论", "Start a shared thread"],
   dropped: both(commentRefusals["no-passage"]),
   looking: both(passage.looking),
   noteUnknown: both(passage.unknown),
