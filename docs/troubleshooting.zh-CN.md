@@ -67,7 +67,7 @@
 
 请在装有 Git 的电脑上操作，选择保留哪边之前先读 **同步** 页上的具体原因。
 
-1. 团队仓库还连着 Obsidian Sync。团队空间要求用 Git；只要该仓库还连接着 Obsidian Sync，Git 同步就会保持阻塞。先在 Obsidian 原生同步设置里断开 Obsidian Sync。在个人仓库中，如果 Obsidian Sync 已经负责双向同步，请关闭 Git 同步，改用 **使用 Git 实时备份** 而不是双向 Git 同步。
+1. 团队仓库还连着 Obsidian Sync。团队空间要求用 Git；只要该仓库还连接着 Obsidian Sync，Git 同步就会保持阻塞。先在 Obsidian 原生同步设置里断开 Obsidian Sync。在个人仓库中，如果 Obsidian Sync 已经负责双向同步，请关闭 Git 同步，改用 **Git 实时备份** 而不是双向 Git 同步。
 2. 仓库前置条件不齐。仓库文件夹本身必须是 Git 仓库根目录，已设置 Git 用户名与邮箱，配置了远程地址，并且分支至少推送过一次。在第二台电脑上请用完整历史克隆（不要浅克隆），再作为仓库打开。同一时刻不要让两个插件对同一仓库自动提交双向同步。
 3. 记录目录被 Git 忽略。如果切换或同步提示要求先取消 `Orbit-Ob` 的 Git 排除，请打开 `.gitignore`，删掉忽略整个 `Orbit-Ob` 的规则，但保留私有规则 `/Orbit-Ob/private/` 不动。
 4. “不同步的文件”下列出了条目。在同步页展开该列表读取每个路径的具体原因。预期内的跳过包括点开头的隐藏项、私有目录名（`private`、`私有`、`私人`、`Orbit-Ob/private/`、`Orbit/private/`）、被 Git 忽略的文件、超过 50 MB 的文件，以及经 LFS 或过滤器转换的文件。确认原因后，再用 `sync.choose` 或该行操作处理被扣留的文件。
