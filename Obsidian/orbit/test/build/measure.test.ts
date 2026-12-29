@@ -9,7 +9,7 @@ import { buildPlugin } from "../../scripts/build.ts";
 import { fixture } from "./fixture.ts";
 import { productSource, sourceLines } from "../../scripts/measure/size.ts";
 import { range, Quiet } from "../../scripts/measure/sample.ts";
-import { competitors } from "../../scripts/measure/machine.ts";
+import { BusySample, competitors, untilBusy } from "../../scripts/measure/machine.ts";
 
 test("a competing app, suite or burst of work invalidates the sample, not our profile or the gate", () => {
   const row = (pid: number, ppid: number, command: string, cpuSeconds = 0) => ({ pid, ppid, command, cpuSeconds, rssBytes: 0 });
@@ -129,4 +129,16 @@ test("a five-minute observation cannot supply the tenth minute or be counted twi
   assert.equal(combineIdle([first, second, third]).summary["cpuMs"]!.passed, null);
   const samples = Array.from({ length: 3 }, (_, i) => [file(i * 3 + 1, "legacy"), file(i * 3 + 2, "candidate"), file(i * 3 + 3, "bare")]).flat();
   assert.equal(combineIdle(samples).summary["cpuMs"]!.passed, true);
+});
+
+test("a spoiled trial preserves earlier clean receipts, fails the run, and does not swallow other failures", async () => {
+  const collected: number[] = [];
+  const rejection = await untilBusy(async () => {
+    collected.push(1);
+    throw new BusySample("Discarding run; other jobs: 21");
+  });
+  assert.deepEqual(collected, [1]);
+  assert.equal(rejection, "Discarding run; other jobs: 21");
+  assert.equal(await untilBusy(async () => {}), undefined);
+  await assert.rejects(() => untilBusy(async () => { throw new Error("app did not exit"); }), /app did not exit/);
 });

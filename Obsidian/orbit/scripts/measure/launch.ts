@@ -7,7 +7,7 @@ import { Host, profileProcesses, type E2EDevice } from "../../../orbit-collab-co
 import { allocateLoopbackPort } from "../../test/e2e/app.ts";
 import { Hand, pastFirstPage } from "../../test/e2e/hand.ts";
 import { writePlugin } from "../build.ts";
-import { compileMeter, exclusive, memory, settled, type Meter } from "./machine.ts";
+import { compileMeter, exclusive, memory, settled, untilBusy, type Meter } from "./machine.ts";
 import { actions } from "./actions.ts";
 import { candidateTasks, legacyTasks, thousand } from "./tasks.ts";
 import { idle, probe } from "./idle.ts";
@@ -143,42 +143,47 @@ export async function measure(root: string, build: Packages, plan: Plan) {
   const board = plan.mode === "board", counting = board || plan.mode === "closed";
   const isolated = <T>(device: E2EDevice, work: () => Promise<T>) => verify ? work() : exclusive(device.userdata, work);
   let corpus: string | undefined;
-  for (let round = 1; round <= plan.runs; round++) for (const variant of plan.variants) {
-    const fixture = await profile(root, original, build, variant);
-    const { device, ids } = fixture;
-    corpus ??= fixture.corpus;
-    if (corpus !== fixture.corpus) throw new Error("Markdown differs between vaults");
-    const row = await isolated(device, async () => {
-      const cold = await withApp(device, async host => {
-        const opened = await launch(host, meter, variant, ids, true);
-        if (variant === "candidate" && plan.mode !== "start") await candidateTasks(host);
-        return opened;
+  let trial: { round: number; variant: Variant; phase: string } | undefined;
+  const rejected = await untilBusy(async () => {
+    for (let round = 1; round <= plan.runs; round++) for (const variant of plan.variants) {
+      trial = { round, variant, phase: "launch" };
+      const fixture = await profile(root, original, build, variant);
+      const { device, ids } = fixture;
+      corpus ??= fixture.corpus;
+      if (corpus !== fixture.corpus) throw new Error("Markdown differs between vaults");
+      const row = await isolated(device, async () => {
+        const cold = await withApp(device, async host => {
+          const opened = await launch(host, meter, variant, ids, true);
+          if (variant === "candidate" && plan.mode !== "start") await candidateTasks(host);
+          return opened;
+        });
+        if (variant === "legacy" && plan.mode !== "start") await legacyTasks(device);
+        return withApp(device, async host => {
+          const warm = await launch(host, meter, variant, ids, false, counting || verify);
+          const result: Row = { round, variant, cold, warm };
+          if (board) await actions(host, meter, 0, true);
+          if (counting && !board && variant !== "bare") await thousand(host);
+          if (counting || verify) result.quiet = await idle(host, meter, board, verify ? 1000 : plan.minutes * 60_000);
+          return result;
+        }, counting || verify);
       });
-      if (variant === "legacy" && plan.mode !== "start") await legacyTasks(device);
-      return withApp(device, async host => {
-        const warm = await launch(host, meter, variant, ids, false, counting || verify);
-        const result: Row = { round, variant, cold, warm };
-        if (board) await actions(host, meter, 0, true);
-        if (counting && !board && variant !== "bare") await thousand(host);
-        if (counting || verify) result.quiet = await idle(host, meter, board, verify ? 1000 : plan.minutes * 60_000);
-        return result;
-      }, counting || verify);
-    });
-    if (!verify) console.error(JSON.stringify(row));
-    rows.push(row);
-    if (exercising) queued.push({ fixture, row });
-    else rmSync(fixture.dir, { recursive: true, force: true });
-  }
-  for (const { fixture, row } of queued) {
-    const { device, ids, dir } = fixture;
-    row.exercise = await isolated(device, () => withApp(device, async host => {
-      await launch(host, meter, row.variant, ids, false);
-      return actions(host, meter, verify ? 1 : 20);
-    }));
-    console.error(verify ? "Verified " + row.variant + ": " + Object.keys(row.exercise!.times).join(", ") :
-      JSON.stringify({ round: row.round, variant: row.variant, exercise: row.exercise }));
-    rmSync(dir, { recursive: true, force: true });
-  }
+      if (!verify) console.error(JSON.stringify(row));
+      rows.push(row);
+      if (exercising) queued.push({ fixture, row });
+      else rmSync(fixture.dir, { recursive: true, force: true });
+    }
+    for (const { fixture, row } of queued) {
+      trial = { round: row.round, variant: row.variant, phase: "exercise" };
+      const { device, ids, dir } = fixture;
+      row.exercise = await isolated(device, () => withApp(device, async host => {
+        await launch(host, meter, row.variant, ids, false);
+        return actions(host, meter, verify ? 1 : 20);
+      }));
+      console.error(verify ? "Verified " + row.variant + ": " + Object.keys(row.exercise!.times).join(", ") :
+        JSON.stringify({ round: row.round, variant: row.variant, exercise: row.exercise }));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   if (verify) return { verified: plan.variants };
   const observations = rows.map(({ variant, cold, warm, quiet, exercise }) => {
     const values: Record<string, number> = {};
@@ -205,5 +210,5 @@ export async function measure(root: string, build: Packages, plan: Plan) {
   });
   const summary = summarize(observations, budgets(exercising, plan.minutes));
   const machine = { model: cpus()[0]?.model, cores: cpus().length, memory: totalmem(), system: release() };
-  return { machine, corpus, plan, rows, summary, ...counting && { observations } };
+  return { machine, corpus, plan, rows, summary, ...counting && { observations }, ...rejected && { rejected: { ...trial, reason: rejected } } };
 }

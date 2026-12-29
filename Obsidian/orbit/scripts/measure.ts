@@ -17,6 +17,7 @@ function extract(root: string) {
 
 function emit(output: object, check: boolean) {
   console.log(JSON.stringify(output, null, 2));
+  if ("rejected" in output) process.exitCode = 1;
   if (!check) return;
   if ("summary" in output && output.summary && Object.values(output.summary).some(row => row.passed !== true)) process.exitCode = 1;
   if ("lineBudget" in output && (output.lineBudget as { passed: boolean }).passed === false) process.exitCode = 1;

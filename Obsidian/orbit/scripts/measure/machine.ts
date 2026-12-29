@@ -51,10 +51,21 @@ export function competitors(rows: ProcessRow[], previous: ProcessRow[], profile:
   }).map(row => row.pid);
 }
 
+export class BusySample extends Error {}
+
+export async function untilBusy(run: () => Promise<void>) {
+  try { await run(); }
+  catch (error) {
+    if (error instanceof BusySample) return error.message;
+    throw error;
+  }
+  return undefined;
+}
+
 export async function exclusive<T>(profile: string, work: () => Promise<T>) {
   let previous = await listProcesses(), stop = false;
   const interference = new Set(competitors(previous, [], profile));
-  if (interference.size) throw new Error("Other jobs before start: " + [...interference].join());
+  if (interference.size) throw new BusySample("Other jobs before start: " + [...interference].join());
   async function watch() {
     do {
       await delay(750);
@@ -63,13 +74,11 @@ export async function exclusive<T>(profile: string, work: () => Promise<T>) {
       previous = rows;
     } while (!stop);
   }
-  const monitor = watch();
-  try { return await work(); }
-  finally {
-    stop = true;
-    await monitor;
-    if (interference.size) throw new Error("Discarding run; other jobs: " + [...interference].join());
-  }
+  const [sample, monitor] = await Promise.allSettled([work().finally(() => { stop = true; }), watch()]);
+  if (sample.status === "rejected") throw sample.reason;
+  if (monitor.status === "rejected") throw monitor.reason;
+  if (interference.size) throw new BusySample("Discarding run; other jobs: " + [...interference].join());
+  return sample.value;
 }
 
 export async function memory(host: Host, meter: Meter) {
