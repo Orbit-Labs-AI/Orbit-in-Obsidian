@@ -101,6 +101,29 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
 });
 
+test("a large character table is shared with the isolated worker without rewriting its source", { tags: ["runtime.staged-startup"] }, async t => {
+  const table = readFileSync(new URL("../../src/shared/match/pinyin-data.ts", import.meta.url), "utf8");
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/shared/table.ts": table,
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    "src/workers/index.ts": 'import { PINYIN_TABLE } from "../shared/table.ts"; postMessage([PINYIN_TABLE, "末尾"]);',
+    "src/main.ts": 'export { PINYIN_TABLE } from "./shared/table.ts"; export { startWorker } from "./platform/worker.ts";',
+  });
+  linkDependencies(root);
+  const main = (await buildPlugin(root)).get("main.js")!;
+  const module = { exports: {} as { PINYIN_TABLE: string; startWorker(name: string): { source: Blob } } };
+  runInNewContext(main.toString(), {
+    module, atob, Blob, TextDecoder, Uint8Array, URL,
+    Worker: class { source: Blob; constructor(url: string) { this.source = resolveObjectURL(url)!; } },
+  }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const restored = await module.exports.startWorker("index").source.text();
+  assert.ok(restored === (await buildWorkers(root)).sources.index);
+  assert.ok(restored.includes(module.exports.PINYIN_TABLE));
+  assert.ok(main.length < Buffer.byteLength(table) + 10_000, `table charged twice in ${main.length} bytes`);
+});
+
 test("a script runs as the entry point even on Node without import.meta.main", () => {
   const filename = import.meta.filename;
   assert.equal(isEntryPoint({ filename }, filename), true);

@@ -111,7 +111,8 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
           return;
         }
         const object = ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node);
-        if (node.pos > start && (object || ts.isStringLiteralLikeNode(node)) && valuePosition(node)) {
+        const largeString = ts.isStringLiteralLikeNode(node) && node.text.length >= 2_000;
+        if ((largeString || (node.pos > start && (object || ts.isStringLiteralLikeNode(node)))) && valuePosition(node)) {
           const value = data(node);
           if (value !== undefined && (!object || Buffer.byteLength(source.slice(node.pos, node.end)) >= 18)) {
             record(node.getStart(tree), node.end, value, false);
@@ -131,24 +132,24 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     const bytes = Buffer.byteLength(key);
     if (typeof value === "string" && uses.length > 1) {
       const gain = uses.reduce((sum, use) => sum + use.width - 2, 0);
-      if (gain > bytes + 4 && (bytes < 18 || uses.some(use => use.brackets))) {
+      if (gain > bytes + 4 && (bytes < 18 || uses.some(use => use.brackets || use.pos < start))) {
         entry.binding = prefix + constants.length;
         constants.push(entry.binding + "=" + key);
         continue;
       }
     }
-    if (uses.some(use => !use.brackets && use.width >= 14)) {
+    if (uses.some(use => use.pos > start && !use.brackets && use.width >= 14)) {
       entry.index = values.length;
       values.push(value);
     }
   }
   const chunks = [source.slice(header, prologue)];
-  if (constants.length) chunks.push("const ", constants.join(","), ";");
+  if (constants.length) chunks.push("var ", constants.join(","), ";");
   let offset = prologue;
   for (const { pos, end, entry, brackets, width } of edits) {
     let name = entry.binding;
     if (!name) {
-      if (entry.index === undefined || brackets || width < 14) continue;
+      if (entry.index === undefined || brackets || pos < start || width < 14) continue;
       name = typeof entry.value === "string" ? table + "[" + entry.index + "]" : copy + "(" + entry.index + ")";
     }
     replaced?.(pos, width);
@@ -159,6 +160,6 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   const packed = gzipSync(JSON.stringify(values), { level: 9 }).toString("base64");
   const code = chunks.join("").replace(assignment, () => install).replace(payload, () => JSON.stringify(packed));
   return source.slice(0, header) + transformSync(code, {
-    target: "es2022", format: "cjs", charset: "utf8", minifyIdentifiers: true, minifyWhitespace: true, legalComments: "inline",
+    target: "es2022", format: "cjs", charset: "utf8", minify: true, legalComments: "inline",
   }).code;
 }
