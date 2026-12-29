@@ -92,12 +92,22 @@ export const reviewFields = {
   title: { zh: "笔记", en: "Note" }, path: { zh: "路径", en: "Path" }, round: { zh: "轮次", en: "Round" }, reason: { zh: "理由", en: "Reason" },
 } as const satisfies Record<string, Name>;
 
-const oldLine = /^ {0,3}>[ \t]?\[![a-z][a-z0-9-]*\|orbit-review-[0-9a-f-]{36}\][^\n]*\n*|^> \[!(?:danger|warning|info|success)\][+-]?[ \t]*Agent 撰写[^\n]*\n*/im;
+const oldNames = "[\\p{L}\\p{N}_.@-]*(?:、[\\p{L}\\p{N}_.@-]+)*", oldOpening = 20;
+/** The coloured line in the words of dev.23 and the blank lines behind it. In any other words it is something that a person wrote. */
+const oldLine = new RegExp(`^ {0,3}>[ \\t]?\\[!(?:danger|warning|info|success)(\\|orbit-review-[0-9a-f-]{36})?\\][+-]?[ \\t]*Agent 撰写 · (?:待 ${oldNames} 审阅|${oldNames} 要求修改|已修改，待 ${oldNames} 复审|${oldNames} 已审阅通过)[ \\t]*$\\n*`, "gimu");
 /**
  * Which text a verdict is about: all of the note with its properties. Not part of it: line ends and the byte order mark, which Git
- * changes on Windows, and the coloured line that dev.23 keeps in the note and repaints after a verdict.
+ * changes on Windows, and the one coloured line that dev.23 keeps in the note and repaints after a verdict. dev.23 finds it by its
+ * number anywhere, and without a number only at the top.
  */
-export const versionOf = (raw: string): string => digest(raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(oldLine, ""));
+export function versionOf(raw: string): string {
+  const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), body = /^---[ \t]*\n(?:[^]*?\n)?---[ \t]*(?:\n|$)/.exec(text)?.[0].length ?? 0;
+  for (const { 0: line, 1: number, index } of text.matchAll(oldLine)) {
+    const above = text.slice(body, index).split("\n"), inCode = above.filter(one => /^ {0,3}(?:```|~~~)/.test(one)).length % 2 === 1;
+    if (index >= body && !inCode && (number || above.length <= oldOpening)) return digest(text.slice(0, index) + text.slice(index + line.length));
+  }
+  return digest(text);
+}
 
 /** Canonical deterministic review key for a registered file key. */
 export const reviewKeyOf = (file: FileKey): ReviewKey => `review:${file.slice(5)}` as ReviewKey;

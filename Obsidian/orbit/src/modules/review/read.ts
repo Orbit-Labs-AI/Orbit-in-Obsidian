@@ -39,7 +39,7 @@ export class Reviews {
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
       ...evaluation, answered: answer?.version || null, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
-      askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: held.enough, due: first.due ?? null,
+      askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: held.enough, due: held.due,
       waiting: about?.is === "here" && evaluation.waiting, can: about?.is === "here" ? can : [], revision: first.$.revision,
     };
   }

@@ -1,13 +1,15 @@
 import {
   reviewActions, reviewRights, reviews, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewTeam,
 } from "../../contracts/review.ts";
-import type { By, Look } from "../../kernel/index.ts";
+import type { By, Day, Look } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import type { Who } from "../../shared/held.ts";
 
 /** What of a record holds: whoever is named, resolved to the person he is here, and only the decisions that he made himself. */
 export interface Held {
-  readonly requests: readonly ReviewRequest[]; readonly decisions: readonly ReviewDecision[]; readonly asked: readonly string[]; readonly enough: Enough;
+  readonly requests: readonly ReviewRequest[]; readonly decisions: readonly ReviewDecision[]; readonly asked: readonly string[];
+  /** Of two records, made before two devices had met, the stricter rule and the earlier day. */
+  readonly enough: Enough; readonly due: Day | null;
   /** Decisions in the record that nobody may rely on: written by an agent, or under somebody else's name. */
   readonly void: readonly ReviewDecision[];
 }
@@ -28,8 +30,8 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
     }
     for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp && who(one, stamp); if (person) asked.add(person); }
   }
-  const first = rows[0];
-  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough: first?.enough ?? "one", void: [...empty.values()].filter(one => !decisions.has(one.id)) };
+  const enough = rows.some(row => row.enough === "every") ? "every" : "one", due = rows.flatMap(row => row.due ?? []).toSorted()[0] ?? null;
+  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, void: [...empty.values()].filter(one => !decisions.has(one.id)) };
 }
 
 /** Whoever began the present round. A person giving a review back begins none. */

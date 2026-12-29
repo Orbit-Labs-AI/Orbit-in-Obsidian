@@ -70,7 +70,23 @@ test("the version is the words and properties, not line ends, byte order mark or
   assert.equal(versionOf("\uFEFF" + words.replaceAll("\n", "\r\n")), versionOf(words));
   assert.equal(versionOf(line("danger", "待 bob 审阅")), versionOf(line("success", "bob 已审阅通过")));
   assert.equal(versionOf(line("success", "bob 已审阅通过")), versionOf(words));
+  const below = (type: string, says: string) => `${"Typed above it.\n".repeat(30)}> [!${type}|orbit-review-${id}]- Agent 撰写 · ${says}\n\n# Plan`;
+  assert.equal(versionOf(below("danger", "待 bob、carol 审阅")), versionOf(below("info", "已修改，待 bob、carol 复审")), "with a number it is found wherever it was pushed");
   for (const other of [words.replace("Two", "Ten"), words.replace("Draft", "Final"), words + "\n> [!note] Agent"]) assert.notEqual(versionOf(other), versionOf(words));
+});
+
+test("only the line that dev.23 writes itself is left out: whatever a person wrote in its place counts", { tags: ["review.what-counts"] }, () => {
+  const number = "|orbit-review-6f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a", far = "Line.\n".repeat(40), top = "---\nStatus: Draft\n---\n";
+  const counts = (before: string, after: string, why: string) => assert.notEqual(versionOf(before), versionOf(after), why);
+  counts(far + "> [!danger] Agent 撰写 · pay 100", far + "> [!danger] Agent 撰写 · pay 900", "a callout of the note, far down");
+  counts(`${top}> [!danger] Agent 撰写 · pay 100`, `${top}> [!danger] Agent 撰写 · pay 900`, "words in its place at the top");
+  counts(`${top}> [!danger${number}] Agent 撰写 · pay 100`, `${top}> [!danger${number}] Agent 撰写 · pay 900`, "words in the line with a number");
+  counts(`${top}> [!danger${number}] pay 100\n\nText`, `${top}> [!danger${number}] pay 900\n\nText`, "words instead of its own");
+  counts(far + "> [!danger] Agent 撰写 · 待 bob 审阅", far + "> [!success] Agent 撰写 · bob 已审阅通过", "without a number dev.23 looks at the first 20 lines only");
+  counts(`${top}\`\`\`\n> [!danger${number}] Agent 撰写 · 待 bob 审阅\n\`\`\``, `${top}\`\`\`\n> [!success${number}] Agent 撰写 · bob 已审阅通过\n\`\`\``, "an example in a code block");
+  const shown = `${top}> [!danger${number}] Agent 撰写 · 待 bob 审阅\n\n# Report\n\n`, quoted = "> [!warning] Agent 撰写 · bob 要求修改";
+  counts(shown + quoted, shown + quoted.replace("bob", "carol"), "the second one is text");
+  assert.equal(versionOf(shown + quoted), versionOf(shown.replace("danger", "success").replace("待 bob 审阅", "bob 已审阅通过") + quoted));
 });
 
 const stamp = (person: string, more: Partial<Stamp> = {}) => ({ act: "a.1", n: 1, by: { person }, device: person, ...more }) as Stamp;
@@ -86,6 +102,16 @@ test("only what a person decided himself counts, whatever name stands in the dec
   assert.deepEqual(held.decisions.map(one => one.id), [good.id, old.id]);
   assert.deepEqual(held.void.map(one => one.id), [agent.id, forged.id]);
   assert.deepEqual([held.asked, held.enough], [["bob"], "every"]);
+});
+
+test("of two records of one note, made before two devices had met, the stricter rule and the earlier day hold, in either order", { tags: ["review.several", "review.two-devices"] }, () => {
+  const row = (review: string, more: object) => ({ review, requests: [], decisions: [], asked: [], ...more }) as unknown as Review, look = { wrote: () => null } as unknown as Pick<Look, "wrote">;
+  const loose = row("review:1", { enough: "one", due: "2027-01-08" }), strict = row("review:2", { enough: "every", due: "2027-01-05" }), plain = row("review:3", {});
+  for (const rows of [[loose, strict, plain], [plain, strict, loose]]) {
+    const { enough, due } = heldOf(rows, look, identities("team", "bob", "bob"), false);
+    assert.deepEqual([enough, due], ["every", "2027-01-05"]);
+  }
+  assert.deepEqual([heldOf([plain], look, identities("team", "bob", "bob"), false)].map(held => [held.enough, held.due]), [["one", null]]);
 });
 
 test("who may do what follows from the state, his part and what he has answered; an agent never decides", { tags: ["review.people-decide", "review.flow"] }, () => {
