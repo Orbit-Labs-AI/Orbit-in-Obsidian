@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { citations, positions } from "../../../src/modules/cite/note.ts";
 import * as c from "../../../src/contracts/cite.ts";
-import type { Context, Stay } from "../../../src/kernel/index.ts";
+import { offer, Refusal, type Context, type Stay } from "../../../src/kernel/index.ts";
 import { state, type State } from "../../../src/ui/component.ts";
 import type { Language } from "../../../src/ui/words.ts";
-import type { Screens } from "../../../src/ui/host.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
+import { World } from "../../kit/world/world.ts";
+import { Desk } from "../docmodel/desk.ts";
 import { inLanguage } from "../../../src/ui/words.ts";
 import type { Writing } from "../../../src/modules/cite/note.ts";
 import { type Ref } from "../../../src/modules/cite/records.ts";
@@ -14,6 +16,34 @@ import { domHost } from "../../ui/dom-host.ts";
 import { entry, read, type Work } from "../../../src/modules/cite/text.ts";
 import { corrections, find, identity, locations, readForCite } from "../../../src/modules/cite/records.ts";
 import { pasteText, signs } from "../../../src/modules/cite/interact.ts";
+
+test("cite.bibliography receives managed notes before the window can provide a stay", { tags: ["cite.bibliography"] }, async t => {
+  let ready = false;
+  class StartingDesk extends Desk {
+    override setup() {
+      const base = super.setup();
+      const ui = {
+        stay: (signal: AbortSignal) => {
+          if (!ready) throw new Refusal("off", "Orbit is still starting. Try again in a moment.");
+          return this.orbit.stay(this.orbit.me, signal);
+        },
+      } as Screens;
+      return { ...base, services: [...base.services!, offer(screens, ui)] };
+    }
+  }
+  const desk = new StartingDesk(new World(), undefined, true, [{ of: c.citeModule, load: () => import("../../../src/modules/cite/index.ts") }]);
+  const path = "Crossing.md";
+  desk.pages.files.set(path, "At low tide[^estuary].");
+  const orbit = await desk.open();
+  t.after(() => desk.close());
+  await desk.world.finish(orbit.part("docmodel").start());
+  await desk.world.run();
+  ready = true;
+  await desk.finish(orbit.me.call(c.createReference, { label: "estuary", title: "Estuary", authors: [], kind: "article" }));
+  const result = await desk.finish(orbit.me.call(c.updateBibliography, { path }));
+  assert.equal(result.written, 1);
+  assert.equal(desk.pages.files.get(path), "At low tide[^estuary].\n\n## References\n\n[^estuary]: Estuary.");
+});
 
 const item = {label:"li2024",title:"星空",authors:[{family:"李"}],kind:"book",issued:"2024"} as const;
 const index=new Map([[item.label,item]]);
