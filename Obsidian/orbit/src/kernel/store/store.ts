@@ -482,7 +482,7 @@ export class Store {
     await this.#work.do([IMAGES], "now", async () => {
       if (this.#unavailable.has(name)) throw new Refusal("failed", {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
-        zh: "无法读取本机设置。请重新打开工作空间后再修改。",
+        zh: "无法读取这台设备的设置。请重新打开工作空间后再修改。",
       });
       const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText(), undefined, table.recovery);
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);

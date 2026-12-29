@@ -58,7 +58,7 @@ export function createClipboard(options: {
       }
       if (wantsRich && (data.picture || !data.text)) throw new Refusal("off", {
         en: "Only text can be copied on this device.",
-        zh: "此设备只能复制文字。",
+        zh: "这台设备只能复制文字。",
       });
       if (hasWebText) {
         try {

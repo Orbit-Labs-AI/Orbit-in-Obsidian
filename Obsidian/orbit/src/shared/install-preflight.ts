@@ -407,7 +407,7 @@ export function evaluateInstallPreflight(
           code: "mixed-edition",
           path: base,
           says: {
-            zh: `此仓库安装了团队版插件 ${plugin.id}，不能与个人版混装。`,
+            zh: `这个仓库安装了团队版插件 ${plugin.id}，不能与个人版混装。`,
             en: `This vault contains Team edition plugin ${plugin.id}, which cannot be mixed with Personal edition.`,
           },
         });
@@ -420,11 +420,11 @@ export function evaluateInstallPreflight(
           path: base,
           says: isOldPersonal
             ? {
-                zh: "此仓库包含旧版 0.0.1 个人插件，请先升级至 0.0.9 并启动一次 Obsidian。",
+                zh: "这个仓库包含旧版 0.0.1 个人插件，请先升级至 0.0.9 并启动一次 Obsidian。",
                 en: "This vault holds legacy Personal 0.0.1; upgrade to 0.0.9 and start Obsidian once before installing.",
               }
             : {
-                zh: "此仓库安装了团队版插件 orbit-identity，不能与个人版混装。",
+                zh: "这个仓库安装了团队版插件 orbit-identity，不能与个人版混装。",
                 en: "This vault contains Team edition plugin orbit-identity, which cannot be mixed with Personal edition.",
               },
         });
@@ -439,7 +439,7 @@ export function evaluateInstallPreflight(
           code: "mixed-edition",
           path: `${snapshot.configDirName}/community-plugins.json`,
           says: {
-            zh: `此仓库仍启用着旧版插件 ${id}，请先停用或按单插件接管流程迁移。`,
+            zh: `这个仓库仍启用着旧版插件 ${id}，请先停用或按单插件接管流程迁移。`,
             en: `This vault has legacy Orbit plugin ${id} enabled; use the single-plugin takeover instead of running both.`,
           },
         });

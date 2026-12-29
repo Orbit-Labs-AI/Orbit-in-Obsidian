@@ -61,7 +61,7 @@ export function privateSorting(context: Context, roles: Maintainers, remember: R
   }
 
   return { async run({ dryRun }: Of<typeof sortPrivateNow.input>, turn: Speaker & Eye) {
-    if (!turn.readPrivate()) throw new Refusal("not-allowed", { en: "Private file names stay on this device.", zh: "私有文件名只保留在本机。" });
+    if (!turn.readPrivate()) throw new Refusal("not-allowed", { en: "Private file names stay on this device.", zh: "私有文件名只保留在这台设备。" });
     return sort(context.use(guardGit, turn), dryRun === true, turn.signal);
   } };
 }

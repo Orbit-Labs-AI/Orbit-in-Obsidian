@@ -249,14 +249,14 @@ export class Orbit {
       if (value !== null && "for" in found && !layerAllowed(found, layer)) {
         throw new Refusal("invalid", found.for === "device"
           ? "this setting belongs only on this device"
-          : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或本机覆盖。" });
+          : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或这台设备覆盖。" });
       }
       const checked = value === null ? null : found.type.check(value, name);
       if (layer !== "device" && checked !== null && hasBlockedSharedValue(name, checked)) {
-        throw new Refusal("invalid", { en: "Secrets, executable paths, and device paths cannot be shared across devices.", zh: "密钥、可执行程序路径和本机路径不能跨设备共享。" });
+        throw new Refusal("invalid", { en: "Secrets, executable paths, and device paths cannot be shared across devices.", zh: "密钥、可执行程序路径和设备本地路径不能跨设备共享。" });
       }
       if (lock === true && "for" in found && !settingLockAllowed(found, checked)) {
-        throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为此值。" });
+        throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为这个值。" });
       }
       if (workspace.kind === "team" && layer !== "team" && checked !== null) {
         const rawLock = this.store.lookUp.get(settings, module)?.locks[name];
@@ -563,10 +563,10 @@ export class Orbit {
       const plan = this.#settingLoop.plan(key, { current, next, remote }, this.host.clock.now());
       if (!plan.allowed) {
         if (plan.newlyHeld) {
-          this.report("config.loop-stop", new Refusal("loop", { en: `Stopped syncing "${name}" after repeated conflicting writes.`, zh: `设置“${name}”因反复冲突写入已暂留本机。` }));
+          this.report("config.loop-stop", new Refusal("loop", { en: `Stopped syncing "${name}" after repeated conflicting writes.`, zh: `设置“${name}”因反复冲突写入已暂留在这台设备。` }));
           this.store.refresh(table.id);
         }
-        throw new Refusal("loop", { en: "This setting is held locally after repeated conflicting writes.", zh: "这项设置因反复冲突写入已暂留本机。" });
+        throw new Refusal("loop", { en: "This setting is held locally after repeated conflicting writes.", zh: "这项设置因反复冲突写入已暂留在这台设备。" });
       }
       this.#pendingAuto.set(key, { before: current, remote });
     };
