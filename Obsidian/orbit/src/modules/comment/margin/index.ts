@@ -199,7 +199,7 @@ export class Margins {
         const talk = rows.peek().find(one => one.thread === id);
         if (!talk) return;
         if (!collapsed.peek() || room.peek() === "moves" && !listed.peek()) {
-          together(() => { if (wants.peek() !== "peek") wants.value = true; begun.value = null; card.value = talk.thread; });
+          together(() => { if (collapsed.peek()) wants.value = true; begun.value = null; card.value = talk.thread; });
           return;
         }
         void openElsewhere({ on: talk.row.on as Key, thread: talk.thread });
