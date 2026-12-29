@@ -219,6 +219,7 @@ test("a run that only answers can look things up through the door and change not
   assert.equal(signal.aborted, true);
   await at.pass(1_000);
   assert.ok(await gone(pid));
+  await t.waitFor(() => assert.equal(at.programs.stats.active, 0), { timeout: 3_000 });
   assert.equal(existsSync(last(at).cwd!), false);
 });
 
