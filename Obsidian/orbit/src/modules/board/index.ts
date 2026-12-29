@@ -70,7 +70,7 @@ export default implement(boardModule, context => {
       },
     },
     gives: {
-      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, (at, about) => context.use(screens).lines(at, about))) },
+      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, (at, about) => context.use(screens).lines(at, about), path => context.use(screens).notes.show(path))) },
     },
   }
 })
