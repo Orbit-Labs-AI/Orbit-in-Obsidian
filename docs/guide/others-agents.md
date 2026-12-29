@@ -17,7 +17,7 @@ Choose **Always allow this device** only if you want that device to be able to a
 
 In the comment or reply box, type `@` and choose the agent. Pasting a name won't send a request. If two agents have the same name, check whose agent it is and which device it runs on.
 
-Read the line above the button before posting. It says whose model account the agent will use to read the shared discussion and related material. The first time you ask that agent on that device from yours, check the words in the question and press **Send request**.
+Read the line above the button before posting. It says whose model account the agent will use to read the shared discussion and related material. A colleague’s request leaves out private quotes even in a shared note. The first time you ask that agent on that device from yours, check the words in the question and press **Send request**.
 
 ## See how far it has come
 
