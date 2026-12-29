@@ -78,6 +78,6 @@ export class Reviewers {
     const left = (id: string) => map.get(id)?.left ?? true;
     const team = teamOf(held, left);
     const asker = team.asker && left(team.asker) ? members.find(one => !one.left && one.maintains)?.key ?? null : team.asker;
-    return { ...team, asker, enough: this.enough(undefined, held.enough) };
+    return { ...team, author: team.asker, asker, enough: this.enough(undefined, held.enough) };
   }
 }

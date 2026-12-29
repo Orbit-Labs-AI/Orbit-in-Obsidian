@@ -252,3 +252,37 @@ test("alone nothing changes: the dialog has no people and a review asks nobody",
   assert.deepEqual(now.people, []);
   assert.deepEqual(now.turn, []);
 });
+
+test("the ask dialog leaves out me on new or reopen and the asker when updating a running review", { tags: ["review.ask", "review.request"] }, async t => {
+  await t.test("new and reopen do not offer me", async t => {
+    const { world, orbit } = await openTeam(t);
+    await rosterOf(world, orbit);
+    const [ann, bob] = await addMembers(world, orbit, [{ name: "Ann", username: "ann" }, { name: "Bob", username: "bob" }]);
+    assert.ok(ann && bob);
+    const fresh = mountAsk(t, orbit, { path: note });
+    await settle(world, fresh.env);
+    const freshOpts = await options(world, fresh.env, fresh.el);
+    assert.ok(!freshOpts.some(text => text.includes("Ann")), "new dialog does not offer me");
+    assert.ok(freshOpts.some(text => text.includes("Bob")));
+
+    const { out: { version } } = await world.finish(orbit.me.call(submitReview, { path: note, people: [bob] }, { press: orbit.press() }));
+    await world.finish(orbit.as({ person: bob }, "window").call(approveReview, { path: note, version }, { press: orbit.press() }));
+    const reopened = mountAsk(t, orbit, { path: note });
+    await settle(world, reopened.env);
+    const reopenOpts = await options(world, reopened.env, reopened.el);
+    assert.ok(!reopenOpts.some(text => text.includes("Ann")), "reopen dialog does not offer me");
+    assert.ok(reopenOpts.some(text => text.includes("Bob")));
+  });
+  await t.test("update leaves out the asker and not someone else", async t => {
+    const { world, orbit } = await openTeam(t);
+    await rosterOf(world, orbit);
+    const [, bob, carol] = await addMembers(world, orbit, [{ name: "Ann", username: "ann" }, { name: "Bob", username: "bob" }, { name: "Carol", username: "carol" }]);
+    assert.ok(bob && carol);
+    await world.finish(orbit.as({ person: bob }, "window").call(submitReview, { path: note, people: [carol] }, { press: orbit.press() }));
+    const updating = mountAsk(t, orbit, { path: note });
+    await settle(world, updating.env);
+    const updateOpts = await options(world, updating.env, updating.el);
+    assert.ok(!updateOpts.some(text => text.includes("Bob")), "update dialog does not offer the round's asker");
+    assert.ok(updateOpts.some(text => text.includes("Ann")), "update dialog still offers someone who did not ask");
+  });
+});

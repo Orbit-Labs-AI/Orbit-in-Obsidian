@@ -49,8 +49,10 @@ export function askerOf(held: Pick<Held, "requests" | "decisions">): ReviewReque
   const round = Math.max(1, ...held.requests.map(one => one.round), ...held.decisions.map(one => one.round));
   return newest(held.requests.filter(one => one.round === round && one.kind !== "give-back"));
 }
-export const teamOf = (held: Held, left?: (person: string) => boolean): ReviewTeam =>
-  ({ asked: held.asked, enough: held.enough, asker: askerOf(held)?.by || null, ...left && { left } });
+export const teamOf = (held: Held, left?: (person: string) => boolean): ReviewTeam => {
+  const author = askerOf(held)?.by || null;
+  return { asked: held.asked, enough: held.enough, asker: author, author, ...left && { left } };
+}
 
 export interface Actor extends Pick<By, "agent"> {
   readonly person: string; readonly solo: boolean; readonly maintains: boolean;
@@ -70,6 +72,7 @@ export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "p
     const right: { readonly from: readonly string[]; readonly roles: readonly ReviewRole[]; readonly running?: readonly ReviewRole[]; readonly agent: string } = reviewRights[action];
     const needed = right.running && (state === "waiting" || state === "revised") ? right.running : right.roles;
     if (actor.agent && right.agent === "never" || !right.from.includes(state) || !needed.some(role => roles.has(role))) return false;
+    if (!actor.solo && (action === "approve" || action === "send-back") && asker !== null && asker === actor.person) return false;
     if (action === "approve") return actor.solo ? state !== "approved" || review?.approvedVersion === null : own?.is !== "approved" || !own.decision?.version;
     if (action === "give-back") return !actor.solo && !answered;
     return action !== "update" || !actor.solo;
