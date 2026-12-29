@@ -156,6 +156,7 @@ export interface Target {
 }
 
 export interface EditStep {
+  readonly origin?: "editor" | "disk";
   mapPos(at: number, side?: number): number;
   readonly invertedDesc: EditStep;
 }

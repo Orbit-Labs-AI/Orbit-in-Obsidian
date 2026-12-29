@@ -164,6 +164,48 @@ async function startPair(notes?: Readonly<Record<string, string>>) {
   };
 }
 
+for (const after of ["Fees: 40 food, 55 rent", "Fees: 40 food, 40 rent"]) {
+  for (const editorFirst of [false, true]) for (const change of ["whole", "small", "several"] as const) {
+    test(`another device's edit, repeated by the editor as ${change} before the file event=${editorFirst}, proves nothing: ${after}`, { tags: ["anchor.follow-typing", "anchor.agent-read"] }, async t => {
+      const body = "# Fees\n\nFees: 40 rent, paid every May by the skipper.\n", disk = body.replace("Fees: 40 rent", after);
+      const { world, ann, bo, file, meet, close } = await startPair({ [NOTE_PATH]: body, [OTHER_PATH]: OTHER_TEXT });
+      t.after(close);
+      const from = body.indexOf("40"), evidence = await ann.anchors.read(file, ann.anchors.versionOf(body), { from, to: from + 2 });
+      const { out: { anchor } } = await ann.call<typeof evidence, { anchor: AnchorKey }>(createAnchor, evidence);
+      await meet();
+      let last: Shown | undefined;
+      const stop = ann.anchors.watch(file, all => { last = all.get(anchor); });
+      await world.run();
+      ann.anchors.see(file, body);
+      await world.run();
+      ann.services.files.put(NOTE_PATH, disk);
+      if (!editorFirst) await world.run(world.now + 200);
+      const middle = body.replace("40 rent", "40 food, rent");
+      const steps = change === "whole" ? [Edits.of([{ from: 0, to: body.length, insert: disk }])]
+        : change === "small" ? [Edits.of([minimalChange(body, disk)])]
+        : [Edits.of([minimalChange(body, middle)]), Edits.of([minimalChange(middle, disk)])];
+      ann.anchors.see(file, body);
+      ann.anchors.see(file, disk, steps);
+      await world.run();
+      const report = async (node: typeof ann) => (await world.finish(node.orbit.me.call(getPassage, { anchors: [anchor] }))).out.passages[0]!.now;
+      const here = await report(ann);
+      assert.ok(!("target" in here && here.target), "a writer must not receive the price of food as the rent");
+      assert.equal(ann.get(anchor)?.step, null);
+      assert.ok(last?.standing.is !== "here" || !last.standing.proven);
+      if (after.endsWith("40 rent")) {
+        assert.equal(last?.standing.is, "unsure");
+        if (last?.standing.is === "unsure") assert.deepEqual(last.standing.among.map(one => one.words?.from), [disk.indexOf("40 food"), disk.indexOf("40 rent")]);
+      }
+      bo.services.files.put(NOTE_PATH, disk);
+      await world.run();
+      await meet();
+      const there = await report(bo);
+      assert.ok(!("target" in there && there.target));
+      stop();
+    });
+  }
+}
+
 test("anchor.create works inside with:[createAnchor] of comment/task operations and syncs unchanged across devices", { tags: ["anchor.find"] }, async () => {
   const notesCol = collection({
     id: "synthetic.items",
