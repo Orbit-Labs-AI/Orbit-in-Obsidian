@@ -1,7 +1,7 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
-import { test } from "node:test";
-import { accounts, deleteAccount, listWays } from "../../../src/contracts/auth.ts";
-import { checkServer, choose, chooseAccount, createServer, deleteConsent, deleteServer, listModels, listUsage, servers, updateServer } from "../../../src/contracts/model.ts";
+import { test, type TestContext } from "node:test";
+import { accounts, deleteAccount, listWays, updateAccount } from "../../../src/contracts/auth.ts";
+import { checkServer, choose, chooseAccount, createServer, deleteConsent, deleteServer, listModels, listUsage, recordServerCheck, reserveRequest, servers, updateServer } from "../../../src/contracts/model.ts";
 import { placeOf } from "../../../src/modules/model/address.ts";
 import { runsElsewhere, workOf } from "../../../src/shared/model/server.ts";
 import { StandInServer } from "../../kit/model-server.ts";
@@ -69,6 +69,7 @@ test("a yes is for this address, model and work; another address asks again, and
 for (const [what, wanted, end] of [
   ["the yes is taken back", "consent", (it, server) => it.press(deleteConsent, { account: `account:${server}` })],
   ["the server gets another address", "gone", (it, server) => it.press(updateServer, { server, address: "http://nas:11434" })],
+  ["the server starts requiring a key", "gone", (it, server) => it.press(updateServer, { server, keyed: true })],
   ["the server is removed", "gone", (it, server) => it.remove(server)],
 ] as readonly (readonly [string, string, (it: Awaited<ReturnType<typeof openOwn>>, server: `server:${string}`) => Promise<unknown>])[]) test(`when ${what} in the middle of an answer, the stream ends and nothing more is sent`, { tags: ["model.own-server", "model.disclosure"] }, async t => {
   const it = await openOwn(t), { server } = await it.add(), terms = await it.use(`${server}/${LLAMA}`), talk = await it.question("How do whales sleep?", terms);
@@ -96,6 +97,10 @@ test("a key goes to its own server only, and without it, or with another, nothin
   strictEqual(there.asked.length, 0);
   const { account, blocked } = await it.world.finish(it.got.entry!.connect({ provider: server, label: "Server key", key: ownKey }, { caller: it.here.orbit.me, press: it.here.orbit.press() }));
   strictEqual(blocked, null);
+  const before = there.asked.length;
+  await it.world.finish(it.here.orbit.me.call(checkServer, { server }, { dry: true }));
+  await rejects(it.world.finish(it.agent().call(checkServer, { server })), code("person-only"));
+  strictEqual(there.asked.length, before);
   await it.press(checkServer, { server });
   deepStrictEqual([(await way())?.act, (await way())?.key], ["choose", server]);
   await it.press(choose, { model: `${server}/${LLAMA}` });
@@ -112,6 +117,7 @@ test("a key goes to its own server only, and without it, or with another, nothin
   strictEqual((await it.ask()).blocked?.why, "consent");
   ok(it.web.requests.every(({ url }) => url.startsWith("https://models.example.org/v1/")));
   await it.press(updateServer, { server, address: "models.example.org" });
+  strictEqual((await it.ask()).blocked?.why, "consent");
   await rejects(it.remove(server), code("has-key"));
   await it.press(deleteAccount, { account });
   await it.settle();
@@ -142,13 +148,162 @@ test("a check says what is wrong, keeps what the person entered, and never sends
   ok(it.server.asked.every(({ path, body }) => path === "/models" && body === undefined));
 });
 
-test("only the person adds, changes or removes a server; an agent may look and check", { tags: ["model.own-server"] }, async t => {
-  const it = await openOwn(t), { server } = await it.add(), agent = it.agent();
+async function hostGrant(t: TestContext, keyed = false) {
+  const it = await openOwn(t), { server } = await it.add(undefined, { keyed });
+  const terms = await it.use(`${server}/${LLAMA}`), { account, work, model, notice } = terms;
+  const signal = new AbortController().signal;
+  const client = it.access.net(it.web.service).for({ module: "model", by: it.here.orbit.me.by, signal });
+  const streams: AbortSignal[] = [];
+  it.web.setHandler(async (_, live) => {
+    streams.push(live);
+    return { status: 200, headers: {}, body: new Uint8Array() };
+  });
+  const open = (stop = signal) => it.world.finish(client.open({
+    why: reserveRequest.id, url: terms.destination, method: "POST", most: 100, body: () => "{}",
+    modelServer: { id: server, revision: it.here.orbit.me.get(servers, server)!.revision, consent: { model, work, notice }, ...(keyed && { account }) },
+    ...(keyed && { headers: { authorization: "Bearer synthetic" } }),
+  }, stop));
+  return { it, server, account, client, streams, open };
+}
+
+for (const change of ["address", "key requirement", "key"] as const) test(`the host rejects retained consent after changing the ${change}`, { tags: ["model.own-server", "model.disclosure", "host.offline-default"] }, async t => {
+  const { it, server, account, streams, open } = await hostGrant(t, change === "key");
+  if (change === "key") {
+    it.web.setHandler((request, signal) => it.server.answer(request, signal));
+    const replaced = await it.world.finish(it.got.entry!.replace({ account, key: ownKey + "-new" }, { caller: it.here.orbit.me, press: it.here.orbit.press() }));
+    strictEqual(replaced.state, "ready");
+  } else if (change === "address") {
+    await it.press(updateServer, { server, address: "http://nas:11434" });
+    await it.press(updateServer, { server, address: it.server.origin });
+  } else {
+    await it.press(updateServer, { server, keyed: true });
+    await it.press(updateServer, { server, keyed: false });
+  }
+  strictEqual((await it.ask()).blocked?.why, "consent");
+  const before = it.web.requests.length;
+  await rejects(open(), code("off"));
+  strictEqual(it.web.requests.length, before);
+  strictEqual(streams.length, 0);
+});
+
+for (const change of ["withdrawal", "address change", "account rotation"] as const) test(`host streams close on ${change} even without the model worker`, { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const { it, server, account, streams, open } = await hostGrant(t, change === "account rotation");
+  await open();
+  strictEqual(streams[0]?.aborted, false);
+  if (change === "withdrawal") await it.press(deleteConsent, { account });
+  else if (change === "address change") await it.press(updateServer, { server, address: "http://nas:11434" });
+  else await it.press(updateAccount, { account, newKey: true });
+  strictEqual(streams[0]?.aborted, true);
+});
+
+test("one host stream ending does not take another offline", { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const { client, open } = await hostGrant(t), first = new AbortController(), second = new AbortController();
+  await open(first.signal);
+  await open(second.signal);
+  second.abort();
+  strictEqual(client.online, true);
+  first.abort();
+  strictEqual(client.online, false);
+});
+
+test("a different window user cannot consult a server key or unlock the host", { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const it = await openOwn(t), { server } = await it.add(undefined, { keyed: true }), { orbit } = it.here;
+  it.access.attach(orbit);
+  const auth = it.access.net(it.web.service).for({ module: "auth", by: orbit.me.by, signal: new AbortController().signal });
+  const bob = orbit.as({ person: "bob" }, "window"), before = it.web.requests.length;
+  strictEqual(auth.online, false);
+  await rejects(it.world.finish(bob.call(checkServer, { server }, { press: orbit.press() })));
+  strictEqual(auth.online, false);
+  strictEqual(it.web.requests.length, before);
+});
+
+test("an older server record rewritten by a different member is not an owner grant", { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const it = await openOwn(t), { server } = await it.add(undefined, { keyed: true }), { orbit } = it.here;
+  const change = orbit.store.table(servers).change(server, { address: "http://nas:11434/v1" });
+  await it.world.finish(orbit.store.commit({ by: { person: "bob" }, via: "window", op: updateServer.id, do: [change] }));
+  const row = orbit.me.get(servers, server)!;
+  deepStrictEqual([row.$.made.by?.person, row.$.last.by?.person], [orbit.person, "bob"]);
+  it.access.attach(orbit);
+  await rejects(it.press(checkServer, { server }), code("gone"));
+  strictEqual(it.access.net(it.web.service).for({ module: "auth", by: orbit.me.by, signal: new AbortController().signal }).online, false);
+});
+
+test("a different window user cannot preview the server name or change the owner's address", { tags: ["model.own-server"] }, async t => {
+  const it = await openOwn(t), { server } = await it.add(), { orbit } = it.here, bob = orbit.as({ person: "bob" }, "window");
+  const { plan } = await it.world.finish(bob.call(checkServer, { server }, { dry: true }));
+  doesNotMatch(JSON.stringify(plan?.says), /Ollama/);
+  await rejects(it.world.finish(bob.call(updateServer, { server, address: "http://nas:11434" }, { press: orbit.press() })));
+  await rejects(it.world.finish(bob.call(createServer, { address: "http://nas:11434" }, { press: orbit.press() })));
+  await rejects(it.world.finish(bob.call(deleteServer, { server }, { press: orbit.press(), expect: orbit.me.get(servers, server)!.$.revision })));
+  strictEqual(orbit.me.get(servers, server)?.address, "http://localhost:11434/v1");
+});
+
+for (const change of ["delete account", "replace key", "dispose host"] as const) test(`cancelling a check does not mark the server unreachable: ${change}`, { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const it = await openOwn(t), keyed = change !== "dispose host", { server } = await it.add(undefined, { keyed }), { orbit } = it.here;
+  const previous = orbit.me.get(servers, server)!;
+  it.web.setHandler(async () => {
+    if (change === "dispose host") it.access.dispose();
+    else {
+      const account = [...orbit.me.all(accounts)][0]!.key;
+      if (change === "delete account") await orbit.me.call(deleteAccount, { account }, { press: orbit.press() });
+      else await orbit.me.call(updateAccount, { account, newKey: true }, { press: orbit.press() });
+    }
+    await it.world.pause(10);
+    return { status: 200, headers: {}, body: new Uint8Array() };
+  });
+  await rejects(it.press(checkServer, { server }), code("stopped"));
+  const current = orbit.me.get(servers, server)!;
+  deepStrictEqual([current.checked, current.trouble], [previous.checked, previous.trouble]);
+});
+
+test("changing the address closes a pending server check and leaves the new address unchecked", { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const it = await openOwn(t), { out: { server } } = await it.press(createServer, { address: it.server.origin });
+  let stopped = false;
+  it.web.setHandler(async (_request, signal) => {
+    await it.here.orbit.me.call(updateServer, { server, address: "http://nas:11434" }, { press: it.here.orbit.press() });
+    await it.world.pause(10);
+    stopped = signal.aborted;
+    return { status: 200, headers: {}, body: new Uint8Array() };
+  });
+  await rejects(it.press(checkServer, { server }), code("stopped"));
+  strictEqual(stopped, true);
+  const row = it.here.orbit.me.get(servers, server)!;
+  deepStrictEqual([row.address, row.checked, row.trouble], ["http://nas:11434/v1", null, null]);
+});
+
+test("a server check leaves the device only on a personal press, never on a preview or an agent call", { tags: ["model.own-server", "host.offline-default"] }, async t => {
+  const it = await openOwn(t), { out: { server } } = await it.press(createServer, { address: it.server.origin }), agent = it.agent();
+  const { plan } = await it.world.finish(it.here.orbit.me.call(checkServer, { server }, { dry: true }));
+  ok(plan?.reaches);
+  await rejects(it.world.finish(it.here.orbit.me.call(checkServer, { server })), code("person-only"));
   await rejects(it.world.finish(agent.call(createServer, { address: "https://elsewhere.example.org" })), code("person-only"));
   await rejects(it.world.finish(agent.call(updateServer, { server, address: "https://elsewhere.example.org" })), code("person-only"));
   await rejects(it.world.finish(agent.call(deleteServer, { server })), code("person-only"));
-  strictEqual((await it.world.finish(agent.call(checkServer, { server }))).out.models, 3);
+  await rejects(it.world.finish(agent.call(checkServer, { server })), code("person-only"));
+  await rejects(it.press(recordServerCheck, { server, revision: 1, models: [] }), code("not-allowed"));
+  strictEqual(it.server.asked.length, 0);
+  strictEqual((await it.press(checkServer, { server })).out.models, 3);
+  deepStrictEqual(it.server.asked.map(({ path, body, headers }) => [path, body, headers.authorization]), [["/models", undefined, undefined]]);
   strictEqual(it.here.orbit.me.get(servers, server)?.address, "http://localhost:11434/v1");
+});
+
+test("a local consent opens only the matching model, person, work and destination on this device", { tags: ["model.own-server", "model.disclosure", "host.offline-default"] }, async t => {
+  const it = await openOwn(t), { server } = await it.add(), terms = await it.use(`${server}/${LLAMA}`);
+  const net = it.access.net(it.web.service), signal = new AbortController().signal, who = { module: "model", by: it.here.orbit.me.by, signal };
+  const client = net.for(who), consent = { work: terms.work, model: terms.model, notice: terms.notice };
+  const modelServer = { id: server, revision: 1, consent };
+  const request = { url: terms.destination, method: "POST", most: 100, why: reserveRequest.id, modelServer, body: () => "{}" };
+  await rejects(net.for({ ...who, by: { person: "someone-else" } }).open(request, signal), code("off"));
+  await rejects(net.for({ ...who, module: "auth" }).open(request, signal), code("off"));
+  await rejects(client.open({ ...request, url: terms.destination + "/other" }, signal), code("off"));
+  await rejects(client.open({ ...request, headers: { authorization: "unexpected" } }, signal), code("off"));
+  await rejects(client.open({ ...request, modelServer: { ...modelServer, revision: 2 } }, signal), code("off"));
+  for (const change of [{ model: terms.model + "-other" }, { work: "vectors" }, { notice: "old" }]) {
+    await rejects(client.open({ ...request, modelServer: { ...modelServer, consent: { ...consent, ...change } } }, signal), code("off"));
+  }
+  await it.press(deleteConsent, { account: terms.account });
+  await rejects(client.open(request, signal), code("off"));
+  strictEqual(it.server.asked.length, 1);
 });
 
 test("the internet without encryption, a phone and a wrong address are refused in words", { tags: ["model.own-server"] }, async t => {
