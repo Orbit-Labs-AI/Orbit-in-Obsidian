@@ -29,6 +29,7 @@
 | `personal/orbit-notify/command/send-test-banner` | 命令 | [`notify.send-test`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/operation/notify.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `personal/orbit-notify/operation/notify.read` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
+| `personal/orbit-notify/operation/notify.review` | 操作 | [`review.hand-in`](review.zh-CN.md) | — |
 | `personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | 记录 | [`inbox.marks`](inbox.zh-CN.md) | — |
 | `personal/orbit-notify/setting/enabled` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | 设置 | [`notify.agents`](notify.zh-CN.md) | — |
@@ -179,6 +180,7 @@
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | 记录 | [`graph.places`](graph.zh-CN.md) | — |
 | `team/orbit-board/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
+| `team/orbit-board/setting/rosterSource` | 设置 | [`identity.roster-note`](identity.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | 设置 | [`identity.roster-note`](identity.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
@@ -322,12 +324,18 @@
 | `team/orbit-notify/command/send-test-banner` | 命令 | [`notify.send-test`](notify.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.ack` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.archive` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
+| `team/orbit-notify/operation/notify.board` | 操作 | [`message.list`](message.zh-CN.md) | — |
+| `team/orbit-notify/operation/notify.get` | 操作 | [`message.get`](message.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.identities` | 操作 | [`identity.list-agents`](identity.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
+| `team/orbit-notify/operation/notify.notice` | 操作 | [`message.create`](message.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.read` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.restore` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/operation/notify.review` | 操作 | [`review.hand-in`](review.zh-CN.md) | — |
+| `team/orbit-notify/operation/notify.withdraw` | 操作 | [`message.withdraw`](message.zh-CN.md) | — |
 | `team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | 记录 | [`inbox.marks`](inbox.zh-CN.md) | — |
+| `team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json` | 记录 | [`message.messages`](message.zh-CN.md) | — |
+| `team/orbit-notify/record/Collaboration/records/notices/<uuid>.json` | 记录 | [`message.messages`](message.zh-CN.md) | — |
 | `team/orbit-notify/setting/enabled` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/foldMinutes` | 设置 | [`notify.group-minutes`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.agent` | 设置 | [`notify.agents`](notify.zh-CN.md) | — |
@@ -390,8 +398,12 @@
 | `team/orbit-sync/event/orbit-sync:changed` | 信号 | [`sync.changed`](sync.zh-CN.md) | — |
 | `team/orbit-sync/operation/sync.deletions` | 操作 | [`guard.deletions`](guard.zh-CN.md) | — |
 | `team/orbit-sync/operation/sync.now` | 操作 | [`sync.now`](sync.zh-CN.md) | — |
+| `team/orbit-sync/operation/sync.pause` | 操作 | [`sync.pause`](sync.zh-CN.md) | — |
+| `team/orbit-sync/operation/sync.resume` | 操作 | [`sync.resume`](sync.zh-CN.md) | — |
 | `team/orbit-sync/operation/sync.signers` | 操作 | [`guard.pin-signers`](guard.zh-CN.md) | — |
 | `team/orbit-sync/operation/sync.status` | 操作 | [`sync.status`](sync.zh-CN.md) | — |
+| `team/orbit-sync/record/.git/orbit-sync.pause` | 记录 | [`sync.stops`](sync.zh-CN.md) | — |
+| `team/orbit-sync/record/<config>/plugins/orbit-sync/device.json` | 记录 | [`sync.decisions`](sync.zh-CN.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | 记录 | [`layout.team-template`](layout.zh-CN.md) | — |
 | `team/orbit-sync/setting/branch` | 设置 | [`git.branch`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/enabled` | 设置 | [`sync.method`](sync.zh-CN.md) | — |
@@ -538,11 +550,11 @@
 | `content/diagram.folders` | [`diagram.folders`](diagram.zh-CN.md) |
 | `content/diagram.full-view` | [`diagram.full-view`](diagram.zh-CN.md) |
 | `content/diagram.heatmap` | [`diagram.heatmap`](diagram.zh-CN.md) |
-| `content/diagram.language` | [`diagram.language`](diagram.zh-CN.md) |
+| `content/diagram.language` | 已停用 |
 | `content/diagram.lazy` | [`diagram.lazy`](diagram.zh-CN.md) |
 | `content/diagram.mermaid-114` | 已停用 |
 | `content/diagram.no-trace` | [`diagram.no-trace`](diagram.zh-CN.md) |
-| `content/diagram.old-crop` | [`diagram.old-crop`](diagram.zh-CN.md) |
+| `content/diagram.old-crop` | 已停用 |
 | `content/diagram.pele` | [`diagram.pele`](diagram.zh-CN.md) |
 | `content/diagram.redraw` | [`diagram.settings`](diagram.zh-CN.md) |
 | `content/diagram.team-settings` | [`diagram.team-settings`](diagram.zh-CN.md) |
@@ -748,7 +760,7 @@
 | `discuss/inbox.excerpts` | [`inbox.excerpts`](inbox.zh-CN.md) |
 | `discuss/inbox.identity-change` | 已停用 |
 | `discuss/inbox.integration` | [`inbox.integration`](inbox.zh-CN.md) |
-| `discuss/inbox.local-reminder-status` | 已停用 |
+| `discuss/inbox.local-reminder-status` | [`calendar.reminders`](calendar.zh-CN.md) |
 | `discuss/inbox.mentions` | [`inbox.mentions-view`](inbox.zh-CN.md) |
 | `discuss/inbox.new-rows` | [`inbox.stability`](inbox.zh-CN.md) |
 | `discuss/inbox.note-lifecycle` | 已停用 |
@@ -765,10 +777,10 @@
 | `discuss/inbox.quit-flush` | 已停用 |
 | `discuss/inbox.read-versions` | [`inbox.read-versions`](inbox.zh-CN.md) |
 | `discuss/inbox.reminder-ack` | [`inbox.account-marks`](inbox.zh-CN.md) |
-| `discuss/inbox.reminder-dialog` | 已停用 |
+| `discuss/inbox.reminder-dialog` | [`calendar.dialog`](calendar.zh-CN.md) |
 | `discuss/inbox.reminder-import` | [`inbox.reminder-import`](inbox.zh-CN.md) |
 | `discuss/inbox.reply` | [`inbox.reply`](inbox.zh-CN.md) |
-| `discuss/inbox.retired-date-groups` | 已停用 |
+| `discuss/inbox.retired-date-groups` | [`activity.filters`](activity.zh-CN.md) |
 | `discuss/inbox.retired-mention-todo` | [`inbox.mentions-view`](inbox.zh-CN.md) |
 | `discuss/inbox.review-actions` | [`inbox.review-actions`](inbox.zh-CN.md) |
 | `discuss/inbox.sections` | [`inbox.open`](inbox.zh-CN.md) |
@@ -809,7 +821,7 @@
 | `discuss/message.notice-links` | [`message.with-context`](message.zh-CN.md) |
 | `discuss/message.pending` | [`message.outcome`](message.zh-CN.md) |
 | `discuss/message.retention` | [`message.shown-until`](message.zh-CN.md) |
-| `discuss/message.system` | 已停用 |
+| `discuss/message.system` | [`message.from-orbit`](message.zh-CN.md) |
 | `discuss/message.withdraw-record` | [`message.withdraw`](message.zh-CN.md) |
 | `discuss/metrics.agent-read` | [`metrics.agent-read`](metrics.zh-CN.md) |
 | `discuss/metrics.attribution` | [`metrics.sources`](metrics.zh-CN.md) |
@@ -1319,7 +1331,7 @@
 | `store/store.late-files` | [`store.late-files`](store.zh-CN.md) |
 | `store/store.limits` | [`store.capacity-limits`](store.zh-CN.md) |
 | `store/store.log-cache` | [`store.parsed-index`](store.zh-CN.md) |
-| `store/store.move` | 已停用 |
+| `store/store.move` | [`transfer.import-records`](transfer.zh-CN.md) |
 | `store/store.notes-cache` | [`store.parsed-index`](store.zh-CN.md) |
 | `store/store.packs` | [`store.event-packs`](store.zh-CN.md) |
 | `store/store.page-settings` | [`store.note-metadata-log`](store.zh-CN.md) |

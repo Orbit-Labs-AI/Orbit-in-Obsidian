@@ -11,6 +11,34 @@ export const deviceAccess = {
   agent: { processes: "agent.programs" },
 } as const;
 
+export interface LocalInventory {
+  readonly supported: boolean;
+  readonly storageBlocked?: boolean;
+  readonly free: number;
+  readonly bytes: number;
+  readonly sha: string;
+}
+
+export interface LocalOffer {
+  readonly bytes: number;
+  readonly reserve: number;
+  readonly free: number;
+  readonly ticket: string;
+}
+
+export interface LocalEmbeddings {
+  inspect(): Promise<LocalInventory>;
+  review(): Promise<LocalOffer>;
+  install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
+  remove(sha: string): Promise<void>;
+  embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
+}
+
+export const localEmbeddings = service<LocalEmbeddings>("localEmbeddings", {
+  en: "Local search by meaning needs llama-embedding on a computer. Search by words still works.",
+  zh: "本地按意思查找需要电脑上的 llama-embedding。仍然可以按文字查找。",
+}, "named", ["install"]);
+
 export interface NetRequest {
   readonly url: string;
   readonly method?: string;
@@ -268,6 +296,17 @@ export const printing: Service<Printing> = service<Printing>("printing", {
   en: "PDF printing is only available on desktop.",
   zh: "仅桌面端支持 PDF 打印。",
 }, "named");
+
+/** The words a PDF holds, page by page. */
+export interface Pdf {
+  /** Gives one entry for every page in reading order. Refuses with the codes of `search.list-excerpts`: locked, damaged, too-large, stopped. */
+  read(bytes: Uint8Array, signal: AbortSignal): AsyncIterable<{ readonly page: number; readonly text: string }>;
+}
+
+export const pdf: Service<Pdf> = service<Pdf>("pdf", {
+  en: "PDF files can’t be read on this device.",
+  zh: "此设备无法读取 PDF 文件。",
+}, "named", ["read"]);
 
 /** Where the links of notes lead, by Obsidian's own rules. */
 export interface NoteLinks {
