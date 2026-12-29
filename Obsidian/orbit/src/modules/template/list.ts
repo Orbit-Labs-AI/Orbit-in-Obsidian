@@ -55,6 +55,13 @@ export function readRegister(context: Context): FileRegister | undefined {
   return reg;
 }
 
+export function mayCopyTemplate(context: Context, eye: Eye, source: string | ReadonlyMap<string, boolean>, destination: string, sharesTasks = false): boolean {
+  const register = readRegister(context);
+  const shared = (path: string) => register?.privacy(path, eye) === "shared";
+  const shareable = typeof source === "string" ? shared(source) : [...source].every(([path, wasShared]) => wasShared && shared(path));
+  return shareable || (!sharesTasks && register?.privacy(destination, eye) === "private");
+}
+
 function canReadPath(reg: FileRegister | undefined, path: string, eye: Eye): boolean {
   const priv = reg?.privacy(path, eye) ?? "unknown";
   return priv === "shared" || eye.readPrivate();
@@ -157,11 +164,11 @@ export function resolveTemplatePath(context: Context, store: Files, eye: Eye, wh
 export async function loadTemplate(context: Context, eye: Eye, which: string): Promise<LoadedTemplate> {
   const store = context.use(files);
   const path = resolveTemplatePath(context, store, eye, which);
+  const sources = new Map([[path, readRegister(context)?.privacy(path, eye) === "shared"]]);
   const raw = await store.read(path).catch(() => { throw new Refusal("no-template", NO_TEMPLATE); });
   const folder = resolveTemplateFolder(context);
   const includes = new Map<string, IncludedNote>();
   await preloadIncludes(context, store, eye, folder, raw, includes, 0);
-  const sources = new Map<string, boolean>();
   const loadInclude: IncludeLoader = target => {
     const note = includes.get(target);
     if (!note) return null;
