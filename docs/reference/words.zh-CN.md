@@ -16,12 +16,12 @@
 | `activity` | Activity | 动态 | 人和 Agent 做过的修改，新的在前；它不要求读者做什么。 | — | 通用 |
 | `activity-score` | Activity score | 活跃度 | 0 到 100 的数字，表示一个时段里参与了多少，总是和算法一起显示；它不评价工作的好坏。 | — | 通用 |
 | `advanced` | Advanced | 高级 | 设置页或弹窗里多数人用不到的部分，默认收起。 | — | 通用 |
-| `agent` | Agent | Agent | 借助模型替某个人做事的程序，权限以这个人为准。 | 智能体 | 通用 |
+| `agent` | Agent | Agent | 借助模型替某个人做事的程序，权限以这个人为准。 | 将 Agent 译成中文 | 通用 |
 | `agent-log` | Agent log | Agent 日志 | 标记为工作日志的笔记，给人看的各栏不显示它；由程序记录的叫日志。 | — | 通用 |
 | `agent-note` | Agent note | Agent 笔记 | 标记为 Agent 所用的笔记，给人看的各栏不显示它。 | Agent 文档, Agent doc | 通用 |
 | `alert-bar` | Alert bar | 提示条 | 横在笔记或弹窗上方的一条说明，情况还在就一直显示，例如等待审阅；由操作系统弹出的叫横幅。 | — | 通用 |
 | `alias` | Alias | 别名 | 别人看到并用来提及成员的名字。 | — | 仅团队 |
-| `alphaino` | AlphainO | AlphainO | Orbit 自带的 Agent；其他的都是外部 Agent。 | 内置智能体 | 通用 |
+| `alphaino` | AlphainO | AlphainO | Orbit 自带的 Agent；其他的都是外部 Agent。 | 用“内置 Agent”代替 AlphainO | 通用 |
 | `announcement` | Announcement | 公告 | 发给团队空间所有人的消息。 | — | 仅团队 |
 | `api-key` | API key | API 密钥 | Orbit 按用量付费使用模型时的一串保密文字。 | — | 通用 |
 | `appearance` | Appearance | 外观 | 主题、字体和颜色的总称，在 Obsidian 的设置里选择。 | — | 通用 |
