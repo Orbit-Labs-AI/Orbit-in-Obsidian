@@ -69,7 +69,7 @@ Submit a note with `review.submit` (by an agent or via command/menu). A single h
 
 ## Interface language
 
-Open **Settings**, then **Orbit in Obsidian** and **General**. Select the underlined language in the first sentence. Orbit follows Obsidian unless you choose **Simplified Chinese** or **English**. The choice is yours, not the team's. Open views, menus and dialogs change at once, without closing drafts. Notes are never translated. Exports use the language of the note.
+Open Settings, then Orbit in Obsidian and General. Select the underlined language in the first sentence. Orbit follows Obsidian unless you choose Simplified Chinese or English. The choice is yours, not the team's. Open views, menus and dialogs change at once, without closing drafts. Notes are never translated. Exports use the language of the note.
 
 ## Getting around
 
