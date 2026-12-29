@@ -113,7 +113,7 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     h(SettingIntro, { text: words }),
     problem.value && h(AlertBar, { tone: "warn", text: problem.value }),
     sleeping && h(SettingIntro, { text: [
-      "切换时将保存这台设备的插件列表并重新加载。旧插件和快捷键会保留。若收到 dev.23 的插件列表，下次启动将运行旧版。",
+      "切换时将保存这台设备的插件列表并重新加载。旧插件和快捷键会保留。若收到第 23 个开发版的插件列表，下次启动将运行旧版。",
       "Switching will save this device’s plugin list and reload Obsidian. Old plugins and shortcuts will stay. A list from dev.23 will start the old plugins on the next launch.",
     ] }),
     h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{

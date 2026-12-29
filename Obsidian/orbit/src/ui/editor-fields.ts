@@ -39,6 +39,7 @@ import { renderWith } from "./rich-field/rendered.ts";
 import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
+  readonly language?: import("./host.ts").Host["language"];
   readonly report?: (where: string, error: unknown) => void;
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
@@ -111,7 +112,7 @@ export function createEditorServices(
     const module = moduleOf?.(owner);
     options.report?.(module && !where.startsWith(module + ".") ? module + "." + where : where, error);
   };
-  const calls = new EditorCalls(report);
+  const calls = new EditorCalls(report, options.language);
   const noteHost = createNoteHost(calls, {
     fileAt: path => app.vault.getAbstractFileByPath(path),
     showLine(root, line) {
@@ -215,7 +216,7 @@ export function createEditorServices(
           life.own(endOwner);
         }
 
-        const host: FieldHost = { app, owner };
+        const host: FieldHost = { app, owner, language: calls.language };
         const settleLate = <T extends Component>(made: T): T => {
           if (ownerEnded || disposed) made.unload();
           return made;
@@ -272,7 +273,7 @@ export function createEditorServices(
         flush: () => writings.flush(),
         isOpen: key => writings.isOpen(key),
         status: () => {
-          const found = look(app);
+          const found = look(app, calls.language);
           return {
             mode: found.Base ? "native" : "plain",
             missing: found.gone.map(item => item.name),
