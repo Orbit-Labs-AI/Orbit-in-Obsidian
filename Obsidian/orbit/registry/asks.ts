@@ -156,9 +156,6 @@ export const goes = [
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
-  { kind: "operation", id: "mention.put-away-request", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; hides a finished request while keeping its answer." },
-  { kind: "operation", id: "mention.settle-sending", gate: "asks", zone: "talk", instead: "Change to agent may; internal device cleanup." },
-  { kind: "operation", id: "mention.store-sending", gate: "asks", zone: "talk", instead: "Change to agent may; internal device bookkeeping." },
 
   { kind: "operation", id: "config.begin-start", gate: "asks", zone: "core", instead: "Change to agent may; internal device bookkeeping." },
   { kind: "operation", id: "config.finish-start", gate: "asks", zone: "core", instead: "Change to agent may; internal first-start dismissal." },
