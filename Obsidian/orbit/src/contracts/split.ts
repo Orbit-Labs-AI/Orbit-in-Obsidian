@@ -5,7 +5,7 @@ import {
 import type { Files, Json, Key, Of, Operation, Words } from "../kernel/index.ts";
 import { deviceTakers, taken } from "./transfer.ts";
 import {
-  continueMove, copyFiles, fileSection as sectionType, keepMove, movedLinks, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
+  continueMove, copyFiles, fileSection as sectionType, keepMove, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
 } from "./split-moves.ts";
 
 export type FileSection = "human" | "agent";
@@ -342,7 +342,7 @@ export const listHistory = operation({
   },
   input: shape({ before: maybe(text(120)), limit: maybe(whole(1, 200)) }),
   output: shape({
-    entries: list(shape({ id: text(120), source: one(["device-rule", "snapshot"]), at: number(0, 9_999_999_999_999), summary: text(400), undoable: flag() }), 200),
+    entries: list(shape({ id: text(120), source: one(["device-rule", "snapshot", "move"]), at: number(0, 9_999_999_999_999), summary: text(400), undoable: flag() }), 200),
     hasMore: flag(),
   }),
 });
@@ -965,12 +965,6 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
 
 export const splitToBuild = {
   strip: { operations: { expandAll, setSort } },
-  moving: { collections: [movedLinks], operations: { keepMove, moveFiles } },
-  goingBack: {
-    operations: { continueMove, undoLast, undoMove },
-    gives: [command(undoLast, { replaces: replaces("undo-last-change") })],
-  },
-  copying: { operations: { copyFiles } },
   dragging: {
     gives: [
       dialogMoveTo,
@@ -1011,9 +1005,10 @@ export const splitModule = contract({
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
   collections: [deviceRules, deviceState, moves, panes, places, snapshots, vaultRules],
   operations: {
-    applyLocalRules, createInPane, createSnapshot, followPaths, importRules, inspectPath, keepPrevious, listHistory, listPanes, markKind,
+    applyLocalRules, continueMove, copyFiles, createInPane, createSnapshot, followPaths, importRules, inspectPath,
+    keepMove, keepPrevious, listHistory, listPanes, markKind, moveFiles,
     moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
-    status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
+    status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLast, undoLastChange, undoMove,
     updatePane, updateRules,
   },
   events: [panesChanged, placeChanged, rulesChanged],
@@ -1072,6 +1067,6 @@ export const splitModule = contract({
       id: "split.toggle-upper", name: { zh: "收起或展开上栏", en: "Collapse or expand the upper pane" },
       input: { pane: "upper" }, replaces: replaces("toggle-section-upper"),
     }),
-    command(undoLastChange, { replaces: replaces("undo-last-change") }),
+    command(undoLast, { id: "split.undo-last-change", input: {}, name: { zh: "撤销文件列表中的上次操作", en: "Undo the last action in Files" }, replaces: replaces("undo-last-change") }),
   ],
 });

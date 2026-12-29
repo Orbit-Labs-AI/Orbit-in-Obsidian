@@ -50,7 +50,7 @@
 {"id":"split.toggle-agent-notes","name":{"zh":"显示或收起 Agent 笔记","en":"Show or hide Agent notes"},"replaces":["team/orbit-split-explorer/command/show-audits","personal/orbit-split-explorer/command/show-audits"]}
 {"id":"split.open-history","name":{"zh":"打开分区操作历史","en":"Open file section history"},"replaces":["team/orbit-split-explorer/command/show-history","personal/orbit-split-explorer/command/show-history"]}
 {"id":"split.create-snapshot","name":{"zh":"保存本机分区快照","en":"Save device split snapshot"},"replaces":["team/orbit-split-explorer/command/save-split","personal/orbit-split-explorer/command/save-split"]}
-{"id":"split.undo-last-change","name":{"zh":"撤销上次分区修改","en":"Undo the last file section change"},"replaces":["team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
+{"id":"split.undo-last-change","name":{"zh":"撤销文件列表中的上次操作","en":"Undo the last action in Files"},"replaces":["team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
 {"id":"split.open-folder-picker","name":{"zh":"将当前笔记移动到文件夹…","en":"Move the current note to a folder…"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-folder","personal/orbit-split-explorer/command/move-to-folder"]}
 {"id":"sync.open","name":{"zh":"查看同步状态","en":"Show the state of sync"},"when":"this device syncs","replaces":["team/orbit-sync/command/open-status"]}
 {"id":"sync.pause","name":{"zh":"暂停同步","en":"Pause sync"},"when":"sync runs","replaces":["team/orbit-sync/command/pause-sync"]}

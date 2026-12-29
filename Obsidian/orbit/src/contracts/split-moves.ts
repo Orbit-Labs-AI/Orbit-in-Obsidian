@@ -1,5 +1,5 @@
 import {
-  collection, flag, key, list, maybe, one, operation, orNull, service, shape, text, whole, writes,
+  collection, either, flag, key, list, maybe, one, operation, orNull, service, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Of } from "../kernel/index.ts";
 import { taken } from "./transfer.ts";
@@ -17,90 +17,66 @@ export const moveStep = shape({
   from: maybe(vaultPath),
   to: maybe(vaultPath),
   folder: flag(),
+  previous: maybe(fileSection),
+  restore: maybe(fileSection),
   proof: text(80, { zh: "移动前这里是什么，用来在中断后认出它", en: "What lay there before, so that it is recognized after an interruption" }),
 });
 export type MoveStep = Of<typeof moveStep>;
 
+const offset = shape({ offset: whole(0, 1_000_000_000) });
+const link = { original: text(100_000), link: maybe(text(100_000)) };
+const reference = either(shape({ ...link, position: shape({ start: offset, end: offset }) }), shape({ ...link, key: text(10_000) }));
 export const keptLink = shape({
-  n: whole(-100_000, 100_000, { zh: "笔记中的第几个链接：Markdown 链接从 0 数起，双链从 -1 往下数", en: "Which link of the note: Markdown links count from 0 up, wiki links from -1 down" }),
-  raw: text(2_000, { zh: "链接目标的原文", en: "The target as it is written" }),
-  leads: vaultPath,
+  n: whole(-100_000, 100_000), reference, target: vaultPath, card: maybe(text(200)), fileCard: maybe(flag()),
 });
-export type KeptLink = Of<typeof keptLink>;
-export const noteLinks = shape({ note: vaultPath, links: list(keptLink, MOST) });
+export const noteLinks = shape({ path: vaultPath, links: list(keptLink, MOST) });
 export type NoteLinks = Of<typeof noteLinks>;
 export const changedLinks = shape({
   note: vaultPath,
-  links: list(shape({ n: whole(-100_000, 100_000), before: text(2_000), after: text(2_000) }), MOST),
+  links: list(shape({ before: text(100_000), after: text(100_000), card: maybe(text(200)), key: maybe(text(10_000)) }), MOST),
 });
 export type ChangedLinks = Of<typeof changedLinks>;
-const lostLink = shape({ note: vaultPath, raw: text(2_000), leads: vaultPath });
+const lostLink = shape({ note: vaultPath, raw: text(100_000), leads: vaultPath });
 export type LostLink = Of<typeof lostLink>;
 
+const moveFields = {
+  what: one(["moved", "undone", "renamed", "arrived"]),
+  state: one(["running", "stopped", "done"]),
+  into: vaultPath, steps: list(moveStep, MOST), rest: list(moveStep, MOST),
+  links: list(changedLinks, MOST), lost: list(lostLink, MOST),
+  remembered: maybe(list(noteLinks, MOST)),
+  section: maybe(shape({ to: fileSection, choice: text(200) })),
+  undoes: maybe(key("split-move")),
+};
 export const moves = collection({
   id: "split.moves", feature: "split.section-history", place: "device", most: 2_000,
   name: { zh: "这台设备上的文件移动", en: "Files moved on this device" },
-  key: { move: key("split-move") },
-  fields: {
-    what: one({
-      moved: { zh: "移动", en: "Moved here" },
-      undone: { zh: "撤销移动", en: "Undid a move" },
-      renamed: { zh: "在 Obsidian 中改名或移动", en: "Renamed or moved in Obsidian" },
-      arrived: { zh: "从其他设备传来的移动", en: "Moved on another device" },
-    }),
-    state: one({
-      running: { zh: "正在移动", en: "Under way" },
-      stopped: { zh: "中断，等待选择", en: "Interrupted, waiting for a choice" },
-      done: { zh: "完成", en: "Done" },
-    }),
-    into: vaultPath,
-    steps: list(moveStep, MOST),
-    rest: list(moveStep, MOST),
-    links: list(changedLinks, MOST),
-    lost: list(lostLink, MOST),
-    section: maybe(shape({ to: fileSection, choice: text(200) })),
-    undoes: maybe(key("split-move")),
-  },
+  key: { move: key("split-move") }, fields: moveFields,
 });
-
-export const movedLinks = collection({
-  id: "split.moved-links", feature: "split.drag-drop", place: "device", most: MOST,
-  name: { zh: "移动前记住的链接", en: "Links remembered before a move" },
-  key: { links: key("split-links") },
-  fields: { move: maybe(key("split-move")), notes: list(noteLinks, 500) },
-});
-
+export interface ClipboardActions {
+  folder(pane: string): string | null;
+  check(into: string | null, names: readonly string[]): void;
+  paste(paths: readonly string[], into: string | null, cut: boolean, stillSelected: (path: string) => boolean): Promise<string[]>;
+  report(error: unknown): void;
+}
 export interface MoveHost {
+  clipboard?(handler: ClipboardActions): () => void;
   save(paths: readonly string[]): Promise<void>;
-  rename(from: string, to: string): Promise<boolean>;
   make(folder: string): Promise<boolean>;
   clear(emptyFolder: string): Promise<boolean>;
   copy(from: string, to: string): Promise<boolean>;
 }
-export interface LinkChange { readonly n: number; readonly before: string; readonly after: string }
 export interface LinkHost {
-  readonly updatesByItself: boolean;
   linkers(paths: readonly string[]): readonly string[];
-  linksIn(note: string): Promise<readonly KeptLink[]>;
-  leads(note: string, target: string): string | null;
-  rewrite(note: string, changes: readonly LinkChange[]): Promise<readonly LinkChange[]>;
+  remember(paths: readonly string[]): Promise<readonly NoteLinks[]>;
+  settle(remembered: readonly NoteLinks[], moved: readonly { from: string; to: string; folder: boolean }[], restore: readonly ChangedLinks[], signal: AbortSignal): Promise<{ changed: readonly ChangedLinks[]; lost: readonly LostLink[] }>;
 }
 export const moveHost = service<MoveHost>("split.move-host", {
-  zh: "这台设备上现在无法移动文件。",
-  en: "Files can't be moved on this device now.",
+  zh: "这台设备上现在无法移动文件。", en: "Files can't be moved on this device now.",
 });
-
 export const linkHost = service<LinkHost>("split.link-host", {
-  zh: "这台设备上现在无法检查链接。",
-  en: "Links can't be checked on this device now.",
+  zh: "这台设备上现在无法检查链接。", en: "Links can't be checked on this device now.",
 });
-
-export interface LinkKeeper {
-  remember(notes: readonly string[]): Promise<readonly NoteLinks[]>;
-  settle(kept: readonly NoteLinks[], isNow: (path: string) => string, whose: "moved" | "all"): Promise<SettledLinks>;
-  restore(changed: readonly ChangedLinks[], isNow: (path: string) => string): Promise<SettledLinks>;
-}
-export interface SettledLinks { readonly changed: readonly ChangedLinks[]; readonly lost: readonly LostLink[] }
 
 const paths = list(vaultPath, MOST, { zh: "要处理的文件和文件夹", en: "The files and folders" });
 const into = text(1_000, { zh: "放进哪个文件夹，空白表示仓库根目录", en: "Into which folder; empty means the top of the vault" });
@@ -125,7 +101,6 @@ export const refusals = {
   "rights-unknown": { zh: "还不知道你能修改哪些文件夹，请稍候再试。", en: "Orbit doesn't know yet which folders you may change. Try again in a moment." },
   "not-allowed-here": { zh: "其中有你无权移动的文件，所以全部留在原处。", en: "Something in it may not be moved by you, so everything stays where it is." },
   "nothing-to-move": { zh: "没有可以移动的文件。", en: "There is nothing to move." },
-  "links-undecided": { zh: "其他笔记中有指向这些文件的链接，而 Obsidian 设为不自动更新链接。请先选择是否一起更新。", en: "Other notes link to these files, and Obsidian is set not to update links by itself. Choose first whether to update them too." },
   "another-waits": { zh: "正在检查上次中断的移动，请稍候再试。", en: "An interrupted move is still being checked. Try again in a moment." },
 } as const;
 
@@ -137,13 +112,13 @@ export const moveProgress = shape({
 const dryRun = flag({ zh: "只说明会发生什么，不做更改", en: "Only say what would happen, change nothing" });
 const outcome = shape({
   move: orNull(key("split-move")),
-  moved: placed, left,
+  moved: placed, left, repaired: whole(0, 1_000_000),
   lost: list(lostLink, MOST, { zh: "没能修复的链接", en: "Links that couldn't be repaired" }),
 });
 export type MoveOutcome = Of<typeof outcome>;
 
 export const moveFiles = operation({
-  id: "split.move", feature: "split.drag-drop", does: "reach", agent: "may",
+  id: "split.move", feature: "split.drag-drop", does: "reach", agent: "may", uses: [moveHost, linkHost],
   name: { zh: "移动文件或文件夹", en: "Move files or folders" },
   what: {
     zh: "把文件和文件夹移进一个文件夹，指向它们和它们里面的链接保持有效。有一项不能移动时，全部留在原处。同名文件会加上编号，从不覆盖。",
@@ -154,7 +129,7 @@ export const moveFiles = operation({
     links: maybe(one({
       update: { zh: "一起更新其他笔记中的链接", en: "Update the links in other notes too" },
       leave: { zh: "不改其他笔记", en: "Leave other notes as they are" },
-    }, { zh: "如何处理其他笔记中的链接；不填则按 Obsidian 的设置", en: "What to do about links in other notes; left out, Obsidian's own setting decides" })),
+    }, { zh: "默认更新其他笔记中的链接", en: "Links in other notes are updated unless left alone explicitly" })),
   }),
   output: outcome, progress: moveProgress, refuses: refusals,
   says: ({ paths, into }, language) => {
@@ -165,7 +140,7 @@ export const moveFiles = operation({
 });
 
 export const copyFiles = operation({
-  id: "split.copy", feature: "split.paste-and-import", does: "reach", agent: "may",
+  id: "split.copy", feature: "split.paste-and-import", does: "reach", agent: "may", uses: [moveHost, linkHost],
   name: { zh: "复制文件或文件夹", en: "Copy files or folders" },
   what: {
     zh: "把文件和文件夹复制进一个文件夹。同名时加上编号，从不覆盖；有一项不能复制时，一项也不复制。",
@@ -181,7 +156,7 @@ export const copyFiles = operation({
 });
 
 export const continueMove = operation({
-  id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "may",
+  id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "may", uses: [moveHost, linkHost],
   name: { zh: "处理中断的移动", en: "Finish an interrupted move" },
   what: {
     zh: "移动中断后，继续移动其余文件、把已移动的移回，或保持现状。Orbit 自己不会做这个选择。",
@@ -200,7 +175,7 @@ export const continueMove = operation({
 });
 
 export const undoMove = operation({
-  id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "may",
+  id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "may", uses: [moveHost, linkHost],
   name: { zh: "撤销一次移动", en: "Undo a move" },
   what: {
     zh: "把一次移动的文件移回原来的文件夹，链接恢复原文，分区也一起恢复。之后又被移动的文件留在现在的位置，并逐一说明。",
@@ -234,26 +209,12 @@ export const undoLast = operation({
 });
 
 export const keepMove = operation({
-  id: "split.keep-move", feature: "split.drag-drop", does: "write", silent: true, agent: "may",
+  id: "split.keep-move", feature: "split.drag-drop", does: "write", silent: true, agent: "never",
   name: { zh: "记下一次移动", en: "Record a move" },
-  what: {
-    zh: "在这台设备上记下一次移动的计划、移动前的链接和结果，中断后才能认出并撤销。",
-    en: "Keeps the plan of a move, the links as they were before it and the outcome on this device, so that it can be recognized after an interruption and undone.",
-  },
-  input: shape({
-    move: maybe(key("split-move")),
-    plan: maybe(shape({ what: one(["moved", "undone", "renamed", "arrived"]), into: vaultPath, rest: list(moveStep, MOST), undoes: maybe(key("split-move")) })),
-    links: maybe(list(noteLinks, MOST)),
-    result: maybe(shape({
-      state: one(["running", "stopped", "done"]), steps: list(moveStep, MOST), rest: list(moveStep, MOST),
-      links: list(changedLinks, MOST), lost: list(lostLink, MOST), section: maybe(shape({ to: fileSection, choice: text(200) })),
-    })),
-  }),
+  what: { zh: "在这台设备上保存移动计划、链接和结果，以便中断后恢复。", en: "Keeps a move, its links and its outcome together on this device for recovery." },
+  input: shape({ move: maybe(key("split-move")), value: shape(moveFields) }),
   output: shape({ move: key("split-move") }),
-  writes: [
-    writes(moves, { create: true, fields: ["state", "steps", "rest", "links", "lost", "section"] }),
-    writes(movedLinks, { create: true, delete: true }),
-  ],
+  writes: [writes(moves, { create: true, fields: ["state", "steps", "rest", "links", "lost", "remembered", "section"] })],
 });
 
 export const takeOver = operation({

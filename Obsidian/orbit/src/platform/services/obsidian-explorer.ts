@@ -1,5 +1,6 @@
 import type { App, Events, TAbstractFile, TFolder, View, WorkspaceLeaf } from "obsidian";
 import type { NativeLists, PaneId, SplitHostAdapter } from "../../contracts/split.ts";
+import { acceptClipboard } from "./explorer-paste.ts";
 
 function replace<T extends object, K extends keyof T>(object: T, key: K, method: T[K]) {
   const before = Object.getOwnPropertyDescriptor(object, key);
@@ -153,6 +154,7 @@ function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
         const head = doc.createElement("div"), body = v === main ? original : v.containerEl;
         head.className = "orbit-split-head";
         body.dataset.orbitPane = id;
+        undo.push(acceptClipboard(app, v, body, id));
         stack.append(head, body);
         if (v !== main) {
           body.replaceChildren(v.navFileContainerEl);
