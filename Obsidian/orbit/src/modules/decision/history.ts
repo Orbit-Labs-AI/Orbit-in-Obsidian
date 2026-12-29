@@ -91,7 +91,8 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       const row = alive ?? gone;
       if (!row) throw new Refusal("missing", decisionHistory.refuses!.missing!);
 
-      const replacedBy = links(eye.all(decisions)).get(decision) ?? [];
+      const scope = row.$.private ? undefined : "shared" as const;
+      const replacedBy = links(eye.all(decisions, scope)).get(decision) ?? [];
       const current = team ? poll(row, eye, context.now()) : null;
       const stateNow = replacedBy.length ? "replaced" : current?.state ?? stateOf(row, false);
       const entries: Entry[] = [];
@@ -197,9 +198,9 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       }
 
       if (context.isOn(commentModule)) {
-        const threadRows = [...eye.all(threads)].filter(thread => thread.on === decision);
+        const threadRows = [...eye.all(threads, scope)].filter(thread => thread.on === decision);
         if (threadRows.length) {
-          const byThread = Map.groupBy([...eye.all(comments)], comment => comment.thread as ThreadKey);
+          const byThread = Map.groupBy([...eye.all(comments, scope)], comment => comment.thread as ThreadKey);
           for (const thread of threadRows) {
             const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
             for (const comment of visible) {
