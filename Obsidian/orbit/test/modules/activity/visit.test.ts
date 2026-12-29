@@ -24,6 +24,7 @@ test("new is what has come since the last visit, also what was made before it; o
   await mac.seen();
   assert.deepEqual((await mac.list({ period: "fresh" })).lines, []);
   assert.ok(mac.orbit.me.get(here, thisDevice)?.visited);
+  await phone.list();
   assert.equal(phone.orbit.me.get(here, thisDevice), undefined, "the visit belongs to the device");
 });
 

@@ -4,7 +4,7 @@ import { act, items, openItem, type Act, type ItemData } from "../../contracts/d
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { About, AnyCollection, By, Context, Event, Eye, Key, Look, Stay } from "../../kernel/index.ts";
 
-type Row = Readonly<Record<string, unknown>> & { readonly $: About };
+export type Row = Readonly<Record<string, unknown>> & { readonly $: About };
 type Seen = Pick<Look, "nameOf"> & { get(of: AnyCollection, key: string): Row | undefined };
 /** What a line is about, whoever tells of it. */
 export type Thing = Pick<Happened, "item" | "part" | "path" | "title" | "under" | "place" | "private">;
@@ -47,12 +47,12 @@ export class Things {
   by({ person, agent }: By): NonNullable<Happened["by"]> { return { person: this.#context.workspace.kind === "solo" || this.isMine(person) ? this.#context.me : person, agent: agent?.id ?? null }; }
 
   /** Under which project an item stands, by way of everything that it is a part of. */
-  #project(look: Seen, of: AnyCollection, row: Row): string | null {
-    const fields = this.#kinds.get(prefixOf(of))?.fields ?? {}, way = Object.keys(fields).filter(name => fields[name]!.in === "path");
+  #project(look: Seen, row: Row): string | null {
+    const kind = kindOf(String(Object.values(row)[0])), fields = this.#kinds.get(kind)?.fields ?? {}, way = Object.keys(fields).filter(name => fields[name]!.in === "path");
     for (let at: Row | undefined = row, left = PARENTS; at && left; left--) {
-      const keys = way.map(name => at![name]).filter((key): key is string => typeof key === "string"), above = keys.find(key => kindOf(key) !== prefixOf(of));
+      const keys = way.map(name => at![name]).filter((key): key is string => typeof key === "string"), above = keys.find(key => kindOf(key) !== kind);
       if (above) return above;
-      at = keys[0] === undefined ? undefined : look.get(of, keys[0]);
+      at = this.#row(look, keys[0]);
     }
     return null;
   }
@@ -62,8 +62,8 @@ export class Things {
   #home(look: Seen, on: string): Pick<Thing, "path" | "under" | "place"> {
     const name = this.#named(look, on);
     if (kindOf(on) === "file") return { path: name, under: name && short(noteTitle(name)), place: name && folder(name) };
-    const of = [...this.events.values()].find(event => prefixOf(event.of) === kindOf(on))?.of, row = of && look.get(of, on);
-    return { path: null, under: name && short(name), place: of && row ? this.#project(look, of, row) : null };
+    const row = this.#row(look, on);
+    return { path: null, under: name && short(name), place: row ? this.#project(look, row) : null };
   }
 
   /** `row` is what the record holds, or held before it was deleted; `gone` says so. */
@@ -76,15 +76,19 @@ export class Things {
     const name = row?.[String(of.shownAs)], file = typeof name === "string" && kindOf(name) === "file" ? this.#named(look, name) : null;
     const base = { item: key as Key, part: null, private: Boolean(row?.$.private) };
     if (file) return { ...base, path: file, title: short(noteTitle(file)), under: short(folder(file)) || null, place: folder(file) };
-    const project = row ? this.#project(look, of, row) : null, under = this.#named(look, project);
+    const project = row ? this.#project(look, row) : null, under = this.#named(look, project);
     return { ...base, path: null, title: typeof name === "string" && kindOf(name) !== "file" ? short(name) : "", under: under && short(under), place: project };
   }
 
-  /** Somebody else or an agent did it to something that he made or that names him. */
-  concerns(row: Row | undefined, by: Happened["by"]): boolean {
+  #row(look: Seen, key: unknown): Row | undefined {
+    const of = typeof key === "string" ? [...this.events.values()].find(event => prefixOf(event.of) === kindOf(key))?.of : undefined;
+    return of && look.get(of, key as string);
+  }
+  /** Somebody else or an agent did it to something that he made or that names him; a comment also concerns whoever has the thread or the item under it. */
+  concerns(look: Seen, of: AnyCollection, row: Row | undefined, by: Happened["by"]): boolean {
     if (!row || !by || !by.agent && this.isMine(by.person)) return false;
-    const { made } = row.$;
-    return Boolean(made.by && !made.by.agent && this.isMine(made.by.person)) || [...this.#mine].some(id => holds({ ...row, $: null }, id));
+    const thread = of === comments ? this.#row(look, row["thread"]) : of === threads ? row : undefined;
+    return [row, thread, thread && this.#row(look, thread["on"])].some(one => one && (Boolean(one.$.made.by && !one.$.made.by.agent && this.isMine(one.$.made.by.person)) || [...this.#mine].some(id => holds({ ...one, $: null }, id))));
   }
 }
 /** A comment opens where it stands in its thread, everything else as the item that it is. */

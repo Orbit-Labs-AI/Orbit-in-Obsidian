@@ -14,8 +14,10 @@ export const activity: Module = { of: activityModule, load: () => import("../../
 export const modules: readonly Module[] = [...taskModules, ...all.filter(one => one.of.id === "decision"), comment, activity];
 export type Asked = Of<typeof listActivity.input>;
 
-export async function desk(world: World, { person = "ada", team = false, more = [] as readonly Module[] } = {}) {
-  const device = new (team ? InTeam : Alone)(world, [...modules, ...more], person), orbit = await device.open();
+export async function desk(world: World, { person = "ada", team = false, more = [] as readonly Module[], files = [] as readonly (readonly [path: string, text: string])[] } = {}) {
+  const device = new (team ? InTeam : Alone)(world, [...modules, ...more], person, { privacy: { tell() {} } });
+  for (const [path, text] of files) device.disk.put(path, text);
+  const orbit = await device.open();
   const run = (who: Pick<typeof orbit.me, "call">) => async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}): Promise<O> =>
     (await world.finish(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))).out;
   const me = run(orbit.me), agent = run(orbit.as({ person, agent: { id: "alphaino" } }, "agent"));

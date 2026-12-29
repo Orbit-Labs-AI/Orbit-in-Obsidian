@@ -16,7 +16,7 @@ export const actsSource = (things: Things, device: string): HappenedSource => {
     const by = things.by(act.by), here = act.device === device;
     return {
       ...things.thing(seen, event.of, change.id, row, !now), line: `${act.act}/${String(at).padStart(5, "0")}`, at: act.at, by, from: here ? "here" : things.isMine(by.person) ? "mine" : "others",
-      event: event.id, says: event.name, times: 1, first: null, concerns: things.concerns(row, by), fresh: fresh && !(here && !by.agent),
+      event: event.id, says: event.name, times: 1, first: null, concerns: things.concerns(seen, event.of, row, by), fresh: fresh && !(here && !by.agent),
     };
   };
   return {

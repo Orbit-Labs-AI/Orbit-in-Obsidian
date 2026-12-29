@@ -31,7 +31,7 @@ test("several changes of one item by one person on one day are one line, named b
   world.now += HOUR;
   await finish(task!);
   const [line, ...rest] = (await list()).lines;
-  assert.deepEqual([told([line!]), rest.length, line!.first], [["ada | Task finished | Print the book | 4"], 0, new Date(world.now - 3 * HOUR).toISOString()]);
+  assert.deepEqual([told([line!]), rest.length, line!.first], [["ada | Task finished | Print the book | 4"], 0, orbit.me.get(tasks, task!)!.$.made.at]);
   world.now += HOUR;
   await me(reopenTask, { tasks: [task!] }, { expect: orbit.me.get(tasks, task!)!.$.revision });
   assert.deepEqual(told((await list()).lines), ["ada | New task | Print the book | 5"], "a task that was opened again isn’t called finished");

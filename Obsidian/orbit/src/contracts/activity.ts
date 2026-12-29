@@ -177,10 +177,10 @@ export const activityModule = contract({
   points: [happened],
   gives: [
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),
-    give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
     way("link", openActivity, { id: "activity.link" }),
     activityMain,
     command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
+    give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
   ],
   skill: {
     zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说发生过什么；等他处理的事用 inbox.list，某天有什么安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告诉他记录从什么时候起才完整、缺了哪一部分。",

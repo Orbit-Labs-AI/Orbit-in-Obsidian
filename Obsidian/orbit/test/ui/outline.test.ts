@@ -15,6 +15,13 @@ test("rows stand below their headings in the order of the headings, parts below 
   assert.deepEqual(drawn(outline(shape(rows, { group: row => row.project ?? null, groups }), open)), ["# b 1/0", "2", "# a 2/0", "1", "  3", "#  2/0", "4", "5"]);
 });
 
+test("a whole that is shut keeps its parts to itself until somebody opens it, and says that there are some", () => {
+  const rows: Row[] = [{ id: "1" }, { id: "2", parent: "1" }, { id: "3" }, { id: "4", parent: "3" }], shut = (row: Row) => row.id === "1";
+  const lines = outline(shape(rows, { shut }), open);
+  assert.deepEqual([drawn(lines), lines[0]!.open], [["1", "3", "  4"], false]);
+  assert.deepEqual(drawn(outline(shape(rows, { shut }), new Map([["1", true], ["3", false]]))), ["1", "  2", "3"], "what somebody has opened or closed himself stands above that");
+});
+
 test("a part whose whole is not here is kept and says that it stands apart", () => {
   assert.deepEqual(drawn(outline(shape([{ id: "1", parent: "gone" }, { id: "2", parent: "1" }]), open)), ["1 (apart)", "  2"]);
 });
