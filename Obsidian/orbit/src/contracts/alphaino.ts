@@ -3,6 +3,7 @@ import {
   type Contract, type Key, type Name, type Of, type Rec,
 } from "../kernel/index.ts";
 import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
+import { answers } from "./answer.ts";
 import { contextLimits } from "./context.ts";
 import { noteMarks } from "./editor.ts";
 import { asked, type RequestKey } from "./mention.ts";
@@ -19,7 +20,9 @@ export const turnOf = (sending: string): TurnKey => `turn:${digest(JSON.stringif
 export const chatOf = (first: TurnKey): ChatKey => `chat:${digest(first)}`;
 /** One answer for each request, on every device that writes it. */
 export const answerOf = (request: RequestKey): TurnKey => `turn:${request.slice("request:".length)}`;
+export const readingOf = (request: RequestKey): Key<"reading"> => `reading:${request.slice("request:".length)}`;
 export const NEW = "new";
+export const nextOf = (chat: string): Key<"next"> => `next:${chat}`;
 export const draftOf = (person: string, chat: ChatKey | typeof NEW): readonly ["alphaino", string, string] => ["alphaino", person, chat];
 
 const { about, names } = asked.fields;
@@ -51,14 +54,14 @@ const source = shape({
 export type Source = Of<typeof source>;
 /** What was read for the answer to a request, wherever that answer went. `left`: parts that could not be read; `earlier`: exchanges of the chat that did not fit. */
 export const readings = collection({
-  id: "alphaino.readings", feature: "alphaino.answer-sources", name: { zh: "回答时读到的内容", en: "What was read for an answer" }, key: { request: key("request") },
+  id: "alphaino.readings", feature: "alphaino.answer-sources", name: { zh: "回答时读到的内容", en: "What was read for an answer" }, key: { reading: key("reading") },
   fields: { sources: list(source, contextLimits.maxSources), left: whole(0, 1_000_000), earlier: whole(0, 1_000_000) },
 });
 
 /** What goes along with the next question of a chat, or of a new one: kept at once, so that nothing is lost when a phone ends the app. */
 export const nexts = collection({
   id: "alphaino.nexts", feature: "alphaino.attach", name: { zh: "下一个问题带上的内容", en: "What goes along with the next question" }, place: "device", most: 200,
-  key: { chat: text(80, { zh: "哪段对话，或 new", en: "Which chat, or new" }) },
+  key: { next: key("next") },
   fields: { about, files, model: maybe(model), thinking: maybe(thinking) },
 });
 
@@ -207,7 +210,7 @@ export const setNext = operation({
   name: { zh: "记下要带上的内容", en: "Keep what goes along" },
   what: { zh: "在这台设备上记下下一个问题会带上的段落和文件，以及新对话所选的模型。", en: "Keeps on this device the passages and files of the next question, and the model chosen for a new chat." },
   input: shape({ chat: text(80, { zh: "哪段对话，或 new", en: "Which chat, or new" }), about, files, model: maybe(orNull(model)), thinking: maybe(orNull(thinking)) }),
-  writes: [writes(nexts, { create: true, delete: true, fields: ["about", "files", "model", "thinking"] })],
+  writes: [writes(nexts, { create: true, fields: ["about", "files", "model", "thinking"] })],
 });
 
 export const sendQuestion = operation({
@@ -282,8 +285,13 @@ export const alphainoModule = contract({
     zh: "Orbit 自带的 Agent：读取提问处的内容，经所选模型写出回答。",
     en: "The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model.",
   },
-  reads: [requests],
-  operations: { sendQuestion },
+  collections: [chats, nexts, readings, turns],
+  reads: [requests, answers],
+  operations: { sendQuestion, addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, setNext, updateChat },
+  skill: {
+    zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
+    en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
+  },
   settings: [answerLength, instructions],
   gives: [driverGift],
 });
@@ -293,14 +301,6 @@ export const alphainoModule = contract({
  * alphainoModule and adds its handler to modules/alphaino/index.ts; the last one removes this.
  */
 export const toBuild = {
-  store: {
-    collections: [chats, nexts, readings, turns],
-    operations: { addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, setNext, updateChat },
-    skill: {
-      zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
-      en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
-    },
-  },
   page: {
     operations: { openChat, openNew }, settings: [enterSends],
     gives: [

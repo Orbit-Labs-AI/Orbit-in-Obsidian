@@ -1,0 +1,201 @@
+import { BUILT_IN, cannot, isActive, requests } from "../../contracts/agent.ts";
+import {
+  answerOf, chatOf, chatRefusals, chats, keepReading, limits, NEW, nextOf, nexts, readingOf, readings, turns, updateChat,
+  type alphainoModule, type Chat, type ChatKey, type getChat, type Turn, type TurnKey,
+} from "../../contracts/alphaino.ts";
+import { answers } from "../../contracts/answer.ts";
+import { Refusal, type By, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
+
+type Handlers = Pick<Implementation<typeof alphainoModule>["operations"],
+  "addAnswer" | "createQuestion" | "deleteChat" | "getChat" | "keepReading" | "listChats" | "restoreChat" | "setNext" | "updateChat">;
+type Reading = Of<typeof keepReading.input>;
+
+const missing = () => new Refusal("missing", { zh: "找不到这条记录。", en: "The record is not here." });
+const refuse = (code: keyof typeof chatRefusals) => new Refusal(code, chatRefusals[code]);
+const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function titleOf(words: string): string {
+  let line = "";
+  for (const [source] of words.matchAll(/[^\r\n]+/g)) {
+    line = source.trim().slice(0, 2_000)
+      .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/^[\s#>*+-]+|[*_`]/g, "").trim();
+    if (line) break;
+  }
+  if (!line) line = words.trim();
+  let count = 0, end = 0;
+  for (const { index, segment } of letters.segment(line)) {
+    if (++count > limits.title || index + segment.length > 200) return line.slice(0, end).trimEnd() + "…";
+    if (count < limits.title && index + segment.length < 200) end = index + segment.length;
+  }
+  return line;
+}
+
+function current(look: Look, chat: ChatKey, writing = false): Chat {
+  const row = look.get(chats, chat);
+  if (row?.$.private) return row;
+  if (writing && look.deleted(chats, chat)?.$.private) throw refuse("deleted");
+  throw missing();
+}
+
+function idle(look: Look, chat: ChatKey): void {
+  for (const row of look.all(requests)) {
+    if (!isActive(row.state)) continue;
+    const on = row.on[0];
+    if (on?.startsWith("turn:") && look.get(turns, on as TurnKey)?.chat === chat) throw refuse("at-work");
+  }
+}
+
+function chronological(a: Turn, b: Turn): number {
+  const x = a.$.made, y = b.$.made;
+  return x.n - y.n || (x.act < y.act ? -1 : x.act > y.act ? 1 : 0);
+}
+
+export function inOrder(rows: readonly Turn[]): readonly Turn[] {
+  const ordered = [...rows].sort(chronological);
+  const under = new Map<TurnKey, Turn[]>();
+  for (const row of ordered) if (!row.after) under.set(row.turn, []);
+  const top = [];
+  for (const row of ordered) {
+    const answers = row.after && under.get(row.after);
+    if (answers) answers.push(row);
+    else top.push(row);
+  }
+  return top.flatMap(row => [row, ...under.get(row.turn) ?? []]);
+}
+
+async function readChat({ chat, budget = 12_000, before }: Of<typeof getChat.input>, eye: Eye): Promise<Of<typeof getChat.output>> {
+  const row = current(eye, chat);
+  const all = inOrder([...eye.all(turns)].filter(turn => turn.$.private && turn.chat === chat));
+  let left = before ? all.findIndex(item => item.turn === before) : all.length;
+  if (left < 0) throw missing();
+  const newest = [];
+  while (left && budget && newest.length < 10_000) {
+    const item = all[left - 1]!;
+    if (newest.length && item.words.length > budget) break;
+    const { text, revision } = await eye.text(turns, item.turn, "words");
+    if (revision !== item.$.revision) throw missing();
+    const words = text.length > budget ? text.slice(0, budget).replace(/[\uD800-\uDBFF]$/, "") : text;
+    newest.push({
+      turn: item.turn, after: item.after, at: item.$.made.at ?? null, words, cut: text.length - words.length,
+      about: item.about, files: item.files, whole: item.whole,
+    });
+    left--;
+    budget -= words.length;
+  }
+  if (current(eye, chat).$.revision !== row.$.revision) throw missing();
+  return { title: row.title, model: row.model, thinking: row.thinking, about: row.about, turns: newest.reverse(), left };
+}
+
+const recording = new WeakMap<By, Set<Reading>>();
+
+export async function keepSources(caller: Speaker, input: Reading): Promise<void> {
+  const exact = keepReading.input.check(input, "reading");
+  const active = recording.get(caller.by) ?? new Set<Reading>();
+  recording.set(caller.by, active);
+  active.add(exact);
+  try { await caller.call(keepReading, exact); }
+  finally { active.delete(exact); }
+}
+
+export function chatHandlers(me: string): Handlers {
+  return {
+    createQuestion: {
+      async look({ turn }, eye) {
+        if (!turn || !eye.get(turns, turn)?.$.private) return;
+        return eye.text(turns, turn, "words");
+      },
+      do(tx, { chat, turn, words, about = [], names = [], files = [], model, thinking }, earlier: Awaited<ReturnType<Eye["text"]>> | undefined) {
+        if (tx.by.person !== me) throw missing();
+        if (!words.trim()) throw refuse("empty");
+        if (chat) current(tx.visible, chat, true);
+        const had = turn && tx.visible.get(turns, turn);
+        if (had) {
+          if (!had.$.private || had.after || !had.chat || had.chat !== (chat ?? chatOf(had.turn)) ||
+            earlier?.revision !== had.$.revision || earlier.text !== words ||
+            JSON.stringify([had.about, had.names, had.files]) !== JSON.stringify([about, names, files])) throw refuse("taken");
+          current(tx.visible, had.chat, true);
+          return { chat: had.chat, turn: had.turn };
+        }
+        if (turn && tx.fate(turns, turn) === "deleted") throw refuse("taken");
+        const made = tx.create(turns, { chat: chat ?? null, words, names, about, files, whole: true }, { private: true, ...(turn && { key: turn }) });
+        if (chat) return { chat, turn: made };
+        const key = chatOf(made);
+        if (tx.fate(chats, key) !== "unknown") throw refuse("taken");
+        tx.create(chats, { title: titleOf(words), about, model: model ?? null, thinking: thinking ?? null }, { key, private: true });
+        tx.change(turns, made, { chat: key });
+        return { chat: key, turn: made };
+      },
+    },
+    addAnswer(tx, { request, words, whole }) {
+      const row = tx.get(requests, request), by = tx.by.agent;
+      if (tx.by.person !== me || by?.id !== BUILT_IN || !row?.run || by.session !== row.run) throw refuse("not-yours");
+      const on = row.on[0];
+      const question = on?.startsWith("turn:") && tx.visible.get(turns, on as TurnKey);
+      if (!question || !question.$.private || !question.chat || question.after) throw missing();
+      const { chat, turn: after } = question;
+      current(tx.visible, chat, true);
+      const turn = answerOf(request), had = tx.visible.get(turns, turn);
+      if (had?.$.private && had.request === request && had.after === after && had.chat === chat) return { turn, already: true };
+      if (had || tx.fate(turns, turn) === "deleted") throw cannot("over");
+      if (!isActive(row.state)) {
+        const kept = tx.get(answers, request);
+        if (row.state === "answered" || kept?.state !== "writing" || kept.agent.session !== row.run ||
+          kept.text !== words || kept.whole !== whole) throw cannot("over");
+      }
+      if (!words.trim()) throw refuse("empty");
+      tx.create(turns, { chat, after, words, whole, request, names: [], about: [], files: [] }, { key: turn, private: true });
+      return { turn, already: false };
+    },
+    updateChat(tx, { chat, title, ...choice }) {
+      current(tx.visible, chat);
+      if (title !== undefined && !title.trim()) throw new Refusal("empty", updateChat.refuses.empty);
+      tx.change(chats, chat, { ...choice, ...(title !== undefined && { title: title.trim() }) });
+    },
+    deleteChat(tx, { chat }) {
+      current(tx.visible, chat);
+      idle(tx, chat);
+      tx.delete(chats, chat);
+    },
+    restoreChat(tx, { chat }) {
+      if (tx.visible.get(chats, chat)?.$.private) throw refuse("not-deleted");
+      if (!tx.visible.deleted(chats, chat)?.$.private) throw missing();
+      tx.restore(chats, chat);
+    },
+    listChats({ words, limit = 50, after }, eye) {
+      const filter = words?.trim().toLowerCase();
+      const found = new Map<ChatKey, { chat: ChatKey; title: string; last: string; turns: number }>();
+      for (const row of eye.all(chats)) if (row.$.private && (!filter || row.title.toLowerCase().includes(filter))) {
+        found.set(row.chat, { chat: row.chat, title: row.title, last: row.$.made.at ?? "", turns: 0 });
+      }
+      for (const row of eye.all(turns)) {
+        const summary = row.chat && row.$.private && found.get(row.chat);
+        if (!summary) continue;
+        summary.turns++;
+        const at = row.$.made.at;
+        if (at && summary.last < at) summary.last = at;
+      }
+      const rows = [...found.values()].sort((a, b) => a.last !== b.last ? (a.last < b.last ? 1 : -1) : a.chat < b.chat ? -1 : 1);
+      const start = after ? rows.findIndex(row => row.chat === after) + 1 : 0;
+      if (after && !start) throw missing();
+      const page = rows.slice(start, start + limit);
+      return { chats: page, next: start + limit < rows.length ? page.at(-1)!.chat : null };
+    },
+    getChat: readChat,
+    keepReading(tx, input) {
+      if (tx.by.person !== me || tx.by.agent || ![...recording.get(tx.by) ?? []].some(allowed => JSON.stringify(allowed) === JSON.stringify(input))) {
+        throw new Refusal("not-allowed", keepReading.refuses["not-allowed"]);
+      }
+      const { request, ...rest } = input;
+      if (!tx.get(requests, request)) throw missing();
+      tx.create(readings, rest, { key: readingOf(request), private: true });
+    },
+    setNext(tx, { chat, about, files, model = null, thinking = null }) {
+      if (tx.by.person !== me) throw missing();
+      if (chat !== NEW) current(tx.visible, chat as ChatKey);
+      const key = nextOf(chat), had = tx.get(nexts, key), value = { about, files, model, thinking };
+      if (had) tx.change(nexts, key, value);
+      else if (about.length || files.length || model || thinking) tx.create(nexts, value, { key });
+    },
+  };
+}
