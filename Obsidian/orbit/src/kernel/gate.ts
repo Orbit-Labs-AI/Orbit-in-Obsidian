@@ -184,7 +184,7 @@ export class Gate {
   }
 
   add(home: Home, contract: Contract): void {
-    for (const [id, setting] of options(contract)) if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + id);
+    for (const [id, setting] of options(contract)) if ("for" in setting && setting.for === "device") { this.#deviceOnly.add("values/" + id); this.#deviceOnly.add("locks/" + id); }
     for (const operation of Object.values(contract.operations ?? {})) {
       if (this.#homes.has(operation.id)) throw new Error(`two operations are called ${operation.id}`);
       this.#homes.set(operation.id, { operation, home });

@@ -1,4 +1,4 @@
-import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
+import { settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Stay } from "../../kernel/index.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
@@ -12,23 +12,22 @@ export interface Ways {
   note(): string | null;
 }
 
-const layered = (of: Setting) => {
-  const module = of.id.split(".")[0]!;
-  return { module, value: (look: Look, from: typeof settings | typeof deviceSettings, id: string) => look.get(from as typeof settings, id)?.values[of.id] as Json | undefined };
-};
-
-/** Which layer decides about a value: this device before me, me before the team. */
-export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { setting(of: any): any }, of: Setting<T>, team: boolean): SettingExplain<T> {
-  const { module, value } = layered(of), mine = personSettings(module, stay.workspace.kind === "solo", stay.me);
-  const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
-  const found = layers.find(([, from, id]) => id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
-  const wrote = found && stay.wrote(found[1] as typeof settings, found[2]!, "values", of.id);
+export function explained<T>(stay: Pick<Stay, "explain" | "nameOf">, of: Setting<T>): SettingExplain<T> {
+  const resolved = stay.explain(of as never);
+  const wrote = resolved.wrote ?? undefined;
   const by = authorOf(wrote), at = writtenAt(wrote);
   const stamp: Stamp | null = wrote && by && at !== null && wrote.device !== null ? {
     act: wrote.act, at: Date.parse(at), device: wrote.device,
     by: by.agent ? { kind: "agent", id: by.agent.id, owner: by.person, name: stay.nameOf(by.person) } : { kind: "person", id: by.person, name: stay.nameOf(by.person) },
   } : null;
-  return { value: stay.setting(of), from: found?.[0] ?? "normal", locked: false, wrote: stamp, ...team && suggested !== null && found?.[0] !== "team" ? { team: suggested as T } : {} };
+  return {
+    value: resolved.value as T,
+    from: resolved.from,
+    locked: resolved.locked,
+    wrote: stamp,
+    ...(resolved.team !== undefined ? { team: resolved.team as T } : {}),
+    ...(resolved.reset ? { reset: { for: resolved.reset.for, to: resolved.reset.to as T, from: resolved.reset.from } } : {}),
+  };
 }
 
 const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
@@ -46,7 +45,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
-    explain: of => explained(stay, of, team),
+    explain: of => explained(stay, of),
     settings: (of, show) => stay.settings(of as never, () => show()),
     leaving: last => stay.leaving(last),
     modules(show) {
@@ -84,7 +83,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
       const of = operations.get(id);
       return of && (await stay.call(of, note() === null ? {} : { note: note() })).out.findings as readonly Finding[];
     },
-    async update(id, value, scope) { await stay.call(updateSettings, { set: { [id]: value }, for: scope }); },
+    async update(id, value, scope, lock) { await stay.call(updateSettings, { set: { [id]: value }, for: scope, ...(lock !== undefined ? { lock } : {}) }); },
     async invoke(act, from) {
       if ("opens" in act) return open(act.opens as Given, act.input);
       await stay.call(act.by as AnyOperation, act.input, { press: pressed(from?.event) });

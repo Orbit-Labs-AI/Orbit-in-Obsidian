@@ -3,14 +3,14 @@ import { Follows, type KeptFollows } from "./follow.ts";
 import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
-import { deviceSettings, doings, own, personSettings, settings } from "./own.ts";
+import { deviceSettings, doings, layerAllowed, own, personSettings, settingLockAllowed, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created } from "./store/seen.ts";
 import { memory, Store, Unopened, type Head, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
-import { freeze } from "./store/table.ts";
+import { freeze, same } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
 
@@ -37,6 +37,14 @@ export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
 export interface Offered { readonly id: string; readonly name: Words; readonly what: Words; readonly agent: "may" | "asks"; readonly does: Operation["does"]; readonly input: JsonSchema; readonly output: JsonSchema }
+export interface Explained<T = Json> {
+  readonly value: T;
+  readonly from: "normal" | "team" | "person" | "device";
+  readonly locked: boolean;
+  readonly wrote: Stamp | null;
+  readonly team?: T;
+  readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
+}
 export interface Watch extends Look, Archive {
   readonly me: string;
   readonly signal: AbortSignal;
@@ -45,6 +53,7 @@ export interface Watch extends Look, Archive {
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
   answer<I, O>(operation: Operation<I, O, any>, input: I, show: (answer: O, caller: Speaker) => void, failed?: (why: unknown) => void): Stop;
   setting<T>(of: Setting<T>): T;
+  explain<T>(of: Setting<T>): Explained<T>;
   isOn(module: Contract): boolean;
   live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], change: Difference<KeyOf<C>>, caller: Speaker) => void): Stop;
   items<T>(point: Point<T> & { legacy: true }, show: (items: readonly T[], caller: Speaker) => void): Stop;
@@ -191,13 +200,31 @@ export class Orbit {
       return turn;
     }, (owner, caller, reach) => this.#enter(owner, caller, reach));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
-    const check = (module: string, name: string, value: Json): Json => {
-      const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
-      if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
-      return value === null ? null : setting.type.check(value, name);
+    const check = (module: string, name: string, value: Json, layer: "team" | "person" | "device", lock: boolean | undefined): Json => {
+      const found = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
+      if (!found) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
+      if (lock !== undefined && layer !== "team") throw new Refusal("invalid", { en: "Only team settings can be locked or unlocked.", zh: "只有团队设置可以锁定或解除锁定。" });
+      if (lock === true && workspace.kind === "solo") throw new Refusal("invalid", { en: "Locks apply only in a team workspace.", zh: "仅团队空间支持锁定设置。" });
+      if (lock === true && value === null) throw new Refusal("invalid", { en: "A locked setting needs a value.", zh: "锁定的设置必须指定一个值。" });
+      if (value !== null && "for" in found && !layerAllowed(found, layer)) {
+        throw new Refusal("invalid", found.for === "device"
+          ? "this setting belongs only on this device"
+          : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或本机覆盖。" });
+      }
+      const checked = value === null ? null : found.type.check(value, name);
+      if (lock === true && "for" in found && !settingLockAllowed(found, checked)) {
+        throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为此值。" });
+      }
+      if (workspace.kind === "team" && layer !== "team" && checked !== null) {
+        const rawLock = this.store.lookUp.get(settings, module)?.locks[name];
+        if (this.#validLock(found, name, rawLock) !== undefined) {
+          throw new Refusal("not-allowed", { en: "This setting is locked by the team.", zh: "这项设置已由团队锁定。" });
+        }
+      }
+      return checked;
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", who => this.#soloPerson === who);
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
     } }) };
     let depth = 1;
@@ -434,6 +461,56 @@ export class Orbit {
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
   }
 
+  #validValue<T>(of: { readonly type: Setting<T>["type"] }, name: string, raw: unknown): T | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    try { return of.type.check(raw, name); }
+    catch { return undefined; }
+  }
+
+  #validLock<T>(of: { readonly type: Setting<T>["type"]; readonly for?: string; readonly locks?: readonly T[] }, name: string, raw: unknown): T | undefined {
+    const value = this.#validValue(of, name, raw);
+    return value !== undefined && settingLockAllowed(of, value) ? value : undefined;
+  }
+
+  #resolve<T>(of: Setting<T>, person: string): Explained<T> {
+    const module = of.id.split(".")[0]!, solo = this.#workspace.kind === "solo";
+    const readLayer = (table: typeof settings | typeof deviceSettings, id: string, field: "values" | "locks") => {
+      const row = this.store.lookUp.get(table as typeof settings, id);
+      const raw = row?.[field]?.[of.id];
+      const value = field === "locks" ? this.#validLock(of, of.id, raw) : this.#validValue(of, of.id, raw);
+      if (value === undefined) return undefined;
+      return { value, wrote: this.store.lookUp.wrote(table as typeof settings, id, field, of.id) ?? null };
+    };
+    if (of.for === "device") {
+      const local = readLayer(deviceSettings, module, "values");
+      return local
+        ? { value: local.value, from: "device", locked: false, wrote: local.wrote, reset: { for: "device", to: of.normal, from: "normal" } }
+        : { value: of.normal, from: "normal", locked: false, wrote: null };
+    }
+    const locked = !solo ? readLayer(settings, module, "locks") : undefined;
+    if (locked) return { value: locked.value, from: "team", locked: true, wrote: locked.wrote };
+    const team = readLayer(settings, module, "values");
+    if (of.for === "team") {
+      return team
+        ? { value: team.value, from: "team", locked: false, wrote: team.wrote, ...(!same(team.value, of.normal) ? { reset: { for: "team", to: of.normal, from: "normal" } } : {}) }
+        : { value: of.normal, from: "normal", locked: false, wrote: null };
+    }
+    const mineId = personSettings(module, solo, person);
+    const mine = (mineId ? readLayer(settings, mineId, "values") : undefined)
+      ?? (!solo && this.#soloPerson === person ? readLayer(settings, `${module}@me`, "values") : undefined);
+    const local = readLayer(deviceSettings, module, "values");
+    if (local) {
+      const below = mine ? { to: mine.value, from: "person" as const } : team ? { to: team.value, from: "team" as const } : { to: of.normal, from: "normal" as const };
+      return { value: local.value, from: "device", locked: false, wrote: local.wrote, ...(!solo && team ? { team: team.value } : {}), reset: { for: "device", ...below } };
+    }
+    if (mine) {
+      const below = team ? { to: team.value, from: "team" as const } : { to: of.normal, from: "normal" as const };
+      return { value: mine.value, from: "person", locked: false, wrote: mine.wrote, ...(!solo && team ? { team: team.value } : {}), reset: { for: "person", ...below } };
+    }
+    if (team) return { value: team.value, from: "team", locked: false, wrote: team.wrote };
+    return { value: of.normal, from: "normal", locked: false, wrote: null };
+  }
+
   #value(module: string, name: string): unknown {
     const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
     const solo = this.#workspace.kind === "solo", id = personSettings(module, solo, this.person);
@@ -603,10 +680,8 @@ export class Orbit {
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
         tell();
       }),
-      setting: of => {
-        const value = this.#value(of.id.split(".")[0]!, of.id);
-        return value === undefined ? of.normal : of.type.check(value, of.id);
-      },
+      setting: of => this.#resolve(of, by.person).value,
+      explain: of => this.#resolve(of, by.person),
       isOn: of => this.#parts.get(of.id)?.on ?? false,
       live: (of, query, show) => watch(scope => {
         this.#hold(of, { defer: end => scope.addEventListener("abort", end, { once: true }) });
@@ -632,8 +707,11 @@ export class Orbit {
         const ids = new Set(list.map(one => one.id.split(".")[0]));
         let previous: unknown[] | undefined;
         const tell = (_: unknown, act?: Act) => {
-          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id) ?? one.normal);
-          if (previous && next.every((value, index) => value === previous![index])) return;
+          const next = list.map(one => {
+            const exp = this.#resolve(one, by.person);
+            return [exp.value, exp.from, exp.locked, exp.wrote?.act ?? null, exp.team ?? null, exp.reset?.for ?? null, exp.reset?.to ?? null];
+          });
+          if (previous && next.every((value, index) => same(value, previous![index]))) return;
           previous = next;
           draw(scope, "settings", show, act, act?.do.every(c => c.in === deviceSettings.id));
         };

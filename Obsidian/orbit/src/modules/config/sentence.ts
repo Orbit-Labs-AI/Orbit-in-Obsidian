@@ -219,15 +219,18 @@ export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarg
   if (setting.for === "device") {
     return { scope: "device", writable: true, words: ["只在这台设备上", "On this device only"] };
   }
-  if (setting.for === "team" && workspace.kind === "team") {
-    return {
-      scope: "team",
-      writable: workspace.role === "maintainer",
-      words: ["对整个团队", "For the whole team"],
-      ...(workspace.role === "maintainer"
-        ? {}
-        : { readOnlyReason: ["这项设置对整个团队生效，只能由维护者修改", "This setting counts for the whole team; only a maintainer can change it"] as Words }),
-    };
+  if (setting.for === "team") {
+    if (workspace.kind === "team") {
+      return {
+        scope: "team",
+        writable: workspace.role === "maintainer",
+        words: ["对整个团队", "For the whole team"],
+        ...(workspace.role === "maintainer"
+          ? {}
+          : { readOnlyReason: ["这项设置对整个团队生效，只能由维护者修改", "This setting counts for the whole team; only a maintainer can change it"] as Words }),
+      };
+    }
+    return { scope: "team", writable: true, words: ["在你的所有设备上", "On all your devices"] };
   }
   return { scope: "person", writable: true, words: ["在你的所有设备上", "On all your devices"] };
 }
@@ -279,6 +282,7 @@ export function foreignEditWords(setting: Setting, explain: SettingExplain, mod 
 
 export function canReset(setting: Setting, explain: SettingExplain): boolean {
   if (explain.locked) return false;
+  if (explain.reset !== undefined) return true;
   if (explain.from === "person" || explain.from === "device") return true;
   if (explain.from === "team" && setting.for === "team") return !equalValue(explain.value, setting.normal);
   return false;

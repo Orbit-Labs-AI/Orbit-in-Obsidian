@@ -42,17 +42,17 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
 });
 
-for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
-  const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
-  const from = () => { const { value, from, team } = explained(orbit.me, width as never, true); return [value, from, team]; };
+for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain"] }, async () => {
+  const { world, orbit } = await open(person, kind), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  const from = () => { const { value, from, team } = explained(orbit.me, width as never); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
   assert.deepEqual(from(), [true, "normal", undefined]);
   await set(false, "team");
   assert.deepEqual(from(), [false, "team", undefined]);
   await set(true, "person");
-  assert.deepEqual(from(), [true, "person", false]);
+  assert.deepEqual(from(), [true, "person", kind === "team" ? false : undefined]);
   await set(false, "device");
-  assert.deepEqual(from(), [false, "device", false]);
+  assert.deepEqual(from(), [false, "device", kind === "team" ? false : undefined]);
   await set(null, "device");
   await set(null, "person");
   assert.deepEqual(from(), [false, "team", undefined]);

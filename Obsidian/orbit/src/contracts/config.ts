@@ -200,6 +200,7 @@ export interface Setting<T = any> {
   readonly what: Name;
   readonly type: SettingType<T> | Type<T>;
   readonly normal: T;
+  readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
   readonly at?: Place;
@@ -294,6 +295,7 @@ export interface SettingExplain<T = Json> {
   readonly locked: boolean;
   readonly wrote: Stamp | null;
   readonly team?: T;
+  readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
 }
 
 export interface ModuleState {
@@ -332,7 +334,7 @@ export interface SettingsWatch {
 
 export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
-  update(id: string, value: Json, scope: "team" | "person" | "device"): Promise<void>;
+  update(id: string, value: Json, scope: "team" | "person" | "device", lock?: boolean): Promise<void>;
   restart?(moduleId: string): Promise<void>;
   /** What the check of a module finds, or nothing where the package does not have it. */
   check?(id: string): Promise<readonly Finding[] | undefined>;
