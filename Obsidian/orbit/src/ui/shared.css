@@ -876,6 +876,7 @@
     padding-block: 16px;
   }
 
+  .orbit-columns-fact .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]),
   :is(.orbit-step-rows-fact, .orbit-dependency-graph-fact) > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
     background-image: none;
   }

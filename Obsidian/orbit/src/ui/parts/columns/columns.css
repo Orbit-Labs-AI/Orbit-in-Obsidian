@@ -34,14 +34,6 @@
     border-radius: var(--orbit-round);
   }
 
-  .orbit-columns-lane + .orbit-columns-lane::before {
-    content: "";
-    position: absolute;
-    inset-block: 0.5em;
-    inset-inline-start: -0.5em;
-    border-inline-start: 1px solid var(--orbit-line);
-  }
-
   .orbit-columns-edge {
     position: absolute;
     inset-block: 0;
@@ -374,8 +366,17 @@
     line-height: 24px;
   }
 
-  .orbit-columns-path .orbit-path[data-line] .orbit-path-step {
-    white-space: normal;
+  .orbit-columns-path {
+    flex-wrap: nowrap;
+  }
+
+  .orbit-columns-path .orbit-path-item:first-child {
+    flex: none;
+    max-inline-size: 45%;
+  }
+
+  .orbit-columns-main {
+    align-items: center;
   }
 
   .orbit-columns-path .orbit-path-item:has(> .orbit-path-more) {
