@@ -263,6 +263,24 @@ test("anchor.create works inside with:[createAnchor] of comment/task operations 
   }
 });
 
+test("an unsent passage follows an insertion above but reports truncation and a changed tail", { tags: ["anchor.find"] }, async () => {
+  const world = new World(9), words = "A long passage ".repeat(24) + "last word";
+  const body = "# Harbour\n\n" + words + "\n";
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: body } });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const { anchors } = ann, start = body.indexOf(words);
+    const { read } = await anchors.read(file, anchors.see(file, body).version, { from: start, to: start + words.length });
+    const locate = (text: string) => anchors.locate(file, anchors.see(file, text).version, read);
+    const above = "New paragraph.\n\n" + body;
+    const shifted = await locate(above);
+    assert.equal(shifted?.changed, false);
+    assert.equal(shifted?.span?.from, above.indexOf(words));
+    assert.equal((await locate(body.replace("last word", "new ending")))?.changed, true);
+    assert.equal((await locate("# Harbour\n"))?.changed, true);
+  } finally { await ann.close(); }
+});
+
 test("anchors.read handles exact {from,to} on repeated words, live unsaved text via see(), and refuses stale/unproven", { tags: ["anchor.agent-read"] }, async () => {
   const world = new World(5);
   const twinsText = "# Harbour\n\nRent is 40, food is 40.\n";
