@@ -39,11 +39,15 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
   const { facts, beside, slim } = how, below = facts.length - beside, drawn = facts.map(fact => fact.draw(row));
   const belongs = line.apart ? how.belongs?.(row) : null, more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
   const act = (words: "unfold" | "shown") => single && createElement(UnfoldingAction, { icon: single.icon, label: single.label, onPress: single.onPress, tone: single.tone, pressed: single.pressed, blocked: single.blocked, words, toward: "start" });
+  const hasBeside = drawn.slice(below).some(value => !isNothing(value));
   const under = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [createElement("span", { ...at("fact"), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, drawn[place]))]);
   return [
-    cell("name", begin,
+    createElement("div", { ...at("name", { dots: hasBeside }), role: "gridcell" }, begin,
       createElement("span", at("words"), unread && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named(how, row, say, at("after")) as Child[])),
-    facts.slice(below).map((fact, place) => createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, drawCell(say, drawn[below + place]))),
+    facts.slice(below).map((fact, place) => {
+      const value = drawn[below + place];
+      return createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(value) ? null : drawCell(say, value));
+    }),
     how.actions && !(slim && actions.length < 2) && createElement("div", { ...at("actions"), role: "gridcell" }, actions.length > 1 ? createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }) : act("unfold")),
     (!isNothing(belongs) || under.length > 0 || slim && single) && cell("under", !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && act("shown")),
     !isNothing(more) && cell("more", drawCell(say, more)),

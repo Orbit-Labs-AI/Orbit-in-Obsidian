@@ -104,7 +104,7 @@ if (scenario === "first") {
   step("the first page shows the ways in, whether the ribbon is there or not", async () => {
     await hand.until("the ways stand", stands, "Open sample view " + count);
     assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-ways button, .orbit-setting-ways [role=button]").length), count);
-    assert.ok(await hand.run(stands, "Later you find them in the command palette, under Orbit."));
+    assert.ok(await hand.run(stands, count === 1 ? "Later you find it in the command palette, under Orbit." : "Later you find them in the command palette, under Orbit."));
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);
     assert.equal(signs, scenario === "ways-ribbon" ? 6 : 0);
     await hand.picture("window");

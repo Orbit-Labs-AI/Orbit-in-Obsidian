@@ -11,7 +11,7 @@ export const isWords = (value: unknown): value is Words => Array.isArray(value) 
 export const drawCell = (say: (words: Words) => string, cell: Cell): Child | string | number => isWords(cell) ? say(cell) : cell as Child | string | number;
 /** The last word of a name, or its last two signs in Chinese: what follows the name stays on one line with it. */
 export const lastWord = (name: string) => /[\p{L}\p{N}][^\s\p{Script=Han}]{0,15}$/u.exec(name)?.[0] ?? [...name].slice(-2).join("");
-export const isNothing = (cell: Cell) => cell === null || cell === undefined || typeof cell === "boolean" || cell === "";
+export const isNothing = (cell: Cell) => cell === null || cell === undefined || typeof cell === "boolean" || cell === "" || (isWords(cell) && cell[0] === "" && cell[1] === "");
 
 /** One thing that is known of every row: who, when, where. */
 export type Fact<T> = {
