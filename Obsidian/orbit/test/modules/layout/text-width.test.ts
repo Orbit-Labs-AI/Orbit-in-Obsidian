@@ -144,6 +144,19 @@ describe("text width", { tags: ["layout.text-width"] }, () => {
     assert.ok(env.getCleared() >= 1);
   });
 
+  it("Reset wins when the width slider is still saving its preview", async () => {
+    const env = await openWidthEnv({ workspace: { kind: "solo", name: "Mine" } });
+    const slider = env.getVisible().find(entry => entry.id === "layout.text-width-status")!.slider!;
+    slider.onPreview(20);
+    slider.onCommit(20);
+    await env.world.finish(env.orbit.me.call(resetTextWidth, { scope: "device" }));
+    await env.world.finish(env.orbit.still());
+    const { textWidth } = (await env.world.finish(env.orbit.me.call(layoutStatus, {}))).out;
+    assert.equal(textWidth.source, "normal");
+    assert.equal(env.appliedDevice.at(-1), null);
+    await env.world.finish(env.orbit.close());
+  });
+
   it("migrates legacy device localStorage width once and parses note editor-width values", async () => {
     assert.equal(parseNoteWidth(35), 35);
     assert.equal(parseNoteWidth(" 42.4 "), 42);

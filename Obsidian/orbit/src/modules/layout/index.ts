@@ -66,10 +66,12 @@ export default implement(layoutModule, (context, caller) => {
     return resolved;
   };
 
-  const applyWidthScale = async (scale: number, scope: "device" | "person" | "team" = "device", actor: Speaker = mine()) => {
-    await actor.call(updateSettings, { set: { [settingTextWidthDefault.id]: scaleToPixels(clampScale(scale)) }, for: scope });
-    return syncTextWidthVisuals(true);
-  };
+  const changeWidth = (from: Speaker, next: () => number | null) =>
+    context.work.run({ keys: ["text-width"], lane: "now", from, signal: from.signal }, async turn => {
+      const scale = next();
+      await turn.call(updateSettings, { set: { [settingTextWidthDefault.id]: scale === null ? null : scaleToPixels(clampScale(scale)) }, for: "device" });
+      return syncTextWidthVisuals(true);
+    });
 
   const keep = (end: (() => void) | undefined) => { if (end) context.defer(end); };
   context.defer(() => host?.clearWidths?.());
@@ -79,7 +81,7 @@ export default implement(layoutModule, (context, caller) => {
       resolved: currentTextWidth(),
       words: value => widthWords({ pixels: scaleToPixels(clampScale(value)), source: "device" }),
       onPreview: value => { host?.applyDeviceWidth?.(scaleToPixels(clampScale(value))); },
-      onCommit: value => { void Promise.resolve(applyWidthScale(value, "device")).catch(err => ui?.host.report(err, ui.here)); },
+      onCommit: value => { void changeWidth(mine(), () => value).catch(err => ui?.host.report(err, ui.here)); },
       onReset: () => { void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
     },
   }));
@@ -185,7 +187,7 @@ export default implement(layoutModule, (context, caller) => {
     if (storedWorkspace !== dev0.hasStoredWorkspace) await writeDevice({ hasStoredWorkspace: storedWorkspace }, actor);
     if (!dev0.migratedLegacyWidth && host?.readLegacyTextWidth) {
       const legacy = host.readLegacyTextWidth();
-      if (legacy !== null && resolveTextWidth(context).fallbackSource === "normal") await applyWidthScale(legacy, "device", actor);
+      if (legacy !== null && resolveTextWidth(context).fallbackSource === "normal") await changeWidth(actor, () => legacy);
       await writeDevice({ migratedLegacyWidth: true }, actor);
     }
     syncTextWidthVisuals(false);
@@ -295,12 +297,7 @@ export default implement(layoutModule, (context, caller) => {
           return result;
         },
       },
-      resetTextWidth: {
-        run: async (_input, turn) => {
-          await turn.call(updateSettings, { set: { [settingTextWidthDefault.id]: null }, for: "device" });
-          return syncTextWidthVisuals(true);
-        },
-      },
+      resetTextWidth: { run: (_input, turn) => changeWidth(turn, () => null) },
       restorePreviousSidebars: {
         run: async (_input, turn) => {
           await checkGuards();
@@ -358,11 +355,8 @@ export default implement(layoutModule, (context, caller) => {
         return { count: entries.length, leftOut };
       },
       setTextWidth: {
-        run: async (input, turn) => {
-          const cur = currentTextWidth().fallbackValue;
-          const next = input.pixels !== undefined ? pixelsToScale(input.pixels) : input.value !== undefined ? clampScale(input.value) : input.delta !== undefined ? clampScale(cur + input.delta) : cur;
-          return applyWidthScale(next, "device", turn);
-        },
+        run: (input, turn) => changeWidth(turn, () => input.pixels !== undefined ? pixelsToScale(input.pixels)
+          : input.value ?? currentTextWidth().fallbackValue + (input.delta ?? 0)),
       },
       status: (_input, eye) => {
         const snap = host?.statusBar?.snapshot() ?? { visible: [], overflow: [], hiddenCount: 0 }, dev = readDevice();
