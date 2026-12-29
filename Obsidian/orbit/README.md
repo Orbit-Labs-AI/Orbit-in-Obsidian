@@ -28,11 +28,9 @@ In a team workspace, Orbit also checks the team’s private folder setting. Priv
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
-## A live chart in a note
+## Team chats with AlphainO
 
-On a blank line under a Markdown table, type `/chart` and choose the chart suggestion. The first column labels the chart. Save a change to a number in the table to update the chart. Tap a point to read its value.
-
-Use the menu above the chart, right-click the block or hold it on a touch screen. Edit the block, select bars and press **Save**. Turning the chart into text replaces it with a description and a table of the values it shows. This copy no longer follows the source. Choose **Undo** to restore the chart.
+Choose **New team chat** to share a new text conversation under your name. Only your own local AlphainO answers; teammates can read but not continue your chat. Private conversations, personal instructions, drafts and files are not copied. See [What the others see of you](../../docs/guide/join.md#what-the-others-see-of-you).
 
 ## Words you have not sent
 
@@ -74,13 +72,6 @@ Agents create without a repeat and ask before setting or ending one. Call `task.
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
 
-## Move a passage between notes
-
-Ask Orbit to move a block or section to another note (`compose.move`), or to make a new note of it (`compose.take-out`). Select blocks by the places and version returned by `docmodel.get`. For a new note, Orbit checks the title as it does for **New note**, including names Windows reserves and existing names with different capitalization. In the general settings, choose whether to leave a link, show the original text from its new location or leave nothing.
-
-Orbit writes to the destination first. It carries footnotes and link definitions, updates references to the moved heading or block, and leaves a link when another reference cannot be updated or the index is incomplete. If the source changes during the move, Orbit leaves it alone. The passage may appear in both notes.
-
-**Undo** takes the move back on this device. Orbit checks the source before removing the destination copy and reports notes changed since. An open editor also has its own undo step. On reopening, Orbit checks interrupted work against the saved changes. `compose.list` shows its state; `compose.undo` takes a work key. The recovery journal stays on this device. The shared record contains file keys, the old version and matching block positions, never note text or the paths of private notes.
 ## Interface language
 
 Open Settings, then Orbit in Obsidian and General. Select the underlined language in the first sentence. Orbit follows Obsidian unless you choose Simplified Chinese or English. The choice is yours, not the team's. Open views, menus and dialogs change at once, without closing drafts. Notes are never translated. Exports use the language of the note.

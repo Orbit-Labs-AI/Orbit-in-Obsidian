@@ -1,10 +1,11 @@
+import { oldMoves, oldOutcomes } from "./old.ts";
 import { digest, files, filesChanged, implement, Refusal, type Eye, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
 import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
-  outcomes, restoreDialog, retryMove, type Away, type Confirmation,
+  outcomes, oldMoveWriter, oldOutcomeWriter, restoreDialog, retryMove, type Away, type Confirmation,
 } from "../../contracts/lifecycle.ts";
 import { pathRules, reference, type PathRule, type References } from "../../contracts/reference.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -16,7 +17,7 @@ import { waitingForItems, wakeInbox } from "./waiting.ts";
 import { changed, planAction, type PlanDeps } from "./plan.ts";
 import { performMove, type OutcomeEntry } from "./move.ts";
 import { pathKey } from "./attachments.ts";
-import { bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
+import { approvedReturn, bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
 import { watchOwnWays } from "./ask.ts";
 import { drawCare } from "./care.ts";
 
@@ -153,6 +154,7 @@ export default implement(lifecycleModule, async context => {
       });
     },
     gives: {
+      "lifecycle.old": oldMoves(path => proof(context.use(files), path)), "lifecycle.old-outcomes": oldOutcomes,
       "lifecycle.waiting": waitingForItems(check),
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
@@ -163,9 +165,11 @@ export default implement(lifecycleModule, async context => {
       "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
+      importMoves: oldMoveWriter.take, importSoloMoves: oldMoveWriter.take,
+      importOutcomes: oldOutcomeWriter.take, importSoloOutcomes: oldOutcomeWriter.take,
       listFinds: (input, eye) => report(check, input, eye),
       listMoves: historyPage,
-      retryMove: retry,
+      retryMove: (tx, input) => retry(context, tx, input),
       settle: settleItems(check),
       impact: async (input, eye) => (await planAction(planDeps, input, eye)).answer,
       archiveNote: confirm("archive"),
@@ -211,7 +215,9 @@ export default implement(lifecycleModule, async context => {
       receipt(tx, { ticket }) {
         const outcome = results.get(ticket);
         const liveMove = tx.get(moves, ticket) ?? tx.deleted(moves, ticket);
-        if (!outcome || !liveMove || liveMove.$.made.device !== context.device) throw changed();
+        if (!outcome || !liveMove || (liveMove.$.made.old
+          ? !approvedReturn(context, tx.wrote(outcomes, ticket, "returning"))
+          : liveMove.$.made.device !== context.device)) throw changed();
         const existing = tx.get(outcomes, ticket);
         if (existing) {
           const added = outcome.back ? outcome.back.filter(p => !existing.back.includes(p)) : [];

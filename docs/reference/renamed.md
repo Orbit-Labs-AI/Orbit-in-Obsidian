@@ -29,6 +29,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `personal/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
+| `personal/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
 | `personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
 | `personal/orbit-notify/setting/enabled` | Setting | [`notify.system-banners`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
@@ -179,6 +180,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | Record | [`task.tasks`](task.md) | — |
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `team/orbit-board/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
+| `team/orbit-board/setting/rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
 | `team/orbit-board/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
@@ -322,12 +324,18 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `team/orbit-notify/operation/notify.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.archive` | Operation | [`inbox.update`](inbox.md) | — |
+| `team/orbit-notify/operation/notify.board` | Operation | [`message.list`](message.md) | — |
+| `team/orbit-notify/operation/notify.get` | Operation | [`message.get`](message.md) | — |
 | `team/orbit-notify/operation/notify.identities` | Operation | [`identity.list-agents`](identity.md) | — |
 | `team/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
+| `team/orbit-notify/operation/notify.notice` | Operation | [`message.create`](message.md) | — |
 | `team/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.restore` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
+| `team/orbit-notify/operation/notify.withdraw` | Operation | [`message.withdraw`](message.md) | — |
 | `team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
+| `team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json` | Record | [`message.messages`](message.md) | — |
+| `team/orbit-notify/record/Collaboration/records/notices/<uuid>.json` | Record | [`message.messages`](message.md) | — |
 | `team/orbit-notify/setting/enabled` | Setting | [`notify.system-banners`](notify.md) | — |
 | `team/orbit-notify/setting/foldMinutes` | Setting | [`notify.group-minutes`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
@@ -390,8 +398,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/event/orbit-sync:changed` | Signal | [`sync.changed`](sync.md) | — |
 | `team/orbit-sync/operation/sync.deletions` | Operation | [`guard.deletions`](guard.md) | — |
 | `team/orbit-sync/operation/sync.now` | Operation | [`sync.now`](sync.md) | — |
+| `team/orbit-sync/operation/sync.pause` | Operation | [`sync.pause`](sync.md) | — |
+| `team/orbit-sync/operation/sync.resume` | Operation | [`sync.resume`](sync.md) | — |
 | `team/orbit-sync/operation/sync.signers` | Operation | [`guard.pin-signers`](guard.md) | — |
 | `team/orbit-sync/operation/sync.status` | Operation | [`sync.status`](sync.md) | — |
+| `team/orbit-sync/record/.git/orbit-sync.pause` | Record | [`sync.stops`](sync.md) | — |
+| `team/orbit-sync/record/<config>/plugins/orbit-sync/device.json` | Record | [`sync.decisions`](sync.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | Record | [`layout.team-template`](layout.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
 | `team/orbit-sync/setting/enabled` | Setting | [`sync.method`](sync.md) | — |
@@ -538,11 +550,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `content/diagram.folders` | [`diagram.folders`](diagram.md) |
 | `content/diagram.full-view` | [`diagram.full-view`](diagram.md) |
 | `content/diagram.heatmap` | [`diagram.heatmap`](diagram.md) |
-| `content/diagram.language` | [`diagram.language`](diagram.md) |
+| `content/diagram.language` | Retired |
 | `content/diagram.lazy` | [`diagram.lazy`](diagram.md) |
 | `content/diagram.mermaid-114` | Retired |
 | `content/diagram.no-trace` | [`diagram.no-trace`](diagram.md) |
-| `content/diagram.old-crop` | [`diagram.old-crop`](diagram.md) |
+| `content/diagram.old-crop` | Retired |
 | `content/diagram.pele` | [`diagram.pele`](diagram.md) |
 | `content/diagram.redraw` | [`diagram.settings`](diagram.md) |
 | `content/diagram.team-settings` | [`diagram.team-settings`](diagram.md) |
@@ -748,7 +760,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.excerpts` | [`inbox.excerpts`](inbox.md) |
 | `discuss/inbox.identity-change` | Retired |
 | `discuss/inbox.integration` | [`inbox.integration`](inbox.md) |
-| `discuss/inbox.local-reminder-status` | Retired |
+| `discuss/inbox.local-reminder-status` | [`calendar.reminders`](calendar.md) |
 | `discuss/inbox.mentions` | [`inbox.mentions-view`](inbox.md) |
 | `discuss/inbox.new-rows` | [`inbox.stability`](inbox.md) |
 | `discuss/inbox.note-lifecycle` | Retired |
@@ -765,10 +777,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.quit-flush` | Retired |
 | `discuss/inbox.read-versions` | [`inbox.read-versions`](inbox.md) |
 | `discuss/inbox.reminder-ack` | [`inbox.account-marks`](inbox.md) |
-| `discuss/inbox.reminder-dialog` | Retired |
+| `discuss/inbox.reminder-dialog` | [`calendar.dialog`](calendar.md) |
 | `discuss/inbox.reminder-import` | [`inbox.reminder-import`](inbox.md) |
 | `discuss/inbox.reply` | [`inbox.reply`](inbox.md) |
-| `discuss/inbox.retired-date-groups` | Retired |
+| `discuss/inbox.retired-date-groups` | [`activity.filters`](activity.md) |
 | `discuss/inbox.retired-mention-todo` | [`inbox.mentions-view`](inbox.md) |
 | `discuss/inbox.review-actions` | [`inbox.review-actions`](inbox.md) |
 | `discuss/inbox.sections` | [`inbox.open`](inbox.md) |
@@ -809,7 +821,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/message.notice-links` | [`message.with-context`](message.md) |
 | `discuss/message.pending` | [`message.outcome`](message.md) |
 | `discuss/message.retention` | [`message.shown-until`](message.md) |
-| `discuss/message.system` | Retired |
+| `discuss/message.system` | [`message.from-orbit`](message.md) |
 | `discuss/message.withdraw-record` | [`message.withdraw`](message.md) |
 | `discuss/metrics.agent-read` | [`metrics.agent-read`](metrics.md) |
 | `discuss/metrics.attribution` | [`metrics.sources`](metrics.md) |
@@ -1319,7 +1331,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `store/store.late-files` | [`store.late-files`](store.md) |
 | `store/store.limits` | [`store.capacity-limits`](store.md) |
 | `store/store.log-cache` | [`store.parsed-index`](store.md) |
-| `store/store.move` | Retired |
+| `store/store.move` | [`transfer.import-records`](transfer.md) |
 | `store/store.notes-cache` | [`store.parsed-index`](store.md) |
 | `store/store.packs` | [`store.event-packs`](store.md) |
 | `store/store.page-settings` | [`store.note-metadata-log`](store.md) |
