@@ -27,9 +27,13 @@ export interface OldSource {
   readonly pair?: object;
   readonly edition: "team" | "personal";
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
+  readonly now?: () => number;
+  readonly incompleteJournal?: boolean;
+  readonly pendingDecisions?: ReadonlyMap<string, string>;
   files(accepts?: (path: string, event?: string) => boolean, missing?: (path: string) => void): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
   retained?(key: string, place: string): boolean;
+  imported?(key: string): boolean;
   ensure?(path: string, at: string): Promise<void>;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
@@ -41,6 +45,7 @@ export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roste
   person(login: string, edition: OldSource["edition"]): string | null;
   readonly device?: OldDevice | null;
   readonly movedAt?: string | null;
+  now?(): number;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
   settled(): Promise<boolean>;

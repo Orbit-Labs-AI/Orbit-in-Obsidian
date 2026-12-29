@@ -83,6 +83,7 @@ export const decisions = collection({
     follows: each(decision, limits.links, { zh: "由哪些决策引出", en: "Decisions from which it follows" }),
     replaces: each(decision, limits.links, { zh: "取代哪些决策", en: "Decisions that it replaces" }),
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
+    missingPack: maybe(flag({ zh: "缺少旧版事件包，等待完整记录", en: "Waiting for a missing legacy event pack" })),
   },
   quiet: ["same"], countsFor: { ballots: [], objections: [] },
   replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "team/orbit-identity/record/Collaboration/log/flags/<uuid>.json", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],

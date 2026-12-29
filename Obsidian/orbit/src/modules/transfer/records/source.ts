@@ -13,7 +13,7 @@ const unknown = { en: "No reader claims this kind of old record.", zh: "尚无�
 const conflict = { en: "Two events use this ID with different words.", zh: "两个事件共用编号，内容不同。" };
 const incomplete = { en: "Part of this decision is missing. Wait for the event pack before importing it.", zh: "这项决策的记录不完整，请等事件包到达后再导入。" };
 type Entry = { path: string; event?: string; text?: string };
-type Scanned = { entry: OldFile; words: string; decision: OldEvent | undefined };
+type Scanned = { entry: OldFile; words: string; parents: readonly string[]; decision: OldEvent | undefined };
 type Note = (remark: OldRemark, waiting?: boolean) => void;
 
 function parse(path: string, text: string, note: Note): unknown {
@@ -33,11 +33,12 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
       typeof event.entityId !== "string" || !plain(event.patch) || !Array.isArray(event.parents)) {
       note({ is: "damaged", says: damaged, path, words });
     } else {
+      const parents = event.parents.filter((parent): parent is string => typeof parent === "string");
       const decision: OldEvent | undefined = event.entity === "decision" ? {
-        id: event.id, entityId: event.entityId, parents: event.parents, patch: event.patch,
+        id: event.id, entityId: event.entityId, parents, patch: event.patch,
         at: typeof event.at === "string" ? event.at : "", path, text: words,
       } : undefined;
-      yield { id: event.id, words: canonical(event), entry: { path, text: words, event: event.entity }, decision };
+      yield { id: event.id, words: canonical(event), parents, entry: { path, text: words, event: event.entity }, decision };
     }
   }
 }
@@ -96,17 +97,17 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     const pack = !!packed[1];
     const text = await load(path, pack);
     if (text === undefined) continue;
-    for (const { id, words, entry, decision } of events(path, text, pack, pack ? packProblem : note)) {
+    for (const { id, words, parents, entry, decision } of events(path, text, pack, pack ? packProblem : note)) {
       await pause();
       const had = seen.get(id);
-      if (!had || words < had.words || words === had.words && path < had.entry.path) seen.set(id, { entry, words, decision });
+      if (!had || words < had.words || words === had.words && path < had.entry.path) seen.set(id, { entry, words, parents, decision });
       if (had && words !== had.words) {
         const other = words < had.words ? had.entry : entry;
         note({ is: "version", says: conflict, id, path: other.path, words: other.text });
       }
     }
   }
-  const pendingResults = new Set<string>();
+  const pendingResults = new Map<string, string>();
   for (const body of failedPacks) {
     await pause();
     const path = body.replace(/\.json$/, ".index.json");
@@ -115,7 +116,13 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     if (text === undefined) continue;
     const index = parse(path, text, note);
     if (plain(index) && index.schema === 1 && Array.isArray(index.topics)) for (const topic of index.topics) {
-      if (plain(topic) && topic.kind === "decision" && topic.status === "closed" && typeof topic.id === "string") pendingResults.add(topic.id);
+      if (plain(topic) && topic.kind === "decision" && topic.status === "closed" && typeof topic.id === "string") pendingResults.set(topic.id, body);
+    }
+  }
+  let incompleteJournal = failedPacks.size > 0;
+  if (!incompleteJournal) {
+    for (const { parents } of seen.values()) {
+      if (parents.some(parent => !seen.has(parent))) { incompleteJournal = true; break; }
     }
   }
   const histories = new Map<string, OldEvent[]>();
@@ -124,14 +131,23 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     if (!histories.has(decision.entityId)) histories.set(decision.entityId, []);
     histories.get(decision.entityId)!.push(decision);
   }
+  const pendingDecisions = new Map<string, string>();
   for (const [id, history] of histories) {
     await pause();
     const state = oldVersions(history);
     if (!state || state.roots.length !== 1 || pendingResults.has(id) && state.values.status !== "closed") {
+      if (!state || state.roots.length !== 1) incompleteJournal = true;
+      pendingDecisions.set(id, history[0]!.path);
       for (const event of history) {
         seen.delete(event.id);
         note({ is: "missing-pack", says: incomplete, field: "decision", id, path: event.path, words: event.text }, true);
       }
+    }
+  }
+  for (const [id, body] of pendingResults) {
+    if (!histories.has(id)) {
+      pendingDecisions.set(id, body);
+      note({ is: "missing-pack", says: incomplete, field: "decision", id, path: body }, true);
     }
   }
   for (const { entry } of seen.values()) { await pause(); await add(entry, true); }
@@ -139,7 +155,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   const checked = new Set<string>(), attempted = new Set<string>();
   const source = (kind?: OldKind, project: OldSource["project"] = () => null): OldSource => ({
-    edition, device: host.device ?? null, movedAt: host.movedAt ?? null, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
+    edition, device: host.device ?? null, movedAt: host.movedAt ?? null, ...(host.now && { now: host.now }), ...(incompleteJournal && { incompleteJournal }), ...(pendingDecisions.size && { pendingDecisions }), ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
     private(path) {
       if (host.private(path)) return true;
       if (!checked.has(path) && /\.md$/i.test(path)) {

@@ -163,7 +163,8 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           await pause(true);
         };
         const retained = (key: string, place: string) => absent.get(key) === place && absent.delete(key);
-        for await (const item of read({ ...input, retained })) {
+        const imported = (key: string) => absent.has(key);
+        for await (const item of read({ ...input, retained, imported })) {
           if ("remark" in item) { await pause(); await take(item); continue; }
           absent.delete(item.key);
           if (batch.has(item.key)) await flush();
