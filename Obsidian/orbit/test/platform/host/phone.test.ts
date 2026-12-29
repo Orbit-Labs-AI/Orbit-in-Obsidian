@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { turn } from "../../kernel/store/disk.ts";
+import { Time, turn } from "../../kernel/store/disk.ts";
 import { guarded } from "../../../src/platform/host/storage.ts";
-import { partial, phone } from "../../../src/platform/host/disk.ts";
+import { partial, phone, watched } from "../../../src/platform/host/disk.ts";
 
 function vault() {
   const dirs = new Set<string>(), files = new Map<string, string>();
@@ -130,4 +130,63 @@ test("two writes to the same phone record stage and publish in order", { tags: [
   assert.deepEqual(before, ["first"]);
   assert.deepEqual(results.map(item => item.status), ["fulfilled", "fulfilled"]);
   assert.equal(files.get(target), "second");
+});
+
+test("only the unreadable record is retried at 2, 10 and 60 seconds, then change or wake can restart it", { tags: ["store.busy-retry"] }, async () => {
+  const adapter = vault(), { read } = adapter, clock = new Time(), life = new AbortController();
+  let event!: (path?: string) => void, offline = true;
+  const disk = watched(phone(adapter), clock, changed => { event = changed; });
+  const visits: (string | undefined)[] = [];
+  await disk.write(path, "同步");
+  adapter.read = async file => { if (offline) throw new Error("busy"); return read(file); };
+  disk.watch(name => {
+    visits.push(name);
+    void disk.read(name ?? path).catch(error => assert.match(String(error), /busy/));
+  }, life.signal);
+  event(path);
+  await turn();
+  await assert.rejects(disk.read(path), /busy/);
+  for (const delay of [2_000, 10_000, 60_000]) {
+    assert.deepEqual([...clock.due].map(item => item.at - clock.date), [delay]);
+    clock.date += delay;
+    for (const timer of clock.due) timer.run();
+    await turn();
+  }
+  assert.deepEqual(visits, [path, path, path, path]);
+  assert.equal(clock.due.size, 0);
+  event(path);
+  await turn();
+  assert.equal(clock.due.size, 1);
+  clock.advance(2_000);
+  await turn();
+  assert.deepEqual(visits.slice(4), [path, undefined]);
+  assert.equal(clock.due.size, 1);
+  offline = false;
+  assert.equal(await disk.read(path), "同步");
+  assert.equal(clock.due.size, 0);
+  offline = true;
+  event(path);
+  await turn();
+  life.abort();
+  assert.equal(clock.due.size, 0);
+  assert.equal(clock.wakes.size, 0);
+});
+
+test("a wake revisits a cloud stub without discarding the copy that was still readable yesterday", { tags: ["store.busy-retry", "host.atomic-write"] }, async () => {
+  const adapter = vault(), { read, files } = adapter, clock = new Time(), life = new AbortController();
+  const storage = phone(adapter, () => {});
+  await storage.write(path, "new");
+  files.set(backup, "old");
+  adapter.read = async () => { throw new Error("offline"); };
+  const disk = watched(storage, clock, () => {});
+  disk.watch(() => { void disk.list("log", 10); }, life.signal);
+  await disk.list("log", 10);
+  assert.equal(files.get(backup), "old");
+  assert.equal(clock.due.size, 1);
+  adapter.read = read;
+  clock.advance(1);
+  await turn();
+  assert.deepEqual([...files.keys()], [target]);
+  assert.equal(clock.due.size, 0);
+  life.abort();
 });

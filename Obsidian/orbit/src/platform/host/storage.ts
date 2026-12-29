@@ -28,16 +28,16 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, pau
   return {
     ...files,
     get keeps() { return files.keeps; },
-    async list(folder, cleanBefore) {
-      if (!cleanBefore || !writable() || paused?.()) return files.list(folder);
-      try { return await files.list(folder, cleanBefore); }
+    async list(folder, cleanBefore, scan) {
+      if (cleanBefore === undefined || !writable() || paused?.()) return files.list(folder, undefined, scan);
+      try { return await files.list(folder, cleanBefore, { ...scan, confirm }); }
       catch (error) {
         tell(writeError(error));
-        return files.list(folder);
+        return files.list(folder, undefined, scan);
       }
     },
     write: (path, text) => save(() => files.write(path, text, confirm)),
-    remove: path => save(() => files.remove(path)),
+    remove: path => save(() => files.remove(path, confirm)),
   };
 }
 

@@ -1,15 +1,15 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { Orbit, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
-import { phone, type Disk } from "./disk.ts";
+import { phone, watched, type Disk } from "./disk.ts";
 import { kernel, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
+function watch(app: App, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
   const notify = (path: string) => {
@@ -27,7 +27,6 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
   return (changed, signal) => {
     if (signal.aborted) return;
     report = changed;
-    time.woke(() => changed(), signal);
     signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
 }
@@ -110,7 +109,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。" });
       options.restart();
     });
-    const observe = watch(app, time, lifetime.signal, status.arrived);
+    const observe = watch(app, lifetime.signal, status.arrived);
     const space = await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
@@ -124,19 +123,19 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     });
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
-    const disk: Disk = {
-      ...files, watch: observe,
+    const disk = watched({
+      ...files,
       get keeps() { return files.keeps; },
       async write(path, text) {
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
-      async list(folder) {
+      async list(folder, _before, scan) {
         const before = cleanBefore;
-        cleanBefore = undefined;
-        return files.list(folder, before);
+        if (!place.mobile) cleanBefore = undefined;
+        return files.list(folder, before, scan);
       },
-    };
+    }, time, observe);
     const vault = app.vault as { getConfig?(key: string): unknown };
     let userName: unknown;
     try { userName = vault.getConfig?.("userName"); }

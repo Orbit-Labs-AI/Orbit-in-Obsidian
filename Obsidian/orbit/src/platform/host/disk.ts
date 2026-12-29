@@ -1,10 +1,16 @@
 import type { DataAdapter } from "obsidian";
+import type { Clock } from "../../kernel/index.ts";
 
 export interface Seen { readonly path: string; readonly bytes: number; readonly changed: number }
 
+interface Scan {
+  retry?(): void;
+  confirm?(): void;
+}
+
 export interface Storage {
   readonly keeps: "power" | "app";
-  list(folder: string, cleanBefore?: number): Promise<readonly Seen[]>;
+  list(folder: string, cleanBefore?: number, scan?: Scan): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string, confirm?: () => void): Promise<void>;
   remove(path: string, confirm?: () => void): Promise<void>;
@@ -12,6 +18,75 @@ export interface Storage {
 
 export interface Disk extends Storage {
   watch(changed: (path?: string) => void, signal: AbortSignal): void;
+}
+
+const delays = [2_000, 10_000, 60_000];
+
+export function watched(files: Storage, time: Clock, listen: Disk["watch"]): Disk {
+  const pending = new Map<string | undefined, { attempt: number; timer?: AbortController }>();
+  let notify: Parameters<Disk["watch"]>[0] | undefined;
+
+  function clear(path?: string) {
+    pending.get(path)?.timer?.abort();
+    pending.delete(path);
+  }
+
+  function reset() {
+    for (const key of pending.keys()) clear(key);
+  }
+
+  function failed(path?: string) {
+    let entry = pending.get(path);
+    if (!entry) pending.set(path, entry = { attempt: 0 });
+    const delay = delays[entry.attempt];
+    if (!notify || entry.timer || delay === undefined) return;
+    const timer = entry.timer = new AbortController();
+    entry.attempt++;
+    void time.wait(delay, timer.signal).then(() => {
+      if (timer.signal.aborted) return;
+      delete entry.timer;
+      notify?.(path);
+    });
+  }
+
+  return {
+    ...files,
+    get keeps() { return files.keeps; },
+    async read(path) {
+      try {
+        const content = await files.read(path);
+        clear(path);
+        return content;
+      } catch (error) {
+        failed(path);
+        throw error;
+      }
+    },
+    async list(folder, before) {
+      let incomplete = false;
+      try {
+        const seen = await files.list(folder, before, { retry: () => { incomplete = true; } });
+        if (!incomplete) clear();
+        return seen;
+      } catch (error) {
+        incomplete = true;
+        throw error;
+      } finally {
+        if (incomplete) failed();
+      }
+    },
+    watch(changed, signal) {
+      if (signal.aborted) return;
+      notify = changed;
+      for (const key of pending.keys()) failed(key);
+      listen(path => {
+        if (path === undefined || pending.has(undefined)) { reset(); changed(); }
+        else { clear(path); changed(path); }
+      }, signal);
+      time.woke(() => { reset(); changed(); }, signal);
+      signal.addEventListener("abort", () => { notify = undefined; reset(); }, { once: true });
+    },
+  };
 }
 
 const valid = (name: string) => name && !/[\\/:\0]|[. ]$/.test(name);
@@ -48,12 +123,12 @@ interface Walk {
   names(dir: string): Promise<string[]>;
   stat(path: string): Promise<Entry | null | undefined>;
   remove(path: string): Promise<void>;
-  recover?(from: string, to: string, before?: number): Promise<Entry | null | undefined>;
+  recover?(from: string, to: string, before?: number, confirm?: () => void): Promise<Entry | null | undefined>;
 }
 
 export function listing(walk: Walk, skipped?: (path: string) => void): Storage["list"] {
   let survey = true;
-  return async (folder, before) => {
+  return async (folder, before, scan) => {
     const root = folder ? parts(folder).join("/") : "Orbit";
     const seen: Seen[] = [], dirs = [(walk.recover ? survey : before !== undefined) ? "Orbit" : root];
     survey = false;
@@ -64,6 +139,7 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
       catch (error) {
         if (!skipped || dir === root || dir === "Orbit") throw error;
         survey = true;
+        scan?.retry?.();
         skipped(dir.slice(6));
         continue;
       }
@@ -79,19 +155,20 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
             if (!old) {
               if (before !== undefined) {
                 const part = await walk.stat(path);
-                if (part?.type === "file" && part.mtime < before) await walk.remove(path);
+                if (part?.type === "file" && part.mtime < before) { scan?.confirm?.(); await walk.remove(path); }
               }
               continue;
             }
             if (!walk.recover || !valid(old) || old.startsWith(".")) continue;
             const to = dir + "/" + old;
-            file = await walk.recover(path, to, before);
+            file = await walk.recover(path, to, before, scan?.confirm);
             path = to;
           } else file = await walk.stat(path);
           if (file?.type === "folder") dirs.push(path);
           if (file?.type === "file" && path.startsWith(root + "/")) seen.push({ path: path.slice(6), bytes: file.size, changed: file.mtime });
         } catch (error) {
           survey = true;
+          scan?.retry?.();
           if (!skipped) throw error;
           skipped(path.slice(6));
         }
@@ -117,9 +194,10 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
     }
   }
 
-  async function retire(old: string, target: string, expected?: string) {
+  async function retire(old: string, target: string, confirm?: () => void, expected?: string) {
     const content = await adapter.read(target);
     if (typeof content !== "string" || (expected !== undefined && expected !== content)) throw new Error("Unverified replacement");
+    confirm?.();
     await adapter.remove(old);
   }
 
@@ -162,7 +240,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       }
     }
     if (previous !== undefined) {
-      try { await retire(old, target, text); }
+      try { await retire(old, target, confirm, text); }
       catch { skipped?.(old.slice(6)); }
     }
   }
@@ -181,16 +259,16 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       },
       stat: path => adapter.stat(path),
       remove: path => adapter.remove(path),
-      recover: (from, to, before) => run(to, async () => {
+      recover: (from, to, before, confirm) => run(to, async () => {
         const old = await adapter.stat(from);
         if (old?.type !== "file") return;
         const replacement = await adapter.stat(to);
         if (!replacement) {
           if (before === undefined) displaced.set(to, from);
-          else await adapter.rename(from, to);
+          else { confirm?.(); await adapter.rename(from, to); }
           return old;
         }
-        if (before !== undefined && old.mtime < before && replacement.type === "file") await retire(from, to);
+        if (before !== undefined && old.mtime < before && replacement.type === "file") await retire(from, to, confirm);
       }),
     }, skipped),
     async read(path) {
