@@ -41,6 +41,11 @@ type PluginProbe =
 
 type RawEntry = Omit<VersionInfo, "source" | "isNew"> & { readonly uid: SyncUid };
 
+interface RenameBoundary {
+  readonly ts: number;
+  readonly numeric: number | null;
+}
+
 interface CursorState {
   readonly path: string;
   readonly at: string;
@@ -51,6 +56,7 @@ interface CursorState {
   readonly buffer: readonly RawEntry[];
   readonly seenSince: boolean;
   readonly topMark: string | null;
+  readonly boundary: RenameBoundary | null;
 }
 
 export interface ObsidianSyncSource extends NoteSource {
@@ -83,6 +89,21 @@ function numericUid(value: SyncUid | string): number | null {
   if (!/^\d+$/.test(value)) return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function renameBoundary(item: SyncHistoryItem, previous: RenameBoundary | null): RenameBoundary {
+  const numeric = numericUid(item.uid);
+  if (!previous) return { ts: item.ts, numeric };
+  return {
+    ts: Math.min(previous.ts, item.ts),
+    numeric: previous.numeric !== null && numeric !== null ? Math.min(previous.numeric, numeric) : null,
+  };
+}
+
+function pastBoundary(item: SyncHistoryItem, boundary: RenameBoundary): boolean {
+  const uid = numericUid(item.uid);
+  if (uid !== null && boundary.numeric !== null) return uid >= boundary.numeric;
+  return item.ts > boundary.ts;
 }
 
 function isSyncPlugin(value: Record<string, unknown>): value is Record<string, unknown> & SyncPluginInstance {
@@ -208,6 +229,7 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
       let buffer: RawEntry[] = [];
       let seenSince = false;
       let topMark: string | null = null;
+      let boundary: RenameBoundary | null = null;
 
       if (ask.after !== null) {
         const saved = cursors.get(ask.after);
@@ -220,6 +242,7 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
         buffer = [...saved.buffer];
         seenSince = saved.seenSince;
         topMark = saved.topMark;
+        boundary = saved.boundary;
       }
 
       let pages = 0;
@@ -240,7 +263,7 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
           failed = true;
           break;
         }
-        let tail: SyncHistoryItem | undefined;
+        let tail: SyncHistoryItem | undefined, link: SyncHistoryItem | undefined;
         for (const item of page.items) {
           if (!validItem(item) || item.path !== at) {
             failed = true;
@@ -250,7 +273,11 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
           if (seenIds.has(id)) continue;
           seenIds.add(id);
           tail = item;
-          if (!item.deleted && item.relatedpath) break;
+          if (boundary && pastBoundary(item, boundary)) continue;
+          if (!item.deleted && item.relatedpath) {
+            link = item;
+            break;
+          }
           const known = uids.get(id);
           if (known && known.path !== at) {
             failed = true;
@@ -266,8 +293,8 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
           more = false;
           break;
         }
-        const previous = !tail.deleted && tail.relatedpath;
-        if (previous) {
+        const previous = link && !link.deleted ? link.relatedpath : undefined;
+        if (previous !== undefined) {
           if (typeof previous !== "string" || !historyPath(previous) || seenPaths.has(previous)) {
             failed = true;
             more = false;
@@ -275,8 +302,9 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
           }
           at = previous;
           seenPaths.add(at);
+          boundary = renameBoundary(link!, boundary);
         }
-        more = page.more === true || !!previous;
+        more = page.more === true || previous !== undefined;
         last = tail.uid;
       }
 
@@ -312,6 +340,7 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
         buffer: rest,
         seenSince,
         topMark,
+        boundary,
       }) : null;
 
       if (failed) {

@@ -511,6 +511,40 @@ test("private canary words planted in every note construct never appear in outgo
   ok(res.text.includes("Safe embedded"));
 });
 
+test("slash-separated and adjacent HTML attributes are parsed and their entity-encoded URLs are cleaned", { tags: ["export.redact"] }, () => {
+  const res = assertIdempotent([
+    '<img/src="Port/Guide.md">',
+    '<a id="1"href="Port/Guide.md">x</a>',
+    '<img/src="file&#58;///Users/me/Work">',
+    '<img/src="file&#x3a;///Users/me/Work">',
+    '<div data="Private/a.png" href="Private/b.md">keep</div>',
+  ].join("\n"), undefined, "compact html attributes");
+  ok(!/Port|Guide|Users|file:|Private|a\.png|b\.md/.test(res.text), res.text);
+  ok(res.text.includes("x"));
+  ok(res.text.includes("<div>keep</div>"));
+});
+
+test("autolinks are never parsed as HTML tags and local app URLs are cleaned", { tags: ["export.redact"] }, () => {
+  const res = assertIdempotent([
+    "<file:///Users/me/Work>",
+    "<app://open?x=1>",
+    "<vscode://file/Users/me/a.md>",
+    "<vscode-insiders://file/Users/me/a.md>",
+    "<cursor://open>",
+    "<zotero://select/items/A1>",
+  ].join("\n"), undefined, "autolinks");
+  ok(res.cuts.length >= 6, JSON.stringify(res.cuts));
+  ok(!/file:|Users|app:|vscode:|cursor:|zotero:/.test(res.text), res.text);
+});
+
+test("unclosed HTML code and pre tags do not shield following local addresses", { tags: ["export.redact"] }, () => {
+  for (const raw of ["<code> file:///Users/me/Work", "<pre> file:///Users/me/Work"]) {
+    const res = assertIdempotent(raw, undefined, "unclosed code tag");
+    ok(!/file:|Users/.test(res.text), res.text);
+    ok(res.text.startsWith("<code>") || res.text.startsWith("<pre>"), res.text);
+  }
+});
+
 test("adversarial HTML attributes, script/style bodies, link titles, UNC paths, quoted comments, and embed splices never leak", { tags: ["export.redact"] }, () => {
   const htmlAttrs = assertIdempotent([
     '<input type="image" src="Private/secret.png">',
