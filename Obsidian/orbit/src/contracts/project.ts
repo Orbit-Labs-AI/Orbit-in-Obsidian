@@ -1,5 +1,6 @@
 import { itemRules } from "./comment-items.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
+import { nameSources as componentNames } from "./component.ts";
 import { reference } from "./reference.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
@@ -271,6 +272,10 @@ export const toBuild = {
   destination: { operations: { getDestination } },
 } as const;
 
+export const projectBlockNames = give(componentNames, {
+  id: "project.block-names", feature: "component.kinds", data: { space: "project" },
+});
+
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   collections: [projects],
@@ -280,6 +285,7 @@ export const projectModule = contract({
   },
   events: [created, deleted, restored, updated],
   gives: [
+    projectBlockNames,
     command(createProject, { icon: "folder-plus" }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
     give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),

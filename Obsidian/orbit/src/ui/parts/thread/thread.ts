@@ -1,5 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child } from "../../component.ts";
+import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing } from "../../layers.ts";
 import type { Life } from "../../life.ts";
@@ -17,6 +18,7 @@ import { menu } from "../menu/menu.ts";
 import { PersonMark } from "../person-mark/person-mark.ts";
 import { StateMark } from "../state-mark/state-mark.ts";
 import { Time } from "../time/time.ts";
+import { Toolbar } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type ThreadAuthor = {
@@ -57,6 +59,7 @@ export type ThreadEntryAction = {
   readonly blocked?: Words | undefined;
   readonly danger?: boolean | undefined;
   readonly section?: Section | undefined;
+  readonly stays?: boolean | undefined;
 };
 
 export type ThreadDraw = (element: HTMLElement, life: Life) => void;
@@ -321,7 +324,15 @@ export const Thread = component({
     }
   };
 
+  let told = false;
   ui.drawn(() => {
+    if (!told && rootRef.current) {
+      told = true;
+      hint(ui.ground, ui.life, rootRef.current, {
+        at: target => target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
+        text: words => isCut(words) ? words.textContent : null,
+      });
+    }
     const { entries, firstUnread, at, status, place, announce } = ui.props.peek();
     if (place !== currentPlace) {
       currentPlace = place;
@@ -406,40 +417,18 @@ export const Thread = component({
 
   const markOf = ({ name, kind, behalf, model, hue, left }: ThreadAuthor) => createElement(PersonMark, { name, kind, behalf, model, hue, left, seal: true });
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
-    if (!actions || actions.length === 0) return null;
-    const first = actions[0]!;
+    if (!actions?.length) return null;
     const finger = ui.ground.win.value.matchMedia("(hover: none)").matches;
-    const words = finger ? "icon" : "unfold";
-    const quietFirst = first.id === "copy";
-    const gathered = finger && quietFirst && actions.length > 1;
-    const rest = gathered ? actions : actions.slice(1);
+    const waiting = actions.filter(({ stays }) => stays), quiet = actions.filter(({ stays }) => !stays);
+    const sign = ({ id, icon, label, blocked, danger, onPress }: ThreadEntryAction) =>
+      createElement(UnfoldingAction, { key: id, icon, label, words: finger ? "icon" : "unfold", toward: "start", blocked, tone: danger ? "danger" : undefined, onPress });
     return createElement("div", ui.at("entry-actions"),
-      !gathered && createElement("span", ui.at("entry-action", { quiet: quietFirst }),
-        createElement(UnfoldingAction, {
-          key: first.id,
-          icon: first.icon,
-          label: first.label,
-          words,
-          toward: "start",
-          blocked: first.blocked,
-          tone: first.danger ? "danger" : undefined,
-          onPress: first.onPress,
-        })),
-      rest.length > 0 && createElement("span", ui.at("entry-action", { quiet: true }),
-        createElement(UnfoldingAction, {
-          key: "more",
-          icon: "ellipsis",
-          label: ui.words("moreActions"),
-          words,
-          toward: "start",
-          onPress: menu(rest.map(action => ({
-            id: action.id,
-            label: action.label,
-            icon: action.icon,
-            section: action.section ?? (action.danger ? "danger" : "other"),
-            blocked: action.blocked,
-            onPress: action.onPress,
-          })), { label: ui.words("entryActions") }),
+      waiting.map(sign),
+      quiet.length > 0 && createElement("div", ui.at("entry-quiet"), !finger
+        ? createElement(Toolbar, { label: ui.words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
+        : quiet.length === 1 ? sign(quiet[0]!) : createElement(UnfoldingAction, {
+          key: "more", icon: "ellipsis", label: ui.words("moreActions"), words: "icon", toward: "start",
+          onPress: menu(quiet.map(({ id, icon, label, blocked, danger, section, onPress }) => ({ id, icon, label, blocked, section: section ?? (danger ? "danger" : "other"), onPress })), { label: ui.words("entryActions") }),
         })));
   };
 

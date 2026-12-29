@@ -7,6 +7,7 @@ import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { noteLock } from "../../contracts/access.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { createNoteLock } from "./note-lock.ts";
+import { keptVersionPurge } from "../../contracts/erase.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -351,6 +352,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Copies>(copies, copiesSvc),
     offer<OwnWays>(ownWays, ownWaysCtrl.service),
     offer(keptVersions, protectedFiles),
+    offer(keptVersionPurge, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),

@@ -325,13 +325,13 @@ export default class OrbitPlugin extends Plugin {
         );
         return;
       }
-      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Check the switch" };
       status(asleep);
       if (phone() || wasAwake) {
         showNotice(asleep, {
           key: "transfer:asleep",
           lasting: phone(),
-          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+          action: { label: { zh: "查看", en: "Check" }, onPress: open },
         });
       }
     };

@@ -34,10 +34,10 @@ const words = {
   unread: ["无法核对", "Could not verify"], unreadDevices: ["部分设备的记录无法读取", "Some device records cannot be read"],
   first: ["无法核对，请先检查设备记录", "Check the device records first"], ready: ["可升级", "Ready"], waiting: ["等待更新：{who}", "Waiting for an update: {who}"],
   store: ["存储格式", "Store format"], decision: ["决策格式 2", "Decision format 2"], current: ["当前决策格式", "Current decision format"],
-  tie: ["平票裁决人", "Tie-breaker"], maintainers: ["维护者", "Maintainers"], here: ["本机", "This device"], build: ["{build} · {is} · 决策格式 {format}", "{build} · {is} · Decision format {format}"],
+  tie: ["平票拍板人", "Tie-breaker"], maintainers: ["维护者", "Maintainers"], here: ["这台设备", "This device"], build: ["{build} · {is} · 决策格式 {format}", "{build} · {is} · Decision format {format}"],
   unreadable: ["无法读取或保存设置。请检查磁盘空间和文件权限后重试。", "Settings could not be read or saved. Check disk space and file permissions, then try again."],
   retired: ["不支持从 0.0.1 版迁移。", "Version 0.0.1 cannot be migrated."],
-  moved: ["插件列表已变化，请重新加载 Obsidian。", "The plugin list has changed. Reload Obsidian."],
+  moved: ["插件列表已修改，请重新加载 Obsidian。", "The plugin list has changed. Reload Obsidian."],
 } as const satisfies Record<string, Words>;
 
 function devicesFold({ devices, problems, storeWaiting, team }: DeviceSummary): Fold {
@@ -68,7 +68,7 @@ export function switchSummary(params: {
     const syncZh = carrierRunning ? "新版同步正在运行。" : "尚未确认新版同步在运行。";
     const syncEn = carrierRunning ? "Orbit sync is running. " : "No Orbit sync is confirmed running yet. ";
     const tailZh = installedCount > 0
-      ? "旧插件保持安装但已关闭，笔记和旧文件原样保留。如果以后需要使用旧插件，在“设置 → 第三方插件”中开启它们即可，新版会自动暂停。"
+      ? "旧插件保持安装但已停用，笔记和旧文件原样保留。如果以后需要使用旧插件，在“设置 → 第三方插件”中启用它们即可，新版会自动暂停。"
       : "这台设备上没有安装旧版 Orbit 插件。";
     const tailEn = installedCount > 0
       ? "Old plugins stay installed and off; notes and old files were left untouched. To use them again, turn them on in Settings → Community plugins and Orbit will pause."
@@ -107,7 +107,7 @@ export function switchSummary(params: {
   const offZh = hasGit ? "这 " + n + " 个插件和 Obsidian Git" : "这 " + n + " 个插件";
   const offEn = hasGit ? theseEn + " and Obsidian Git are" : n === 1 ? "this plugin is" : "these " + n + " plugins are";
   return [
-    "现在运行的是旧版：" + n + " 个插件，" + syncZh + "切换后，这台设备会关闭" + offZh + "，重新加载并启动新版；笔记、旧设置和快捷键都保持不变。旧插件会保留安装；以后如果还需要使用，在“设置 → 第三方插件”里开启它们即可，新版会自动暂停。",
+    "现在运行的是旧版：" + n + " 个插件，" + syncZh + "切换后，这台设备会停用" + offZh + "，重新加载并启动新版；笔记、旧设置和快捷键都保持不变。旧插件会保留安装；以后如果还需要使用，在“设置 → 第三方插件”中启用它们即可，新版会自动暂停。",
     "The old version is running: " + pluginEn + ", " + syncEn + " When you switch, " + offEn + " switched off on this device, Obsidian reloads and the new Orbit starts; notes, old settings and hotkeys stay as they are. The old plugins stay installed; if you ever need them again, turn them on in Settings → Community plugins and Orbit will pause.",
   ];
 }

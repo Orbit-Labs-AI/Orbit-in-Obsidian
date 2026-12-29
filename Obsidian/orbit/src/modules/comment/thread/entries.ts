@@ -54,6 +54,7 @@ export function createThreadEntries(
       id,
       icon,
       label: both(name),
+      stays: true,
       onPress: async ({ event }) => { await env.attempt(() => run(env.pressed(event))); },
     }));
 
@@ -119,7 +120,7 @@ export function createThreadEntries(
       draw: element => { element.textContent = env.say(kind === "deleted" ? words.gone : words.onItsWay); },
     },
     ...(goneRow && env.canRestore(goneRow)
-      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restoreComment(goneRow) }] }
+      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, stays: true, onPress: () => restoreComment(goneRow) }] }
       : {}),
   });
 

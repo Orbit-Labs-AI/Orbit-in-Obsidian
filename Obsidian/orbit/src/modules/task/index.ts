@@ -1,6 +1,7 @@
 import { talk } from "./talk.ts";
 import { oldTaskWriter, taskModule } from "../../contracts/task.ts";
 import { implement } from "../../kernel/index.ts";
+import { taskKindCode, taskTagNamesSource } from "./blocks.ts";
 import { countedTasks } from "./counted.ts";
 import { oldTasks } from "./old/import.ts";
 import { datedTasks } from "./dated.ts";
@@ -14,7 +15,7 @@ import { writes } from "./write.ts";
 export default implement(taskModule, context => {
   const work = new Work(context), item = page(work);
   return {
-    gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.old": oldTasks(context), "task.progress": progressTasks(work), "task.reference": taskReferences(context, work), "task.talk": talk(context), "task.waiting": waitingTasks(work, item) },
+    gives: { "task.block": taskKindCode, "task.block-tags": taskTagNamesSource(context), "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.old": oldTasks(context), "task.progress": progressTasks(work), "task.reference": taskReferences(context, work), "task.talk": talk(context), "task.waiting": waitingTasks(work, item) },
     operations: { ...reads(work), ...writes(work), importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
   };
 });
