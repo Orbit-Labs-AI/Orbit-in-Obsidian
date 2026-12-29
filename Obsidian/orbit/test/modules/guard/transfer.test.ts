@@ -230,7 +230,41 @@ test("a person can review both directions, confirm only one batch and restore th
   strictEqual((await guard.going(many, signal)).size, 0);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "restore");
   strictEqual((await status()).waiting.length, 0);
+  strictEqual((await guard.going(many, signal)).size, 0);
+  strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "restore");
+  guard.delivered("going");
+  guard.delivered("coming");
   strictEqual((await guard.going(many, signal)).size, 101);
+  strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "unexpected");
+});
+
+test("ten minutes of distinct deletions count together without double counting a retry", { tags: ["guard.mass-deletion"] }, async t => {
+  const { guard, world, set } = await open(t);
+  await set({ [deletionLimit.id]: 2 }, "person");
+  for (const check of [guard.going, guard.coming]) {
+    const first = [gone("1"), gone("2")];
+    strictEqual((await check(first, signal)).size, 0);
+    strictEqual((await check(first, signal)).size, 0);
+    world.now += 599_999;
+    strictEqual((await check([gone("3")], signal)).get("3"), "many");
+    await check([], signal);
+    world.now += 2;
+    strictEqual((await check([gone("4"), gone("5")], signal)).size, 0);
+  }
+});
+
+test("a read-only question never disturbs a review; a changed ignore policy invalidates a yes", { tags: ["guard.mass-deletion", "guard.private-folder"] }, async t => {
+  const { guard, status, decide } = await open(t);
+  await guard.going(many, signal);
+  const first = (await status()).waiting[0]!;
+  strictEqual(guard.privacy("private/a.md"), "private");
+  strictEqual(guard.privacy("a.md"), "shared");
+  strictEqual((await status()).waiting[0]?.batch, first.batch);
+  await decide(first.batch, "confirm");
+  strictEqual((await guard.going([...many].reverse(), signal)).size, 0);
+  guard.ignoresChanged(() => false);
+  strictEqual((await guard.going(many, signal)).size, 101);
+  await rejects(decide(first.batch, "restore"), { code: "stale" });
 });
 
 test("new versions invalidate a decision, withdrawn deletions disappear and a stale press grants nothing", { tags: ["guard.mass-deletion"] }, async t => {
@@ -262,7 +296,7 @@ test("a missing version cannot justify an Orbit removal or consume somebody's co
   const { guard, status, decide } = await open(t);
   const files = [file("Orbit/log/x/y.jsonl", { tracked: true, gone: true, byOrbit: true })];
   strictEqual((await guard.going(files, signal)).size, 1);
-  await decide((await status()).waiting[0]!.batch, "confirm");
+  await rejects(decide((await status()).waiting[0]!.batch, "confirm"), { code: "stale" });
   strictEqual((await guard.going(files, signal)).size, 1);
 });
 

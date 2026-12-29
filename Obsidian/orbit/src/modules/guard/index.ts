@@ -9,7 +9,7 @@ type Decision = Of<typeof decideDeletions.input>["action"];
 type Loss = { path: string; device: string | null; version: string | undefined; record: boolean };
 interface Review {
   batch: string;
-  policy: string;
+  applied?: boolean;
   direction: Direction;
   since: string;
   why: "many" | "unexpected";
@@ -24,7 +24,7 @@ const legacy = /^(?:Agent\/)?Collaboration\//i;
 function policy(context: Context) {
   const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
   const base = context.get(settings, "guard"), folders = new Set<string>();
-  let known = !team || base?.values[privateFolder.id] != null, limit = deletionLimit.normal;
+  let known = !team || base?.values[privateFolder.id] != null, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
     if (key === privateFolder.id) {
@@ -45,7 +45,7 @@ function policy(context: Context) {
 }
 
 export default implement(guardModule, context => {
-  const reviews = new Map<Direction, Review>();
+  const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   let next = 0, rules = policy(context), generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
   const changed = () => {
     generation++;
@@ -60,19 +60,16 @@ export default implement(guardModule, context => {
   };
   for (const table of [settings, deviceSettings]) context.live(table, { where: row => row.id.split("@")[0] === "guard" }, refresh);
   const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => pathPrivacy(path, { ...rules, ignored });
-  const current = (rules: ReturnType<typeof policy>) => {
-    const key = JSON.stringify(rules);
-    return [...reviews.values()].filter(one => one.policy === key);
-  };
+  const waiting = () => [...reviews.values()].filter(one => !one.applied);
 
   const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal, logs) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     const held = new Map<string, GuardReason>(), missing = new Map<string, Loss>();
     const outgoing = direction === "going", old = reviews.get(direction);
-    const key = JSON.stringify(rules), before = generation;
+    const before = generation;
     const covered = logs && await context.logCoverage(logs.removed, logs.kept, signal);
-    let unexpected = false, overlapping = false, same = old?.policy === key;
+    let unexpected = false, overlapping = false, same = !!old;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
         await context.work.breathe();
@@ -97,19 +94,25 @@ export default implement(guardModule, context => {
     context.signal.throwIfAborted();
     if (old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
+    const now = context.now(), window = recent[direction];
+    for (const [key, time] of window) if (now - time >= 600_000) window.delete(key);
+    const fresh = [...missing.values()].map(({ path, version, device }) => JSON.stringify([path, version, device])).filter(key => !window.has(key));
     same &&= old?.files.size === missing.size;
     if (same && old?.decided) {
-      reviews.delete(direction);
+      reviews.set(direction, { ...old, applied: true });
       if (old.decided === "restore") for (const path of missing.keys()) held.set(path, "restore");
-    } else if (unexpected || missing.size > rules.limit || overlapping) {
+    } else if (missing.size && (unexpected || window.size + fresh.length > rules.limit || overlapping)) {
       const why = unexpected ? "unexpected" : "many";
       if (!same) {
-        const since = new Date(context.now()).toISOString();
+        const since = new Date(now).toISOString();
         const batch = digest([context.device, direction, since, ++next].join(":"));
-        reviews.set(direction, { batch, direction, since, why, policy: key, files: missing, order: [...missing.values()], decided: null });
+        reviews.set(direction, { batch, direction, since, why, files: missing, order: [...missing.values()], decided: null });
       }
       for (const path of missing.keys()) held.set(path, why);
-    } else reviews.delete(direction);
+    } else {
+      reviews.delete(direction);
+      for (const key of fresh) window.set(key, now);
+    }
     return held;
   };
 
@@ -117,6 +120,7 @@ export default implement(guardModule, context => {
     gives: { "guard.check": {
       get generation() { return generation; }, privacy,
       ignoresChanged(read) { lookup = read; changed(); },
+      delivered(direction) { if (reviews.get(direction)?.applied) reviews.delete(direction); },
       going: check("going"), coming: check("coming"),
     } },
     operations: {
@@ -126,15 +130,15 @@ export default implement(guardModule, context => {
           git: { zh: "Git 同步和备份会先检查私有文件和删除。", en: "Git sync and backup check private files and deletions before sending." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
-          waiting: current(rules).map(({ batch, direction, since, order, why, decided }) => ({
+          waiting: waiting().map(({ batch, direction, since, order, why, decided }) => ({
             batch, direction, since, count: order.length, says: guardReasons[why], decided,
             files: order.slice(offset, offset + 100).map(({ path, device, record }) => ({ path, device, record })),
           })),
         };
       },
       decideDeletions: { async run({ batch, action }, turn) {
-        const review = current(rules).find(one => one.batch === batch);
-        if (!review || review.decided) throw new Refusal("stale", decideDeletions.refuses!["stale"]!);
+        const review = waiting().find(one => one.batch === batch);
+        if (!review || review.decided || review.order.some(file => !file.version)) throw new Refusal("stale", decideDeletions.refuses!["stale"]!);
         review.decided = action;
         try { context.emit(deletionDecided, null, turn); }
         catch (error) { review.decided = null; throw error; }
