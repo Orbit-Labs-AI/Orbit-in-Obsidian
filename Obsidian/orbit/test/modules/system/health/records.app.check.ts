@@ -123,7 +123,7 @@ for (const zh of [false, true]) {
     console.log(lang, "system.health-indicator:", hasStatus ? "status bar and settings" : "settings without a status bar", "then repair and quiet");
     await hand.until("settings warning clears", () => !/有些记录暂时读不了|Some records could not be read/.test(document.body.innerText));
     await hand.reach("Advanced", label => [...document.querySelectorAll<HTMLElement>(".setting-item-name")].find(node => node.innerText.trim() === label), zh ? "高级" : "Advanced");
-    await hand.press("device log", zh ? "打开日志" : "Open log");
+    await hand.pressRow(zh ? "本机日志" : "Device log");
     await hand.until("the device log", dialogSays, zh ? "搜索本机日志" : "Search the device log");
     await fit(lang + "-log");
     assert.deepEqual(session.host.consoleErrors.slice(0, 3), [], "opening log");

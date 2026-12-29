@@ -418,12 +418,18 @@ export default implement(layoutModule, (context, caller) => {
       [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, carriesTabs, filterTabs: visibleHandoffs, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
       [offersPart.id]: (stay, show) => {
         const tell = () => show([
-          { kind: "act", id: openOffers.id, act: { by: openOffers, input: {}, name: dialogOffers.name, icon: "layout-panel-left" } },
+          {
+            kind: "row", id: openOffers.id, name: dialogOffers.name,
+            what: inTeam
+              ? { zh: "查看团队提供的窗口布局，或恢复更换之前的侧边栏。", en: "Shows the window layouts that the team offers, and brings back the sidebars you had before a change." }
+              : { zh: "在这台设备上继续其他设备打开的标签页，或恢复更换之前的侧边栏。", en: "Continues the tabs open on your other devices here, and brings back the sidebars you had before a change." },
+            control: { words: { zh: "打开", en: "Open" }, act: { by: openOffers, input: {}, name: dialogOffers.name } },
+            ...!carriesTabs() && { note: { zh: localTabs[0], en: localTabs[1] } },
+          },
           ...inTeam && startupOf("team").length ? [{
-            kind: "act" as const, id: openStartupViews.id,
-            act: { by: openStartupViews, input: { scope: "team" }, name: { zh: "打开团队推荐的启动视图和笔记", en: "Open the team’s startup views and notes" } },
+            kind: "row" as const, id: openStartupViews.id, name: { zh: "团队推荐的启动视图和笔记", en: "The team’s startup views and notes" }, what: openStartupViews.what,
+            control: { words: { zh: "打开", en: "Open" }, act: { by: openStartupViews, input: { scope: "team" }, name: { zh: "打开团队推荐的启动视图和笔记", en: "Open the team’s startup views and notes" } } },
           }] : [],
-          ...carriesTabs() ? [] : [{ kind: "says" as const, id: "layout.local-tabs", says: { zh: localTabs[0], en: localTabs[1] }, places: {} }],
         ]);
         return inTeam ? stay.live(startupConfig, { where: row => row.owner === "team" }, tell) : refused.subscribe(tell);
       },

@@ -9,12 +9,22 @@ import { readJournalTask, rosterOf, type OldPage, type OldTask } from "./index.t
 import { logSteps, type Gone } from "./events.ts";
 import { settleSteps } from "./settle.ts";
 import { readField } from "./fields.ts";
-import { readPolicyDocuments, policyFile } from "../../../shared/old-documents.ts";
+import { isTaskDbRow, readPolicyDocuments, policyFile } from "../../../shared/old-documents.ts";
 import { loginOf } from "./people.ts";
 import { noteSteps, personalNote } from "./note.ts";
 import { prepareRecords, sourceOf, taskKey } from "./record.ts";
 
 const pages = /^(?:collaboration|agent\/collaboration)\/(?:(?:records\/)?tasks\/|(?:records\/)?tasks-db\/)/i;
+const conflictMark = /^(?:<{7,}|\|{7,}|={7,}|>{7,})(?:[ \t]|$)/;
+function taskDbLog(file: OldFile): OldFile {
+  const text = file.text.replace(/([^\r\n]*)(\r?\n|$)/g, (whole: string, body: string, eol: string) => {
+    if (!body && !eol) return "";
+    let row: unknown = null;
+    try { row = JSON.parse(body.replace(/^\uFEFF/, "")); } catch {}
+    return isTaskDbRow(row) || conflictMark.test(body) ? whole : " ".repeat(body.length) + eol;
+  });
+  return { ...file, text };
+}
 const more = { en: "Check this other content from the old task.", zh: "请核对旧任务中的另一份内容。" };
 const unread = { en: "This task record is incomplete or unreadable. Its original words remain here.", zh: "这条任务记录不完整或无法读取，已保留原文。" };
 
@@ -82,7 +92,13 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
     const finished = await finishedTasks(source);
     for await (const file of source.files(path => !taskHistory(path))) {
       if (file.event) journal.push(file);
-      else if (policyFile.test(file.path)) metadata.push(file);
+      else if (policyFile.test(file.path)) {
+        metadata.push(file);
+        if (/\.jsonl$/i.test(file.path)) {
+          const copyLog = taskDbLog(file);
+          if (copyLog.text.trim()) logs.push(copyLog);
+        }
+      }
       else if (file.path.endsWith(".jsonl")) logs.push(file);
       else {
         const page = await inTurns(noteSteps(file.path, file.text, source.edition, source.isHere, roster), source.pause);
@@ -107,7 +123,8 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
     }
     const join = await inTurns(documents(metadata, source, remarks), source.pause);
     metadata.length = 0;
-    const events = await inTurns(logSteps(logs), source.pause);
+    const pageIds = new Set(notes.flatMap(page => page.tasks.map(task => task.id)));
+    const events = await inTurns(logSteps(logs, pageIds), source.pause);
     logs.length = 0;
     const history = await inTurns(journalTasks(journal, remarks), source.pause);
     journal.length = 0;

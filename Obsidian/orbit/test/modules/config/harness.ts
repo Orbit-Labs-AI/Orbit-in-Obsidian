@@ -188,7 +188,7 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
     const lockStamp = locked.get(of.id);
     const teamVal = teamSuggested.get(of.id);
     if (lockStamp && workspace.kind === "team") {
-      const value = (stored.get(of.id)?.value ?? teamVal ?? of.normal) as T;
+      const value = (teamVal ?? stored.get(of.id)?.value ?? of.normal) as T;
       return { value, from: "team", locked: true, wrote: lockStamp };
     }
     const entry = stored.get(of.id);
@@ -269,12 +269,14 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
       const refused = refuseFn?.(id, value, scope);
       if (refused) throw refused;
       const stamp: Stamp = { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" };
-      if (scope === "team" && lock === true) {
-        locked.set(id, stamp);
-        stored.set(id, { value, from: "team", wrote: stamp });
-      } else if (scope === "team" && lock === false) {
-        locked.delete(id);
-        stored.set(id, { value, from: "team", wrote: stamp });
+      if (scope === "team") {
+        if (value === null) {
+          teamSuggested.delete(id);
+          locked.delete(id);
+        } else {
+          teamSuggested.set(id, value);
+          if (lock === true) locked.set(id, stamp); else locked.delete(id);
+        }
       } else if (value === null) {
         stored.delete(id);
       } else {
@@ -305,13 +307,17 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
       refuseFn = fn;
     },
     setRemote(id: string, value: Json, scope: "team" | "person" | "device" = "team", lockStamp?: Stamp, wrote?: Stamp) {
-      if (lockStamp) locked.set(id, lockStamp);
+      if (lockStamp) {
+        locked.set(id, lockStamp);
+        teamSuggested.set(id, value);
+      }
       stored.set(id, { value, from: scope, wrote: lockStamp ?? wrote ?? null });
       persist();
       notifySetting(id);
     },
     lockOnly(id: string, value: Json, lockStamp: Stamp) {
       locked.set(id, lockStamp);
+      teamSuggested.set(id, value);
       stored.set(id, { value, from: "team", wrote: lockStamp });
       persist();
       notifySetting(id);
@@ -351,34 +357,33 @@ export function createSampleParts(options: { readonly slow?: Promise<void>; read
               act: { by: { id: "sync.fix-other-types" }, name: { zh: "打开同步设置", en: "Open Sync settings" } },
             },
             {
-              kind: "says",
+              kind: "row",
               id: "sync.summary",
-              says: { zh: "上次在 {when} 完成同步，仓库位于 {repo}。", en: "Last synced {when} with repository {repo}." },
-              places: {
-                when: { words: { zh: "2 分钟前", en: "2 minutes ago" } },
-                repo: {
-                  now: "origin",
-                  name: { zh: "远程仓库", en: "Remote repository" },
-                  choose: [
-                    { id: "origin", words: { zh: "origin/main", en: "origin/main" }, caption: { zh: "origin/main", en: "origin/main" }, act: { by: { id: "sync.use-origin" } } },
-                    { id: "backup", words: { zh: "backup/main", en: "backup/main" }, caption: { zh: "backup/main", en: "backup/main" }, act: { by: { id: "sync.use-backup" } } },
-                  ],
-                },
+              name: { zh: "远程仓库", en: "Remote repository" },
+              what: { zh: "上次在 2 分钟前完成同步。", en: "Last synced 2 minutes ago." },
+              control: {
+                now: "origin",
+                name: { zh: "远程仓库", en: "Remote repository" },
+                choose: [
+                  { id: "origin", words: { zh: "origin/main", en: "origin/main" }, caption: { zh: "origin/main", en: "origin/main" }, act: { by: { id: "sync.use-origin" } } },
+                  { id: "backup", words: { zh: "backup/main", en: "backup/main" }, caption: { zh: "backup/main", en: "backup/main" }, act: { by: { id: "sync.use-backup" } } },
+                ],
               },
             },
             {
               kind: "item",
               id: "sync.device",
-              icon: "folder",
               name: { zh: "MacBook Pro", en: "MacBook Pro" },
               beside: { zh: "等待确认", en: "Waiting for confirmation" },
               waits: true,
               acts: [{ by: { id: "sync.inspect-device" }, name: { zh: "查看详情", en: "Inspect" }, icon: "chevron-right" }],
             },
             {
-              kind: "act",
+              kind: "row",
               id: "sync.history",
-              act: { by: { id: "sync.open-history" }, name: { zh: "查看较早的版本", en: "Browse earlier versions" }, icon: "history" },
+              name: { zh: "较早的版本", en: "Earlier versions" },
+              what: { zh: "列出保存过的版本。", en: "Lists the versions that were kept." },
+              control: { words: { zh: "查看", en: "Browse" }, act: { by: { id: "sync.open-history" }, name: { zh: "查看较早的版本", en: "Browse earlier versions" } } },
             },
           ];
           show(lines);
@@ -395,7 +400,7 @@ export function createSampleParts(options: { readonly slow?: Promise<void>; read
       data: { id: "sync.slow", at: "sync/method", order: 30 },
       code: undefined,
       load: () => ready.then(() => (_stay, show) => {
-        show([{ kind: "says", id: "slow.done", says: { zh: "远程状态已就绪。", en: "Remote status ready." }, places: {} }]);
+        show([{ kind: "state", id: "slow.done", tone: "good", name: { zh: "远程状态已就绪。", en: "Remote status ready." } }]);
       }),
     });
   }
