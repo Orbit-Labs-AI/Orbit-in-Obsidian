@@ -57,11 +57,12 @@ function boxOf(lines: readonly Line[]): HTMLElement {
 /** Also takes out the marks in a piece of coloured code that Obsidian took over from an older block. */
 export function clear(el: HTMLElement, { stands, ends } = NOTHING): void {
   for (const end of ends) end();
-  for (const one of [...stands, ...el.querySelectorAll("code .orbit-note-mark, code .orbit-note-mark-badge")]) {
+  const own = [...stands, ...el.querySelectorAll("code .orbit-note-mark, code .orbit-note-mark-badge")];
+  for (const one of own) {
     if (one.matches(".orbit-note-mark")) one.replaceWith(...one.childNodes);
     else if (one.matches(".orbit-note-mark-badge")) one.remove();
   }
-  el.normalize();
+  if (own.length) el.normalize();
 }
 
 /**

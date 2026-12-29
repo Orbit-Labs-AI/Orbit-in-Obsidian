@@ -96,6 +96,8 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, Reading view and a restart. Add `--recovery` to check that a formula never becomes a single digit, a second pane starts without the first pane’s selection, an unsent draft can be edited and attached to a new passage, and a private note offers no change of passage. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
 
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` checks the marks that modules set in Reading view: 51 kinds of text with the words that are meant, notes embedded in others, changes from elsewhere without one frame that lacks a mark, links, boxes and copying, a passage far below, and how long the window stands still in a note of 1 MB and a list of 100 kB. `node Obsidian/orbit/test/modules/comment/reading.app.check.ts` does the same as a person with real comments, a rename and a restart, and takes pictures in light and dark.
+
 ## Task comments
 
 In a solo workspace, open a saved task and write under **Comments**. **Comment** starts a thread. To ask AlphainO, pick it from the `@` list before posting. Its reply appears in that thread. Choose "All threads" to read another discussion or start one. Unsent drafts stay on this device. Discussions on deleted or imported tasks are read-only. Team workspaces do not yet accept task comments.

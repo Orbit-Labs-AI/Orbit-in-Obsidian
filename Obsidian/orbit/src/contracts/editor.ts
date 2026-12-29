@@ -386,6 +386,7 @@ export interface NoteMarkHost {
   set(marks: readonly NoteMark[], version: symbol): boolean;
   slice(from: number, to: number): string;
   visible(): readonly NoteSpan[];
+  /** Null as long as nothing of the mark is on the page: far from the screen only as much is drawn as Obsidian needs. */
   rectOf(id: string): DOMRect | null;
   scrollTo(from: number, to?: number): void;
   onViewport(listener: () => void): () => void;

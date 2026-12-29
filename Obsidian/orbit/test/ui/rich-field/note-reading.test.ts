@@ -28,9 +28,7 @@ before(async () => {
 });
 after(() => chrome?.close());
 
-const tags = ["editor.live-field"];
-
-test("a long note where nothing is marked is asked one thing at each change, and one with marks only for the blocks on the page", { tags }, async () => {
+test("a long note where nothing is marked is asked one thing at each change, and one with marks only for the blocks on the page", { tags: ["editor.live-field"] }, async () => {
   const cost = await page.run(async () => {
     const got: Record<string, readonly number[]> = {}, read = Document.prototype.createTreeWalker;
     let reads = 0;
@@ -57,7 +55,7 @@ test("a long note where nothing is marked is asked one thing at each change, and
   assert.deepEqual([read, readThere, readNext], [0, 2, 0], "a block is read only when a mark falls into it that wasn't there");
 });
 
-for (const late of [false, true]) test("a change draws only the blocks with other words again" + (late ? ", also while the module still thinks" : "") + ", and who selects words keeps them", { tags }, async () => {
+for (const late of [false, true]) test("a change draws only the blocks with other words again" + (late ? ", also while the module still thinks" : "") + ", and who selects words keeps them", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async (late: boolean) => {
     const made = stand.module("a", stand.all(stand.on("«one» alpha"), stand.on("three «gamma» words"), stand.on("five **«epsilon»** words", { badge: { text: "2" } })), { late });
     const text = "one alpha words\n\ntwo beta words\n\nthree gamma words\n\nfive **epsilon** words", shown = stand.open(made).preview().draw(text);
@@ -90,7 +88,7 @@ for (const late of [false, true]) test("a change draws only the blocks with othe
   ]);
 });
 
-test("the words that are meant are marked, whatever marks them up and whatever else is drawn beside them", { tags }, async () => {
+test("the words that are meant are marked, whatever marks them up and whatever else is drawn beside them", { tags: ["editor.live-field"] }, async () => {
   const embed = '<span class="internal-embed markdown-embed is-loaded"><span class="embed-title">plan</span><span>the plan here</span></span>', formula = (tex: string) => '<span class="math math-inline is-loaded"><mjx-container><mjx-c>' + tex + "</mjx-c></mjx-container></span>";
   const cases: readonly (readonly [string, string, string])[] = [
     ["The plan, a **«plan»** and a *plan* here", "<p>The plan, a <strong>plan</strong> and a <em>plan</em> here</p>", "The plan, a «plan» and a plan here"],
@@ -121,7 +119,7 @@ test("the words that are meant are marked, whatever marks them up and whatever e
   }, marked, html), seen, marked);
 });
 
-test("a mark whose words aren't drawn as they are written stands on its block with its badge, and a press there opens it", { tags }, async () => {
+test("a mark whose words aren't drawn as they are written stands on its block with its badge, and a press there opens it", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const picture = "\u0060\u0060\u0060mermaid\ngraph A\n\u0060\u0060\u0060", html = { "a copy &copy; here": "<p>a copy © here</p>", [picture]: "<div class=\"mermaid\"><svg width=\"40\" height=\"20\"><text>A</text></svg></div>" };
     const made = stand.module("a", stand.all(stand.on("a «copy» &copy;", { badge: { text: "3" } }), stand.on(picture.replace("\u0060\u0060\u0060m", "«\u0060\u0060\u0060m") + "»", { id: "all of it" })));
@@ -139,7 +137,7 @@ test("a mark whose words aren't drawn as they are written stands on its block wi
   assert.deepEqual(await page.run(() => { const { made, shown } = window as unknown as { made: { presses: string[] }; shown: { close(): void } }; shown.close(); return made.presses; }), ["copy", "copy", "all of it"]);
 });
 
-test("a comment on a whole item, cell or paragraph tints just that", { tags }, async () => {
+test("a comment on a whole item, cell or paragraph tints just that", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const block = { kind: "block", badge: { text: "1" } } as const, text = "- one\n- two\n- three\n\nwords";
     const shown = stand.open(stand.module("a", stand.all(stand.on("«- two»\n", block), stand.on("«words»", block)))).preview().draw(text);
@@ -151,7 +149,7 @@ test("a comment on a whole item, cell or paragraph tints just that", { tags }, a
   assert.deepEqual(got, { seen: ["one [accent]two(1) three", "[accent]words(1)"], tinted: ["LI", "P"] });
 });
 
-test("code keeps its marks when it is coloured afterwards, and never takes a badge for its words", { tags }, async () => {
+test("code keeps its marks when it is coloured afterwards, and never takes a badge for its words", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const code = "\u0060\u0060\u0060js\nconst plan = 1\nlet plan2 = plan\n\u0060\u0060\u0060", made = stand.module("a", stand.on("plan2 = «plan»", { badge: { text: "7" } }));
     const shown = stand.open(made).preview().draw("before\n\n" + code), colour = (el: Element) => { el.innerHTML = el.textContent.replace(/\b(const|let)\b/g, '<span class="token">$1</span>'); el.classList.add("is-loaded"); };
@@ -171,7 +169,21 @@ test("code keeps its marks when it is coloured afterwards, and never takes a bad
   assert.deepEqual(got, { first: "const plan = 1 let plan2 = «plan»(7)", coloured: ["const plan = 1 let plan2 = «plan»(7)", 2], taken: ["const plan = 1 let plan2 = plan", 2] });
 });
 
-test("a block that Obsidian draws anew in place, or that comes back into view, has its marks", { tags }, async () => {
+test("many blocks of code that are coloured in the same moment all keep their marks", { tags: ["editor.live-field"] }, async () => {
+  const got = await page.run(async () => {
+    const code = (at: number) => "\u0060\u0060\u0060js\nlet boat" + at + " = plan\n\u0060\u0060\u0060", all = Array.from({ length: 35 }, (_, at) => at);
+    const one = stand.open(stand.module("a", stand.all(...all.map(at => stand.on("«boat" + at + "» =", { id: String(at) }))))), shown = one.preview().draw(all.map(code).join("\n\n"));
+    await stand.rest();
+    for (const el of shown.root.querySelectorAll("code")) el.innerHTML = el.textContent.replace("let", '<span class="token">let</span>');
+    await stand.rest();
+    const marked = shown.root.querySelectorAll(".orbit-note-mark").length;
+    shown.close();
+    return { marked, faults: one.faults };
+  });
+  assert.deepEqual(got, { marked: 35, faults: [] });
+});
+
+test("a block that Obsidian draws anew in place, or that comes back into view, has its marks", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const text = ["a copy &copy; here", ...Array.from({ length: 100 }, (_, at) => "paragraph " + at)].join("\n\n"), html = { "a copy &copy; here": "<p>a copy © here</p>" };
     const shown = stand.open(stand.module("a", stand.all(stand.on("a «copy»"), stand.on("«paragraph» 3\n"), stand.on("«paragraph» 90\n")))).preview().draw(text, html), look = async () => { await stand.rest(); return shown.seen().filter(one => /[«[]/.test(one)); }, out = [await look()];
@@ -189,7 +201,7 @@ test("a block that Obsidian draws anew in place, or that comes back into view, h
   assert.deepEqual(got, [top, top, ["«paragraph» 90"], top]);
 });
 
-test("links, boxes and selected words stay Obsidian's, and of several marks the innermost whose module listens is pressed", { tags }, async () => {
+test("links, boxes and selected words stay Obsidian's, and of several marks the innermost whose module listens is pressed", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const text = "see [[Other]] and more words", html = { [text]: '<p>see <a class="internal-link">Other</a> and <input type="checkbox"> more words</p>' };
     const block = stand.module("block", stand.on("«" + text + "»", { kind: "block" })), outer = stand.module("outer", stand.on("«see [[Other]] and more words»")), inner = stand.module("inner", stand.on("«more» words")), deaf = stand.module("deaf", stand.on("more «words»"), { deaf: true });
@@ -197,7 +209,8 @@ test("links, boxes and selected words stay Obsidian's, and of several marks the 
     await stand.rest();
     let around = 0;
     shown.scroller.addEventListener("click", () => { around++; });
-    const press = (el: Element, detail = 0) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    /** With a pointer in the middle of the words, or beside them, or with a key. */
+    const press = (el: Element, way: "on" | "beside" | "key" = "on") => { const { left, top, width, height } = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: way === "key" ? 0 : 1, clientX: way === "beside" ? innerWidth + 90 : left + width / 2, clientY: top + height / 2 })); };
     const find = (words: string) => [...shown.root.querySelectorAll(".orbit-note-mark")].filter(one => one.textContent === words).at(-1)!;
     const out: unknown[] = [], look = () => { out.push([block, outer, inner].flatMap(({ presses }) => presses.splice(0).map(() => 0).length ? [1] : [0])); };
     press(shown.root.querySelector("a")!.firstElementChild!); look();
@@ -205,17 +218,18 @@ test("links, boxes and selected words stay Obsidian's, and of several marks the 
     press(find("more")); look();
     press(find("words")); look();
     press(find("see ")); look();
-    press(find("see "), 1); look();
+    press(find("see "), "beside"); look();
     getSelection()!.selectAllChildren(find("more"));
     press(find("more")); look();
+    press(find("more"), "key"); look();
     getSelection()!.removeAllRanges();
     shown.close();
     return { out, around };
   });
-  assert.deepEqual(got, { out: [[0, 0, 0], [0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 0, 0], [0, 0, 0]], around: 7 });
+  assert.deepEqual(got, { out: [[0, 0, 0], [0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 0, 0], [0, 0, 0], [0, 0, 1]], around: 8 });
 });
 
-test("a note embedded in a marked block has its own marks and takes the press on them", { tags }, async () => {
+test("a note embedded in a marked block has its own marks and takes the press on them", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const made = stand.module("a", text => text.startsWith("inner") ? stand.on("inner «plan»")(text) : stand.on("«![[Inner]]»", { kind: "block", id: "embed" })(text)), one = stand.open(made);
     const shown = one.preview().draw("![[Inner]]", { "![[Inner]]": '<p><span class="internal-embed"></span></p>' });
@@ -240,7 +254,7 @@ test("a note embedded in a marked block has its own marks and takes the press on
   assert.deepEqual(got.presses, ["plan", "embed"]);
 });
 
-test("marks and badges add nothing to the text and nothing to the line: what is copied, searched or coloured is the note", { tags }, async () => {
+test("marks and badges add nothing to the text and nothing to the line: what is copied, searched or coloured is the note", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const text = "Take **some marked** words of a line here", shown = stand.open(stand.module("a", stand.on("«some marked** words» of", { badge: { text: "7", icon: "message", label: "7 comments" } }))).preview().draw(text);
     await stand.rest();
@@ -262,7 +276,7 @@ test("marks and badges add nothing to the text and nothing to the line: what is 
   await page.run(() => { (window as unknown as { shown: { close(): void } }).shown.close(); });
 });
 
-test("a note that was open before the module is marked when it comes, and is as before when it goes or breaks", { tags }, async () => {
+test("a note that was open before the module is marked when it comes, and is as before when it goes or breaks", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const one = stand.open(), shown = one.preview().draw("some words here\n\nand &copy;", { "and &copy;": "<p>and ©</p>" });
     await stand.rest();
@@ -285,7 +299,7 @@ test("a note that was open before the module is marked when it comes, and is as 
   assert.deepEqual(got, [marked, true, marked, true, marked, true, true, ["broken.watch"], 3, 4]);
 });
 
-test("positions of an older text are refused, the module hears of the new one, and another note in the same pane is watched afresh", { tags }, async () => {
+test("positions of an older text are refused, the module hears of the new one, and another note in the same pane is watched afresh", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const made = stand.module("a", () => []), one = stand.open(made), shown = one.preview().draw("one\n\ntwo\n\nfive epsilon words"), out: unknown[] = [];
     await stand.rest();
@@ -303,7 +317,7 @@ test("positions of an older text are refused, the module hears of the new one, a
   assert.deepEqual(got, [false, ["a.set"], 1, true, ["one", "five epsilon words"], true, ["one", "five «epsilon» words"], true, null, [{ from: 0, to: 3 }, { from: 5, to: 23 }], "Other.md", 1, 1, ["other epsilon"]]);
 });
 
-test("a renamed note keeps its marks, also where only some of its blocks have been drawn since, and a new note of the old name is another", { tags }, async () => {
+test("a renamed note keeps its marks, also where only some of its blocks have been drawn since, and a new note of the old name is another", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const made = stand.module("a", stand.on("«one» alpha")), one = stand.open(made), shown = one.preview().draw("one alpha\n\ntwo"), out: unknown[] = [];
     const look = async () => { await stand.rest(); out.push([made.host.note, made.ended, shown.seen()]); };
@@ -325,7 +339,7 @@ test("a renamed note keeps its marks, also where only some of its blocks have be
   ]);
 });
 
-test("going to a passage goes to its line, also where nothing of it is on the page yet", { tags }, async () => {
+test("going to a passage goes to its line, also where nothing of it is on the page yet", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const made = stand.module("a", () => []), one = stand.open(made), shown = one.preview().draw(Array.from({ length: 300 }, (_, at) => "paragraph " + at).join("\n\n"));
     await stand.rest();
@@ -336,7 +350,7 @@ test("going to a passage goes to its line, also where nothing of it is on the pa
   assert.deepEqual(got, [500]);
 });
 
-test("a mark across blocks has one badge at its end, and its last sign of a list tints nothing", { tags }, async () => {
+test("a mark across blocks has one badge at its end, and its last sign of a list tints nothing", { tags: ["editor.live-field"] }, async () => {
   const seen = await page.run(async () => {
     const badge = { text: "1" }, shown = stand.open(stand.module("a", stand.all(stand.on("«words end\n\nand begin» here", { badge }), stand.on("«the last»\n", { badge })), {})).preview().draw("words end\n\nand begin here\n\nthe last\n\n- item");
     await stand.rest();
@@ -351,7 +365,7 @@ test("a mark across blocks has one badge at its end, and its last sign of a list
   assert.deepEqual(seen, [["«words end»", "«and begin»(1) here", "«the last»(1)", "item"], ["the «last»", "item"]]);
 });
 
-test("the pointer is reported when it comes onto a mark and when it leaves", { tags }, async () => {
+test("the pointer is reported when it comes onto a mark and when it leaves", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const made = stand.module("a", stand.all(stand.on("«one» and"), stand.on("«**two** too»"))), shown = stand.open(made).preview().draw("one and **two** too");
     await stand.rest();
@@ -364,7 +378,7 @@ test("the pointer is reported when it comes onto a mark and when it leaves", { t
   assert.deepEqual(got, ["one", null, "**two** too", null]);
 });
 
-test("somebody who takes every mark out again doesn't keep Obsidian busy for ever", { tags }, async () => {
+test("somebody who takes every mark out again doesn't keep Obsidian busy for ever", { tags: ["editor.live-field"] }, async () => {
   const got = await page.run(async () => {
     const one = stand.open(stand.module("a", stand.on("«words»"))), shown = one.preview().draw("some words here"), el = shown.root.firstElementChild!;
     let turns = 0;

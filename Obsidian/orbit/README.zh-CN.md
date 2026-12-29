@@ -96,6 +96,8 @@ npm run test:apps
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：51 种文字写法中所指的词、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
+
 ## 任务评论
 
 在个人工作区打开已保存的任务，在**评论**下方写下内容，点击**评论**就能发起讨论。要请 AlphainO 回答，请先在 `@` 列表中选中它再发送。它的回复会出现在同一段讨论里。点击“全部讨论”可查看其他讨论或发起新讨论。未发送的草稿保存在当前设备上。已删除的任务和从旧版导入的任务只能查看已有讨论。团队工作区暂不支持发表任务评论。

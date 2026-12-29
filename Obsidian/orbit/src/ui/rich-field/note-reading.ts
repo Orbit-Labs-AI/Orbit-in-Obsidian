@@ -8,9 +8,9 @@ import { MarkdownRenderChild, type MarkdownPostProcessor, type MarkdownPostProce
 import { MarkWatchers, overWords } from "./note-marks.ts";
 import { fieldLife } from "./ports.ts";
 
-const WORDLESS = "img, video, audio, iframe, canvas, svg, mjx-container";
+const WORDLESS = "img, video, audio, iframe, canvas, svg:not(.svg-icon), mjx-container";
 const TAKES_PRESSES = "a, button:not(.orbit-note-mark-badge), input, summary";
-/** So often in one frame marks come back that somebody else has taken out. A plugin that answers each of our changes would otherwise hold Obsidian for ever. */
+/** So often in one frame the marks come back that somebody else has taken out. A plugin that answers each of our changes would otherwise hold Obsidian for ever. */
 const MOST = 20;
 
 /** How a block was drawn last. */
@@ -62,6 +62,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
       : marks.filter(mark => mark.from < to && mark.to > from).map(mark => ({ owner, mark: { ...mark, from: mark.from - from, to: mark.to - from }, endsHere: !text.slice(to, mark.to).trim() })));
 
     const show = () => {
+      let isLost = false;
       wasMarked ||= [...owners.values()].some(({ marks }) => marks.length > 0);
       if (wasMarked) for (const el of root.children as Iterable<HTMLElement>) {
         const before = blocks.get(el), isWhole = !!before && before.stands.every(one => el.contains(one)), info = isWhole && before.turn === turn ? null : infoOf(el);
@@ -71,13 +72,15 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
         if (isSame && before.key === key) {
           before.turn = turn;
           if (isWhole || tries > MOST) continue;
-          if (!tries++) life?.frame(() => { tries = 0; });
-          if (tries > MOST) fault(new Error("Something else keeps taking the marks out of a block"));
+          isLost = true;
         }
         clear(el, before);
         const words = marks.length ? isSame && before.words || wordsOf(parse(source)) : undefined;
         blocks.set(el, { turn, source, key, marks, words, ...words ? draw(el, source, marks, words) : NOTHING });
       }
+      if (!isLost) return;
+      if (!tries++) life?.frame(() => { tries = 0; });
+      if (tries > MOST) fault(new Error("Something else keeps taking the marks out of a note"));
     };
     /** Whatever the modules answer meanwhile is drawn once, after the last answer. */
     const together = (run: () => void) => {
@@ -101,7 +104,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
       return null;
     };
     const press = (event: MouseEvent) => {
-      if (event.defaultPrevented || (event.target as Element).closest(TAKES_PRESSES) || root.ownerDocument.getSelection()?.isCollapsed === false) return;
+      if (event.defaultPrevented || (event.target as Element).closest(TAKES_PRESSES) || event.detail && root.ownerDocument.getSelection()?.isCollapsed === false) return;
       const found = find(event, "onClick");
       if (found) calls.run(found.owner, "onClick", () => owners.get(found.owner)!.contributor.code.onClick!(found));
     };
@@ -175,7 +178,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
     return { sync, end };
   };
 
-  /** A section says what it is only here, and has no place on the page yet. */
+  /** Runs when Obsidian has drawn a batch of sections, because only then the first of them have a place on the page. */
   const begin = () => {
     for (const el of fresh.splice(0)) {
       const root = el.parentElement, { context } = asked.get(el)!;
@@ -189,8 +192,6 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
   };
   return {
     processor(el, context) {
-      if (blocks.has(el)) clear(el, blocks.get(el));
-      blocks.delete(el);
       asked.set(el, { context, file: views?.fileAt(context.sourcePath) ?? null });
       if (fresh.push(el) === 1) void Promise.resolve().then(begin);
     },
