@@ -10,6 +10,7 @@ import { deciding } from "./decide.ts";
 import { listing } from "./list.ts";
 import { Names } from "./names.ts";
 import { page } from "./page.ts";
+import { reviewReferences } from "./reference.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
@@ -32,6 +33,7 @@ export default implement(reviewModule, context => {
     gives: {
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
+      "review.reference": reviewReferences(reads),
       "review.waiting": waitingReviews(context, reads),
     },
   };
