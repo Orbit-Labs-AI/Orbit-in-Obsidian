@@ -41,7 +41,7 @@ test("createCanvas excludes private tasks and edges, refuses all-private, saniti
   class CanvasTeamDevice extends TeamDevice {
     override setup(): Setup {
       const base = super.setup();
-      return { ...base, privacy: { git: true, tell: true }, services: [...(base.services ?? []), offer(files, vault)] };
+      return { ...base, services: [...(base.services ?? []), offer(files, vault)] };
     }
   }
   const orbit = await new CanvasTeamDevice(world, [...modules], "ada").open();

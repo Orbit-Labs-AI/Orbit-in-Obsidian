@@ -1,58 +1,60 @@
-.orbit-ties-overlay {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-  z-index: 95;
-}
+@layer orbit.parts {
+  .orbit-ties-overlay {
+    position: fixed;
+    inset: 0;
+    inline-size: 100vw;
+    block-size: 100vh;
+    pointer-events: none;
+    z-index: 95;
+  }
 
-.orbit-ties-line {
-  stroke: var(--orbit-accent, var(--interactive-accent));
-  stroke-width: 2;
-  stroke-dasharray: 5 4;
-}
+  .orbit-ties-line {
+    stroke: var(--orbit-here);
+    stroke-width: 2;
+    stroke-dasharray: 5 4;
+  }
 
-.orbit-ties-line[data-state="no"] {
-  stroke: var(--orbit-danger, var(--text-error));
-}
+  .orbit-ties-line[data-state="no"] {
+    stroke: var(--orbit-crit);
+  }
 
-.orbit-ties-verdict {
-  position: fixed;
-  z-index: 96;
-  pointer-events: none;
-  max-width: 280px;
-  padding: 4px 8px;
-  border-radius: var(--orbit-radius-s, 6px);
-  font-size: 12.5px;
-  line-height: 18px;
-  background: var(--orbit-surface, var(--background-primary));
-  color: var(--orbit-ink, var(--text-normal));
-  border: 1px solid var(--orbit-line, var(--background-modifier-border));
-  box-shadow: var(--orbit-shadow-m, 0 4px 12px rgba(0, 0, 0, 0.14));
-}
+  .orbit-ties-verdict {
+    position: fixed;
+    z-index: 96;
+    pointer-events: none;
+    max-inline-size: 280px;
+    padding: 4px 8px;
+    border-radius: var(--radius-s);
+    font-size: 12.5px;
+    line-height: 18px;
+    background: var(--background-primary);
+    color: var(--text-normal);
+    border: 1px solid var(--background-modifier-border);
+    box-shadow: var(--shadow-s);
+  }
 
-.orbit-ties-verdict[data-state="no"] {
-  color: var(--orbit-danger, var(--text-error));
-  border-color: var(--orbit-danger, var(--text-error));
-}
+  .orbit-ties-verdict[data-state="no"] {
+    color: var(--orbit-crit);
+    border-color: var(--orbit-crit);
+  }
 
-[data-tie-target="ok"] {
-  outline: 2px solid var(--orbit-accent, var(--interactive-accent));
-  outline-offset: 2px;
-}
+  .orbit-ties-remove {
+    padding: 4px;
+  }
 
-[data-tie-target="no"] {
-  outline: 2px dashed var(--orbit-danger, var(--text-error));
-  outline-offset: 2px;
-}
+  [data-tie-target="ok"] {
+    outline: 2px solid var(--orbit-here);
+    outline-offset: 2px;
+  }
 
-[data-line-selected="true"] path,
-[data-line-selected="true"] line {
-  stroke: var(--orbit-accent, var(--interactive-accent));
-  stroke-width: 3;
-}
+  [data-tie-target="no"] {
+    outline: 2px dashed var(--orbit-crit);
+    outline-offset: 2px;
+  }
 
-.orbit-ties-remove {
-  padding: 4px;
+  [data-line-selected="true"] path,
+  [data-line-selected="true"] line {
+    stroke: var(--orbit-here);
+    stroke-width: 3;
+  }
 }

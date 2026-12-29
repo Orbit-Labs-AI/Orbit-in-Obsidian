@@ -11,7 +11,7 @@ import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
 
 class PrivateTeamDevice extends TeamDevice {
   override host() {
-    return { ...super.host(), privacy: { git: () => "excluded" as const, tell: () => {} } };
+    return { ...super.host(), privacy: { git: async () => "excluded" as const, tell: () => {} } };
   }
 }
 

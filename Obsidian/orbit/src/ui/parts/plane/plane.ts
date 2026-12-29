@@ -289,7 +289,7 @@ export const Plane = component({
     const shownNotice = previewing ? WORDS.tidyHint : notice ?? null;
 
     if (!rows.length) {
-      return createElement("div", { ...at(), role: "region", "aria-label": ui.say(WORDS.plane) },
+      return createElement("div", { ...at(), role: "group" },
         createElement("div", at("empty"), drawCell(ui.say, empty)),
       );
     }
@@ -299,7 +299,7 @@ export const Plane = component({
       return visibleSet.has(line.from) || visibleSet.has(line.to);
     });
 
-    return createElement("div", { ...at(), role: "region", "aria-label": ui.say(WORDS.plane) },
+    return createElement("div", { ...at(), role: "group" },
       createElement("div", at("bar"),
         createElement("div", at("tools"),
           createElement(Button, { label: WORDS.zoomOut, icon: "minus", tone: "quiet", onPress: () => zoomAt(scale.peek() - ZOOM_STEP) }),
