@@ -609,3 +609,39 @@ test("detail.open-mode: open-notes offers known, current and new device values, 
   deepStrictEqual(calls, [{ fresh: false }, { fresh: true }]);
   stop();
 });
+
+test("PageView.written unregisters its editor handle from Page when its Life ends", async () => {
+  const { world, desk, make, open, stop } = await begin(new Device(new World(205), baseModules));
+  const [taskKey] = await make({ title: "Editable task" });
+  const page = await open(taskKey!);
+  let settleCalls = 0;
+  const screen = {
+    desk,
+    places: () => [],
+    ui: { lines: () => [], again: () => {}, pressed: (e: unknown) => desk.ports.pressed(e), stay: (s: AbortSignal) => desk.ports.during(s) },
+    say: (words: readonly string[]) => words[1],
+    close: () => { desk.stage.close(); },
+    writing: () => ({
+      show() {},
+      text: () => ({
+        field: true,
+        changed() {},
+        edit: () => ({ focus() {} }),
+        settle: async () => { settleCalls++; return "only here" as const; },
+      }),
+    }),
+  } as unknown as Screen;
+  const viewLife = new Life({ report: (error: unknown) => { throw error; } } as never);
+  const pv = new PageView(screen, page, viewLife);
+  const node = pv.written("title", "line") as { props?: { mount?: (el: HTMLElement, life: Life) => void } };
+  const fieldLife = new Life({ report: (error: unknown) => { throw error; } } as never);
+  const fakeEl = { tabIndex: 0, setAttribute() {}, scrollIntoView() {} } as unknown as HTMLElement;
+  node.props!.mount!(fakeEl, fieldLife);
+  strictEqual(page.writing, true);
+  fieldLife.end();
+  strictEqual(page.writing, false);
+  strictEqual(await world.finish(page.keeps()), true);
+  strictEqual(settleCalls, 0);
+  viewLife.end();
+  stop();
+});
