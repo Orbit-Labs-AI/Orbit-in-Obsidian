@@ -1,4 +1,5 @@
-import { patchNote } from "../../contracts/docmodel.ts";
+import { drivers, type DriverData } from "../../contracts/agent.ts";
+import { patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
 import {
   allowSteps, change, limits, plans, runSteps, type Became, type Change, type Plan, type Proposal, type Reason, type Step, type Steps,
 } from "../../contracts/tool.ts";
@@ -13,6 +14,7 @@ interface Prepared {
   readonly input: Json;
   readonly options: Options;
   readonly preview: Preview;
+  readonly reversible: boolean;
 }
 interface Work {
   readonly plan: PlanKey;
@@ -36,6 +38,20 @@ const waiting = (step: Change, name: Words): Step => ({
 });
 const same = (a: readonly number[], b: readonly number[]) => a.join() === b.join();
 
+const textOf = (edits: readonly NoteEdit[]) => edits.flatMap(edit => edit.text === undefined ? [] : [edit.text]).join("\n\n");
+
+async function previewNote(actor: Speaker, input: Json, key: string) {
+  const { file, edits, since, dryRun, key: supplied } = patchNote.input.check(input, "input");
+  if (dryRun || supplied !== undefined) throw new Refusal("invalid", {
+    zh: "只需提供笔记和修改内容，预演和防止重复写入由 Orbit 负责。",
+    en: "Provide the note and edits only. Orbit handles the preview and prevents repeated writes.",
+  });
+  const { out } = await actor.call(patchNote, { file, edits, ...since !== undefined && { since }, key, dryRun: true });
+  if (out.already) throw changed();
+  const before = textOf(out.back), after = textOf(edits);
+  return { input: change.fields.input.check({ file, edits, since: out.version, key }, "input"), back: out.back.length > 0, texts: { before, after } };
+}
+
 export class Changes implements Steps {
   readonly #context: Context;
   readonly #book: Plans;
@@ -51,7 +67,11 @@ export class Changes implements Steps {
     const changes = new Changes(context, book);
     await new Promise<void>(ready => context.modules(modules => {
       changes.#operations.clear();
-      for (const { of } of modules) for (const operation of Object.values(of.operations ?? {})) changes.#operations.set(operation.id, operation);
+      const sends = new Set(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(gift =>
+        gift.to === drivers && "data" in gift ? [(gift.data as DriverData).sends] : [])));
+      for (const { of } of modules) for (const operation of Object.values(of.operations ?? {})) {
+        if (!sends.has(operation)) changes.#operations.set(operation.id, operation);
+      }
       ready();
     }));
     context.work.once("recover-changes", "soon", async () => {
@@ -134,11 +154,11 @@ export class Changes implements Steps {
     }, expect);
   }
 
-  #reasons(work: Work, { operation, preview }: Prepared): Reason[] {
+  #reasons(work: Work, { operation, preview, reversible }: Prepared): Reason[] {
     const { run, origin, conversation } = work.proposal, required: Reason[] = [];
     if (operation.agent === "asks") required.push("kind");
     if (operation.does === "reach" && operation !== patchNote) required.push("leaves");
-    if (operation.does === "write" && operation.writes.some(rule => rule.place === "device")) required.push("irreversible");
+    else if (!reversible) required.push(preview.destroys ? "deletes" : "irreversible");
     if (this.#context.workspace.kind === "team" && !preview.private && this.#context.use(agentEntry).drew(run)) required.push("private");
     return reasonsFor(this.#context.own, { agent: run.by.agent!.id, operation: operation.id, origin, conversation }, required);
   }
@@ -148,11 +168,15 @@ export class Changes implements Steps {
     const may = work.proposal.run.may(operation, input);
     if (!may.yes) throw new Refusal(may.code, may.says);
     const options: Options = { key, ...step.expect && { expect: step.expect as readonly Revision[] } };
-    const { plan: preview } = await work.actor.call(operation, input, { ...options, dry: true });
+    const note = operation === patchNote ? await previewNote(work.actor, input, key) : null;
+    const used = note?.input ?? input;
+    const { plan: preview } = await work.actor.call(operation, used, { ...options, dry: true });
     if (!preview) throw changed();
-    const prepared = { operation, input, options: { ...options, plan: preview.seal }, preview };
+    const reversible = note?.back ?? (operation.does === "write" && operation.writes.every(rule => rule.place !== "device"));
+    const prepared = { operation, input: used, options: { ...options, plan: preview.seal }, preview, reversible };
     work.actions.set(n, prepared);
-    work.steps[n] = { ...step, says: preview.says, because: this.#reasons(work, prepared), shown: digest(JSON.stringify([preview.says, preview.changes])) };
+    const shown = digest(JSON.stringify([preview.says, preview.changes, used, note?.texts]));
+    work.steps[n] = { ...step, says: preview.says, texts: note?.texts ?? null, because: this.#reasons(work, prepared), shown };
   }
 
   async #perform(work: Work, allowed?: readonly number[]): Promise<Plan | undefined> {

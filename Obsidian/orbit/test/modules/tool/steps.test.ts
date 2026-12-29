@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src/contracts/docmodel.ts";
 import { chooseSteps, createApproval, declineSteps, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { accept, add, drive, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
+import { DELTA, deskWithRuns, TEXT } from "../docmodel/desk.ts";
 import { inputsFor } from "../../../src/modules/tool/plans.ts";
 
 const step = (input: Json): Change => ({ operation: "task.create", input });
@@ -198,4 +200,67 @@ test("a changed input between the preview and the press is not applied", { tags:
   const result = await at.world.finish(running);
   assert.equal(result.state, "stopped");
   assert.equal(at.me.get(notes, id)?.title, "person");
+});
+
+test("Stop between two changes leaves the first in the journal but does not begin the second", { tags: ["tool.changes"] }, async () => {
+  const at = await desk();
+  const off = at.me.live(notes, {}, rows => { if (rows.length) at.stop.abort(); });
+  const result = await at.world.finish(at.propose([create("one"), create("two")]));
+  off();
+  assert.deepEqual([...at.me.all(notes)].map(row => row.title), ["one"]);
+  assert.deepEqual([result.state, ...result.steps.map(one => one.state)], ["stopped", "done", "next"]);
+});
+
+for (const how of ["power", "killed"] as const) test(`a ${how} cut at any write never repeats a change or loses track of which one ran`, { tags: ["tool.changes", "agent.once"] }, async () => {
+  const reached = new Set<number>();
+  for (let left = 0; left < 120; left++) {
+    const at = await desk(), changes = [create("one"), create("two")];
+    at.device.fuse.left = left;
+    const run = at.propose(changes);
+    await at.pass();
+    if (!at.device.fuse.dead) {
+      assert.equal((await at.world.finish(run)).state, "done");
+      assert.deepEqual([...reached].sort(), [0, 1, 2]);
+      return;
+    }
+    at.device.cut(how);
+    const again = await at.device.open();
+    const entry = await at.load();
+    await at.world.finish(again.part("desk").start());
+    await at.pass();
+    const made = [...again.me.all(notes)], [plan] = at.rows();
+    assert.deepEqual(made.map(one => one.title).sort(), ["one", "two"].slice(0, made.length));
+    if (!plan) { assert.equal(made.length, 0); continue; }
+    reached.add(made.length);
+    assert.deepEqual(plan.steps.map(step => step.state), [0, 1].map(n => n < made.length ? "done" : "next"), "after " + left);
+    assert.ok(plan.steps.slice(0, made.length).every(step => step.act && step.out));
+    const replay = await at.world.finish(entry.run({ run: at.actor(), key: "call", on: "request:one", steps: changes }, new AbortController().signal));
+    assert.equal(replay.plan, plan.plan);
+    assert.equal([...again.me.all(notes)].length, made.length);
+  }
+  assert.fail("the write walk did not finish");
+});
+
+test("a note is checked before anything is made; the real version, text and inverse survive the change", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const { one, run } = await deskWithRuns(undefined, [modules.find(({ of }) => of === toolModule)!]);
+  const { speaker, stop } = run("alphaino", [getBlocks, patchNote, keepIntent]);
+  const view = await one.read({ file: DELTA }), at = view.blocks.find(block => block.text.includes("120 million"))!.at;
+  const got = Promise.withResolvers<Steps>();
+  const off = one.orbit.me.items(steps, ([item]) => { if (item) got.resolve(item.load()); });
+  const entry = await one.world.finish(got.promise);
+  off();
+  const patch = (find: string, key: string) => entry.run({ run: speaker, on: "request:one", key, steps: [{
+    operation: patchNote.id, input: { file: DELTA, since: view.version, edits: [{ do: "words", at, find, text: "123 million" }] },
+  }] }, stop.signal);
+  await assert.rejects(one.world.finish(patch("Nonexistent", "bad")));
+  assert.equal(one.pages.files.get(DELTA), TEXT);
+  const result = await one.world.finish(patch("120 million", "edit"));
+  assert.equal(result.state, "done", result.steps[0]?.why ?? "no reason");
+  const record = one.orbit.me.get(plans, result.plan)!.steps[0]!;
+  assert.deepEqual(record.texts, { before: "120 million", after: "123 million" });
+  assert.equal(one.pages.files.get(DELTA), TEXT.replace("120 million", "123 million"));
+  const out = record.out as unknown as NoteWritten;
+  assert.ok(out.back.length);
+  await one.patch({ file: DELTA, since: out.version, edits: out.back });
+  assert.equal(one.pages.files.get(DELTA), TEXT);
 });
