@@ -7,6 +7,7 @@ type Changed = NonNullable<Question["changed"]>;
 const named = (options: Readonly<Record<string, { zh: string; en: string }>>): Names =>
   Object.fromEntries(Object.entries(options).map(([id, label]) => [id, pair(label)]));
 const files = named(fileKinds), orders = named(question.fields.order.options!);
+const fileGroup: Words = ["文件", "Files"], itemGroup: Words = ["条目", "Items"];
 const match: Words = ["区分大小写", "Match case"], reverse: Words = ["反向排列", "Reverse order"];
 const recent = {
   today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], "this-week": ["本周", "This week"],
@@ -44,6 +45,10 @@ export function chips(ask: Question, items: Names) {
 export function filters(ask: Question, items: Names, apply: (next: Question) => void, actions: (ask: Question, close: () => void) => Child) {
   const title: Words = ["筛选和排序", "Filter and sort"];
   const options = (names: Names) => Object.entries(names).map(([id, label]) => ({ id, label }));
+  const kindOptions = [
+    ...["note", "file"].map(id => ({ id, label: files[id]!, group: fileGroup })),
+    ...Object.entries(items).map(([id, label]) => ({ id, label, group: itemGroup })),
+  ];
   const open = popover({ title, draw: close => {
     const dates: Record<string, Changed> = {
       ...Object.fromEntries(Object.keys(recent).map(ref => [ref, { ref }])),
@@ -66,7 +71,7 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
       close();
     };
     return [
-      h(Picker, { label: ["类型", "Kind"], placeholder: ["所有类型", "All kinds"], options: options({ ...files, ...items }), multiple: true, selected: kinds }),
+      h(Picker, { label: ["类型", "Kind"], placeholder: ["所有类型", "All kinds"], options: kindOptions, multiple: true, selected: kinds }),
       h(PlainField, { label: ["文件夹或文件", "Folder or file"], kind: "path", value: path, clearable: true }),
       h(Picker, {
         label: ["修改时间", "Changed"], placeholder: ["不限时间", "Any time"], clearable: true, value: changed,
@@ -78,8 +83,9 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
       actions(ask, close),
     ];
   } });
+  const active = chips(ask, items);
   return {
-    act: { icon: "list-filter", label: title, onPress: open },
-    controls: chips(ask, items).map(({ label, without }) => h(FilterChip, { label, onRemove: () => apply(without) })),
+    tool: { id: "search.filter", icon: "list-filter", label: title, count: active.length || undefined, onPress: open },
+    counts: active.map(({ label, without }) => h(FilterChip, { label, onRemove: () => apply(without) })),
   };
 }
