@@ -69,13 +69,14 @@ export const text = (more: Partial<Message> = {}): string => JSON.stringify({ ..
 export const words = "orbit lantern seven quiet maple river";
 const phrase = await lock(words);
 
-interface World { readonly port: number; readonly store: Store; readonly place: Place; readonly log: string[]; readonly set: { phrase: Settings["phrase"]; time: number } }
+interface World { readonly port: number; readonly store: Store; readonly place: Place; readonly log: string[]; readonly set: { phrase: Settings["phrase"]; time: number }; readonly active: () => { readonly receiving: number; readonly unfinished: number } }
 export async function world(t: TestContext, more: Partial<Options> = {}): Promise<World> {
   const set: World["set"] = { phrase, time: at(today) }, now = (): number => set.time, { store, place } = await newStore(t, { now }), log: string[] = [];
-  const server = serve({ store, phrase: async () => set.phrase, log: line => log.push(line), now, ...more }).listen(0, "127.0.0.1");
+  const server = serve({ store, phrase: async () => set.phrase, log: line => log.push(line), now, ...more });
+  server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { port: portOf(server), store, place, log, set };
+  return { port: portOf(server), store, place, log, set, active: server.active };
 }
 export async function signIn(port: number, given = words): Promise<{ status: number; cookie: string }> {
   const { status, headers } = await ask(port, "POST", "/sign-in?lang=en", { body: new URLSearchParams({ phrase: given }).toString() });

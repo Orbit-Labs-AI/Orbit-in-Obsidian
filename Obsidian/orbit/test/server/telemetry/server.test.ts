@@ -1,6 +1,7 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { Agent, request as httpRequest } from "node:http";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { caps } from "../../../server/telemetry/server.ts";
@@ -122,4 +123,150 @@ test("neither address nor browser header is found in a file, a log or on the pag
   for (const { parentPath, name } of files) doesNotMatch(name + await readFile(join(parentPath, name), "utf8"), /7781|203\.0\.113/);
   doesNotMatch(page.body + log.join("\n") + JSON.stringify(page.headers), /7781|203\.0\.113/);
   ok(log.length > 0);
+});
+
+test("rate-limited messages on a kept connection never pin places or listeners, and crowded answers close the connection", { tags: ["telemetry.send"] }, async t => {
+  const { port, set } = await world(t), warnings: string[] = [];
+  const heard = (warning: Error): void => { if (warning.name === "MaxListenersExceededWarning") warnings.push(warning.message); };
+  process.on("warning", heard);
+  t.after(() => process.off("warning", heard));
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  const kept = (method: string, path: string, body = ""): Promise<{ status: number; headers: Record<string, string | string[] | undefined> }> => new Promise((resolve, reject) => {
+    const req = httpRequest({ host: "127.0.0.1", port, method, path, agent, headers: body ? { "content-length": String(Buffer.byteLength(body)), "content-type": "text/plain;charset=UTF-8" } : method === "POST" ? { "content-length": "0" } : {} }, res => {
+      res.resume().on("end", () => resolve({ status: res.statusCode!, headers: res.headers }));
+    });
+    req.on("error", reject).end(body);
+  });
+
+  const bodies = ["", "{}", text()];
+  for (let i = 0; i < caps.burst + caps.receiving; i++) {
+    const { status } = await kept("POST", route, bodies[i % bodies.length]!);
+    ok(i < caps.burst ? status !== 429 : status === 429, "request " + i + " got " + status);
+  }
+  set.time += 60_000;
+  strictEqual((await kept("GET", "/health")).status, 204);
+  strictEqual((await send(port, text())).status, 204);
+  deepStrictEqual(warnings, []);
+
+  const silent: Socket[] = [];
+  t.after(() => { for (const socket of silent) socket.destroy(); });
+  for (let i = 0; i < caps.receiving; i++) {
+    const socket = connect(port, "127.0.0.1");
+    silent.push(socket);
+    socket.on("error", () => undefined).resume();
+    socket.write("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 500\r\n\r\n");
+  }
+  await new Promise(resolve => { setTimeout(resolve, 150); });
+  const crowded = await kept("POST", route, text());
+  deepStrictEqual([crowded.status, crowded.headers.connection], [429, "close"]);
+});
+
+test("requests ending in every way in a random order always leave the counters at zero", { tags: ["telemetry.send"], timeout: 25_000 }, async t => {
+  const { port, store, place, set, active } = await world(t, { seconds: 1 }), warnings: string[] = [];
+  const heard = (warning: Error): void => { if (warning.name === "MaxListenersExceededWarning") warnings.push(warning.message); };
+  process.on("warning", heard);
+  t.after(() => process.off("warning", heard));
+  const agent = new Agent({ keepAlive: true, maxSockets: 2 });
+  t.after(() => agent.destroy());
+  const kept = (method: string, path: string, body?: string): Promise<number> => new Promise((resolve, reject) => {
+    const headers = body !== undefined ? { "content-length": String(Buffer.byteLength(body)), "content-type": "text/plain;charset=UTF-8" } : {};
+    const req = httpRequest({ host: "127.0.0.1", port, method, path, agent, headers }, res => {
+      res.resume().on("end", () => resolve(res.statusCode!));
+    });
+    req.on("error", reject).end(body);
+  });
+  const rawDrop = (wire: string, rstMs?: number): Promise<void> => new Promise(resolve => {
+    const socket = connect(port, "127.0.0.1");
+    socket.on("error", () => undefined).once("close", resolve).resume();
+    socket.write(wire);
+    if (rstMs !== undefined) setTimeout(() => socket.resetAndDestroy(), rstMs).unref();
+  });
+
+  let seed = 0x5eed1234;
+  const next = (): number => (seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0) / 2 ** 32;
+  const drain = async (): Promise<void> => { for (let i = 0; i < caps.burst + 5; i++) await kept("POST", route, ""); };
+  const realTake = store.take.bind(store);
+  const cases: readonly (() => Promise<void>)[] = [
+    async () => { ok([204, 429].includes(await kept("POST", route, text()))); },
+    async () => { ok([400, 429].includes(await kept("POST", route, "{"))); },
+    async () => { await drain(); strictEqual(await kept("POST", route, ""), 429); strictEqual(await kept("POST", route, text()), 429); },
+    async () => { await drain(); await rawDrop("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 500\r\n\r\n"); },
+    async () => { await drain(); await rawDrop("POST " + route + " HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"); },
+    async () => { await rawDrop("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 9999999\r\n\r\n" + "x".repeat(1_000)); },
+    async () => { ok([413, 429].includes((await send(port, Array(9).fill(" ".repeat(8_192)))).status)); },
+    async () => { await rawDrop("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 500\r\n\r\n{", 20); },
+    async () => {
+      set.time += 10_000;
+      store.take = body => new Promise(resolve => { setTimeout(() => resolve(realTake(body)), 40); });
+      try {
+        const body = text();
+        await rawDrop("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: " + Buffer.byteLength(body) + "\r\n\r\n" + body, 15);
+        await new Promise(resolve => { setTimeout(resolve, 60); });
+      } finally { store.take = realTake; }
+    },
+    async () => { await rawDrop("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 500\r\n\r\n{"); },
+    async () => {
+      await new Promise<void>(resolve => {
+        const socket = connect(port, "127.0.0.1");
+        let got = "";
+        socket.setEncoding("utf8").on("error", () => undefined).once("close", resolve).on("data", part => {
+          got += part;
+          if ((got.match(/HTTP\/1\.1 /g) ?? []).length >= 16) socket.end();
+        });
+        let burst = "";
+        for (let i = 0; i < 15; i++) burst += "POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\n\r\n{}";
+        socket.write(burst + "GET /health HTTP/1.1\r\nhost: x\r\n\r\n");
+      });
+    },
+    async () => {
+      set.time += 10_000;
+      const away = place.folder + "-away";
+      await rename(place.folder, away);
+      try { strictEqual(await kept("POST", route, text()), 503); } finally { await rename(away, place.folder); }
+    },
+    async () => {
+      strictEqual(await kept("GET", "/health"), 204);
+      strictEqual(await kept("GET", "/nope"), 404);
+      strictEqual(await kept("POST", "/sign-in", "phrase=" + "x".repeat(2_000)), 413);
+      strictEqual(await kept("POST", "/sign-out", ""), 303);
+    },
+    async () => {
+      await Promise.all(Array.from({ length: caps.unfinished + 3 }, () => rawDrop("POST /nothing HTTP/1.1\r\nhost: x\r\ncontent-length: 500\r\n\r\n")));
+    },
+    async () => {
+      set.time += 60_000;
+      const held: Socket[] = [];
+      try {
+        for (let i = 0; i < caps.receiving; i++) {
+          const socket = connect(port, "127.0.0.1");
+          held.push(socket);
+          socket.on("error", () => undefined).resume();
+          socket.write("POST " + route + " HTTP/1.1\r\nhost: x\r\ncontent-length: 500\r\n\r\n");
+        }
+        for (let i = 0; i < 40 && active().receiving < caps.receiving; i++) await new Promise(resolve => { setTimeout(resolve, 10); });
+        strictEqual(active().receiving, caps.receiving);
+        strictEqual(await kept("POST", route, text()), 429);
+      } finally { for (const socket of held) socket.destroy(); }
+    },
+  ];
+
+  const shuffle = <T>(list: readonly T[]): T[] => {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [copy[i], copy[j]] = [copy[j]!, copy[i]!]; }
+    return copy;
+  };
+  const concurrent = cases.filter((_, i) => ![8, 11, 14].includes(i));
+  for (let round = 0; round < 2; round++) {
+    const wave = shuffle(concurrent);
+    for (let i = 0; i < wave.length; i += 4) { set.time += 10_000; await Promise.all(wave.slice(i, i + 4).map(step => step())); }
+  }
+  for (const step of shuffle([cases[8]!, cases[11]!, cases[14]!, cases[0]!, cases[2]!, cases[13]!])) { set.time += 10_000; await step(); }
+  for (let i = 0; i < 50 && (active().receiving || active().unfinished); i++) await new Promise(resolve => { setTimeout(resolve, 50); });
+  deepStrictEqual(active(), { receiving: 0, unfinished: 0 });
+  deepStrictEqual(warnings, []);
+  set.time += 60_000;
+  deepStrictEqual([await kept("POST", route, text()), await kept("GET", "/health")], [204, 204]);
+  for (let i = 0; i < 20 && (active().receiving || active().unfinished); i++) await new Promise(resolve => { setTimeout(resolve, 20); });
+  deepStrictEqual(active(), { receiving: 0, unfinished: 0 });
 });

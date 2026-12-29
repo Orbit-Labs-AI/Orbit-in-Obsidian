@@ -65,16 +65,53 @@ async function bodyOf(request: IncomingMessage, most: number): Promise<string | 
   return Buffer.concat(parts).toString("utf8");
 }
 
-export function serve({ store, phrase, log, now = Date.now, seconds = caps.seconds }: Options): Server {
+/** One owner for one place: a request holds it until both request and answer end, or its connection closes. */
+class Hold {
+  readonly #open = new Map<IncomingMessage, () => void>();
+  readonly #sockets = new Map<IncomingMessage["socket"], { readonly drops: Set<() => void>; readonly close: () => void }>();
+  readonly #most: number;
+  readonly #evict: boolean;
+  constructor(most: number, evict = false) { this.#most = most; this.#evict = evict; }
+  get size(): number { return this.#open.size; }
+  take(request: IncomingMessage, response?: ServerResponse): boolean {
+    const socket = request.socket, done = (): boolean => socket.destroyed || (request.complete && (!response || response.closed));
+    if (done()) return true;
+    if (!this.#evict && this.#open.size >= this.#most) return false;
+    let watch = this.#sockets.get(socket);
+    if (!watch) {
+      const drops = new Set<() => void>(), close = (): void => { for (const drop of [...drops]) drop(); };
+      this.#sockets.set(socket, watch = { drops, close });
+      socket.once("close", close);
+    }
+    const check = (): void => { if (done()) drop(); }, drop = (): void => {
+      if (!this.#open.delete(request)) return;
+      request.off("end", check).off("close", check);
+      response?.off("close", check);
+      watch.drops.delete(drop);
+      if (!watch.drops.size) { this.#sockets.delete(socket); socket.off("close", watch.close); }
+    };
+    this.#open.set(request, drop);
+    watch.drops.add(drop);
+    request.on("end", check).on("close", check);
+    response?.on("close", check);
+    if (this.#evict) {
+      for (const [one, free] of this.#open) if (one.complete || one.socket.destroyed) free();
+      for (const [one, free] of this.#open) { if (this.#open.size <= this.#most) break; free(); one.socket.destroy(); }
+    }
+    return true;
+  }
+}
+
+export function serve({ store, phrase, log, now = Date.now, seconds = caps.seconds }: Options): Server & { readonly active: () => { readonly receiving: number; readonly unfinished: number } } {
   const counts: Counts = { taken: 0, repeated: 0, tooMany: 0, refused: new Map(), unavailable: new Map(), unannounced: new Map() };
   const bucket = new Bucket(now), sessions = new Map<string, { until: number; hash: string }>();
-  const receiving = new Set<IncomingMessage>(), unfinished = new Set<IncomingMessage>(), attempts = new Attempts();
+  const receiving = new Hold(caps.receiving), unfinished = new Hold(caps.unfinished, true), attempts = new Attempts();
   let disk: Trouble | "ready" | undefined, failed = false;
 
   function say(request: IncomingMessage, response: ServerResponse, status: number, body = "", headers: Record<string, string | number> = {}, crowded = false): void {
     if (response.headersSent || response.destroyed) return;
     const all = { "cache-control": "no-store", "x-content-type-options": "nosniff", ...status === 204 ? {} : { "content-length": Buffer.byteLength(body) }, ...headers };
-    const short = request.complete || Number(request.headers["content-length"]) <= limits.bytes;
+    const short = !crowded && (request.complete || Number(request.headers["content-length"]) <= limits.bytes);
     if (short) response.writeHead(status, all).end(body);
     else {
       response.writeHead(status, { ...all, connection: "close" });
@@ -83,16 +120,6 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
     // Closing at once can reset the connection, and the sender loses the answer with it. In a crowd the place counts more: no answer means "later" too.
     if (crowded) request.socket.destroySoon();
     else if (!request.complete) setTimeout(() => { if (!short || !request.complete) request.socket.destroy(); }, 1_000).unref();
-  }
-  /** Who opens a request and doesn't finish it makes room for who comes next. */
-  function admit(request: IncomingMessage): void {
-    unfinished.add(request);
-    for (const one of unfinished) if (one.complete || one.socket.destroyed) unfinished.delete(one);
-    for (const one of unfinished) {
-      if (unfinished.size <= caps.unfinished) break;
-      unfinished.delete(one);
-      one.socket.destroy();
-    }
   }
   function seen(next: Trouble | "ready"): void {
     if (next !== disk) log("disk " + next);
@@ -113,8 +140,7 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       counts.refused.set(version, reasons.set(why, (reasons.get(why) ?? 0) + 1));
       answer(status, { why, at });
     };
-    if (receiving.size >= caps.receiving) { counts.tooMany++; answer(429, undefined, true); return; }
-    receiving.add(request);
+    if (!receiving.take(request, response)) { counts.tooMany++; answer(429, undefined, true); return; }
     try {
       if (!bucket.take()) { counts.tooMany++; answer(429); return; }
       const body = await bodyOf(request, limits.bytes);
@@ -135,9 +161,6 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       const why = error instanceof Unavailable ? error.why : "broken";
       counts.unavailable.set(why, (counts.unavailable.get(why) ?? 0) + 1);
       answer(503);
-    } finally {
-      if (request.complete || request.socket.destroyed) receiving.delete(request);
-      else request.socket.once("close", () => receiving.delete(request));
     }
   }
 
@@ -165,7 +188,7 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
       if (url.pathname === "/sign-out") {
         const key = await signedIn(request);
         if (key) sessions.delete(key);
-        back(cookie("", 0));
+        back(key ? cookie("", 0) : undefined);
         return;
       }
       if (body === undefined) { html(413, signIn(language, "wrong")); return; }
@@ -200,9 +223,10 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
 
   const pages = new Set(["GET /", "GET /export", "POST /sign-in", "POST /sign-out"]);
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (request.socket.destroyed) return;
     const url = URL.parse(request.url ?? "", "http://pulse"), asked = request.method + " " + url?.pathname;
     if (asked === "POST " + route) { await receive(request, response); return; }
-    admit(request);
+    unfinished.take(request);
     if (asked === "GET /health") say(request, response, await store.trouble() ? 503 : 204);
     else if (url && pages.has(asked)) await visit(request, response, url);
     else say(request, response, 404);
@@ -230,5 +254,5 @@ export function serve({ store, phrase, log, now = Date.now, seconds = caps.secon
   };
   server.once("listening", wait);
   server.once("close", () => clearTimeout(night));
-  return server;
+  return Object.assign(server, { active: () => ({ receiving: receiving.size, unfinished: unfinished.size }) });
 }

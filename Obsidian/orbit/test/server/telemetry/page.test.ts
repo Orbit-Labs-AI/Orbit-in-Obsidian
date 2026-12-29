@@ -26,7 +26,14 @@ test("without the pass phrase nobody sees a number, and a session ends by time, 
   strictEqual((await see(key)).inside, false);
 
   const second = (await signIn(port)).cookie.split(";")[0]!, third = (await signIn(port)).cookie.split(";")[0]!;
-  strictEqual((await ask(port, "POST", "/sign-out", { headers: { cookie: second } })).status, 303);
+  const cross = await ask(port, "POST", "/sign-out");
+  deepStrictEqual([cross.status, cross.headers["set-cookie"]], [303, undefined]);
+  const forged = await ask(port, "POST", "/sign-out", { headers: { cookie: "__Host-pulse=" + "0".repeat(64) } });
+  deepStrictEqual([forged.status, forged.headers["set-cookie"]], [303, undefined]);
+  strictEqual((await see(second)).inside, true);
+  const out = await ask(port, "POST", "/sign-out", { headers: { cookie: second } });
+  strictEqual(out.status, 303);
+  match(out.headers["set-cookie"]?.[0] ?? "", /^__Host-pulse=; Path=\/; Max-Age=0; HttpOnly; Secure; SameSite=Strict$/);
   deepStrictEqual([(await see(second)).inside, (await see(third)).inside], [false, true]);
   set.phrase = await lock("six other words that nobody guesses");
   strictEqual((await see(third)).inside, false);
