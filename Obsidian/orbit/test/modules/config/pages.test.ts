@@ -680,7 +680,8 @@ describe("config settings pages in Chrome", () => {
         const afterUnlock = {
           lastCall: maintainer.stats.updateCalls.at(-1),
           headLockBack: Boolean(headLockBtn(box, "notify.mentions")),
-          noteGone: !box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note'),
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note .orbit-setting-row-said')?.textContent?.trim() ?? "",
+          noteAct: noteUnlockBtn(box, "notify.mentions")?.textContent?.trim() ?? "",
         };
 
         box.querySelector<HTMLButtonElement>('[data-row-id="notify.tasks"] [role="switch"]')!.click();
@@ -741,7 +742,8 @@ describe("config settings pages in Chrome", () => {
 
       assert.deepEqual(result.afterUnlock.lastCall, { id: "notify.mentions", value: false, scope: "team", lock: false });
       assert.equal(result.afterUnlock.headLockBack, true);
-      assert.equal(result.afterUnlock.noteGone, true);
+      assert.equal(result.afterUnlock.note, "Set for the team to “Off”");
+      assert.equal(result.afterUnlock.noteAct, "Withdraw team suggestion");
 
       assert.equal(result.tasksWhenFalse, true);
       assert.deepEqual(result.tasksLockedCall, { id: "notify.tasks", value: false, scope: "team", lock: true });
@@ -751,6 +753,92 @@ describe("config settings pages in Chrome", () => {
       assert.equal(result.memberState.mentionsDisabled, "true");
       assert.equal(result.memberState.mentionsChecked, "false");
       assert.match(result.memberState.mentionsNote, /Lin set this for the whole team on 29 Dec; ask them to change it/);
+    } finally {
+      await screen.close();
+    }
+  });
+
+  test("a maintainer suggests and withdraws a team value for guard.deletion-limit in place; a member gets no team act", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+    const screen = await openBlank();
+    try {
+      const result = await screen.run(async (rows: readonly RawRegisterRow[]) => {
+        const harness = (window as any).configHarness;
+        const orbit = (window as any).orbit;
+        orbit.wear("orbit-light", "16");
+        orbit.speak("en");
+        const { modules } = harness.buildSettingsFromRows(rows.filter(row => row.id === "guard.deletion-limit"));
+        const wait = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 40)));
+        const noteAct = (root: Element, label: string) =>
+          [...root.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-note .orbit-unfolding-action")].find(one => one.textContent?.includes(label)) ?? null;
+        const said = (root: Element) => root.querySelector(".orbit-setting-row-note .orbit-setting-row-said")?.textContent?.trim() ?? "";
+        const headActs = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].map(one => one.textContent?.trim() ?? "");
+        const open = async (standin: any) => {
+          const box = document.createElement("div");
+          document.body.append(box);
+          const page = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules, language: "en" })
+            .flatMap((g: any) => g.rows).find((r: { id: string }) => r.id === "sync");
+          const stop = harness.renderTabPageInto(box, page);
+          await wait();
+          return { box, stop };
+        };
+        const team = { kind: "team", name: "Coastal birds" } as const;
+
+        const maintainer = harness.createBrowserStandin({ workspace: { ...team, role: "maintainer" }, modules });
+        const mine = await open(maintainer);
+        const before = { said: said(mine.box), suggest: Boolean(noteAct(mine.box, "Suggest for team")), head: headActs(mine.box) };
+        noteAct(mine.box, "Suggest for team")!.click();
+        await wait();
+        const afterSuggest = { call: maintainer.stats.updateCalls.at(-1), said: said(mine.box), withdraw: Boolean(noteAct(mine.box, "Withdraw team suggestion")) };
+        noteAct(mine.box, "Withdraw team suggestion")!.click();
+        await wait();
+        const afterWithdraw = { call: maintainer.stats.updateCalls.at(-1), said: said(mine.box), suggest: Boolean(noteAct(mine.box, "Suggest for team")) };
+        mine.stop();
+        mine.box.remove();
+
+        const withTeam = harness.createBrowserStandin({
+          workspace: { ...team, role: "maintainer" }, modules,
+          initial: { "guard.deletion-limit": { value: 50, from: "person" } }, teamSuggested: { "guard.deletion-limit": 20 },
+        });
+        const both = await open(withTeam);
+        const suggested = { said: said(both.box), withdraw: Boolean(noteAct(both.box, "Withdraw team suggestion")), suggest: Boolean(noteAct(both.box, "Suggest for team")) };
+        noteAct(both.box, "Withdraw team suggestion")!.click();
+        await wait();
+        const withdrawn = withTeam.stats.updateCalls.at(-1);
+        both.stop();
+        both.box.remove();
+
+        const member = harness.createBrowserStandin({
+          workspace: { ...team, role: "member" }, modules,
+          initial: { "guard.deletion-limit": { value: 50, from: "person" } }, teamSuggested: { "guard.deletion-limit": 20 },
+        });
+        const theirs = await open(member);
+        const memberState = { said: said(theirs.box), acts: theirs.box.querySelectorAll(".orbit-setting-row-note .orbit-unfolding-action").length, head: headActs(theirs.box) };
+        theirs.stop();
+        theirs.box.remove();
+
+        return { before, afterSuggest, afterWithdraw, suggested, withdrawn, memberState };
+      }, RAW_ROWS);
+
+      assert.equal(result.before.said, "Not set for the team");
+      assert.equal(result.before.suggest, true);
+      assert.deepEqual(result.before.head, ["Lock for team"]);
+
+      assert.deepEqual(result.afterSuggest.call, { id: "guard.deletion-limit", value: 100, scope: "team" });
+      assert.match(result.afterSuggest.said, /^Set for the team to /);
+      assert.equal(result.afterSuggest.withdraw, true);
+
+      assert.deepEqual(result.afterWithdraw.call, { id: "guard.deletion-limit", value: null, scope: "team" });
+      assert.equal(result.afterWithdraw.said, "Not set for the team");
+      assert.equal(result.afterWithdraw.suggest, true);
+
+      assert.match(result.suggested.said, /^The team suggests: /);
+      assert.equal(result.suggested.withdraw, true);
+      assert.equal(result.suggested.suggest, false);
+      assert.deepEqual(result.withdrawn, { id: "guard.deletion-limit", value: null, scope: "team" });
+
+      assert.match(result.memberState.said, /^The team suggests: /);
+      assert.equal(result.memberState.acts, 0);
+      assert.equal(result.memberState.head.some(text => text.includes("Lock")), false);
     } finally {
       await screen.close();
     }

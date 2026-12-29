@@ -313,6 +313,18 @@ export function teamSuggestionWords(setting: Setting, explain: SettingExplain, m
   return [`团队建议：${suggested[0]}`, `The team suggests: ${suggested[1]}`];
 }
 
+/** What the team layer holds of a setting that each person may still set for himself; nothing while it is locked, for then the lock is the team's word. */
+export function teamValueOf(explain: SettingExplain): Json | undefined {
+  return explain.locked ? undefined : explain.from === "team" ? explain.value : explain.team;
+}
+
+export const TEAM_UNSET: Words = ["尚未为团队设定", "Not set for the team"];
+
+export function teamSetWords(setting: Setting, explain: SettingExplain, mod = "⌘"): Words {
+  const value = shortValueOf(setting, explain.value, mod);
+  return [`已为团队设定为「${value[0]}」`, `Set for the team to “${value[1]}”`];
+}
+
 export function foreignEditWords(setting: Setting, explain: SettingExplain, mod = "⌘", me?: string): Words {
   const val = shortValueOf(setting, explain.value, mod);
   if (me && explain.wrote?.by.id === me) {

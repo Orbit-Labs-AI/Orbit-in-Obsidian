@@ -676,6 +676,66 @@ test("a maintainer cannot offer a private AlphainO instruction as a team lock", 
   } finally { stop(); env.dispose(); }
 });
 
+test("a maintainer suggests, withdraws and locks guard.deletion-limit for the team; a member gets no team act", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const env = domHost(), [limit] = loadRegisterSettings(["guard.deletion-limit"]);
+  assert.ok(limit);
+  const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); env.flushFrames(); };
+  const noteActs = (box: Element) => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-note .orbit-unfolding-action")].map(one => one.textContent ?? "");
+  const headActs = (box: Element) => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].map(one => one.textContent ?? "");
+  const said = (box: Element) => box.querySelector(".orbit-setting-row-note .orbit-setting-row-said")?.textContent ?? "";
+  const press = async (button: Element | null | undefined) => { assert.ok(button, "the act stands on the row"); (button as HTMLButtonElement).click(); await settle(); };
+  const pressNote = async (box: Element) => press(box.querySelector(".orbit-setting-row-note .orbit-unfolding-action"));
+  const pressHead = async (box: Element) => press(box.querySelector(".orbit-setting-row-head button"));
+  const box = env.dom.document.body;
+
+  const maintainer = createStandinStay({ workspace: { kind: "team", name: "Team", role: "maintainer" } });
+  const stop = drawSettingRow(env.host, maintainer.stay, limit, limit.name)(box);
+  await settle();
+  assert.equal(said(box), "Not set for the team");
+  assert.deepEqual(noteActs(box), ["Suggest for team"]);
+  await pressNote(box);
+  assert.deepEqual(maintainer.stats.updateCalls, [{ id: limit.id, value: 100, scope: "team" }]);
+  assert.match(said(box), /^Set for the team to /);
+  assert.deepEqual(noteActs(box), ["Withdraw team suggestion"]);
+  await pressNote(box);
+  assert.deepEqual(maintainer.stats.updateCalls.at(-1), { id: limit.id, value: null, scope: "team" });
+  assert.equal(said(box), "Not set for the team");
+  assert.deepEqual(headActs(box), ["Lock for team"]);
+  await pressHead(box);
+  assert.deepEqual(maintainer.stats.updateCalls.at(-1), { id: limit.id, value: 100, scope: "team", lock: true });
+  assert.deepEqual(noteActs(box), ["Unlock"]);
+  await pressNote(box);
+  assert.deepEqual(maintainer.stats.updateCalls.at(-1), { id: limit.id, value: 100, scope: "team", lock: false });
+  stop();
+
+  const own = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "maintainer" },
+    initial: { [limit.id]: 50 },
+    teamSuggested: { [limit.id]: 20 },
+  });
+  const stopOwn = drawSettingRow(env.host, own.stay, limit, limit.name)(box);
+  await settle();
+  assert.match(said(box), /^The team suggests: /);
+  assert.deepEqual(noteActs(box), ["Withdraw team suggestion"]);
+  await pressNote(box);
+  assert.deepEqual(own.stats.updateCalls.at(-1), { id: limit.id, value: null, scope: "team" });
+  stopOwn();
+
+  const member = createStandinStay({
+    workspace: { kind: "team", name: "Team", role: "member" },
+    initial: { [limit.id]: 50 },
+    teamSuggested: { [limit.id]: 20 },
+  });
+  const stopMember = drawSettingRow(env.host, member.stay, limit, limit.name)(box);
+  await settle();
+  assert.match(said(box), /^The team suggests: /);
+  assert.deepEqual(noteActs(box), []);
+  assert.equal(headActs(box).some(text => text.includes("Lock")), false);
+  stopMember();
+  env.dispose();
+});
+
+
 test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {
   assert.deepEqual(shortValueOf(gitCarries, false), ["关", "Off"]);
   assert.deepEqual(shortValueOf(gitCarries, true), ["开", "On"]);

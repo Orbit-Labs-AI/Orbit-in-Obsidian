@@ -63,7 +63,10 @@ import {
   settingKind,
   shortValueOf,
   targetScopeOf,
+  TEAM_UNSET,
+  teamSetWords,
   teamSuggestionWords,
+  teamValueOf,
   toWords,
   writeScopeOf,
   type SettingEnv,
@@ -77,6 +80,8 @@ const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "Tha
 const UNDO: Words = ["撤销", "Undo"];
 const LOCK_ACT: Words = ["为团队锁定", "Lock for team"];
 const UNLOCK_ACT: Words = ["解锁", "Unlock"];
+const SUGGEST_ACT: Words = ["建议给团队", "Suggest for team"];
+const WITHDRAW_ACT: Words = ["撤回团队建议", "Withdraw team suggestion"];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
 
@@ -274,15 +279,15 @@ export const SettingRowView = component({
     }
   };
 
-  const toggleLock = async (nextLock: boolean): Promise<boolean> => {
+  const writeTeam = async (value: Json | null, lock?: boolean): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
-    if (stay.workspace.kind !== "team" || stay.workspace.role !== "maintainer" || setting.for === "device") return false;
-    if (nextLock && !canLockValue(setting, prev.value)) return false;
+    if (stay.workspace.kind !== "team" || stay.workspace.role !== "maintainer" || setting.for === "device" || setting.private) return false;
+    if (lock === true && !canLockValue(setting, prev.value)) return false;
     rememberRunningValue(stay, setting, prev.value);
     committing = true;
     try {
-      await stay.update(setting.id, prev.value, "team", nextLock);
+      await stay.update(setting.id, value, "team", lock);
       show(readExplain(stay, setting));
       foreign.value = null;
       onChanged?.();
@@ -298,6 +303,7 @@ export const SettingRowView = component({
       committing = false;
     }
   };
+  const toggleLock = (nextLock: boolean): Promise<boolean> => writeTeam(current.peek().value, nextLock);
 
   const entries = () => {
     const { value } = current.peek();
@@ -336,6 +342,13 @@ export const SettingRowView = component({
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value, pendingRestart = isRestartPending(stay, setting, exp.value), moduleId = setting.id.split(".")[0]!;
     const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
+    const teamValue = teamValueOf(exp);
+    const teamActs = isMaintainer && target.scope === "person" && !setting.private && !exp.locked;
+    const teamNote = teamActs && teamValue === undefined && exp.value !== null && exp.value !== undefined
+      ? { icon: "users", text: TEAM_UNSET, act: { icon: "users", label: SUGGEST_ACT, onPress: () => { void writeTeam(current.peek().value); } } }
+      : teamActs && teamValue !== undefined
+        ? { icon: "users", text: team ?? teamSetWords(setting, exp, mod), act: { icon: "undo-2", label: WITHDRAW_ACT, onPress: () => { void writeTeam(null); } } }
+        : undefined;
     const restart = pendingRestart && stay.restart ? { label: RESTART_ACT, icon: "refresh-cw", onPress: async () => {
       if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return;
       clearRestartPending(stay, moduleId, setting, current.peek().value);
@@ -346,7 +359,7 @@ export const SettingRowView = component({
       ...lockNote ? [{ icon: "lock", text: locked ?? lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: () => toggleLock(false) } } }] : [],
       ...pendingRestart ? [{ icon: "refresh-cw", text: restartNote(feature), tone: "warn" as const, ...restart && { act: restart } }] : [],
       ...foreignExplain && !isTyped ? [{ icon: "pencil", text: foreignEditWords(setting, foreignExplain, mod, stay.me) }] : [],
-      ...team ? [{ icon: "users", text: team }] : [],
+      ...teamNote ? [teamNote] : team ? [{ icon: "users", text: team }] : [],
     ];
     const before = exp.team !== undefined && setting.for !== "team" ? exp.team : setting.normal as Json, was = shortValueOf(setting, before, mod);
     const back = target.writable && canReset(setting, exp) && !equalValue(exp.value, before)
