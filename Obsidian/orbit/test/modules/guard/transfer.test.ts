@@ -41,7 +41,8 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
 }
 
 test("shared Orbit logs, instructions and tasks are not mistaken for private records in either root", { tags: ["guard.private-folder"] }, async t => {
-  const { guard } = await open(t, "team");
+  const { guard, set } = await open(t, "team");
+  await set({ [privateFolder.id]: "" });
   for (const path of [logFolder + "device/entries.jsonl", readmePath, taskPage]) {
     strictEqual(guard.privacy(path, false), "shared");
     strictEqual(mentionsPrivateFolder("See " + path), false);
@@ -54,7 +55,8 @@ test("shared Orbit logs, instructions and tasks are not mistaken for private rec
 });
 
 test("a new team device holds protected edits and new top levels while ordinary notes still travel", { tags: ["guard.protected-paths", "guard.top-level-folders", "guard.unverified-device", "guard.git-attributes"] }, async t => {
-  const { guard } = await open(t, "team");
+  const { guard, set } = await open(t, "team");
+  await set({ [privateFolder.id]: "" });
   const held = await guard.going([
     file("README.md"), file("Notes/open.md"), file("New/first.md", { created: true, topLevelChange: true }),
     file(".gitattributes"), file("Private/README.md"),
@@ -158,11 +160,13 @@ test("only shareable paths cross between devices; Git exclusions still apply to 
   deepStrictEqual(await guard.coming(files, signal), held);
 });
 
-test("a team defaults to no extra private folder and pauses only when an existing legacy protection list is unconfirmed (#8496)", { tags: ["guard.private-folder"] }, async t => {
+test("a missing or unproven team choice holds files and shared logs until a maintainer confirms none", { tags: ["guard.private-folder"] }, async t => {
   const { guard, orbit, world, set, status } = await open(t, "team");
   const files = [file("draft.md", { tracked: true }), file("Orbit-Ob/log/mac/piece.jsonl"), file("D/私有/x.md"), file("a", { ignored: null })];
-  strictEqual((await status()).setup, null);
-  deepStrictEqual([...(await guard.going(files, signal))], [["D/私有/x.md", "private"], ["a", "unknown"]]);
+  strictEqual(guard.privacy("draft.md"), "unknown");
+  const waiting = await guard.going(files, signal);
+  strictEqual(waiting.get("draft.md"), "unknown");
+  strictEqual(waiting.get("Orbit-Ob/log/mac/piece.jsonl"), "unknown");
 
   await unconfirmedList(world, orbit);
   const setup = (await status()).setup;
@@ -196,15 +200,15 @@ test("two devices choose different private folders; a local override cannot expo
   await mac.set({ [privateFolder.id]: "Mine" }, "device");
   const files = ["secret", "Other", "mine", "Shared"].map(name => file("Notes/" + name + "/a.md"));
   const held = await mac.guard.going(files, signal);
-  deepStrictEqual([...held.values()], ["private", "private", "private"]);
-  strictEqual(held.has("Notes/Shared/a.md"), false);
+  deepStrictEqual([...held.values()], ["private", "private", "private", "unknown"]);
+  strictEqual(mac.guard.privacy("Notes/Shared/a.md"), "unknown");
 });
 
-test("a maintainer defaults to no folder, validates a name, and resets without pausing uploads (#8496)", { tags: ["guard.private-folder"] }, async t => {
+test("the displayed default is not a team decision and resetting without a proven import pauses sharing", { tags: ["guard.private-folder"] }, async t => {
   const { guard, orbit, set, status } = await open(t, "team");
   const chosen = () => explained(orbit.me, privateFolder, true).value;
   strictEqual(chosen(), "");
-  strictEqual((await status()).setup, null);
+  strictEqual((await status()).setup?.role, "maintainer");
   const undecided = splitSentence(privateFolder, null).word;
   ok(splitSentence(privateFolder, chosen()).word.every((word, i) => word !== undecided[i]));
   for (const name of ["../X", "A/B", "A\\B", ".local", " A", "A ", "A\u0000B", "A:B", "/"]) {
@@ -216,8 +220,8 @@ test("a maintainer defaults to no folder, validates a name, and resets without p
   strictEqual(guard.privacy("secret/a.md", false), "private");
   await set({ [privateFolder.id]: null });
   strictEqual(chosen(), "");
-  strictEqual((await status()).setup, null);
-  strictEqual(guard.privacy("public.md", false), "shared");
+  strictEqual((await status()).setup?.role, "maintainer");
+  strictEqual(guard.privacy("public.md", false), "unknown");
 });
 
 test("a hidden layer can protect more folders or lower the limit and triggers a single recheck", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {
@@ -235,7 +239,7 @@ test("a hidden layer can protect more folders or lower the limit and triggers a 
   strictEqual((await guard.coming(paths, signal)).size, 3);
   await set({ [privateFolder.id]: null });
   strictEqual((await guard.coming(paths, signal)).size, 2);
-  strictEqual(guard.privacy("public.md", false), "shared");
+  strictEqual(guard.privacy("public.md", false), "unknown");
   await set({ [privateFolder.id]: "Team" });
   strictEqual(guard.privacy("public.md", false), "shared");
   const generation = guard.generation;
@@ -277,6 +281,7 @@ test("both choices in a solo settings conflict stay private", { tags: ["guard.pr
     await world.finish(orbit.still());
   }
   strictEqual((await a.guard.going([file("Diary/a.md"), file("Other/b.md")], signal)).size, 2);
+  strictEqual(a.guard.privacy("Notes/Shared.md"), "shared");
 });
 
 const gone = (path: string, version = "a") => file(path, { gone: true, tracked: true, version });
@@ -408,12 +413,27 @@ for (const kind of ["solo", "team"] as const) {
     const orbit = await device.open();
     t.after(() => device.close());
     orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
-    if (kind === "team") await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
     register = await device.register();
+    if (kind === "team") {
+      await rejects(world.finish(orbit.me.call(ensureFile, { path })), { reason: "private" });
+      strictEqual(register.keyOf(path, orbit.me), undefined);
+      await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    }
     ok(guard);
     const { file: item } = (await world.finish(orbit.me.call(ensureFile, { path }))).out;
     const { comment } = (await world.finish(orbit.me.call(createComment, { on: { item }, text: "A reason" }))).out;
     strictEqual(orbit.me.get(comments, comment)?.said.text, "A reason");
+    if (kind === "team") {
+      await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: null } }));
+      await rejects(world.finish(orbit.me.call(createComment, { on: { item }, text: "zephyrine" })), { reason: "private" });
+      for (const way of ["git", "sync"] as const) {
+        const hub = new Hub(world);
+        await world.finish(hub.meet(device, way));
+        ok([...hub.files.values()].some(text => text.includes("A reason")), way);
+        ok(![...hub.files.values()].some(text => text.includes("zephyrine")), way);
+      }
+      await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    }
     for (const name of ["Why?.md", 'A "test".md', "NUL", "lPt2.md", "A*B", "left<right", "A|B"]) {
       strictEqual(portable(name), false);
       strictEqual(guard.privacy(name), "shared");

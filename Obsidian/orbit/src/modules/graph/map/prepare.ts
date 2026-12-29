@@ -79,6 +79,8 @@ export function compareFaults(a: MapFault, b: MapFault): number {
   return faultRank(a) - faultRank(b) || compareStr(faultKey(a), faultKey(b));
 }
 
+const lists = (length: number): number[][] => Array.from({ length }, () => []);
+
 function computeDays(
   read: GraphRead,
   tasks: readonly GraphTask[],
@@ -109,8 +111,8 @@ function computeDays(
   }
 
   const size = 2 * n;
-  const before: number[][] = Array.from({ length: size }, () => []);
-  const after: number[][] = Array.from({ length: size }, () => []);
+  const before = lists(size);
+  const after = lists(size);
   const indeg = new Int32Array(size);
   const link = (to: number, from: number) => {
     before[to]!.push(from);
@@ -216,7 +218,7 @@ export function prepare(read: GraphRead): Prepared {
   allFaults.sort(compareFaults);
   for (const list of faultByTask.values()) list.sort(compareFaults);
 
-  const children: number[][] = Array.from({ length: n }, () => []);
+  const children = lists(n);
   const childLeft = new Int32Array(n);
   for (let i = 0; i < n; i += 1) {
     const p = parents[i]!;
@@ -275,10 +277,10 @@ export function prepare(read: GraphRead): Prepared {
     }
   }
 
-  const openPrereqs: number[][] = Array.from({ length: n }, () => []);
-  const openFollowers: number[][] = Array.from({ length: n }, () => []);
-  const closedPrereqs: number[][] = Array.from({ length: n }, () => []);
-  const faultyPrereqs: number[][] = Array.from({ length: n }, () => []);
+  const openPrereqs = lists(n);
+  const openFollowers = lists(n);
+  const closedPrereqs = lists(n);
+  const faultyPrereqs = lists(n);
 
   for (let i = 0; i < n; i += 1) {
     const task = tasks[i]!;

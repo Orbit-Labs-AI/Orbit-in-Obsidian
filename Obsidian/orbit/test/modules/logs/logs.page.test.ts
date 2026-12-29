@@ -228,7 +228,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.press("Copy report…");
     await page.shows("[person] renamed [item]");
     await page.press("Copy");
-    await page.shows("Select the text below and copy it.");
+    await page.shows("Select the text below and copy it manually.");
     assert.equal(await screen.run(() => document.querySelectorAll(".orbit-logs-excerpt").length), 1);
     await page.clean();
   });
