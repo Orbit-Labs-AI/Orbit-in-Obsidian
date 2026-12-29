@@ -16,13 +16,13 @@ const words = {
   asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
   keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], copyLink: ["复制链接", "Copy link"], rename: ["重命名…", "Rename…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
-  name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请写名称", "It needs a name"], long: ["最多 {n} 个字", "At most {n} characters"],
+  name: ["视图名称", "View name"], example: ["例如：本周待办", "For example: This week"], unnamed: ["请输入视图名称", "Enter a view name"], long: ["最多 {n} 个字", "At most {n} characters"],
   share: ["让团队都看到", "Show it to everybody in the team"], shareNote: ["勾选后团队所有成员都能看到这个视图；不勾选则只保存在这台设备上。", "When checked, everybody in the team sees this view; otherwise it stays private on this device."],
   saved: ["已保存视图“{name}”", "Saved view “{name}”"], updated: ["已更新视图“{name}”", "Updated view “{name}”"], renamed: ["已重命名为“{name}”", "Renamed to “{name}”"], deleted: ["已删除视图“{name}”", "Deleted view “{name}”"],
   changedMeanwhile: ["“{name}”刚被改过，这次没有动它，请再看一眼", "“{name}” has just been changed, so nothing was done; look at it again"], renamedMeanwhile: ["刚被改名为“{name}”，再按一次就改成你写的", "It has just been renamed to “{name}”; press again to use yours"], changedToo: ["刚在别处改过，名称没有变；再按一次就改名", "It has just been changed elsewhere, but not its name; press again to rename it"],
   gone: ["找不到这个视图。它可能已经删除，或者你看不到它。现在显示全部任务。", "This view can’t be found. It may have been deleted, or you may not be able to see it. All tasks is shown."], draft: ["把我的修改存为新视图…", "Save my changes as a new view…"],
   clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], clashHere: ["别处刚改过：{what}", "Just changed elsewhere: {what}"], theirs: ["用对方的", "Take theirs"], saveds: ["用保存的", "Use the saved one"], mine: ["保留我的", "Keep mine"],
-  unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
+  unsupported: ["当前版本暂不支持：{parts}，已按默认方式显示", "Not supported in this version: {parts}; shown with default settings"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
   inbox: ["收件箱", "Inbox"], oneWaits: ["1 项等你处理", "1 waits for you"], manyWait: ["{n} 项等你处理", "{n} wait for you"],
 } as const satisfies Record<string, Words>
 const CHOICES: Readonly<Record<Exclude<ViewField, "filters">, Words>> = {

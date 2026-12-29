@@ -40,12 +40,12 @@ export function termsOf(plan: Plan, month: Terms["month"]): Terms {
 /** A yes that was given for other terms: what has changed since. */
 function askedAgain(terms: Terms, read: Read | null | undefined): Words {
   const now = readOf(terms), same = (part: keyof Read) => JSON.stringify(now[part]) === JSON.stringify(read?.[part]);
-  const [zh, en] = !read ? ["地址、价格、密钥或说明的文字变了", "the address, the price, the key or the wording is another one"]
+  const [zh, en] = !read ? ["地址、价格、密钥或说明的文字变了", "the address, price, key, or wording has changed"]
     : !same("destination") ? [`内容改为发到 ${terms.destination.replace("https://", "")}`, `text now goes to ${terms.destination.replace("https://", "")}`]
-    : !same("price") || !same("dearest") ? ["价格变了", "the price is another one"]
+    : !same("price") || !same("dearest") ? ["价格变了", "the price has changed"]
     : !same("label") ? [`付费的账号改名为“${terms.accountLabel}”`, `the account that pays is now called “${terms.accountLabel}”`]
     : !same("disclosure") ? ["说明的文字变了，内容会怎样处理写得更清楚", "the wording has changed and says more clearly what happens to your text"]
-    : [`“${terms.accountLabel}”换了密钥，或者计价的细节变了`, `“${terms.accountLabel}” has another key, or a detail of its price has changed`];
+    : [`“${terms.accountLabel}”换了密钥，或者计价的细节变了`, `“${terms.accountLabel}” uses a different key, or a detail of its price has changed`];
   return { zh: `你以前同意过，但在那之后${zh}，所以需要你再看一遍。`, en: `You agreed before, but since then ${en}, so please read it again.` };
 }
 

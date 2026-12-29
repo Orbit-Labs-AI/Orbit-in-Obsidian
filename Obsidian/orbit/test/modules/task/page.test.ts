@@ -131,7 +131,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
   deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
-  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
+  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "files", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
     for (const one of mine.here.steps) ok((taskRights[one.id as "finish"].from as readonly string[]).includes(orbit.me.get(tasks, key!)!.status), one.id);
@@ -182,7 +182,7 @@ test("a record of which this device can't read a field shows what it has and say
   const { now, parts } = page.seen;
   ok(now.fate === "damaged", now.fate);
   deepStrictEqual([now.item.title, now.lines.map(line => line.with!["fields"]), "steps" in now], ["Tide map", ["截止日期"], false]);
-  deepStrictEqual(Object.fromEntries(Object.entries(parts).map(([name, list]) => [name, list.length])), { subtasks: 1, prerequisites: 1, dependents: 1, related: 1 });
+  deepStrictEqual(Object.fromEntries(Object.entries(parts).map(([name, list]) => [name, list.length])), { subtasks: 1, prerequisites: 1, dependents: 1, related: 1, files: 0 });
   ok(Object.values(parts).every(rows => rows.every(row => !row.remove && !row.tick)));
 });
 
