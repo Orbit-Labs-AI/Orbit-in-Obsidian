@@ -400,8 +400,6 @@
 
   .orbit-thread-reaction[data-mine] {
     background: var(--orbit-chosen);
-    color: var(--orbit-ink);
-    font-weight: 600;
   }
 
   .orbit-thread-latest-wrap {
