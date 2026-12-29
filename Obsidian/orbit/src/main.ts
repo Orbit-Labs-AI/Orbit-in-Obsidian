@@ -5,6 +5,7 @@ import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
+import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { exportHost } from "./contracts/export.ts";
@@ -165,7 +166,7 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
@@ -206,11 +207,21 @@ export default class OrbitPlugin extends Plugin {
       });
       const diagrams = this.#diagrams = createObsidianDiagramAdapter({
         app: this.app,
-        getLanguage: () => services.surroundings.service.language,
+        getLanguage: () => shell.host.language.peek(),
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      const allModules = [...services.modules, pages.module, ...modules];
+      const legacyPaths: readonly string[] = ["Collaboration", "Agent/collaboration", "Orbit/data", "Orbit/store.json"];
+      const storeService = offer(storeInspection, inspectOrbitStore(
+        () => this.#home,
+        allModules,
+        async () => {
+          const checks = await Promise.all(legacyPaths.map(async p => (await this.app.vault.adapter.exists(p)) ? p : null));
+          return checks.filter((p): p is string => p !== null);
+        },
+      ));
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -296,7 +307,6 @@ export default class OrbitPlugin extends Plugin {
 
   async checkDiagrams(target: string) {
     if (this.running) return (await this.running.orbit.me.call(checkDiagrams, { target })).out;
-    if (this.#diagrams) return this.#diagrams.host.check(target);
     throw new Error("Diagrams has not started.");
   }
 

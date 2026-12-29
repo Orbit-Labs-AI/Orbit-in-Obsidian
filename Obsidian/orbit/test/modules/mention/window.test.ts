@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
-import { identityModule } from "../../../src/contracts/identity.ts";
-import { asking, asks, storeSending, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
+import { identityModule, update, updateAgent } from "../../../src/contracts/identity.ts";
+import { asking, asks, storeSending, linkTo, mentionLink, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
 import { offer, questions, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
@@ -14,25 +14,27 @@ import { runsOf, termsKey } from "../../../src/modules/mention/offers.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { mount } from "../../../src/ui/mount.ts";
+import { readLink, registerLinks } from "../../../src/ui/shell/links.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Bench } from "../agent/bench.ts";
 
 const NOTE = "file:k7m2q9xd4p" as Key;
 
 class Window extends Bench {
+  readonly opened: string[] = [];
   asker!: Asker;
   list!: TriggerCode<Row>;
   presses = true;
   get terms(): TermsShown { return new Map([[termsKey({ person: this.orbit.me.me, agent: BUILT_IN }, noWish), runsOf(this.program.current)]]); }
-  constructor(programs: 0 | 1 | 2 = 1, host?: Screens["host"]) {
+  constructor(programs: 0 | 1 | 2 = 1, host?: Screens["host"], kind: "solo" | "team" = "solo") {
     super({ programs, more: [
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
       { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
     ] });
-    const bench = this, seat = { host: host ?? { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
+    const bench = this, seat = { open: async ({ id }: { id: string }) => { this.opened.push(id); }, host: host ?? { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
     const { device } = this, setup = device.setup.bind(device);
-    device.setup = () => { const has = setup(); return { ...has, services: [...has.services ?? [], offer(screens, seat)] }; };
+    device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "Harbour (team)" }, services: [...has.services ?? [], offer(screens, seat)] }; };
   }
   override async open(): Promise<this> {
     await super.open();
@@ -47,7 +49,7 @@ class Window extends Bench {
   }
   async given<T>(point: Point<any, T>): Promise<T> {
     let found: Promise<T> | undefined;
-    this.orbit.me.items(point, ([one]) => { if (one) found = one.load(); });
+    this.orbit.me.items(point, ([one]) => { if (one) found ??= one.load(); });
     await this.pass();
     return await found!;
   }
@@ -71,6 +73,33 @@ test("AlphainO is in the list from the first day, and can be asked once somethin
     const bench = await new Window(programs).open();
     assert.deepEqual((await bench.rowsFor()).map(row => row.is === "agent" && [row.name, row.agent.person, row.agent.agent, row.can]), [["AlphainO", bench.orbit.me.me, BUILT_IN, can]]);
   }
+});
+
+test("the picked agent uses the team owner in the note and distinguishes two local agents on the Send line", { tags: ["mention.choose", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost(), bench = await new Window(1, host, "team").open();
+  try {
+    const asking = { query: "", note: "", where: "short" as const, sends: true, inside: [], signal: new AbortController().signal };
+    const { orbit, list } = bench;
+    assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@AlphainO ");
+    await bench.soon(orbit.me.call(update, { called: "Ada", device: "Studio" }, { press: orbit.press() }));
+    await bench.pass();
+    assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@{Ada@AlphainO} ");
+    await bench.soon(orbit.me.call(updateAgent, { agent: "agent:second", name: "AlphainO" }, { press: orbit.press() }));
+    await bench.pass();
+    const labels = (await bench.rowsFor()).map(row => {
+      const el = win.document.createElement("div");
+      list.show(row, el);
+      return el.querySelector(".suggestion-note")!.textContent!;
+    });
+    assert.match(labels.join(" "), /Ada/);
+    assert.notEqual(labels[0]!.split(" · ")[0], labels[1]!.split(" · ")[0]);
+    const pick = await bench.pick("@AlphainO"), line = win.document.createElement("div");
+    list.strip!([pick], line, () => {}, { text: pick.text, picks: [pick], lapsed: [] });
+    await bench.pass();
+    assert.match(line.textContent!, /AlphainO \(Ada/);
+    assert.doesNotMatch(labels.join(" ") + line.textContent, /agent:second/);
+    assert.equal(bench.program.runs.length, 0);
+  } finally { await bench.device.close(); dispose(); }
 });
 
 test("Send with an agent that was picked writes the comment and asks once; about it stand the comment and its note", { tags: ["mention.ask"] }, async () => {
@@ -106,6 +135,33 @@ test("a stale reply box does not offer a hidden discussion or its task to an age
   assert.ok("failed" in sent);
   assert.deepEqual(offers, []);
   await bench.device.close();
+});
+
+test("a generated name link opens Identity and devices through the read-only shell and never sends", { tags: ["mention.names", "mention.name-button"] }, async () => {
+  const bench = await new Window(1, undefined, "team").open(), { orbit, list } = bench;
+  const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>(), refused: unknown[] = [];
+  registerLinks({ registerObsidianProtocolHandler(action, handler) { handlers.set(action, params => handler({ action, ...params })); } }, [mentionModule], () => orbit, message => refused.push(message));
+  try {
+    await bench.soon(orbit.me.call(update, { called: "Ada [lab]" }, { press: orbit.press() }));
+    await bench.pass();
+    const row = (await bench.rowsFor())[0]!, text = list.text(row, { query: "", note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal })!;
+    const address = /\]\((obsidian:\/\/orbit\?[^()]+)\)/.exec(text)?.[1];
+    assert.ok(address);
+    assert.equal(mentionLink.data.invokes.does, "read");
+    assert.deepEqual(readLink(mentionLink, address), { target: { to: "agent", person: orbit.me.me, agent: BUILT_IN } });
+    const params = Object.fromEntries(new URL(address).searchParams);
+    assert.equal(params.vault, "Harbour (team)");
+    const open = handlers.get("orbit")!;
+    await bench.soon(open(params));
+    assert.deepEqual(bench.opened, ["identity.page"]);
+    assert.deepEqual(refused, []);
+    await bench.soon(open({ ...params, target: JSON.stringify({ to: "agent", person: "somebody-else", agent: BUILT_IN }) }));
+    await bench.soon(open({ ...params, target: JSON.stringify({ to: "agent", person: orbit.me.me, agent: "gone" }) }));
+    await bench.soon(open({ ...params, vault: "Elsewhere" }));
+    assert.equal(refused.length, 3);
+    assert.deepEqual(bench.opened, ["identity.page"]);
+    assert.deepEqual([bench.program.runs.length, bench.stored(), bench.program.asked], [0, 0, 0]);
+  } finally { await bench.device.close(); }
 });
 
 test("a pasted name, an old form and a name that was taken out of the request ask nobody", { tags: ["mention.names", "mention.recipients"] }, async () => {
