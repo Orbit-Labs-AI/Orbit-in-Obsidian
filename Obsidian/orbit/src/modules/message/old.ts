@@ -50,7 +50,7 @@ function readMarks(path: string, text: string, marks: Stored) {
   return true;
 }
 
-function reading(source: OldSource, message: OldMessage, marks: Stored, receipt: unknown): Reading<typeof messages> {
+async function reading(source: OldSource, message: OldMessage, marks: Stored, receipt: unknown): Promise<Reading<typeof messages>> {
   const personal = source.edition === "personal";
   const { key, at, until, by, about, text, title, files } = message;
   const to = message.to.is === "known" ? message.to.names.flatMap(name => target(name, personal)) : [];
@@ -61,7 +61,10 @@ function reading(source: OldSource, message: OldMessage, marks: Stored, receipt:
     if (id && id.length <= 400 && refs.length < limits.about) refs.push(id);
     else words.push(raw);
   };
-  for (const path of about.paths) add(source.file(path, at), path);
+  for (const path of about.paths) {
+    await source.ensure?.(path, at);
+    add(source.file(path, at), path);
+  }
   for (const task of about.tasks) add(`task:${task}`, task);
   for (const decision of about.decisions) add(`decision:${decision}`, decision);
   const delivery = receipt === "submitted" || receipt === "pending" || receipt === "failed" || receipt === "read" ? receipt : null;
@@ -120,7 +123,7 @@ export function oldMessages(context: Pick<Context, "items">): OldKind<typeof mes
       }
       for (const message of decoded.messages) {
         await source.pause();
-        yield reading(source, message, marks, decoded.receipts.get(message.key.slice(8)));
+        yield await reading(source, message, marks, decoded.receipts.get(message.key.slice(8)));
       }
     },
   };

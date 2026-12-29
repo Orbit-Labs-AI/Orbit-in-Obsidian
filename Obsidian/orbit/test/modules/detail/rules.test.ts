@@ -77,7 +77,7 @@ test("the control follows from the type, also of a value that may be missing", (
   throws(() => controlOf(shape({ a: flag() })), /no control/);
 });
 
-test("next and previous follow the list as it was when one opened the item, and end where it ends", () => {
+test("next and previous follow the list as it was when one opened the item, and end where it ends", { tags: ["detail.next"] }, () => {
   const among = ["task:a", "task:b", "task:c"] as const;
   deepStrictEqual([along({ among, anchor: "task:b" }, 1), along({ among, anchor: "task:b" }, -1), along({ among, anchor: "task:c" }, 1), along({ among, anchor: "task:a" }, -1), along({ among: [], anchor: "task:b" }, 1)], ["task:c", "task:a", null, null, null]);
 });
@@ -88,7 +88,7 @@ test("a list on an empty page takes and gives back whole members, each once", ()
   deepStrictEqual(changed([writer, critic], { remove: [{ ...writer }] }), [critic]);
 });
 
-test("a list of any length hands over the neighbours of its item, and that is always taken", () => {
+test("a list of any length hands over the neighbours of its item, and that is always taken", { tags: ["detail.next"] }, () => {
   const all = Array.from({ length: 2_000 }, (_, n): Key => `task:${n}`);
   for (const at of [0, 1, 500, 1_998, 1_999]) {
     const among = amongOf(all, all[at]!);

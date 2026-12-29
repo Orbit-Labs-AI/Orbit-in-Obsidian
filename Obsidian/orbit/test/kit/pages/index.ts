@@ -507,7 +507,7 @@ export class MemoryPages {
       },
       apply: (nextText, options) => {
         if (pane.composing) return false;
-        const changes = minimalChanges(pane.text, nextText);
+        const changes = options.changes ?? minimalChanges(pane.text, nextText);
         if (!changes.length) return true;
         try {
           pane.dispatchInternal({

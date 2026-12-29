@@ -3,8 +3,9 @@ import { oldDevice, oldVersion, type DeviceFiles, type Kept, type OldVersion, ty
 import type { OldDevice } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN } from "../../contracts/identity.ts";
 import { offer, Refusal } from "../../kernel/index.ts";
-import { oldTeamConfig, plain, UUID } from "../../shared/old.ts";
-import { taskPage } from "../../shared/orbit-root.ts";
+import { hiddenEvent, isOldMarker, oldTeamConfig, plain, UUID } from "../../shared/old.ts";
+import { borrow } from "../obsidian-sync/borrowed.ts";
+import { logFolder, taskPage } from "../../shared/orbit-root.ts";
 import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "../host/names.ts";
 import { database, local, type Local } from "../host/local.ts";
 import { keepVersion } from "../host/versions.ts";
@@ -14,20 +15,21 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
   const { vault } = app, { adapter } = vault;
   const instance = app as App & { appId: string };
   const check = physicalVaultCheck(adapter, vault.configDir);
-  const ordinaryNote = (path: string) => /\.md$/i.test(path) && path !== taskPage &&
+  const ordinaryNote = (path: string) => (/\.md$/i.test(path) || who()?.team && isOldMarker(path)) && path !== taskPage &&
     !path.split("/").some(part => part.startsWith(".")) && !isProtectedVaultPath(path, vault.configDir);
   const read = async (path: string) => {
-    if (!oldTeamConfig.test(path) && !ordinaryNote(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
+    const hidden = hiddenEvent.test(path) && who()?.team === true;
+    if (!hidden && !oldTeamConfig.test(path) && !ordinaryNote(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
     const personal = /^Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$)/.test(path);
-    assertVaultPath(path, { configDir: vault.configDir, allowProtected: personal });
+    assertVaultPath(path, { configDir: vault.configDir, allowProtected: personal || hidden });
     const stat = await adapter.stat(path);
     if (!stat) return null;
     if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldVersion.missing);
-    if (personal) {
+    if (personal || hidden) {
       const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
       if (base) {
         const { verifyPhysicalPath } = await import("../desktop/paths.ts");
-        await verifyPhysicalPath(base, path, { configDir: vault.configDir, allowProtected: true });
+        await verifyPhysicalPath(base, path, { configDir: vault.configDir, allowProtected: true, singleLink: true });
       }
     } else await check(path);
     return adapter.read(path);
@@ -58,6 +60,11 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const login = account.me.slice(3);
       return GITHUB_LOGIN.test(login) ? login : null;
     },
+    get activityDevice() {
+      if (this.edition === "team") return null;
+      const id = app.loadLocalStorage("orbit-personal-device");
+      return typeof id === "string" && UUID.test(id) ? id : null;
+    },
     get ids() {
       const keys = [
         ...this.edition === "personal" ? [] : ["orbit-identity-device"],
@@ -65,10 +72,36 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       ];
       return [...new Set(keys.map(key => app.loadLocalStorage(key)).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
     },
+    async inventory() {
+      const found: { where: "storage" | "plugins"; name: string }[] = [];
+      if (instance.appId) for (const key of Object.keys(globalThis.localStorage ?? {})) {
+        const start = instance.appId + "-";
+        if (!key.startsWith(start)) continue;
+        const name = key.slice(start.length);
+        const scoped = /^(orbit-comments-unsent|orbit-projects-outbox)(?::([^:]+)(?::.+)?)?$/.exec(name);
+        if (scoped) {
+          if (scoped[2] === this.login || !this.login && (!scoped[2] || scoped[2] === "me")) found.push({ where: "storage", name: scoped[1]! + ":" });
+        } else if (name.startsWith("orbit-projects:" + (this.login ?? "") + ":")) {
+          found.push({ where: "storage", name: "orbit-projects:" });
+        } else if (/^(?:orbit-(?:tweet-card|cards)-offline|orbit-projects:apiBase|orbit-identity-team|obsidian-git:gitPath)$/.test(name)) {
+          found.push({ where: "storage", name });
+        }
+      }
+      const root = vault.configDir + "/plugins";
+      if (await adapter.exists(root)) for (const folder of (await adapter.list(root)).folders) {
+        const id = folder.slice(root.length + 1);
+        if (!folder.startsWith(root + "/") || !/^(?:orbit-[a-z-]+|obsidian-git)$/.test(id)) continue;
+        for (const base of id === "orbit-sync" ? ["data", "device", "local", "config-state"] : ["data"]) {
+          if (await adapter.exists(folder + "/" + base + ".json")) found.push({ where: "plugins", name: id + "/" + base + ".json" });
+        }
+      }
+      return found;
+    },
     entries,
     async file(plugin, path) {
       const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
-      const personal = path === "data.json" && this.edition !== "team";
+      const activity = /^activity\/([0-9a-f-]{36})\/(?:log\.jsonl|stats\/days\.json)$/.exec(path);
+      const personal = this.edition !== "team" && (path === "data.json" || !!activity && activity[1] === this.activityDevice);
       const pin = this.edition !== "personal" && plugin === "orbit-sync" && path === "signers-pin.json";
       if (!pin && (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!)))) throw new Refusal("forbidden", oldDevice.missing);
       const name = pin ? ".git/orbit-sync/signers-pin.json" : vault.configDir + "/plugins/" + plugin + "/" + path;
@@ -100,7 +133,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     const personal = plain(personalMarker) && personalMarker.schema === 1 && personalMarker.layout === 1 && personalMarker.store === "orbit-personal";
     const teamMarker = account.team ? await marker("Collaboration/store.json") : null;
     const team = account.team && (plain(teamMarker) && teamMarker.schema === 1 && teamMarker.layout === 2 ||
-      await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events"));
+      await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events") || await adapter.exists(".orbit-collab/events"));
     return team || personal ? { team, personal } : null;
   };
   const old: OldVersion = {
@@ -122,7 +155,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const people = plain(roster) && Array.isArray(roster.members) ? roster.members.flatMap((member: unknown) =>
         plain(member) && typeof member.id === "string" && GITHUB_LOGIN.test(member.id) ?
           [{ login: member.id, ...(typeof member.label === "string" && { label: member.label }) }] : []) : [];
-      const paths = function* () {
+      const paths = async function* () {
         for (const file of vault.getFiles()) {
           signal.throwIfAborted();
           const p = file.path;
@@ -131,6 +164,16 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
           } else if (p.startsWith("Orbit/")) {
             if (personal && /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/.test(p)) yield p;
           } else if (ordinaryNote(p)) yield p;
+        }
+        const root = ".orbit-collab/events";
+        if (team && await adapter.exists(root)) {
+          const top = await adapter.list(root);
+          for (const path of top.files) if (hiddenEvent.test(path)) yield path;
+          for (const folder of top.folders) {
+            signal.throwIfAborted();
+            if (!/^\.orbit-collab\/events\/[a-z0-9_-]+$/i.test(folder)) continue;
+            for (const path of (await adapter.list(folder)).files) if (hiddenEvent.test(path)) yield path;
+          }
         }
       };
       const store = team ? personal ? "mixed" : "team" : "personal";
@@ -142,10 +185,15 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
 
 interface Legacy {
   hasUnsavedWork?(): boolean;
+  verifiedIdentity?: { login: string; stamp: string };
   api?: {
+    getActor?(): string | null;
     status?(): {
       state: string; running?: boolean; paused?: unknown; unpushed?: number; ahead?: number; conflicts?: number;
       holds?: { dead?: boolean }[]; heldTotal?: number; skipped?: unknown[];
+      config?: { state: string; pending?: unknown[] };
+      teamLayoutPending?: boolean;
+      accountTabsPending?: boolean;
     };
   };
 }
@@ -156,6 +204,33 @@ type Manager = {
   enabledPlugins: Set<string>;
   loadPlugin(id: string, ...args: unknown[]): Promise<unknown>;
 };
+
+async function gitHandoff(root: string, path: string, signal: AbortSignal) {
+  const { openGit, GitError } = await import("../desktop/git/index.ts");
+  const blocked = (en: string, zh: string) => ({ ready: false, sent: false, local: false, follows: false, problem: { en, zh } });
+  const repo = await openGit(root, signal).catch(error => {
+    if (error instanceof GitError && error.kind === "shallow") return null;
+    throw error;
+  });
+  if (!repo) return blocked("Fetch the full history of this shallow Git clone before switching.", "请先获取这个 Git 浅克隆的完整历史记录，再切换插件。");
+  try {
+    const settings = await repo.settings(signal);
+    const { remote, branch, noUpstream, excludes, ignoreCase } = settings;
+    const sample = logFolder + "sample.jsonl";
+    const ignored = await repo.ignored([path, sample], { signal, excludes, ignoreCase });
+    if (!branch) return blocked("Check out a Git branch before switching.", "请先检出一个 Git 分支，再切换插件。");
+    if (ignored.includes(sample)) return blocked("Remove the Git exclusion for the Orbit-Ob records folder before switching.", "请先取消 Git 对 Orbit-Ob 记录文件夹的忽略规则，再切换插件。");
+    if (noUpstream) return blocked("Choose an upstream for the current Git branch before switching.", "请先为当前 Git 分支选择上游，再切换插件。");
+    if (!remote) return { ready: true, sent: true, local: true, follows: false };
+    const tracked = "refs/remotes/" + remote.name + "/" + remote.branch;
+    const head = await repo.head(signal);
+    let upstream: string | undefined;
+    for await (const ref of repo.refs(signal)) if (ref.name === tracked) { upstream = ref.oid; break; }
+    if (!upstream) return blocked("Fetch the upstream of the current Git branch before switching.", "请先获取当前 Git 分支的上游版本，再切换插件。");
+    const sent = upstream === head && !await repo.pendingFiles(settings, signal);
+    return { ready: true, sent, local: ignored.includes(path), follows: true };
+  } finally { await repo.dispose(); }
+}
 
 export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport, prepare?: () => Promise<void>) {
   const { plugins, appId, hotkeyManager, internalPlugins, commands } = app as App & {
@@ -177,6 +252,21 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     try { return await work(local(db, "transfer/" + appId, failed)); }
     finally { db.close(); }
   };
+  const native = borrow(app, () => globalThis.navigator?.onLine !== false);
+  const legacy = () => {
+    if (!live().includes("orbit-sync")) return null;
+    try { return plugins.plugins["orbit-sync"]?.api?.status?.(); }
+    catch { return undefined; }
+  };
+  const pending = (s: ReturnType<typeof legacy>) => s !== null && (!s || !!(s.running || s.paused || s.unpushed || s.ahead || s.heldTotal || s.conflicts ||
+    s.skipped?.length || s.holds?.some(hold => !hold.dead) || s.config?.pending?.length || s.teamLayoutPending || s.accountTabsPending || !["synced", "off"].includes(s.state)));
+  const list = config + "/community-plugins.json";
+  const details = async () => ({
+    team: (await workspace(adapter, config, vault.getName())).kind === "team",
+    git: await adapter.exists(".git"),
+    sync: !!(internalPlugins?.plugins.sync?.enabled && internalPlugins.plugins.sync.instance?.vaultId),
+    policy: await adapter.exists("Tools/obsidian/sync.json"),
+  });
   const key = config + "/previous-plugins";
   return {
     config, installed, live, read, support, desktop: !!fs.getBasePath,
@@ -199,17 +289,27 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     current: () => !signal.aborted,
     exists: (path: string) => adapter.exists(path),
     unsupported: () => /^0\.0\.1(?:$|[+-])/.test(plugins.manifests["orbit-personal"]?.version ?? ""),
-    async details() {
-      const native = internalPlugins?.plugins.sync;
-      return {
-        team: (await workspace(adapter, config, vault.getName())).kind === "team",
-        git: await adapter.exists(".git"), sync: !!(native?.enabled && native.instance?.vaultId),
-        policy: await adapter.exists("Tools/obsidian/sync.json"),
-      };
+    details,
+    confirmedLogin() {
+      const identity = plugins.plugins["orbit-identity"], verified = identity?.verifiedIdentity;
+      return verified?.stamp && verified.login === identity?.api?.getActor?.() ? verified.login : null;
+    },
+    async readiness() {
+      const channels = await details();
+      const repository = channels.git && fs.getBasePath ? await gitHandoff(fs.getBasePath(), list, signal).catch(() => null) : null;
+      return { ...channels, repository, live() {
+        const s = legacy(), active = internalPlugins?.plugins.sync?.enabled;
+        const phase = active ? native.check().reason : "not-set-up";
+        return {
+          native: phase === "not-set-up" ? "off" : phase,
+          legacy: s === null || s?.state === "off" ? "off" : s?.state === "synced" ? "settled" : s?.state === "syncing" ? "working" : "unknown",
+          pending: pending(s),
+          sharesList: !!(active && phase !== "not-set-up" && native.check(list, 1).reason !== "excluded"),
+        };
+      } };
     },
     oldSyncActive() {
-      if (!live().includes("orbit-sync")) return false;
-      const s = plugins.plugins["orbit-sync"]?.api?.status?.();
+      const s = legacy();
       return !!s && s.state !== "off";
     },
     busy() {
@@ -222,11 +322,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
       for (const [id, plugin] of Object.entries(plugins.plugins)) {
         if (id.startsWith("orbit-") && plugin.hasUnsavedWork?.()) return plugins.manifests[id]?.name ?? id;
       }
-      if (live().includes("orbit-sync")) {
-        const s = plugins.plugins["orbit-sync"]?.api?.status?.();
-        if (!s || s.running || s.paused || s.unpushed || s.ahead || s.heldTotal || s.conflicts || s.skipped?.length
-          || s.holds?.some(hold => !hold.dead) || !["synced", "off"].includes(s.state)) return "Orbit Sync";
-      }
+      if (pending(legacy())) return "Orbit Sync";
       return "";
     },
     local(matches: (key: string) => boolean) {

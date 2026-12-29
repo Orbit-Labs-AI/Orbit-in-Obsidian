@@ -3,7 +3,7 @@ import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
-declare const orbit: Bench;
+declare const orbit: Bench & { wear(theme: string, size: string): void };
 type Task = { title: string; owner: string; note: string };
 type Writes = { sent: Task[]; finish: (() => void) | null; fail: ((error: Error) => void) | null };
 declare const writes: Writes;
@@ -512,7 +512,7 @@ export const dialog: readonly Proof[] = [
       orbit.clear();
       orbit.speak("zh");
       orbit.wear("default-light", "16");
-      orbit.host.hands.value = { form: "computer", keyboard: "keys" };
+      (orbit.host.hands as unknown as { value: { form: string; keyboard: string } }).value = { form: "computer", keyboard: "keys" };
       orbit.stand("narrow-dialog", () => null, "width:320px");
       orbit.openDialog(orbit.grounds.get("narrow-dialog")!, orbit.lives.get("narrow-dialog")!, { key: "proof:join", title: ["合并笔记", "Join notes"], start: {}, draw: () => [] });
     });

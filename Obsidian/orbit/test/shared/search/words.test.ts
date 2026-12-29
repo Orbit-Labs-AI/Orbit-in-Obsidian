@@ -228,7 +228,7 @@ const native: [string, string][] = [
   ["line:(/red/ /blue/)","LS"],
 ];
 
-test("Obsidian's built-in search and the same questions on five synthetic notes agree", () => {
+test("Obsidian's built-in search and the same questions on five synthetic notes agree", { tags: ["search.operators"] }, () => {
   const different: string[] = [];
   for (const [query, expected] of native) {
     const read = readQuestion(query, false);
@@ -253,7 +253,7 @@ test("model inputs use only free words from valid queries, just like the isolate
   assert.equal(freeWords("blue linked-from:(a b)", false), "");
 });
 
-test("heading, links and linked-from stay scoped to their own evidence", () => {
+test("heading, links and linked-from stay scoped to their own evidence", { tags: ["search.operators"] }, () => {
   const linked = (path: string) => sheets.find(s => s.path === path)?.links ?? [];
   const matches = (words: string) => sheets.filter(s => readQuestion(words, false).test(s, linked)).map(s => s.title);
   assert.deepEqual(matches("heading:Green"), ["North", "Log"]);
@@ -264,7 +264,7 @@ test("heading, links and linked-from stay scoped to their own evidence", () => {
   assert.deepEqual(matches("linked-from:Unknown"), []);
 });
 
-test("half-typed input stays open, closed errors point to the problem in both languages", () => {
+test("half-typed input stays open, closed errors point to the problem in both languages", { tags: ["search.operators"] }, () => {
   for (const query of ['"unclosed', "(-river", "river OR", "path:", "[score:>7", "-", "/unclosed", "tag:(", "word\\"]) {
     const wrong = readQuestion(query, false).wrong;
     assert.equal(wrong?.open, true, query);
@@ -277,7 +277,7 @@ test("half-typed input stays open, closed errors point to the problem in both la
   }
 });
 
-test("a removable condition spans a whole operator, group and negation rather than each word inside", () => {
+test("a removable condition spans a whole operator, group and negation rather than each word inside", { tags: ["search.operators"] }, () => {
   const query = '  river -line:(red blue) path:"Harbor/"  ';
   const read = readQuestion(query, false);
   assert.deepEqual(read.conditions.map(c => [query.slice(c.from, c.to), c.not]), [["river", false], ["-line:(red blue)", true], ['path:"Harbor/"', false]]);

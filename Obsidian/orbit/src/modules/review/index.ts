@@ -1,5 +1,6 @@
 import { talk } from "./talk.ts";
 import { watchPoint } from "../../shared/points.ts";
+import { oldReviews, takeReview } from "./old.ts";
 import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { members as membersPoint } from "../../contracts/identity.ts";
@@ -43,6 +44,7 @@ const makeReview = (given?: Roster) => implement(reviewModule, context => {
 
   return {
     operations: {
+      importTeam: takeReview, importSolo: takeReview,
       keepSeen: recordShown(context),
       ...asking(context, reads),
       ...deciding(context, reads),
@@ -59,6 +61,7 @@ const makeReview = (given?: Roster) => implement(reviewModule, context => {
       "review.counted": countedReviews(reads),
       "review.draft-place": reviewDraftPlace(context, names, () => register.now, opener),
       "review.item": page(context, reads, names),
+      "review.old": oldReviews,
       "review.reference": reviewReferences(reads),
       "review.ties": reviewTies(context, reads),
       "review.waiting": waitingReviews(context, reads, names),
