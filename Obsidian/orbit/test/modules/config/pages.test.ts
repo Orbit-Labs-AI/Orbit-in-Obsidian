@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { assertLocalBudget } from "../../kit/timing.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
@@ -391,7 +392,45 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
-  test("Section 10 DOM cost budgets: at most 1 explain per setting on open, 1 sentence redrawn on edit, 0 listeners after close", async () => {
+  test("a repair sees a lock that just arrived; an unavailable check leaves no empty introduction", async () => {
+    const screen = await openBlank();
+    try {
+      const result = await screen.run(async (rows: readonly RawRegisterRow[]) => {
+        const { orbit, configHarness: harness } = window as any;
+        orbit.speak("en");
+        const { modules } = harness.buildSettingsFromRows(rows, ["card.fetch-online", "split.section-property"]);
+        const workspace = { kind: "team", role: "maintainer", name: "Research" };
+        const stand = harness.createBrowserStandin({ workspace, modules, teamSuggested: { "card.fetch-online": false } });
+        const now = harness.search(), box = document.body.appendChild(document.createElement("div"));
+        const stop = harness.drawSearch(orbit.host, {
+          stay: stand.stay, now, mod: "⌘", tab: { settle() {} }, env: () => ({ workspace, form: "computer" }),
+          modules: () => modules, pages: () => new Map([["writing", ""], ["files", ""]]), commands: () => [],
+        })(box);
+        const frame = () => new Promise<void>(done => requestAnimationFrame(() => done()));
+        now.query.value = "网页卡片不出来";
+        await frame();
+        const repair = () => box.querySelector<HTMLButtonElement>(".orbit-setting-cause button")!;
+        const ready = repair().getAttribute("aria-disabled");
+        stand.lockOnly("card.fetch-online", false, { by: { id: "lin", name: "Lin" }, at: 0 });
+        repair().click();
+        await frame();
+        const disabled = repair().getAttribute("aria-disabled"), reason = box.querySelector<HTMLElement>(".orbit-setting-cause")!.innerText;
+        now.query.value = "文件不见了";
+        await frame();
+        const empty = box.querySelector<HTMLElement>(".orbit-setting-cause")!.innerText;
+        stop();
+        return { ready, disabled, reason, empty, writes: stand.stats.updateCalls.length };
+      }, RAW_ROWS);
+      assert.deepEqual([result.ready, result.disabled, result.writes], [null, "true", 0]);
+      assert.match(result.reason, /Lin/);
+      assert.match(result.empty, /No cause was found\./);
+      assert.doesNotMatch(result.empty, /looked at/);
+    } finally {
+      await screen.close();
+    }
+  });
+
+  test("Section 10 DOM cost budgets: at most 1 explain per setting on open, 1 sentence redrawn on edit, 0 listeners after close", async t => {
     const screen = await openBlank();
     try {
       const report = await screen.run(async (rows: readonly RawRegisterRow[]) => {
@@ -438,7 +477,7 @@ describe("config settings pages in Chrome", () => {
       }, RAW_ROWS);
 
       assert.equal(report.readsBeforeOpen, 0);
-      assert.ok(report.defMs < 20, `definitions took ${report.defMs} ms`);
+      assertLocalBudget(t, report.defMs, 20, "settings definitions");
       for (const count of Object.values(report.explainOnOpen) as number[]) {
         assert.ok(count <= 1, `expected <= 1 explain on open, got ${count}`);
       }

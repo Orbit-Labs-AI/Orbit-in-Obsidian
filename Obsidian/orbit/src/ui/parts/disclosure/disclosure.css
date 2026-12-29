@@ -5,9 +5,10 @@
 
   .orbit-disclosure-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 4px 12px;
   }
 
   .orbit-disclosure-head > .orbit-unfolding-action {
@@ -16,7 +17,7 @@
 
   @media (hover: none) {
     .orbit-disclosure-head > .orbit-unfolding-action {
-      margin-inline-end: -10px;
+      margin-inline-end: 0;
     }
   }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignTask, createTask, deleteTask, finishTask, getTask, restoreTask, splitTask, submitTask, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { assignTask, createTask, deleteTask, finishTask, getTask, listTasks, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Team, helper, only, people, taskModules, two } from "./fixture.ts";
@@ -131,4 +131,50 @@ test("the submitting agent follows the writer identity of me, never a matching r
     await mac.close();
     await phone.close();
   }
+});
+
+test("names with leading or trailing spaces are rejected instead of stored verbatim", async () => {
+  const { alice, key } = await two();
+  await assert.rejects(alice.me(setAcceptor, { tasks: [key], acceptor: " me " }), only("unknown-person"));
+  await assert.rejects(alice.me(setAcceptor, { tasks: [key], acceptor: " gh-bob " }), only("unknown-person"));
+  await assert.rejects(alice.me(setPermission, { tasks: [key], add: [" gh-bob "] }), only("unknown-person"));
+  await assert.rejects(alice.me(assignTask, { tasks: [key], add: [{ to: "person", person: " me " }] }), only("unknown-person"));
+  await assert.rejects(alice.me(createTask, { title: "Bad", assignees: [{ to: "person", person: " gh-bob " }] }), only("unknown-person"));
+});
+
+test("re-adding a member in a team replaces legacy raw me in task editors so every device reads it", async () => {
+  const { all: [alice, , phone], meet, world } = await people("gh-alice", "gh-bob", "gh-alice");
+  const key = (await alice!.me(createTask, { title: "Legacy" })).out.tasks[0]!;
+  const table = alice!.orbit.store.table(tasks);
+  await world.finish(alice!.orbit.store.commit({
+    by: { person: "gh-alice" }, via: "window", op: "task.permission",
+    do: [table.change(key, { "editors/me": true })],
+  }));
+  await meet();
+  assert.deepEqual(phone!.get(key).editors, ["me"]);
+  await alice!.me(setPermission, { tasks: [key], add: ["gh-alice"] });
+  await meet();
+  assert.deepEqual(phone!.get(key).editors, ["gh-alice"]);
+});
+
+test("an imported task without a known author or time never credits its importer and reports unknown time cleanly", async () => {
+  const world = new World(), team = new Team(world, [...taskModules], "gh-bob");
+  const orbit = await team.open();
+  await world.finish(orbit.part("task").start());
+  const key = "task:old-unknown" as TaskKey;
+  const set = { title: "Old words", status: "in-review", priority: "none", rank: "m", archived: false, editing: "asker" };
+  const sum = await orbit.store.hash(["old.md", null, null, null, set]);
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-bob" }, via: "window", op: "task.import",
+    do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum } }],
+  }));
+  assert.deepEqual(orbit.me.get(tasks, key)!.$.made.old?.broughtBy, { person: "gh-bob" });
+  assert.equal(orbit.me.get(tasks, key)!.$.made.by, undefined);
+  await assert.rejects(world.finish(orbit.me.call(updateTask, { tasks: [key], set: { title: "Claimed" } })), only("not-allowed"));
+  const { out } = await world.finish(orbit.me.call(getTask, { task: key }));
+  assert.equal(out.fields?.created, null);
+  assert.equal(out.people, null);
+  const listed = await world.finish(orbit.me.call(listTasks, { filters: { created: [null] } }));
+  assert.deepEqual(listed.out.tasks.map(one => one.key), [key]);
+  await team.close();
 });

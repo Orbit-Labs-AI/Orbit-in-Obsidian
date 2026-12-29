@@ -101,7 +101,7 @@ test("via note always needs a person's single-use Gesture and inNotes, whatever 
   await world.finish(alice.orbit.store.commit({ by: { person: "alice", agent: { id: "bot" } }, via: "note", op: fromNoteMay.id, do: [{ in: rows.id, id: "row:forged1", made: true, seen: [], set: { title: "bot" } }] }));
   await world.finish(alice.orbit.store.commit({ by: { person: "alice" }, via: "note", op: notInNotes.id, do: [{ in: rows.id, id: "row:forged2", made: true, seen: [], set: { title: "secret" } }] }));
   for (const d of [alice, bob]) await world.finish(hub.meet(d, "sync"));
-  strictEqual(peer.me.get(rows, "row:forged1")?.$.last.by.agent?.id, "bot");
+  strictEqual(peer.me.get(rows, "row:forged1")?.$.last.by?.agent?.id, "bot");
   strictEqual(peer.me.get(rows, "row:forged2")?.title, "secret");
 
   await alice.close();
@@ -180,7 +180,7 @@ test("declarations carry stable register kinds, own way IDs, bilingual collectio
   deepStrictEqual(sig.name, { en: "Changed", zh: "已变化" });
 });
 
-test("eager points load contributors before first use and order items by order then id", async () => {
+test("eager points load contributors before first use and order items by order then id", { tags: ["runtime.service-registry"] }, async () => {
   const triggers = point<{ readonly key: string }, () => string>({ id: "ed.trigger", feature: "ed.trig", eager: true });
   const host = contract({ id: "ed", name: zh("Editor", "编辑器"), what: zh("Editor", "编辑器"), points: [triggers] });
   const modA = contract({

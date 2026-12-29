@@ -55,5 +55,5 @@ export async function writeWhole(disk: Disk, path: string, text: string): Promis
   await disk.write(part, text);
   await disk.flush(part);
   await disk.rename(part, path);
-  await disk.flush(folder);
+  try { await disk.flush(folder); } catch { await disk.flush(folder); }
 }
