@@ -6,7 +6,7 @@ import { Log } from "./log.ts";
 import { personal, refers, separate } from "./private.ts";
 import { Refusal } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { Table, type DeviceAnswer } from "./table.ts";
+import { Table, type DeviceAnswer, type Recovery } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
@@ -405,7 +405,7 @@ export class Store {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
         zh: "无法读取本机设置。请重新打开工作空间后再修改。",
       });
-      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
+      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText(), undefined, table.recovery);
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
@@ -554,7 +554,7 @@ export class Store {
       }
       const ready: Table[] = [];
       for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
-        const table = new Table(old.of, this.#order);
+        const table = new Table(old.of, this.#order, old.recovery);
         table.replay(acts);
         ready.push(table);
       }
@@ -568,7 +568,7 @@ export class Store {
     }, request?.stop);
   }
 
-  load(of: AnyCollection): Promise<void> {
+  load(of: AnyCollection, recovery?: Recovery): Promise<void> {
     if (this.has(of)) return Promise.resolve();
     return this.#work.do([IMAGES], "now", async () => {
       if (this.has(of)) return;
@@ -590,7 +590,7 @@ export class Store {
           reason = `cannot be read: ${readFailed instanceof Error ? readFailed.message : String(readFailed)}`;
         } else if (text !== undefined) {
           try {
-            table = Table.from(of, await this.#unwrapDevice(text));
+            table = Table.from(of, await this.#unwrapDevice(text), undefined, recovery);
           } catch (error) {
             reason = error instanceof Error && error.message === "checksum" ? "is cut or was changed" : "malformed device records";
           }
@@ -604,7 +604,7 @@ export class Store {
           try {
             const backupText = await local.read(backupPath);
             if (backupText !== undefined) {
-              table = Table.from(of, await this.#unwrapDevice(backupText));
+              table = Table.from(of, await this.#unwrapDevice(backupText), undefined, recovery);
               if (!reason) {
                 this.#deviceUnread.set(path, "missing primary file; recovered from backup");
                 this.#work.report(path, new Refusal("failed", `${path}: recovered from backup`));
@@ -617,14 +617,14 @@ export class Store {
         }
         if (name === "config.device-settings" && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
         else this.#unavailable.delete(name);
-        table ??= new Table(of);
+        table ??= new Table(of, undefined, recovery);
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
         if (table.last) this.#n = Math.max(this.#n, table.last.n);
         return;
       }
       const image = this.#images.get(name);
-      let table = new Table(of, this.#order), restored = false;
+      let table = new Table(of, this.#order, recovery), restored = false;
       if (image && image.print === table.print) try {
         const text = image.file ? await local.read(image.file) : "";
         if (text !== undefined) {
@@ -645,7 +645,7 @@ export class Store {
       if (!restored) {
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(name);
-        table = new Table(of, this.#order);
+        table = new Table(of, this.#order, recovery);
         const acts: Act[] = this.#during = [];
         try {
           for await (const batch of this.log.all(() => this.#retry.add(name))) {

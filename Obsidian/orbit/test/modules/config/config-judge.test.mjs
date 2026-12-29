@@ -69,6 +69,16 @@ test("B: an out-of-range value from a previous build has the same last-good fall
   await second.open();
   assert.equal(second.orbit.me.get(settings, "reader").values[current.id], 1600);
   assert.equal(second.orbit.me.setting(current), first.orbit.me.setting(current));
+  await update(old, "team", older, 1700);
+  await sync(hub, old, first, second);
+  assert.equal(second.orbit.me.setting(current), 880);
+  await update(old, "team", older, null);
+  await update(old, "team", older, 1800);
+  await sync(hub, old, first, second);
+  assert.equal(first.orbit.me.setting(current), current.normal);
+  await second.close();
+  await second.open();
+  assert.equal(second.orbit.me.setting(current), current.normal);
 });
 
 const { config, keepOwnAppearance, sharedObsidian } = await import("../../../src/contracts/config.ts");

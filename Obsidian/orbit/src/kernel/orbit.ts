@@ -189,7 +189,6 @@ export class Orbit {
   readonly #settingLoop = new SettingLoop(3, 3_600_000);
   readonly #remoteSettings = new Set<string>();
   readonly #pendingAuto = new Map<string, { readonly before: unknown; readonly remote: boolean }>();
-  readonly #lastGood = new Map<string, { readonly value: unknown; readonly wrote: Stamp | null }>();
   readonly #corruptReported = new Set<string>();
 
   private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
@@ -348,8 +347,18 @@ export class Orbit {
       await this.host.local.remove(file);
     }
     await this.#gate.open();
-    await this.store.load(settings);
-    await this.store.load(deviceSettings);
+    const declared = new Map<string, Setting>();
+    for (const part of this.#parts.values()) for (const [name, option] of options(part.of)) {
+      if ("kind" in option) declared.set(name, option);
+    }
+    const schema = [...declared].map(([id, item]) => [id, item.type.json, item.for, item.locks]);
+    for (const table of [settings, deviceSettings]) await this.store.load(table, {
+      schema,
+      accepts: (path, raw) => {
+        const name = path.slice(path.indexOf("/") + 1), of = declared.get(name);
+        return !of || this.#safeValue(of, raw, table === settings) !== undefined;
+      },
+    });
     this.#apply();
     await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards === true).map(part => part.start()));
     let ready = false;
@@ -577,6 +586,11 @@ export class Orbit {
     catch { return undefined; }
   }
 
+  #safeValue<T>(of: Setting<T>, raw: unknown, shared: boolean): T | undefined {
+    const value = this.#validValue(of, of.id, raw);
+    return shared && value !== undefined && hasBlockedSharedValue(of.id, value) ? undefined : value;
+  }
+
   #validLock<T>(of: { readonly type: Setting<T>["type"]; readonly for?: string; readonly locks?: readonly T[] }, name: string, raw: unknown): T | undefined {
     const value = this.#validValue(of, name, raw);
     return value !== undefined && settingLockAllowed(of, value) ? value : undefined;
@@ -609,38 +623,21 @@ export class Orbit {
     const readLayer = (table: typeof settings | typeof deviceSettings, id: string, field: "values" | "locks") => {
       const path = `${field}/${of.id}`, layerKey = this.#settingLoopKey(table.id, id, path);
       const heads = this.store.has(table) ? this.store.table(table).heads(id, path) : [];
-      let sawCorrupt = false;
+      let fallback: { value: T; wrote: Stamp } | undefined;
       for (const head of heads) {
-        if (head.unreadable) {
-          sawCorrupt = true;
-          this.#reportCorrupt(layerKey, head.stamp.act, of.id, field);
-          continue;
-        }
-        if (head.value === null || head.value === undefined) {
-          if (!sawCorrupt) this.#lastGood.delete(layerKey);
-          return undefined;
-        }
-        const checked = this.#validValue(of, of.id, head.value);
+        if (!head.unreadable && head.value === null) return;
+        const checked = head.unreadable ? undefined : this.#safeValue(of, head.value, table === settings);
         if (checked === undefined) {
-          sawCorrupt = true;
           this.#reportCorrupt(layerKey, head.stamp.act, of.id, field);
+          if (!fallback && head.prior) {
+            const prior = this.#safeValue(of, head.prior.value, table === settings);
+            if (prior !== undefined && (field !== "locks" || settingLockAllowed(of, prior))) fallback = { value: prior, wrote: head.prior.stamp };
+          }
           continue;
         }
-        if (table === settings && hasBlockedSharedValue(of.id, checked)) {
-          sawCorrupt = true;
-          this.#reportCorrupt(layerKey, head.stamp.act, of.id, field);
-          continue;
-        }
-        if (field === "locks" && !settingLockAllowed(of, checked)) continue;
-        const good = { value: checked, wrote: head.stamp };
-        this.#lastGood.set(layerKey, good);
-        return good;
+        if (field !== "locks" || settingLockAllowed(of, checked)) return { value: checked, wrote: head.stamp };
       }
-      if (sawCorrupt) {
-        const fallback = this.#lastGood.get(layerKey);
-        if (fallback) return { value: fallback.value as T, wrote: fallback.wrote };
-      }
-      return undefined;
+      return fallback;
     };
     const held = this.#isSettingHeld(module, of.id, mineId) ? { held: true as const } : {};
     if (of.for === "device") {
