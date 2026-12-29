@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Orbit: card draw</title>
+<link rel="stylesheet" href="/test/ui/host/elements.css">
+<link rel="stylesheet" href="/styles.css">
+<style>
+  html, body { margin: 0; padding: 0; background: var(--background-primary); color: var(--text-normal); }
+  #place { padding: 16px; display: flex; flex-direction: column; gap: 16px; box-sizing: border-box; }
+  .card-demo-slot { width: 100%; max-width: var(--demo-width, 100%); box-sizing: border-box; }
+</style>
+<body>
+<div id="place"></div>
+<script type="module">
+import { start } from "./page.ts";
+await start();
+</script>
