@@ -55,6 +55,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
   });
 
   const marksExtension = createNoteMarksExtension({
+    calls,
     isActive,
     contributors: getNoteMarks,
     registerPane(handle) {
@@ -77,7 +78,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
   });
 
-  const readingHost = createNoteReadingHost(isActive, getNoteMarks);
+  const readingHost = createNoteReadingHost(isActive, getNoteMarks, calls);
 
   return {
     extension: [picksHost.extension, marksExtension, panelsExtension],

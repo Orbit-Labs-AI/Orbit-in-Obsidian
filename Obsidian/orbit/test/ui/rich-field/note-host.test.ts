@@ -229,6 +229,9 @@ class MiniEl extends MiniNode {
     return out;
   }
 
+  getClientRects(): DOMRect[] {
+    return [this.rect];
+  }
   getBoundingClientRect(): DOMRect {
     return this.rect;
   }
@@ -248,6 +251,8 @@ class MiniEvent {
   shiftKey = false;
   isComposing = false;
   keyCode = 0;
+  clientX = 25;
+  clientY = 32;
 
   constructor(type: string, init: Partial<MiniEvent> = {}) {
     this.type = type;
@@ -769,8 +774,155 @@ test(
   },
 );
 
+function readingFixture(contributors: ContributedNoteMarks[], faults: string[] = []) {
+  const doc = new MiniDoc("marks");
+  const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+  host.activate({ triggers: () => [], noteMarks: () => contributors, notePanels: () => [], isSuggestOpen: () => false });
+  let reads = 0;
+  function render(text: string, visible: string, line = 0) {
+    const el = doc.createElement("div");
+    el.appendChild(doc.createTextNode(visible));
+    host.postProcessor(el as unknown as HTMLElement, {
+      sourcePath: "Test.md",
+      getSectionInfo: () => { reads++; return { text, lineStart: line, lineEnd: line }; },
+      addChild() {},
+    } as unknown as MarkdownPostProcessorContext);
+    return el;
+  }
+  return { render, reads: () => reads, host };
+}
+
+test("Reading view counts occurrences inside the source block and warns on ambiguity", { tags: ["editor.live-field"] }, () => {
+  const { render, host } = readingFixture([{
+    id: "passage", data: {}, code: { watch(h) {
+      h.set([{ id: "third", from: 17, to: 21 }, { id: "lost", from: 22, to: 28 }], h.version);
+      return () => {};
+    } },
+  }]);
+  const source = "plan\nplan *plan* plan\nabsent";
+  const el = render(source, "plan plan plan", 1);
+  assert.equal((el.childNodes[0] as MiniText).textContent, "plan plan ");
+  assert.equal(el.querySelector(".orbit-note-mark")?.textContent, "plan");
+  const replaced = render(source, "something else", 2);
+  assert.equal(replaced.querySelectorAll(".orbit-note-mark").length, 0);
+  assert.equal(replaced.getAttribute("data-orbit-tone"), "warn");
+  host.deactivate();
+  assert.equal(replaced.getAttribute("data-orbit-tone"), null);
+});
+
+test("Reading view invalidates old positions before notification and rejects late answers", { tags: ["editor.live-field"] }, () => {
+  const faults: string[] = [];
+  let seen!: NoteMarkHost;
+  const changes: unknown[] = [];
+  const { render, host } = readingFixture([{
+    id: "passage", data: {}, code: { watch(h) {
+      seen = h;
+      h.set([{ id: "word", from: 0, to: 3 }], h.version);
+      return h.onChange((spans, step) => changes.push([h.slice(0, h.length), spans, step]));
+    } },
+  }], faults);
+  const first = render("one", "one");
+  const old = seen.version;
+  const second = render("new one", "new one");
+  assert.deepEqual(changes, [["new one", [{ from: 0, to: 7 }], undefined]]);
+  assert.equal(seen.set([{ id: "word", from: 0, to: 3 }], old), false);
+  assert.deepEqual(faults, ["passage.set"]);
+  for (const el of [first, second]) assert.equal(el.querySelectorAll(".orbit-note-mark").length, 0);
+  seen.set([{ id: "word", from: 4, to: 7 }], seen.version);
+  assert.equal(second.querySelector(".orbit-note-mark")?.textContent, "one");
+  host.deactivate();
+});
+
+test("a megabyte note with no Reading contributors never requests source", { tags: ["editor.live-field"] }, () => {
+  const { render, reads, host } = readingFixture([]);
+  render("x".repeat(1_000_000), "x");
+  assert.equal(reads(), 0);
+  host.deactivate();
+});
+
+test("a new Reading block never redraws marks in earlier blocks of a megabyte note", { tags: ["editor.live-field"] }, () => {
+  const line = "x".repeat(249);
+  const source = (line + "\n").repeat(4000);
+  const { render, host } = readingFixture([{
+    id: "cost", data: {}, code: { watch(h) {
+      h.set(Array.from({ length: 200 }, (_, i) => ({ id: String(i), from: i * 5000, to: i * 5000 + 4 })), h.version);
+      return () => {};
+    } },
+  }]);
+  const first = render(source, line);
+  const mark = first.querySelector(".orbit-note-mark");
+  assert.ok(mark);
+  let count = 1;
+  for (let i = 1; i < 4000; i++) {
+    count += render(source, line, i).querySelectorAll(".orbit-note-mark").length;
+    assert.ok(first.querySelector(".orbit-note-mark") === mark, "first mark replaced");
+  }
+  assert.equal(count, 200);
+  host.deactivate();
+});
+
+test("a failed watcher leaves neither marks nor subscriptions in either view", { tags: ["editor.live-field"] }, async () => {
+  const faults: string[] = [];
+  const { render, host } = readingFixture([{
+    id: "broken", data: {}, code: { watch(h) {
+      h.set([{ id: "half", from: 0, to: 3 }], h.version);
+      h.onChange(() => faults.push("leaked"));
+      throw new Error("boom");
+    } },
+  }], faults);
+  const reading = render("one", "one");
+  const pane = new NotePaneHarness("one", host.extension, { note: "Test.md" });
+  await flushMicrotasks();
+  assert.equal(pane.collectDecorations().marks.length, 0);
+  pane.dispatch({ changes: { from: 0, insert: "new " } });
+  assert.deepEqual(faults, ["broken.watch"]);
+  assert.equal(pane.collectDecorations().marks.length, 0);
+  assert.equal(reading.querySelectorAll(".orbit-note-mark").length, 0);
+  pane.destroy();
+  host.deactivate();
+});
+
+test("only the innermost listener under the pointer receives a click, never a selection or a deletion", { tags: ["editor.live-field"] }, async () => {
+  const clicks: string[] = [];
+  const { render, host } = readingFixture(["outer", "inner", "silent"].map(id => ({
+    id, data: {}, code: {
+      watch(h) {
+        h.set([{ id, from: 0, to: 3 }], h.version);
+        return () => {};
+      },
+      ...(id === "silent" ? {} : { onClick() { clicks.push(id); } }),
+    },
+  })));
+  const pane = new NotePaneHarness("one", host.extension, { note: "Test.md" });
+  await flushMicrotasks();
+  const span = (id: string) => pane.dom.querySelector("[data-orbit-mark-owner='" + id + "']")!;
+  const inner = span("inner");
+  const silent = span("silent");
+  inner.remove();
+  silent.remove();
+  span("outer").appendChild(inner);
+  inner.appendChild(silent);
+  pane.fireDom("click", new MiniEvent("click", { target: silent }));
+  assert.deepEqual(clicks, ["inner"]);
+  (pane.view as unknown as { posAtCoords: () => number }).posAtCoords = () => 3;
+  for (const point of [{ clientX: 240 }, { clientY: 310 }, { clientY: 50 }]) {
+    pane.fireDom("click", new MiniEvent("click", { target: pane.dom, ...point }));
+  }
+  pane.dispatch({ selection: { anchor: 0, head: 2 } });
+  pane.fireDom("click", new MiniEvent("click", { target: span("outer") }));
+  pane.dispatch({ changes: { from: 0, to: 3 } });
+  (pane.view as unknown as { posAtCoords: () => number }).posAtCoords = () => 0;
+  pane.fireDom("click", new MiniEvent("click", { target: pane.dom }));
+  assert.deepEqual(clicks, ["inner"]);
+  render("one", "one").querySelector("[data-orbit-mark-owner='silent']")!.dispatchEvent(new MiniEvent("click"));
+  assert.deepEqual(clicks, ["inner", "inner"]);
+  pane.destroy();
+  host.deactivate();
+});
+
 test("note marks name the source version and changes map both ways", { tags: ["editor.live-field"] }, async () => {
-  const host = createNoteHost();
+  const faults: string[] = [];
+  const host = createNoteHost(new EditorCalls(where => faults.push(where)));
   let seen!: NoteMarkHost;
   const watcher: ContributedNoteMarks = {
     id: "mark.version",
@@ -791,6 +943,7 @@ test("note marks name the source version and changes map both ways", { tags: ["e
   assert.deepEqual(offsets, [8, 4]);
   assert.notEqual(seen.version, before);
   assert.equal(seen.set([{ id: "two", from: 4, to: 7 }], before), false);
+  assert.deepEqual(faults, ["mark.version.set"]);
   assert.deepEqual(pane.collectDecorations().marks.map(m => m.from), [8]);
   pane.destroy();
   host.deactivate();
@@ -831,7 +984,7 @@ test(
               tone: "warn",
               data: { thread: "thread:2", uncertain: true },
             },
-          ]);
+          ], markHost.version);
           return () => {
             stopCount++;
           };
@@ -1102,7 +1255,7 @@ test(
               badge: { text: "1" },
               data: { thread: "t1" },
             },
-          ]);
+          ], markHost.version);
           return () => {};
         },
         onClick(click) {
@@ -1265,7 +1418,7 @@ test(
               to: 5,
               className: "first-cls second-cls",
             },
-          ]);
+          ], h.version);
           return () => {};
         },
         onHover(click) {
@@ -1281,7 +1434,7 @@ test(
           h.onChange(() => {
             changeCallsB++;
           });
-          h.set([{ id: "m2", from: 6, to: 11 }]);
+          h.set([{ id: "m2", from: 6, to: 11 }], h.version);
           return () => {};
         },
       },
@@ -1334,7 +1487,7 @@ test(
       data: { order: 3 },
       code: {
         watch(h) {
-          h.set([{ id: "m-pos", from: 0, to: 5 }]);
+          h.set([{ id: "m-pos", from: 0, to: 5 }], h.version);
           return () => {};
         },
         onClick(click) {
@@ -1437,7 +1590,7 @@ test(
               className: "multi-a multi-b",
               badge: { text: "3" },
             },
-          ]);
+          ], h.version);
           return () => {};
         },
         onClick(c) {
@@ -1450,7 +1603,7 @@ test(
       data: { order: 2 },
       code: {
         watch(h) {
-          h.set([{ id: "b1", from: 0, to: 15, kind: "block" }]);
+          h.set([{ id: "b1", from: 0, to: 15, kind: "block" }], h.version);
           return () => {};
         },
       },
@@ -1460,7 +1613,7 @@ test(
       data: { order: 3 },
       code: {
         watch(h) {
-          h.set([{ id: "b2", from: 0, to: 15, kind: "block" }]);
+          h.set([{ id: "b2", from: 0, to: 15, kind: "block" }], h.version);
           return () => {};
         },
       },

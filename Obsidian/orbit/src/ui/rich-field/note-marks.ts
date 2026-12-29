@@ -1,7 +1,8 @@
-import { EditorSelection, StateEffect, StateField, type Extension, type Range, type Text } from "@codemirror/state";
+import { EditorSelection, StateEffect, StateField, type Extension, type Range as CMRange, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type {
   ContributedNoteMarks,
+  NoteEditStep,
   NoteMark,
   NoteMarkBadge,
   NoteMarkClick,
@@ -11,6 +12,7 @@ import type {
   NoteViewMode,
 } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
+import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
 import { noteInfoOf, paneIdOf, rectFromCoords } from "./paragraph.ts";
@@ -22,24 +24,115 @@ export interface NoteMarksPaneHandle {
 }
 
 export interface NoteMarksRuntime {
+  readonly calls: EditorCalls;
   isActive(): boolean;
   contributors(): readonly ContributedNoteMarks[];
   registerPane(handle: NoteMarksPaneHandle): () => void;
 }
 
-interface TrackedMark {
-  readonly mark: NoteMark;
-  readonly from: number;
-  readonly to: number;
+type ChangeListener = Parameters<NoteMarkHost["onChange"]>[0];
+type MarkSurface = Omit<NoteMarkHost, "version" | "onChange" | "onViewport" | "set"> & {
+  set(marks: readonly NoteMark[]): void;
+};
+
+interface Watcher {
+  readonly change: Set<ChangeListener>;
+  readonly viewport: Set<() => void>;
+  stop?: () => void;
+}
+
+export class MarkWatchers {
+  readonly #owners = new Map<string, Watcher>();
+  readonly #calls: EditorCalls;
+  readonly #remove: (owner: string) => void;
+  #version = Symbol();
+
+  constructor(calls: EditorCalls, remove: (owner: string) => void) {
+    this.#calls = calls;
+    this.#remove = remove;
+  }
+
+  get size(): number {
+    return this.#owners.size;
+  }
+
+  #drop(id: string): void {
+    const watcher = this.#owners.get(id);
+    if (!watcher) return;
+    this.#owners.delete(id);
+    watcher.change.clear();
+    watcher.viewport.clear();
+    this.#remove(id);
+    if (watcher.stop) this.#calls.run(id, "stop", watcher.stop);
+  }
+
+  clear(): void {
+    for (const id of this.#owners.keys()) this.#drop(id);
+  }
+
+  sync(items: readonly ContributedNoteMarks[], create: (owner: ContributedNoteMarks) => MarkSurface): void {
+    for (const id of this.#owners.keys()) {
+      if (!items.some(item => item.id === id)) this.#drop(id);
+    }
+    for (const item of items) {
+      const { id } = item;
+      if (this.#owners.has(id)) continue;
+      const watcher: Watcher = { change: new Set(), viewport: new Set() };
+      this.#owners.set(id, watcher);
+      const active = () => this.#owners.get(id) === watcher;
+      const surface = create(item);
+      const version = () => this.#version;
+      const host: NoteMarkHost = {
+        ...surface,
+        get length() { return surface.length; },
+        get version() { return version(); },
+        set: (marks, source) => {
+          if (!active()) return false;
+          if (source !== this.#version) {
+            this.#calls.fault(id, "set", new Error("Note marks require the current source version"));
+            return false;
+          }
+          surface.set(marks.filter(mark => mark.from < mark.to));
+          return true;
+        },
+        onChange: listener => {
+          if (active()) watcher.change.add(listener);
+          return () => watcher.change.delete(listener);
+        },
+        onViewport: listener => {
+          if (active()) watcher.viewport.add(listener);
+          return () => watcher.viewport.delete(listener);
+        },
+      };
+      const stop = this.#calls.run(id, "watch", () => item.code.watch(host));
+      if (!active()) {
+        if (stop) this.#calls.run(id, "stop", stop);
+      } else if (stop) watcher.stop = stop;
+      else this.#drop(id);
+    }
+  }
+
+  changed(spans: readonly NoteSpan[], step?: NoteEditStep): void {
+    this.#version = Symbol();
+    for (const [id, watcher] of this.#owners) {
+      for (const notify of [...watcher.change]) this.#calls.run(id, "onChange", () => notify(spans, step));
+    }
+  }
+
+  viewport(): void {
+    for (const [id, watcher] of this.#owners) {
+      for (const notify of [...watcher.viewport]) this.#calls.run(id, "onViewport", notify);
+    }
+  }
 }
 
 interface MarksState {
-  readonly byOwner: ReadonlyMap<string, readonly TrackedMark[]>;
+  readonly byOwner: ReadonlyMap<string, readonly NoteMark[]>;
   readonly decorations: DecorationSet;
 }
 
-const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly marks: readonly NoteMark[] }>();
-const clearMarksEffect = StateEffect.define<{ readonly ownerId?: string }>();
+const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly marks: readonly NoteMark[]; readonly source: Text }>();
+const clearMarksEffect = StateEffect.define<string>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
 export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
@@ -57,7 +150,7 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
-class MarkBadgeWidget extends WidgetType {
+export class MarkBadgeWidget extends WidgetType {
   readonly #ownerId: string;
   readonly #markId: string;
   readonly #badge: NoteMarkBadge;
@@ -82,7 +175,10 @@ class MarkBadgeWidget extends WidgetType {
   }
 
   override toDOM(view: EditorView): HTMLElement {
-    const doc = view.dom.ownerDocument;
+    return this.render(view.dom.ownerDocument);
+  }
+
+  render(doc: Document): HTMLElement {
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "orbit-note-mark-badge";
@@ -113,63 +209,38 @@ class MarkBadgeWidget extends WidgetType {
   }
 }
 
-function buildDecorations(byOwner: ReadonlyMap<string, readonly TrackedMark[]>, doc: Text): DecorationSet {
-  if (!byOwner.size) return Decoration.none;
-  const ranges: Range<Decoration>[] = [];
+export function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
+  return {
+    ...sanitizeAttrs(mark.attrs),
+    "data-orbit-mark-owner": ownerId,
+    "data-orbit-mark-id": mark.id,
+    "data-orbit-tone": mark.tone ?? "accent",
+    ...(mark.title ? { title: mark.title } : {}),
+  };
+}
+
+function buildDecorations(byOwner: MarksState["byOwner"], doc: Text): DecorationSet {
+  const ranges: CMRange<Decoration>[] = [];
   for (const [ownerId, list] of byOwner) {
-    for (const tracked of list) {
-      const { mark, from, to } = tracked;
-      const tone = mark.tone ?? "accent";
-      const extraClass = mark.className && SAFE_CLASS.test(mark.className) ? " " + mark.className : "";
-      const attrs: Record<string, string> = {
-        ...sanitizeAttrs(mark.attrs),
-        "data-orbit-mark-owner": ownerId,
-        "data-orbit-mark-id": mark.id,
-        "data-orbit-tone": tone,
-        ...(mark.title ? { title: mark.title } : {}),
-      };
-      const kind = mark.kind ?? "inline";
-      if (kind === "line" || kind === "block") {
-        const startLine = doc.lineAt(clamp(from, doc.length)).number;
-        const endPos = to > from ? clamp(to - 1, doc.length) : clamp(from, doc.length);
-        const endLine = doc.lineAt(endPos).number;
-        for (let lineNo = startLine; lineNo <= endLine; lineNo++) {
-          const line = doc.line(lineNo);
-          ranges.push(
-            Decoration.line({
-              attributes: {
-                ...attrs,
-                class: "orbit-note-mark-line" + extraClass,
-              },
-            }).range(line.from),
-          );
-        }
-        if (mark.badge) {
-          const badgeLine = doc.line(startLine);
-          ranges.push(
-            Decoration.widget({
-              side: 1,
-              widget: new MarkBadgeWidget(ownerId, mark.id, mark.badge),
-            }).range(badgeLine.to),
-          );
+    for (const mark of list) {
+      const { from, to } = mark;
+      const extra = mark.className && SAFE_CLASS.test(mark.className) ? " " + mark.className : "";
+      const attributes = markAttrs(ownerId, mark);
+      let badgeAt = to;
+      if (mark.kind === "line" || mark.kind === "block") {
+        const first = doc.lineAt(from);
+        const last = doc.lineAt(to - 1);
+        badgeAt = first.to;
+        for (let n = first.number; n <= last.number; n++) {
+          const line = Decoration.line({ attributes: { ...attributes, class: "orbit-note-mark-line" + extra } });
+          ranges.push(line.range(doc.line(n).from));
         }
       } else {
-        if (from < to) {
-          ranges.push(
-            Decoration.mark({
-              class: "orbit-note-mark" + extraClass,
-              attributes: attrs,
-            }).range(from, to),
-          );
-        }
-        if (mark.badge) {
-          ranges.push(
-            Decoration.widget({
-              side: 1,
-              widget: new MarkBadgeWidget(ownerId, mark.id, mark.badge),
-            }).range(clamp(to, doc.length)),
-          );
-        }
+        ranges.push(Decoration.mark({ class: "orbit-note-mark" + extra, attributes }).range(from, to));
+      }
+      if (mark.badge) {
+        const widget = new MarkBadgeWidget(ownerId, mark.id, mark.badge);
+        ranges.push(Decoration.widget({ side: 1, widget }).range(badgeAt));
       }
     }
   }
@@ -180,454 +251,221 @@ const noteMarksField = StateField.define<MarksState>({
   create: () => ({ byOwner: new Map(), decorations: Decoration.none }),
   update(prev, tr) {
     const hasEffect = tr.effects.some(effect => effect.is(setMarksEffect) || effect.is(clearMarksEffect));
+    if (!hasEffect && !prev.byOwner.size) return prev;
     const noteChanged = noteInfoOf(tr.startState)?.note !== noteInfoOf(tr.state)?.note;
     if (!hasEffect && !tr.docChanged && !noteChanged) return prev;
-    if (!hasEffect && prev.byOwner.size === 0) return prev;
-    const next = new Map<string, readonly TrackedMark[]>();
-    const docLen = tr.newDoc.length;
-    if (!noteChanged) {
-      for (const [ownerId, list] of prev.byOwner) {
-        if (tr.docChanged) {
-          const mapped: TrackedMark[] = [];
-          for (const item of list) {
-            const from = clamp(tr.changes.mapPos(item.from, 1), docLen);
-            const to = clamp(tr.changes.mapPos(item.to, -1), docLen);
-            mapped.push({ mark: item.mark, from, to: Math.max(from, to) });
-          }
-          next.set(ownerId, mapped);
-        } else {
-          next.set(ownerId, list);
-        }
+    const next = new Map(noteChanged ? [] : prev.byOwner);
+    if (tr.docChanged) {
+      for (const [id, list] of next) {
+        const mapped = list.map(mark => ({
+          ...mark, from: tr.changes.mapPos(mark.from, 1), to: tr.changes.mapPos(mark.to, -1),
+        })).filter(mark => mark.from < mark.to);
+        if (mapped.length) next.set(id, mapped);
+        else next.delete(id);
       }
     }
     for (const effect of tr.effects) {
       if (effect.is(setMarksEffect)) {
-        const { ownerId, marks } = effect.value;
-        if (!marks.length) {
-          next.delete(ownerId);
-        } else {
-          next.set(
-            ownerId,
-            marks.map(mark => {
-              const from = clamp(mark.from, docLen);
-              const to = clamp(Math.max(mark.from, mark.to), docLen);
-              return { mark, from, to };
-            }),
-          );
-        }
-      } else if (effect.is(clearMarksEffect)) {
-        if (effect.value.ownerId === undefined) next.clear();
-        else next.delete(effect.value.ownerId);
-      }
+        const { ownerId, marks, source } = effect.value;
+        if (source !== tr.newDoc) continue;
+        const valid = marks.filter(mark => mark.from >= 0 && mark.to <= source.length);
+        if (valid.length) next.set(ownerId, valid);
+        else next.delete(ownerId);
+      } else if (effect.is(clearMarksEffect)) next.delete(effect.value);
     }
-    return {
-      byOwner: next,
-      decorations: buildDecorations(next, tr.newDoc),
-    };
+    return { byOwner: next, decorations: buildDecorations(next, tr.newDoc) };
   },
   provide: field => EditorView.decorations.from(field, value => value.decorations),
 });
 
-function findMarkElement(root: HTMLElement, ownerId: string, markId: string): HTMLElement | null {
-  const candidates = root.querySelectorAll?.("[data-orbit-mark-owner][data-orbit-mark-id]");
-  if (!candidates) return null;
-  for (const el of candidates) {
-    if (
-      el.getAttribute("data-orbit-mark-owner") === ownerId
-      && el.getAttribute("data-orbit-mark-id") === markId
-    ) {
-      return el as HTMLElement;
-    }
+const markSelector = "[data-orbit-mark-owner][data-orbit-mark-id]";
+
+export function findMarkElement(root: HTMLElement, ownerId: string, markId: string): HTMLElement | null {
+  for (const el of root.querySelectorAll<HTMLElement>(markSelector)) {
+    if (el.getAttribute("data-orbit-mark-owner") === ownerId && el.getAttribute("data-orbit-mark-id") === markId) return el;
   }
   return null;
 }
 
+export function overWords(el: HTMLElement, event: MouseEvent): boolean {
+  let bounds: Element | Range = el;
+  if (el.classList.contains("orbit-note-mark-line")) {
+    bounds = el.ownerDocument.createRange();
+    bounds.selectNodeContents(el);
+  }
+  for (const r of bounds.getClientRects()) {
+    if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;
+  }
+  return false;
+}
+
 export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
-  const lookupClick = (
-    view: EditorView,
-    target: EventTarget | null,
-  ): {
-    readonly contributor: ContributedNoteMarks;
-    readonly tracked: TrackedMark;
-    readonly el: HTMLElement;
-    readonly note: string;
-    readonly mode: Exclude<NoteViewMode, "reading">;
-  } | null => {
-    if (!runtime.isActive() || !target || typeof (target as Element).closest !== "function") return null;
+  const lookup = (view: EditorView, target: EventTarget | null, method: "onClick" | "onHover", pointer?: MouseEvent) => {
     const info = noteInfoOf(view.state);
-    if (!info) return null;
-    const matched = (target as Element).closest("[data-orbit-mark-owner][data-orbit-mark-id]") as HTMLElement | null;
-    if (!matched || !view.dom.contains(matched)) return null;
-    const ownerId = matched.getAttribute("data-orbit-mark-owner");
-    const markId = matched.getAttribute("data-orbit-mark-id");
-    if (!ownerId || !markId) return null;
-    const contributor = runtime.contributors().find(item => item.id === ownerId);
-    if (!contributor) return null;
-    const state = view.state.field(noteMarksField, false);
-    const tracked = state?.byOwner.get(ownerId)?.find(item => item.mark.id === markId);
-    if (!tracked) return null;
-    return { contributor, tracked, el: matched, note: info.note, mode: info.mode };
+    const owners = view.state.field(noteMarksField, false)?.byOwner;
+    if (!runtime.isActive() || !info || !owners?.size) return null;
+    const contributors = runtime.contributors();
+    const resolve = (el: HTMLElement) => {
+      const owner = el.getAttribute("data-orbit-mark-owner");
+      const id = el.getAttribute("data-orbit-mark-id");
+      const contributor = contributors.find(c => c.id === owner && c.code[method]);
+      const mark = contributor && owners.get(contributor.id)?.find(m => m.id === id);
+      if (!contributor || !mark) return null;
+      const payload = (event: Event): NoteMarkClick => ({
+        mark, note: info.note, pane: paneIdOf(view), mode: info.mode, event, target: el, rect: el.getBoundingClientRect(),
+      });
+      return { contributor, mark, payload };
+    };
+    let el = (target as Element | null)?.closest?.<HTMLElement>(markSelector);
+    while (el && view.dom.contains(el)) {
+      const found = resolve(el);
+      if (found && (!pointer || overWords(el, pointer))) return found;
+      el = (el.parentNode as Element | null)?.closest?.<HTMLElement>(markSelector);
+    }
+    if (!pointer || typeof view.posAtCoords !== "function") return null;
+    const pos = view.posAtCoords({ x: pointer.clientX, y: pointer.clientY });
+    if (pos === null) return null;
+    for (const candidate of Array.from(view.dom.querySelectorAll<HTMLElement>(".orbit-note-mark")).reverse()) {
+      const found = resolve(candidate);
+      if (found && pos >= found.mark.from && pos <= found.mark.to && overWords(candidate, pointer)) return found;
+    }
+    return null;
   };
 
-  const makeClickPayload = (
-    found: NonNullable<ReturnType<typeof lookupClick>>,
-    view: EditorView,
-    event: Event,
-  ): NoteMarkClick => ({
-    mark: { ...found.tracked.mark, from: found.tracked.from, to: found.tracked.to },
-    note: found.note,
-    pane: paneIdOf(view),
-    mode: found.mode,
-    event,
-    target: found.el,
-    rect: found.el.getBoundingClientRect(),
-  });
-
-  let lastHover: { readonly pane: NotePaneId; readonly owner: string; readonly id: string } | null = null;
+  let lastHover: { pane: NotePaneId; owner: string; id: string } | null = null;
 
   const clearHoverIf = (pane: NotePaneId, ownerId?: string): void => {
-    if (!lastHover || lastHover.pane !== pane) return;
-    if (ownerId !== undefined && lastHover.owner !== ownerId) return;
-    const prevOwner = lastHover.owner;
+    if (!lastHover || lastHover.pane !== pane || (ownerId !== undefined && lastHover.owner !== ownerId)) return;
+    const owner = lastHover.owner;
     lastHover = null;
-    runtime.contributors().find(c => c.id === prevOwner)?.code.onHover?.(null);
+    runtime.calls.run(owner, "onHover", () => runtime.contributors().find(c => c.id === owner)?.code.onHover?.(null));
   };
 
   const plugin = ViewPlugin.fromClass(
     class {
       readonly #view: EditorView;
-      readonly #pane: NotePaneId;
       readonly #unregister: () => void;
-      readonly #watchers = new Map<
-        string,
-        { stop: () => void; active: boolean; readonly cleanups: Set<() => void> }
-      >();
-      readonly #viewportListeners = new Set<() => void>();
-      readonly #changeListeners = new Set<(changed: readonly NoteSpan[]) => void>();
-      #pending: { readonly ownerId?: string; readonly effect: StateEffect<unknown> }[] = [];
-      #flushing = false;
-      #deferring = false;
-      #scrollLife: Life | undefined;
+      readonly #watchers: MarkWatchers;
+      readonly #effects: NoteEffects;
+      readonly #scrollLife?: Life;
       #note = "";
-      #mode: Exclude<NoteViewMode, "reading"> = "live";
+      #mode: NoteViewMode = "live";
       #alive = true;
 
       constructor(view: EditorView) {
         this.#view = view;
-        this.#pane = paneIdOf(view);
+        this.#effects = new NoteEffects(view);
+        this.#watchers = new MarkWatchers(runtime.calls, ownerId => {
+          clearHoverIf(paneIdOf(view), ownerId);
+          this.#effects.drop(ownerId);
+          if (this.#alive && view.state.field(noteMarksField, false)?.byOwner.has(ownerId)) {
+            this.#effects.send(clearMarksEffect.of(ownerId));
+          }
+        });
         if (view.scrollDOM) {
           this.#scrollLife = fieldLife(view.scrollDOM);
-          this.#scrollLife.on(view.scrollDOM, "scroll", () => {
-            this.#notifyViewport();
-          }, { passive: true });
+          this.#scrollLife.on(view.scrollDOM, "scroll", () => this.#watchers.viewport(), { passive: true });
         }
-        const info = noteInfoOf(view.state);
-        if (info) {
-          this.#note = info.note;
-          this.#mode = info.mode;
-          this.#deferring = true;
-          this.#reconcile();
-          this.#deferring = false;
-        }
+        this.#reconcile();
         this.#unregister = runtime.registerPane({
           sync: () => this.#reconcile(),
-          clear: () => this.#teardownAll(),
+          clear: () => this.#watchers.clear(),
         });
-      }
-
-      #dispatchEffect(effect: StateEffect<unknown>, ownerId?: string): void {
-        if (!this.#alive) return;
-        if (!this.#deferring) {
-          this.#view.dispatch({ effects: effect });
-          return;
-        }
-        this.#pending.push(ownerId !== undefined ? { ownerId, effect } : { effect });
-        if (this.#flushing) return;
-        this.#flushing = true;
-        Promise.resolve().then(() => {
-          this.#flushing = false;
-          if (!this.#alive || !this.#pending.length) {
-            this.#pending = [];
-            return;
-          }
-          const effects = this.#pending.map(item => item.effect);
-          this.#pending = [];
-          this.#view.dispatch({ effects });
-        });
-      }
-
-      #notifyViewport(): void {
-        for (const fn of [...this.#viewportListeners]) {
-          try {
-            fn();
-          } catch {
-          }
-        }
-      }
-
-      #teardownOwner(ownerId: string, clearDecorations: boolean): void {
-        const entry = this.#watchers.get(ownerId);
-        if (entry) {
-          entry.active = false;
-          this.#watchers.delete(ownerId);
-          for (const cleanup of [...entry.cleanups]) {
-            cleanup();
-          }
-          entry.cleanups.clear();
-          try {
-            entry.stop();
-          } catch {
-          }
-        }
-        clearHoverIf(this.#pane, ownerId);
-        const beforePending = this.#pending.length;
-        if (beforePending) {
-          this.#pending = this.#pending.filter(item => item.ownerId !== ownerId);
-        }
-        const droppedPending = this.#pending.length !== beforePending;
-        if (
-          clearDecorations
-          && this.#alive
-          && (droppedPending || this.#view.state.field(noteMarksField, false)?.byOwner.has(ownerId))
-        ) {
-          this.#dispatchEffect(clearMarksEffect.of({ ownerId }));
-        }
-      }
-
-      #teardownAll(): void {
-        this.#pending = [];
-        clearHoverIf(this.#pane);
-        for (const ownerId of [...this.#watchers.keys()]) {
-          this.#teardownOwner(ownerId, false);
-        }
-        this.#viewportListeners.clear();
-        this.#changeListeners.clear();
-        if (this.#alive && (this.#view.state.field(noteMarksField, false)?.byOwner.size ?? 0) > 0) {
-          this.#dispatchEffect(clearMarksEffect.of({}));
-        }
       }
 
       #reconcile(): void {
-        if (!this.#alive) return;
-        const info = noteInfoOf(this.#view.state);
-        if (!runtime.isActive() || !info || !info.note) {
-          this.#teardownAll();
+        const view = this.#view;
+        const info = noteInfoOf(view.state);
+        if (!runtime.isActive() || !info?.note) {
+          this.#watchers.clear();
           return;
         }
         this.#note = info.note;
         this.#mode = info.mode;
-        const wanted = new Map<string, ContributedNoteMarks>();
-        for (const item of runtime.contributors()) {
-          if (item.data.modes && !item.data.modes.includes(info.mode)) continue;
-          wanted.set(item.id, item);
-        }
-        for (const existingId of [...this.#watchers.keys()]) {
-          if (!wanted.has(existingId)) {
-            this.#teardownOwner(existingId, true);
-          }
-        }
-        for (const [ownerId, contributor] of wanted) {
-          if (this.#watchers.has(ownerId)) continue;
-          const token = { stop: () => {}, active: true, cleanups: new Set<() => void>() };
-          const host: NoteMarkHost = {
-            get note() {
-              return noteInfoOf(view.state)?.note ?? "";
-            },
-            pane: this.#pane,
-            get mode() {
-              return noteInfoOf(view.state)?.mode ?? "live";
-            },
-            get length() {
-              return view.state.doc.length;
-            },
-            set: marks => {
-              if (!token.active || !this.#alive) return;
-              this.#dispatchEffect(setMarksEffect.of({ ownerId, marks }), ownerId);
-            },
-            slice: (from, to) => {
-              const len = view.state.doc.length;
-              const a = clamp(from, len);
-              const b = clamp(Math.max(a, to), len);
-              return view.state.doc.sliceString(a, b);
-            },
-            visible: () => view.visibleRanges.map(({ from, to }) => ({ from, to })),
-            rectOf: id => {
-              const el = findMarkElement(view.dom, ownerId, id);
-              if (el) return el.getBoundingClientRect();
-              const tracked = view.state.field(noteMarksField, false)?.byOwner.get(ownerId)?.find(m => m.mark.id === id);
-              if (!tracked) return null;
-              return rectFromCoords(view.coordsAtPos(tracked.from)) ?? null;
-            },
-            scrollTo: (from, to) => {
-              const len = view.state.doc.length;
-              const a = clamp(from, len);
-              const b = clamp(to ?? a, len);
-              view.dispatch({
-                effects: EditorView.scrollIntoView(EditorSelection.range(a, Math.max(a, b)), { y: "center" }),
-              });
-            },
-            onViewport: listener => {
-              if (!token.active || !this.#alive) return () => {};
-              this.#viewportListeners.add(listener);
-              const off = (): void => {
-                this.#viewportListeners.delete(listener);
-                token.cleanups.delete(off);
-              };
-              token.cleanups.add(off);
-              return off;
-            },
-            onChange: listener => {
-              if (!token.active || !this.#alive) return () => {};
-              this.#changeListeners.add(listener);
-              const off = (): void => {
-                this.#changeListeners.delete(listener);
-                token.cleanups.delete(off);
-              };
-              token.cleanups.add(off);
-              return off;
-            },
-          };
-          const view = this.#view;
-          this.#watchers.set(ownerId, token);
-          try {
-            const stop = contributor.code.watch(host);
-            if (!token.active) {
-              stop();
-            } else {
-              token.stop = stop;
-            }
-          } catch {
-            for (const cleanup of [...token.cleanups]) cleanup();
-            token.cleanups.clear();
-            this.#watchers.delete(ownerId);
-          }
-        }
+        const items = runtime.contributors().filter(item => !item.data.modes || item.data.modes.includes(info.mode));
+        this.#watchers.sync(items, ({ id: ownerId }) => ({
+          note: info.note,
+          pane: paneIdOf(view),
+          mode: info.mode,
+          get length() { return view.state.doc.length; },
+          set: marks => this.#effects.send(setMarksEffect.of({ ownerId, marks, source: view.state.doc }), ownerId),
+          slice: (from, to) => {
+            const len = view.state.doc.length;
+            return view.state.doc.sliceString(clamp(from, len), clamp(Math.max(from, to), len));
+          },
+          visible: () => view.visibleRanges.map(({ from, to }) => ({ from, to })),
+          rectOf: id => {
+            const el = findMarkElement(view.dom, ownerId, id);
+            if (el) return el.getBoundingClientRect();
+            const mark = view.state.field(noteMarksField, false)?.byOwner.get(ownerId)?.find(m => m.id === id);
+            return mark ? rectFromCoords(view.coordsAtPos(mark.from)) ?? null : null;
+          },
+          scrollTo: (from, to = from) => {
+            const len = view.state.doc.length;
+            const range = EditorSelection.range(clamp(from, len), clamp(Math.max(from, to), len));
+            this.#effects.send(EditorView.scrollIntoView(range, { y: "center" }), ownerId);
+          },
+        }));
       }
 
       update(update: ViewUpdate): void {
         const info = noteInfoOf(update.state);
-        if (!info) {
-          if (this.#watchers.size) {
-            this.#deferring = true;
-            this.#teardownAll();
-            this.#deferring = false;
-          }
+        if (!info || info.note !== this.#note || info.mode !== this.#mode) {
+          this.#watchers.clear();
+          if (info) this.#reconcile();
           return;
         }
-        if (info.note !== this.#note || info.mode !== this.#mode) {
-          this.#note = info.note;
-          this.#mode = info.mode;
-          this.#deferring = true;
-          this.#teardownAll();
-          this.#reconcile();
-          this.#deferring = false;
-          return;
-        }
-        if (update.docChanged && this.#changeListeners.size) {
+        if (!this.#watchers.size) return;
+        if (update.docChanged) {
           const changed: NoteSpan[] = [];
-          update.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
-            changed.push({ from: fromB, to: toB });
-          });
-          if (changed.length) {
-            for (const fn of [...this.#changeListeners]) {
-              try {
-                fn(changed);
-              } catch {
-              }
-            }
-          }
+          update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
+          this.#watchers.changed(changed, update.changes.desc);
         }
-        if ((update.viewportChanged || update.geometryChanged) && this.#viewportListeners.size) {
-          this.#notifyViewport();
-        }
+        if (update.viewportChanged || update.geometryChanged) this.#watchers.viewport();
       }
 
       destroy(): void {
         this.#alive = false;
-        this.#pending = [];
+        this.#effects.drop();
         this.#unregister();
         this.#scrollLife?.end();
-        this.#scrollLife = undefined;
-        for (const ownerId of [...this.#watchers.keys()]) {
-          this.#teardownOwner(ownerId, false);
-        }
-        this.#viewportListeners.clear();
-        this.#changeListeners.clear();
+        this.#watchers.clear();
       }
     },
   );
 
-  const lookupClickByPos = (
-    view: EditorView,
-    event: MouseEvent,
-  ): NonNullable<ReturnType<typeof lookupClick>> | null => {
-    if (!runtime.isActive() || typeof view.posAtCoords !== "function") return null;
-    const info = noteInfoOf(view.state);
-    if (!info) return null;
-    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-    if (pos === null) return null;
-    const state = view.state.field(noteMarksField, false);
-    if (!state?.byOwner.size) return null;
-    for (const contributor of runtime.contributors()) {
-      if (!contributor.code.onClick) continue;
-      const list = state.byOwner.get(contributor.id);
-      if (!list) continue;
-      const tracked = list.find(item => pos >= item.from && pos <= item.to);
-      if (!tracked) continue;
-      const el = findMarkElement(view.dom, contributor.id, tracked.mark.id) ?? view.dom;
-      return { contributor, tracked, el, note: info.note, mode: info.mode };
-    }
-    return null;
-  };
-
   const domHandlers = EditorView.domEventHandlers({
     click(event, view) {
-      const found = lookupClick(view, event.target) ?? lookupClickByPos(view, event);
-      if (!found?.contributor.code.onClick) return false;
-      found.contributor.code.onClick(makeClickPayload(found, view, event));
+      if (!view.state.selection.main.empty) return false;
+      const found = lookup(view, event.target, "onClick", event);
+      if (found) runtime.calls.run(found.contributor.id, "onClick", () => found.contributor.code.onClick?.(found.payload(event)));
       return false;
     },
     keydown(event, view) {
       if (event.key !== "Enter" && event.key !== " ") return false;
-      const target = event.target as HTMLElement | null;
-      if (!target?.classList?.contains("orbit-note-mark-badge")) return false;
-      const found = lookupClick(view, target);
-      if (!found?.contributor.code.onClick) return false;
+      if (!(event.target as HTMLElement | null)?.classList?.contains("orbit-note-mark-badge")) return false;
+      const found = lookup(view, event.target, "onClick");
+      if (!found) return false;
       event.preventDefault();
       event.stopPropagation();
-      found.contributor.code.onClick(makeClickPayload(found, view, event));
+      runtime.calls.run(found.contributor.id, "onClick", () => found.contributor.code.onClick?.(found.payload(event)));
       return true;
     },
     mouseover(event, view) {
-      if (!runtime.contributors().some(c => c.code.onHover)) return false;
-      const found = lookupClick(view, event.target);
+      const found = lookup(view, event.target, "onHover");
       const pane = paneIdOf(view);
-      const next = found ? { pane, owner: found.contributor.id, id: found.tracked.mark.id } : null;
-      if (
-        lastHover?.pane === next?.pane
-        && lastHover?.owner === next?.owner
-        && lastHover?.id === next?.id
-      ) {
-        return false;
-      }
-      if (lastHover && lastHover.owner !== next?.owner) {
-        runtime.contributors().find(c => c.id === lastHover!.owner)?.code.onHover?.(null);
-      }
-      lastHover = next;
+      if (lastHover?.pane === pane && lastHover.owner === found?.contributor.id && lastHover.id === found.mark.id) return false;
+      if (lastHover && lastHover.owner !== found?.contributor.id) clearHoverIf(lastHover.pane);
       if (found) {
-        found.contributor.code.onHover?.(makeClickPayload(found, view, event));
+        lastHover = { pane, owner: found.contributor.id, id: found.mark.id };
+        runtime.calls.run(found.contributor.id, "onHover", () => found.contributor.code.onHover?.(found.payload(event)));
       }
       return false;
     },
     mouseout(event, view) {
-      if (!lastHover) return false;
-      const pane = paneIdOf(view);
-      if (lastHover.pane !== pane) return false;
-      const next = lookupClick(view, event.relatedTarget);
-      if (next && next.contributor.id === lastHover.owner && next.tracked.mark.id === lastHover.id) return false;
-      const prevOwner = lastHover.owner;
-      lastHover = null;
-      runtime.contributors().find(c => c.id === prevOwner)?.code.onHover?.(null);
+      if (!lastHover || lastHover.pane !== paneIdOf(view)) return false;
+      const next = lookup(view, event.relatedTarget, "onHover");
+      if (next?.contributor.id !== lastHover.owner || next.mark.id !== lastHover.id) clearHoverIf(lastHover.pane);
       return false;
     },
   });
