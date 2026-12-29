@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createAdapter, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor } from "./app.ts";
 import { ANCHOR_P1, ANCHOR_P2, TARGET_NOTE } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
-import { DEV23_COMMIT, DEV23_PLUGINS } from "./seed.ts";
+import { DEV23_COMMIT, DEV23_PLUGINS, makeOrbitSeed, validateOrbitPackage } from "./seed.ts";
 import type { BlameLine, Comment, JourneyId, Look, Plan, Report, Side, SideWords, SyncSnapshot, UnprovenGap, WordingPlace } from "./types.ts";
 
 const BASE_NOTE = `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
@@ -929,4 +931,60 @@ test("while-asleep: passes when online peer writes while other Obsidian is close
   const vUnproven = judge(plan, [here, mini], makePair());
   assert.equal(vUnproven.word, "unproven", vUnproven.reason);
   assert.match(vUnproven.reason, /carrier-notes-2/);
+});
+
+test("quality-38: validateOrbitPackage rejects missing or non-orbit packages and makeOrbitSeed installs only orbit", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-pkg-test-"));
+  try {
+    const missing = await validateOrbitPackage(join(dir, "nope"));
+    assert.equal(missing.ok, false);
+
+    const wrong = join(dir, "wrong");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(wrong, { recursive: true });
+    await writeFile(join(wrong, "manifest.json"), JSON.stringify({ id: "orbit-sync", version: "0.1.0" }));
+    await writeFile(join(wrong, "main.js"), "module.exports = {};\n");
+    await writeFile(join(wrong, "styles.css"), "body {}\n");
+    const wrongRes = await validateOrbitPackage(wrong);
+    assert.equal(wrongRes.ok, false);
+
+    const good = join(dir, "good");
+    await mkdir(good, { recursive: true });
+    await writeFile(join(good, "manifest.json"), JSON.stringify({ id: "orbit", version: "0.1.0-dev.24" }));
+    await writeFile(join(good, "main.js"), "module.exports = { orbit: true };\n");
+    await writeFile(join(good, "styles.css"), ".orbit-status-item {}\n");
+    const goodRes = await validateOrbitPackage(good);
+    assert.equal(goodRes.ok, true);
+
+    const seedDir = join(dir, "seed");
+    await mkdir(seedDir, { recursive: true });
+    const seeded = await makeOrbitSeed(seedDir, good);
+    assert.equal(seeded.version, "0.1.0-dev.24");
+    const pluginsJson = JSON.parse(
+      execFileSync("git", ["-C", seeded.repository, "show", "collab:.obsidian/community-plugins.json"], { encoding: "utf8" })
+    );
+    assert.deepEqual(pluginsJson, ["orbit"]);
+    const treeEntries = execFileSync("git", ["-C", seeded.repository, "ls-tree", "-r", "--name-only", "collab", ".obsidian/plugins"], { encoding: "utf8" })
+      .trim()
+      .split("\n")
+      .sort();
+    assert.deepEqual(treeEntries, [
+      ".obsidian/plugins/orbit/main.js",
+      ".obsidian/plugins/orbit/manifest.json",
+      ".obsidian/plugins/orbit/styles.css",
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("quality-38: run.ts --adapter orbit with missing --package exits 2 with unproven without booking", () => {
+  const runPath = resolve(import.meta.dirname, "run.ts");
+  const res = spawnSync(process.execPath, [runPath, "--adapter", "orbit", "--package", "/nonexistent/orbit-pkg"], {
+    encoding: "utf8",
+  });
+  assert.equal(res.status, 2, res.stderr);
+  const parsed = JSON.parse(res.stdout) as { verdict?: { word?: string; reason?: string } };
+  assert.equal(parsed.verdict?.word, "unproven");
+  assert.match(parsed.verdict?.reason ?? "", /missing/i);
 });

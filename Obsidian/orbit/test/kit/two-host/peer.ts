@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
@@ -46,6 +46,7 @@ async function cloneVault(folder: string, home: string, remote: string, vault: s
     ["user.name", order.login],
     ["user.email", noreply(order.login)],
     ["commit.gpgsign", "false"],
+    ["core.hooksPath", ".git/hooks"],
   ] as const) {
     await git(vault, ["config", key, value], home);
   }
@@ -79,7 +80,19 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     await hear(entry.journey, "seeded");
   }
 
-  const tree = await cloneVault(folder, home, remote, vault, useSsh);
+  let cloneRemote = remote;
+  let localRemote: { link: string; target: string } | undefined;
+  if (order.adapter === "orbit") {
+    if (useSsh) {
+      await writeFile(join(home, ".gitconfig"), `[core]\n\tsshCommand = ${ssh}\n`);
+    } else {
+      const link = join(folder, "remote-link.git");
+      await symlink(remote, link);
+      cloneRemote = link;
+      localRemote = { link, target: remote };
+    }
+  }
+  const tree = await cloneVault(folder, home, cloneRemote, vault, useSsh);
   const adapter = createAdapter(order.adapter, {
     login: order.login,
     home,
@@ -87,6 +100,9 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     userdata,
     logFile: join(folder, "obsidian.log"),
     log: line => console.error(line),
+    useSsh,
+    ...(useSsh ? { sshCommand: ssh } : {}),
+    ...(localRemote ? { localRemote } : {}),
   });
 
   const looks: Record<string, Look> = {};

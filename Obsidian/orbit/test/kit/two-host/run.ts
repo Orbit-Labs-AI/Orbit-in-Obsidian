@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
 import { machineTag } from "./machine.ts";
-import { makeSeed } from "./seed.ts";
+import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
 import type { AdapterName, JourneyId, Order, Plan, Side } from "./types.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
@@ -168,6 +168,7 @@ const { values, positionals } = parseArgs({
     rehearse: { type: "boolean" },
     "out-dir": { type: "string" },
     adapter: { type: "string", default: "dev23" },
+    package: { type: "string" },
   },
   allowPositionals: true,
 });
@@ -176,9 +177,24 @@ const selected = resolveSelection(positionals, values.set, values.all);
 const adapter = values.adapter as AdapterName;
 if (adapter !== "dev23" && adapter !== "orbit") throw new Error(`unknown adapter: ${adapter}`);
 
+let orbitPackageDir = "";
+if (adapter === "orbit") {
+  const candidate = values.package ? resolve(values.package) : resolve(checkout, "Obsidian/orbit/dist");
+  const checked = await validateOrbitPackage(candidate);
+  if (!checked.ok) {
+    const verdict = { word: "unproven" as const, reason: checked.reason };
+    console.log(JSON.stringify({ verdict }, null, 2));
+    console.error(`unproven: ${checked.reason}`);
+    process.exit(2);
+  }
+  orbitPackageDir = checked.dir;
+}
+
 const folder = await mkdtemp(join(tmpdir(), "orbit-two-host-"));
 try {
-  const { repository, tree } = await makeSeed(folder);
+  const { repository, tree } = adapter === "orbit"
+    ? await makeOrbitSeed(folder, orbitPackageDir)
+    : await makeSeed(folder);
   const run = randomUUID();
   const machine = machineTag(run);
   const people = { here: "maint", mini: "bob" } as const;
