@@ -32,8 +32,30 @@ export type LayerOptions = {
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
-const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
+const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
+const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
+const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled="true"]), :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled)';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
+
+const modalities = new WeakMap<Host, WeakMap<Win, { byKey: boolean }>>();
+/** Tracks whether the most recent user act in this window was by keyboard or pointer, ending its listeners with the window. */
+export function watchInput(host: Host, win: Win): { byKey: boolean } {
+  let perHost = modalities.get(host);
+  if (!perHost) modalities.set(host, perHost = new WeakMap());
+  let entry = perHost.get(win);
+  if (entry) return entry;
+  entry = { byKey: false };
+  perHost.set(win, entry);
+  const life = host.life.child();
+  life.own(() => { perHost!.delete(win); });
+  life.on(win, "keydown", event => {
+    if (!MODIFIERS.has((event as KeyboardEvent).key)) entry!.byKey = true;
+  }, { capture: true, passive: true });
+  life.on(win, "pointerdown", () => { entry!.byKey = false; }, { capture: true, passive: true });
+  life.on(win, "pagehide", () => { life.end(); });
+  return entry;
+}
 
 /** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
 export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
@@ -46,7 +68,8 @@ export function roomOf(win: Win): Box {
 
 const visible = (element: Element) => element.isConnected && element.getClientRects().length > 0 && element.ownerDocument.defaultView?.getComputedStyle(element).visibility === "visible";
 const canFocus = (element: Element) => visible(element) && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled;
-export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element => element.tabIndex >= 0 && canFocus(element));
+export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element =>
+  (element.tabIndex >= 0 || !element.hasAttribute("tabindex") && element.isContentEditable && !element.parentElement?.isContentEditable) && canFocus(element));
 
 /** All layers of one window, of every view and module: one order, one Escape, one press outside. */
 class Stack {
@@ -127,9 +150,23 @@ class Stack {
   }
 
   #cycle(dialog: Layer, back: boolean): boolean {
-    const within = dialog.element, stops = this.both(dialog).flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
-    if (stops.length && at >= 0 && at !== (back ? 0 : stops.length - 1)) return false;
-    (stops.at(back ? -1 : 0) ?? within).focus();
+    const within = dialog.element, layers = this.both(dialog), stops = layers.flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement as HTMLElement | null;
+    if (!stops.length) { within.focus(); return true; }
+    const at = active ? stops.indexOf(active) : -1;
+    if (at >= 0) {
+      if (at !== (back ? 0 : stops.length - 1)) return false;
+      stops.at(back ? -1 : 0)!.focus();
+      return true;
+    }
+    const holder = active && layers.find(({ element }) => element.contains(active));
+    if (holder && active !== holder.element) {
+      const own = tabbable(holder.element), mask = back ? 2 : 4;
+      if (own.some(stop => (active.compareDocumentPosition(stop) & mask) !== 0)) return false;
+      const next = layers[layers.indexOf(holder) + (back ? -1 : 1)];
+      (next && tabbable(next.element).at(back ? -1 : 0) || stops.at(back ? -1 : 0))!.focus();
+      return true;
+    }
+    stops.at(back ? -1 : 0)!.focus();
     return true;
   }
 
@@ -171,6 +208,8 @@ export class Layer {
   readonly kind: Kind;
   /** Whether it was there before its partner. */
   readonly first: boolean;
+  /** Whether a keyboard gesture opened this layer. */
+  readonly byKey: boolean;
   readonly #partner = signal<Layer | null>(null);
   /** For a menu: what the button or the line that opened it does now. */
   readonly offer = signal<unknown>(null);
@@ -194,6 +233,7 @@ export class Layer {
     this.#stack = stack;
     this.#options = options;
     this.first = !options.partner;
+    this.byKey = watchInput(stack.host, win).byKey;
     const box = options.spot && options.anchor?.getBoundingClientRect();
     this.#spot = box ? { x: options.spot!.x - box.left, y: options.spot!.y - box.top } : null;
     this.life = new Life(ground);
@@ -378,6 +418,41 @@ export class Layer {
       if (doc.activeElement === target) return;
     }
   }
+}
+
+function firstIn(scopes: readonly (Element | null | undefined)[], pick: (scope: Element) => HTMLElement | null | undefined): HTMLElement | null {
+  for (const scope of scopes) {
+    if (!scope) continue;
+    const found = pick(scope);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Places initial dialog focus by one rule: explicit or named first target, else first field, else filled main button, else first tabbable control. */
+export function focusDialog(layer: Layer, scopes: readonly (Element | null | undefined)[], options?: { readonly target?: HTMLElement | null | undefined; readonly skipOnTouch?: boolean | undefined }): void {
+  const win = layer.element.ownerDocument.defaultView as Win | null;
+  const touch = Boolean(win?.matchMedia("(hover: none)").matches);
+  const chosen = options?.target && canFocus(options.target)
+    ? options.target
+    : firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
+      ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))
+      ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FILLED)].find(canFocus))
+      ?? firstIn(scopes, scope => tabbable(scope)[0]);
+  const target = (touch && options?.skipOnTouch) || !chosen ? layer.element : chosen;
+  if (target !== layer.element && !target.matches(FIELD)) {
+    const filled = target.matches(FILLED);
+    if (!filled || layer.byKey) {
+      target.dataset.showFocus = "";
+      const stopBlur = layer.life.on(target, "blur", () => { delete target.dataset.showFocus; stopBlur(); });
+    } else if (win) {
+      target.dataset.quietFocus = "";
+      const clear = () => { delete target.dataset.quietFocus; delete target.dataset.showFocus; stopKey(); stopBlur(); };
+      const stopKey = layer.life.on(win, "keydown", () => { delete target.dataset.quietFocus; target.dataset.showFocus = ""; stopKey(); }, { capture: true, passive: true });
+      const stopBlur = layer.life.on(target, "blur", clear);
+    }
+  }
+  target.focus({ preventScroll: true });
 }
 
 /** Opens a layer in the window in which `ground` stands now. It closes at the latest with its owner. */

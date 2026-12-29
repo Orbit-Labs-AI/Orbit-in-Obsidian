@@ -709,7 +709,7 @@ export const patterns: readonly Proof[] = [
           label: ["状态讨论", "Status thread"],
           place: place.value,
           status: status.value,
-          passage: { text: "旧段落", state: "detached", onReattach: () => { counts.reattached += 1; } },
+          passages: [{ key: "a1", text: "旧段落", lost: true, onChoose: () => { counts.reattached += 1; } }],
           entries: [entry("e1", "第一条记录：秋季环志口径")],
           onStop: () => { counts.stopped += 1; status.value = "open"; },
           onResolve: () => { status.value = "resolved"; },
@@ -728,7 +728,7 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(60);
 
-      assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-alert-bar") !== null), true, "detached uses AlertBar");
+      assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-thread-passage-note .orbit-state-mark")?.textContent), "未找到原文", "a lost passage says so in words");
       assert.equal(await screen.run(() => document.querySelectorAll("#thr-r .orbit-thread-entry-actions button").length), 2, "1 action + More menu");
 
       await screen.click(await screen.at("#thr-r .orbit-thread-entry-actions button", 1));
@@ -1046,6 +1046,100 @@ export const patterns: readonly Proof[] = [
       await screen.rest(300);
       assert.equal(await focus(), "BODY", "a reply took the focus back");
       await screen.run(() => { delete (window as unknown as { reply?: unknown }).reply; });
+    },
+  },
+  {
+    name: "deleting a comment above keeps the visible entry anchored without offering Jump to latest, and late entries still open at firstUnread",
+    async run({ screen }) {
+      const result = await screen.run(async () => {
+        const make = (i: number) => ({
+          id: `m${i}`,
+          at: `2026-10-08T09:${String(i % 60).padStart(2, "0")}:00Z`,
+          author: { name: "林澈", kind: "person" as const },
+          body: {
+            key: `b${i}`,
+            draw: (el: HTMLElement, life: { own(end: () => void): void }) => {
+              const p = el.ownerDocument.createElement("p");
+              p.className = "orbit";
+              p.textContent = `Entry ${i}: paragraph text for anchoring stability across deletions above the viewport.`;
+              el.replaceChildren(p);
+              life.own(() => el.replaceChildren());
+            },
+          },
+        });
+        const wait = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const late = orbit.state<readonly ReturnType<typeof make>[]>([]);
+        orbit.stand("thr-late-u", () => orbit.h(orbit.Thread, {
+          label: ["延迟到达", "Late arrival"],
+          entries: late.value,
+          firstUnread: "m10",
+        }), "width:420px;height:360px");
+        await wait();
+        late.value = Array.from({ length: 42 }, (_, i) => make(i));
+        await new Promise(r => setTimeout(r, 120));
+        await wait();
+        const lateStream = document.querySelector<HTMLElement>("#thr-late-u .orbit-thread-stream")!;
+        const lateBox = lateStream.getBoundingClientRect();
+        const m10Rect = lateStream.querySelector<HTMLElement>('[data-item="m10"]')?.getBoundingClientRect();
+        const lateOpenedAtUnread = Boolean(m10Rect && m10Rect.top >= lateBox.top - 8 && m10Rect.top < lateBox.bottom);
+        const lateShowLatestBefore = document.querySelector("#thr-late-u .orbit-thread-latest-wrap") !== null;
+
+        late.value = late.peek().filter(e => e.id !== "m10");
+        await new Promise(r => setTimeout(r, 80));
+        await wait();
+        const latestAfterFirstUnreadDeleted = document.querySelector("#thr-late-u .orbit-thread-latest-wrap") !== null;
+        orbit.clear();
+
+        const list = orbit.state(Array.from({ length: 24 }, (_, i) => make(i)));
+        orbit.stand("thr-del", () => orbit.h(orbit.Thread, {
+          label: ["删除锚定", "Delete anchor"],
+          entries: list.value,
+        }), "width:420px;height:360px");
+        await new Promise(r => setTimeout(r, 80));
+        await wait();
+        const s = document.querySelector<HTMLElement>("#thr-del .orbit-thread-stream")!;
+        s.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+        const targetItem = s.querySelector<HTMLElement>('[data-item="m12"]')!;
+        s.scrollTop = targetItem.offsetTop - 90;
+        await wait();
+        const beforeTop = Math.round(s.querySelector<HTMLElement>('[data-item="m12"]')!.getBoundingClientRect().top - s.getBoundingClientRect().top);
+
+        list.value = list.peek().filter(e => e.id !== "m2" && e.id !== "m3");
+        await new Promise(r => setTimeout(r, 80));
+        await wait();
+        const afterTop = Math.round(s.querySelector<HTMLElement>('[data-item="m12"]')!.getBoundingClientRect().top - s.getBoundingClientRect().top);
+        const latestAfterDeleteAbove = document.querySelector("#thr-del .orbit-thread-latest-wrap") !== null;
+
+        list.value = list.peek().slice(0, -1);
+        await new Promise(r => setTimeout(r, 80));
+        await wait();
+        const latestAfterDeleteLast = document.querySelector("#thr-del .orbit-thread-latest-wrap") !== null;
+
+        list.value = [...list.peek(), make(99)];
+        await new Promise(r => setTimeout(r, 80));
+        await wait();
+        const latestAfterNewAppend = document.querySelector("#thr-del .orbit-thread-latest-wrap") !== null;
+
+        return {
+          lateOpenedAtUnread,
+          lateShowLatestBefore,
+          latestAfterFirstUnreadDeleted,
+          beforeTop,
+          afterTop,
+          drift: Math.abs(afterTop - beforeTop),
+          latestAfterDeleteAbove,
+          latestAfterDeleteLast,
+          latestAfterNewAppend,
+        };
+      });
+      assert.equal(result.lateOpenedAtUnread, true, `ui-33 late entries must open at firstUnread: ${JSON.stringify(result)}`);
+      assert.equal(result.lateShowLatestBefore, false, `no latest before arrival: ${JSON.stringify(result)}`);
+      assert.equal(result.latestAfterFirstUnreadDeleted, false, `deleting firstUnread must not show Jump to latest: ${JSON.stringify(result)}`);
+      assert.ok(result.drift <= 2, `deleting above must keep reading anchor steady (drift ${result.drift}): ${JSON.stringify(result)}`);
+      assert.equal(result.latestAfterDeleteAbove, false, `deleting above must not show Jump to latest: ${JSON.stringify(result)}`);
+      assert.equal(result.latestAfterDeleteLast, false, `deleting last entry must not show Jump to latest: ${JSON.stringify(result)}`);
+      assert.equal(result.latestAfterNewAppend, true, `real new entry must still show Jump to latest: ${JSON.stringify(result)}`);
     },
   },
 ];

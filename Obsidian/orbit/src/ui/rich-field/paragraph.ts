@@ -1,6 +1,7 @@
 import type { EditorState, StateField, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { NotePaneId, NoteParagraph, NoteViewMode } from "../../contracts/editor.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { editorInfoField, editorLivePreviewField } from "./internals.ts";
 
 const MAX_PARAGRAPH_SCAN = 200;
@@ -18,6 +19,7 @@ export function paneIdOf(view: EditorView): NotePaneId {
 }
 
 export interface OpenNoteInfo {
+  readonly file: object;
   readonly note: string;
   readonly mode: NoteViewMode;
 }
@@ -27,10 +29,11 @@ export function noteInfoOf(state: EditorState): OpenNoteInfo | null {
     | { file?: { path?: string } | null; orbitField?: true }
     | null
     | undefined;
-  if (!info || info.orbitField) return null;
+  if (!info?.file?.path || info.orbitField) return null;
   const live = Boolean(state.field(editorLivePreviewField as unknown as StateField<boolean>, false));
   return {
-    note: info.file?.path ?? "",
+    file: info.file,
+    note: info.file.path,
     mode: live ? "live" : "source",
   };
 }
@@ -56,11 +59,14 @@ export function paragraphAt(doc: Text, pos: number): NoteParagraph {
   }
   const from = doc.line(startLine).from;
   const to = doc.line(endLine).to;
-  return {
-    from,
-    to,
-    text: doc.sliceString(from, to),
-  };
+  const text = doc.sliceString(from, to);
+  if (startLine === endLine) return { from, to, text };
+  const tree = parse(text);
+  const offset = clamped - from;
+  const block = tree.blockAt(clamped === anchor.to ? offset - 1 : offset);
+  if (!block) return { from: anchor.from, to: anchor.to, text: anchor.text };
+  const span = tree.locate(block).own;
+  return { from: from + span.from, to: from + span.to, text: text.slice(span.from, span.to) };
 }
 
 export function isVimNormalMode(view: EditorView): boolean {

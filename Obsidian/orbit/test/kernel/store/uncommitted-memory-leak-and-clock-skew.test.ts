@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { tasks } from "../../kit/world/contracts/tasks.ts";
 import { encode, open } from "./adapter.ts";
 import { turn } from "./disk.ts";
 
-test("an unavailable disk ends the call without publishing an uncommitted result", async () => {
+test("an unavailable disk ends the call without publishing an uncommitted result", { tags: ["store.atomic-staging"] }, async () => {
   const a = await open(1), view = new AbortController(), seen: number[] = [];
   a.watch(() => true, rows => seen.push(rows.length), view.signal);
   await a.still();
@@ -16,6 +17,54 @@ test("an unavailable disk ends the call without publishing an uncommitted result
   await turn();
   view.abort();
   assert.deepEqual([a.tasks().length, seen, ended], [0, [0], "failed"]);
+});
+
+test("a readable but unconfirmed log file never publishes the act, even after a rescan", { tags: ["store.atomic-staging"] }, async () => {
+  const a = await open(1);
+  let attempts = 0;
+  a.disk.hook = (kind, path) => {
+    if (kind === "flush" && path === "log/" + a.id) { attempts++; throw new Error("directory unavailable"); }
+  };
+  await assert.rejects(Promise.resolve(a.create("not written")), { code: "failed" });
+  assert.equal(attempts, 2);
+  await a.receive();
+  assert.equal(a.tasks().length, 0);
+  assert.equal(a.files().length, 0);
+});
+
+test("a pack and its checkpoint retry a failed directory flush before retiring the originals", { tags: ["store.atomic-staging", "store.event-packs"] }, async () => {
+  const a = await open(2, { sent: () => true });
+  for (let i = 0; i < 16; i++) await a.create("task " + i);
+  const paths = new Set(a.files().map(([path]) => path));
+  let pack = 0, head = 0, image = 0, file = "";
+  a.disk.hook = (kind, path) => {
+    if (kind === "flush" && path === "log/" + a.id && ++pack === 1) throw new Error("pack not flushed");
+    if (kind === "remove" && paths.has(path)) assert.equal(pack, 2);
+  };
+  a.local.hook = (kind, path) => {
+    if (kind === "rename") file = path;
+    if (kind !== "flush" || path !== "kernel") return;
+    if (file.startsWith("kernel/" + tasks.id + ".") && ++image === 1) throw new Error("image not flushed");
+    if (file === "kernel/head.json" && ++head === 1) throw new Error("checkpoint not flushed");
+  };
+  await a.store.unload(tasks);
+  await a.save();
+  assert.deepEqual([pack, image, head], [2, 2, 2]);
+  assert.equal(a.files().length, 1);
+  const again = await open(3, { disk: a.disk.fork(), local: a.local.fork() });
+  assert.equal(again.tasks().length, 16);
+});
+
+test("an unconfirmed pack cannot displace the originals on a later scan", { tags: ["store.event-packs"] }, async () => {
+  const a = await open(4, { sent: () => true });
+  for (let i = 0; i < 16; i++) await a.create("task " + i);
+  const originals = a.files().map(([name]) => name);
+  a.disk.hook = (kind, path) => {
+    if (kind === "flush" && path === "log/" + a.id) throw new Error("pack not flushed");
+  };
+  await assert.rejects(a.pack(), /pack not flushed/);
+  await a.receive();
+  assert.deepEqual(a.files().map(([name]) => name), originals);
 });
 
 test("a file at the maximum causal number cannot lock later writes out of the space", async () => {

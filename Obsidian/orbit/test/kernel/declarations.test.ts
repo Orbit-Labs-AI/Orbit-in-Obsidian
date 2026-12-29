@@ -171,7 +171,7 @@ test("a solo choice follows the files, not the random person on each device", as
   phone.disk = mac.disk.after("killed", phone.fuse);
   const mobile = await phone.open();
   strictEqual(mobile.me.setting(showRead), true);
-  strictEqual(mobile.me.get(settings, "later@me")?.$.last.by.person, "desktop");
+  strictEqual(mobile.me.get(settings, "later@me")?.$.last.by?.person, "desktop");
   await phone.close();
 
   const colleague = new Device(world, [later], "colleague");
@@ -191,6 +191,19 @@ test("a solo choice follows the files, not the random person on each device", as
   await colleague.close();
 });
 
+test("the linked solo person alone keeps personal settings after sign-in", async () => {
+  const world = new World(), mac = new Device(world, [later], "me");
+  await mac.open();
+  await world.finish(mac.orbit.me.call(updateSettings, { for: "person", set: { [showRead.id]: true } }));
+  await mac.close();
+  for (const person of ["ann", "ben", "ann"]) {
+    mac.setup = () => ({ person, workspace: { kind: "team", name: "team" } });
+    await mac.open();
+    strictEqual(mac.orbit.me.setting(showRead), person === "ann");
+    await mac.close();
+  }
+});
+
 test("two solo devices setting the same preference before meeting keep both authors and converge", async () => {
   const world = new World(), hub = new Hub(world);
   const mac = new Device(world, [later], "desktop"), phone = new Device(world, [later], "phone");
@@ -205,8 +218,8 @@ test("two solo devices setting the same preference before meeting keep both auth
   strictEqual(mac.orbit.me.setting(showRead), phone.orbit.me.setting(showRead));
   for (const device of [mac, phone]) {
     const row = device.orbit.me.get(settings, "later@me")!;
-    const authors = row.$.open.flatMap(q => q.is === "other-value" ? [q.wrote.by.person] : []);
-    deepStrictEqual([row.$.last.by.person, ...authors].sort(), ["desktop", "phone"]);
+    const authors = row.$.open.flatMap(q => q.is === "other-value" ? [q.wrote.by?.person] : []);
+    deepStrictEqual([row.$.last.by?.person, ...authors].sort(), ["desktop", "phone"]);
     await device.close();
   }
 });

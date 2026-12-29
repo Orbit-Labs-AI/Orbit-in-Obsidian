@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { collection, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
 import { each, flag, key, maybe, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
-import { decode, open, type Device } from "./adapter.ts";
+import { decode, logRoot, open, type Device } from "./adapter.ts";
 import { Disk, hash, turn, type File } from "./disk.ts";
 
 const note = collection({ id: "judge.notes", feature: "judge.write", key: { key: key("note") },
@@ -31,6 +31,20 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = note,
 }
 const titles = (d: Device) => d.tasks().map(task => task.title).sort();
 
+test("a saved line with an unnamed author keeps the words but never credits a person", { tags: ["ops.operator-attribution"] }, async () => {
+  const a = await open(1), b = await open(2);
+  const act = await decide(a, tx => tx.create(note, { title: "old", stage: "draft" }, { key: id }));
+  await b.store.load(note);
+  const authors = [{ person: "" }, { person: "ann", agent: { id: "" } }];
+  await b.receive([file(authors.map((by, i) => ({ ...act, act: "handmade0000." + (i + 1), by, do: [{ ...act!.do[0], id: id + i }] })))]);
+  for (const i of authors.keys()) {
+    const key = `${id}${i}` as const, row = b.store.lookUp.get(note, key)!;
+    assert.equal(row.title, "old");
+    assert.equal(row.$.made.by, undefined);
+    assert.equal(b.store.lookUp.wrote(note, key, "title")!.by, undefined);
+  }
+});
+
 test("what arrives while records are being read from the log is in the records", async () => {
   const phone = await open(1), laptop = await open(2), colleague = await open(3, { person: "ben" });
   await phone.create("only on the phone");
@@ -40,7 +54,7 @@ test("what arrives while records are being read from the log is in the records",
   const c = await open(4, { disk: phone.disk.fork() }, false);
   let go = () => {}, held = false;
   const gate = new Promise<void>(resolve => { go = resolve; });
-  c.disk.hook = async (kind, path) => { if (kind === "read" && !held && c.disk.data.has(path) && path.startsWith("log/" + phone.id)) { held = true; await gate; } };
+  c.disk.hook = async (kind, path) => { if (kind === "read" && !held && c.disk.data.has(path) && path.startsWith(logRoot + phone.id)) { held = true; await gate; } };
   const loading = c.loadTasks();
   await until(() => held);
   for (const [path, body] of [...laptop.files(), ...colleague.files()]) c.disk.data.set(path, body);
@@ -62,7 +76,7 @@ test("a file that cannot be read for a moment while records are rebuilt is named
   await a.create("two");
   const c = await open(2, { disk: a.disk.fork() }, false);
   let failed = false;
-  c.disk.hook = (kind, path) => { if (kind === "read" && !failed && path.startsWith("log/")) { failed = true; throw new Error("EBUSY: resource busy or locked"); } };
+  c.disk.hook = (kind, path) => { if (kind === "read" && !failed && path.startsWith(logRoot)) { failed = true; throw new Error("EBUSY: resource busy or locked"); } };
   await c.loadTasks();
   const named = c.store.log.unread.size;
   await c.receive();
@@ -147,7 +161,7 @@ test("an edit of a record that began empty waits for its creation", async () => 
   await decide(b, tx => tx.change(bag, "bag:one", { tags: { add: ["x"] } }), bag);
   await c.store.load(bag);
   await c.receive(b.files().filter(([path]) => path.includes(b.id)));
-  assert.equal(c.store.lookUp.get(bag, "bag:one")?.$.made.by.person, undefined, "shown as created by whoever edited it");
+  assert.equal(c.store.lookUp.get(bag, "bag:one")?.$.made.by?.person, undefined, "shown as created by whoever edited it");
 });
 
 test("a whole file found after a failed flush counts as written", async () => {
@@ -163,7 +177,7 @@ test("a call that was cancelled before it was written is not reported as missing
   const a = await open(1), stop = new AbortController();
   let go = () => {};
   const gate = new Promise<void>(resolve => { go = resolve; });
-  a.disk.hook = async (kind, path) => { if (kind === "write" && path.startsWith("log/")) await gate; };
+  a.disk.hook = async (kind, path) => { if (kind === "write" && path.startsWith(logRoot)) await gate; };
   const first = a.create("one");
   await until(() => a.store.log.waiting === 1);
   await turn();

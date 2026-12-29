@@ -1,7 +1,7 @@
-import { commentOf, draftOf, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 
-export { commentOf, draftOf, sourceOf, threadOf };
+export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
 
@@ -35,7 +35,7 @@ const sameComment = (
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -46,8 +46,8 @@ const sameComment = (
 ): boolean =>
   !isOld(comment.$.made)
   && (!comment.$.open || !unsettled({ $: { open: comment.$.open } }, ["thread", "after", "said"]))
-  && comment.$.made.by.person === now.by.person
-  && comment.$.made.by.agent?.id === now.by.agent?.id
+  && comment.$.made.by?.person === now.by.person
+  && comment.$.made.by?.agent?.id === now.by.agent?.id
   && comment.thread === now.thread
   && comment.after === now.after
   && canonical(comment.said) === canonical(now.said);
@@ -57,7 +57,7 @@ export function sameAgain(
     readonly thread: string | null;
     readonly after: string | null;
     readonly said: Said;
-    readonly $: { readonly made: { readonly by: By; readonly old?: unknown }; readonly open?: readonly Open[] };
+    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
   now: {
     readonly thread: string;
@@ -74,48 +74,32 @@ export interface Sending {
   readonly after: string | null;
   readonly said: Said;
   readonly by: By;
-  readonly root?: { readonly on: Key; readonly read?: unknown };
+  readonly about?: string | null;
+  readonly root?: { readonly on: Key; readonly reads: readonly unknown[] };
 }
 
 export function sameSending(
   there: {
-    readonly comment: Pick<Comment, "thread" | "after" | "said"> & {
+    readonly comment: Pick<Comment, "thread" | "after" | "about" | "said"> & {
       readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] };
     };
-    readonly thread: (Pick<Thread, "on" | "anchor"> & {
+    readonly thread: (Pick<Thread, "on"> & {
       readonly $: { readonly made: MadeStamp; readonly open: readonly Open[] };
     }) | undefined;
-    readonly read?: unknown;
+    readonly reads: readonly unknown[];
   },
   now: Sending,
   same: (a: Key, b: Key) => boolean = (a, b) => a === b,
 ): boolean {
   const { comment, thread } = there;
-  if (!thread || isOld(thread.$.made) || unsettled(thread, ["on", "anchor"])) return false;
-  if (!sameComment(comment, now)) return false;
+  if (!thread || isOld(thread.$.made) || unsettled(thread, ["on"])) return false;
+  if (!sameComment(comment, now) || unsettled(comment, ["about"]) || comment.about !== (now.about ?? null)) return false;
   if (now.root) {
-    const wantRead = now.root.read ?? null;
-    const haveRead = there.read ?? null;
     return comment.$.made.act === thread.$.made.act
       && same(thread.on, now.root.on)
-      && (thread.anchor === null) === (wantRead === null)
-      && canonical(haveRead) === canonical(wantRead);
+      && canonical(there.reads) === canonical(now.root.reads);
   }
   return comment.$.made.act !== thread.$.made.act;
-}
-
-export function namesFit({ text, names }: Said): boolean {
-  const splits = (at: number) =>
-    /[\uD800-\uDBFF]/.test(text[at - 1] ?? "") && /[\uDC00-\uDFFF]/.test(text[at] ?? "");
-  return names.every(({ from, to }) =>
-    Number.isSafeInteger(from)
-    && Number.isSafeInteger(to)
-    && from >= 0
-    && from < to
-    && to <= text.length
-    && !splits(from)
-    && !splits(to),
-  );
 }
 
 export function mayChange(
@@ -124,7 +108,8 @@ export function mayChange(
   known: (old: By, device: string) => boolean = () => false,
   device?: string,
 ): boolean {
-  const made = comment.$.made;
+  const { made } = comment.$;
+  if (!made.by || made.device === null) return false;
   if ("old" in made && made.old) return !by.agent && known(made.by, made.device);
   if (made.by.person === "me" && (device === undefined || made.device !== device)) {
     return !by.agent && known(made.by, made.device);
@@ -135,13 +120,13 @@ export function mayChange(
 export type Standing =
   | { readonly is: "open" }
   | { readonly is: "resolved" }
-  | { readonly is: "resolved-unseen"; readonly by: By; readonly at: string };
+  | { readonly is: "resolved-unseen"; readonly by?: By; readonly at?: string };
 
 export function standingOf(thread: { readonly resolved: Thread["resolved"]; readonly $: { readonly open: readonly Open[] } }): Standing {
   if (thread.resolved) return { is: "resolved" };
   const asked = thread.$.open.find(one => one.is === "in-question" && one.field === "resolved" && one.value === true);
   return asked && "wrote" in asked
-    ? { is: "resolved-unseen", by: asked.wrote.by, at: asked.wrote.at }
+    ? { is: "resolved-unseen", ...asked.wrote.by && { by: asked.wrote.by }, ...asked.wrote.at !== undefined && { at: asked.wrote.at } }
     : { is: "open" };
 }
 

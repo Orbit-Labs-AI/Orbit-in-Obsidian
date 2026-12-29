@@ -17,18 +17,25 @@ async function inspect(file: string) {
   }
 }
 
-async function flush(dir: string) {
-  if (process.platform === "win32") return;
-  try {
-    const handle = await open(dir, "r");
-    try { await handle.sync(); }
-    finally { await handle.close(); }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
-  }
+const unsupported = new Set(["EPERM", "EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EISDIR", "EACCES"]);
+
+async function syncFolder(dir: string) {
+  const handle = await open(dir, "r");
+  try { await handle.sync(); }
+  finally { await handle.close(); }
 }
 
 export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {
+  let keeps: Storage["keeps"] = process.platform === "win32" ? "app" : "power";
+  async function flush(dir: string) {
+    if (keeps === "app") return;
+    try { await syncFolder(dir); }
+    catch (error) {
+      if (unsupported.has((error as NodeJS.ErrnoException)?.code ?? "")) keeps = "app";
+      else await syncFolder(dir);
+    }
+  }
+
   async function physical(names: string[], create = false): Promise<string> {
     let file = root;
     for (const [index, name] of names.entries()) {
@@ -46,7 +53,7 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
   }
 
   return {
-    keeps: process.platform === "win32" ? "app" : "power",
+    get keeps() { return keeps; },
     async number() {
       const { dev, ino } = await stat(root, { bigint: true });
       return dev && ino ? dev + ":" + ino : "";

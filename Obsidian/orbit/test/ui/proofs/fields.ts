@@ -2,8 +2,27 @@ import assert from "node:assert/strict";
 import { moves, remains } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
+import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
+
+/** A time after which a field stores by itself. */
+const OWN_TIME = 4_321;
+/** Lets this time pass only when the proof says so: a busy machine changes no order then. */
+async function ownTime(screen: Screen, ms = OWN_TIME) {
+  type Held = { pass(): void; end(): void };
+  await screen.run((ms: number) => {
+    const { setTimeout: start, clearTimeout: stop } = window, held = new Map<number, () => void>();
+    let last = 0;
+    window.setTimeout = ((run: () => void, after?: number) => { if (after !== ms) return start(run, after); held.set(last -= 1, run); return last; }) as typeof window.setTimeout;
+    window.clearTimeout = ((one?: number) => { if (!held.delete(one!)) stop(one); }) as typeof window.clearTimeout;
+    Object.assign(window, { ownTime: { pass() { for (const [one, run] of [...held]) { held.delete(one); run(); } }, end() { window.setTimeout = start; window.clearTimeout = stop; } } });
+  }, ms);
+  return {
+    pass: async () => { await screen.run(() => { (window as unknown as { ownTime: Held }).ownTime.pass(); }); await screen.rest(40); },
+    end: () => screen.run(() => { const own = window as unknown as { ownTime?: Held }; own.ownTime!.end(); delete own.ownTime; }),
+  };
+}
 
 export const fields: readonly Proof[] = [
   { name: "plain field on rebind saves the first task only and shows the second one untouched", async run({ screen }) {
@@ -727,17 +746,13 @@ export const fields: readonly Proof[] = [
     await answer("no");
     assert.deepEqual((await seen()).tried, ["alpha-one"], "refused words are not sent again by themselves");
 
-    await screen.run(() => {
-      const real = window.setTimeout.bind(window);
-      Object.assign(window, { realTimeout: window.setTimeout });
-      window.setTimeout = ((run: () => void, ms?: number) => real(run, ms === 10_000 ? 100 : ms)) as typeof window.setTimeout;
-    });
+    const silence = await ownTime(screen, 10_000);
     try {
       await begin();
       await typeDuringSave();
       await screen.key("Tab");
       assert.equal((await seen()).problem, "");
-      await screen.rest(200);
+      await silence.pass();
       const silent = await seen();
       assert.deepEqual([silent.shown, silent.stored, silent.waiting], ["alpha-one-two", [], 1]);
       assert.match(silent.problem, /没有回应/);
@@ -747,7 +762,7 @@ export const fields: readonly Proof[] = [
 
       await begin();
       await typeDuringSave();
-      await screen.rest(200);
+      await silence.pass();
       assert.match((await seen()).problem, /没有回应/);
       await screen.key("Escape");
       await screen.rest(40);
@@ -755,7 +770,8 @@ export const fields: readonly Proof[] = [
       assert.deepEqual([reverted.shown, reverted.problem], ["alpha", ""], "nothing waits once he has given it up");
       await answer("no");
     } finally {
-      await screen.run(() => { const held = window as unknown as { realTimeout?: typeof window.setTimeout; busy?: unknown }; window.setTimeout = held.realTimeout!; delete held.realTimeout; delete held.busy; });
+      await silence.end();
+      await screen.run(() => { delete (window as unknown as { busy?: unknown }).busy; });
     }
   } },
   { name: "a plain field that is closed and opened while a save is on its way goes on with it, and says in the corner what could not be stored", async run({ screen }) {
@@ -874,15 +890,69 @@ export const fields: readonly Proof[] = [
     const left = await seen();
     assert.deepEqual(left.tried, [`first: ${left.shown}`], "a press elsewhere ends the composition, and what stands then is stored once");
 
-    await begin(false, 150);
+    const time = await ownTime(screen);
+    await begin(false, OWN_TIME);
     await edit();
     await screen.compose("zhong");
-    await screen.rest(320);
+    await time.pass();
     assert.deepEqual((await seen()).tried, [], "a time that ran before rests while one composes");
     await screen.type("中");
-    await screen.rest(320);
+    await time.pass();
     assert.deepEqual((await seen()).tried, ["first: one-a中"]);
+    await time.end();
     await screen.run(() => { delete (window as unknown as { whose?: unknown }).whose; });
+  } },
+  { name: "letters that an input method leaves behind when the window loses the focus are stored only once the person has come back to them", async run({ screen }) {
+    type Bench = { tried: string[]; mount: { end(): void } };
+    const input = "#behind input", time = await ownTime(screen);
+    /** The window goes, and the field stays the active one. */
+    const goAway = () => screen.run((input: string) => { const field = document.querySelector(input)!; field.dispatchEvent(new FocusEvent("blur")); field.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); }, input);
+    const begin = async (debounceMs: number) => {
+      await screen.run((debounceMs: number) => {
+        orbit.clear();
+        const value = orbit.state("one"), tried: string[] = [];
+        const mount = orbit.stand("behind", () => [orbit.h(orbit.PlainField, { label: ["名称", "Name"], value, debounceMs, onCommit: text => { tried.push(text); value.value = text; } }), orbit.h(orbit.Button, { label: ["别处", "Elsewhere"], onPress() {} })], "width:420px;padding:16px");
+        Object.assign(window, { behind: { tried, mount } });
+      }, debounceMs);
+      await screen.rest(40);
+      await screen.click(await screen.at(input));
+      await screen.key("End");
+      await screen.type("-a");
+      await screen.compose("zhong");
+      await screen.rest(20);
+      await goAway();
+      /** Only then does Chrome end the composition, with its bare letters. */
+      await screen.type("zhong");
+      await time.pass();
+      assert.deepEqual(await seen(), { tried: [], shown: "one-azhong" }, `the window is left, ${debounceMs} ms`);
+    };
+    const seen = () => screen.run((input: string) => ({ tried: [...(window as unknown as { behind: Bench }).behind.tried], shown: document.querySelector<HTMLInputElement>(input)?.value ?? null }), input);
+
+    for (const debounceMs of [0, OWN_TIME]) {
+      await begin(debounceMs);
+      await goAway();
+      await time.pass();
+      assert.deepEqual((await seen()).tried, [], "left a second time without a change");
+      for (let letter = 0; letter < 5; letter += 1) await screen.key("Backspace");
+      await screen.type("中");
+      if (debounceMs) await time.pass(); else await screen.key("Tab");
+      await screen.rest(40);
+      assert.deepEqual(await seen(), { tried: ["one-a中"], shown: "one-a中" }, `he goes on, ${debounceMs} ms`);
+
+      for (const leaves of ["Enter", "press"] as const) {
+        await begin(debounceMs);
+        if (leaves === "Enter") await screen.key("Enter"); else await screen.click(await screen.at("#behind button"));
+        await time.pass();
+        assert.deepEqual(await seen(), { tried: ["one-azhong"], shown: "one-azhong" }, `${leaves} takes the letters as they stand, ${debounceMs} ms`);
+      }
+
+      await begin(debounceMs);
+      await screen.run(() => { (window as unknown as { behind: Bench }).behind.mount.end(); });
+      await time.pass();
+      assert.deepEqual((await seen()).tried, ["one-a"], `the field goes, ${debounceMs} ms`);
+    }
+    await time.end();
+    await screen.run(() => { delete (window as unknown as { behind?: unknown }).behind; });
   } },
   { name: "Escape and a button that decides give up a plain field from the press down, also when its own time to save comes before the release", async run({ screen }) {
     type Bench = { tried: string[]; answers: (() => void)[]; value: { value: string } };
@@ -912,12 +982,13 @@ export const fields: readonly Proof[] = [
       assert.deepEqual([await tried(), await screen.run((input: string) => document.querySelector<HTMLInputElement>(input)!.value, input)], [["Kept-draft"], "Kept-draft"], leave);
     }
 
+    const time = await ownTime(screen);
     for (const [where, after] of [[".orbit-field-frame-reset button", ["default"]], [".orbit-plain-field-clear button", [""]]] as const) for (const inside of [true, false]) {
-      await begin(false, 300);
+      await begin(false, OWN_TIME);
       await edit();
       const spot = await screen.at(`#down ${where}`);
       await mouse("mousePressed", spot);
-      await screen.rest(420);
+      await time.pass();
       assert.deepEqual(await tried(), [], "nothing is stored between press and release");
       const end = inside ? spot : { x: 900, y: 700 };
       if (!inside) await mouse("mouseMoved", end);
@@ -925,6 +996,7 @@ export const fields: readonly Proof[] = [
       await screen.rest(60);
       assert.deepEqual(await tried(), inside ? after : ["Kept-draft"], `${where}, released ${inside ? "on it" : "elsewhere"}`);
     }
+    await time.end();
     await screen.run(() => { delete (window as unknown as { down?: unknown }).down; });
   } },
   { name: "a press that decides about a plain field gives up what was typed and never saves it first, also when a default is refused", async run({ screen }) {
@@ -1321,5 +1393,80 @@ export const fields: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
     await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
+  } },
+  { name: "date field with time or repeat commits a picked day on outside press while Escape still discards it", async run({ screen }) {
+    await screen.run(() => {
+      const due = orbit.state("2026-10-08"), time = orbit.state("09:30"), commits: string[][] = [];
+      Object.assign(window, { df48: { due, time, commits } });
+      orbit.stand("df48", () => orbit.h(orbit.DateField, {
+        label: ["提醒", "Reminder"],
+        value: due,
+        time,
+        today: "2026-10-05",
+        onCommit: (d, t, r) => { commits.push([d, t, r]); },
+      }), "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click(await screen.at('[data-day="2026-10-14"]'));
+    await screen.rest(30);
+    await screen.click({ x: 800, y: 500 });
+    await screen.rest(70);
+    assert.deepEqual(await screen.run(() => {
+      const s = (window as unknown as { df48: { due: { peek(): string }; commits: string[][] } }).df48;
+      return { value: s.due.peek(), commits: s.commits, open: document.querySelectorAll(".orbit-date-field-slip").length };
+    }), { value: "2026-10-14", commits: [["2026-10-14", "09:30", ""]], open: 0 });
+
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click({ x: 800, y: 500 });
+    await screen.rest(70);
+    assert.equal(await screen.run(() => (window as unknown as { df48: { commits: string[][] } }).df48.commits.length), 1, "untouched outside press does not re-commit");
+
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click(await screen.at('[data-day="2026-10-20"]'));
+    await screen.rest(30);
+    await screen.key("Escape");
+    await screen.rest(70);
+    assert.deepEqual(await screen.run(() => {
+      const s = (window as unknown as { df48: { due: { peek(): string }; commits: string[][] } }).df48;
+      return { value: s.due.peek(), commits: s.commits.length };
+    }), { value: "2026-10-14", commits: 1 }, "Escape discards the picked day");
+    await screen.run(() => { delete (window as unknown as { df48?: unknown }).df48; });
+  } },
+  { name: "gallery still slips fit at 360 px for DateField and draw real content without empty slips for Picker", async run({ screen }) {
+    await screen.size(360, 760, true);
+    const stills = await screen.run(async () => {
+      const g = orbit.openGallery(orbit.host, orbit.box("gal-stills", "width:320px"), ["date-field", "picker"], true);
+      await new Promise(r => setTimeout(r, 500));
+      const out = [...document.querySelectorAll(".gallery-example")].map(fig => {
+        const still = fig.querySelector<HTMLElement>(".gallery-still");
+        const layer = still?.querySelector<HTMLElement>(".orbit-layer");
+        const lr = layer?.getBoundingClientRect();
+        const applyBtn = layer?.querySelector<HTMLElement>(".orbit-date-field-slip-foot [data-tone=main]");
+        const sunCell = layer?.querySelector<HTMLElement>(".orbit-date-field-slip-row :last-child");
+        return {
+          part: fig.getAttribute("data-part"),
+          hasStill: Boolean(still),
+          hasLayer: Boolean(layer),
+          textLen: layer?.textContent?.trim().length ?? 0,
+          clippedX: layer ? layer.scrollWidth > layer.clientWidth + 1 : false,
+          sunInside: lr && sunCell ? sunCell.getBoundingClientRect().right <= lr.right + 1 : null,
+          applyInside: lr && applyBtn ? applyBtn.getBoundingClientRect().right <= lr.right + 1 && applyBtn.getBoundingClientRect().bottom <= lr.bottom + 1 : null,
+        };
+      });
+      g.end();
+      return out;
+    });
+    const withStills = stills.filter(s => s.hasStill);
+    assert.equal(withStills.length, 4, `expected 4 press stills (2 picker, 2 date-field): ${JSON.stringify(stills)}`);
+    for (const s of withStills) {
+      assert.ok(s.textLen > 10, `still slip must not be empty: ${JSON.stringify(s)}`);
+      assert.equal(s.clippedX, false, `still slip must not clip horizontally: ${JSON.stringify(s)}`);
+      if (s.sunInside !== null) assert.equal(s.sunInside, true, `Sunday must fit inside still: ${JSON.stringify(s)}`);
+      if (s.applyInside !== null) assert.equal(s.applyInside, true, `Apply must fit inside still: ${JSON.stringify(s)}`);
+    }
   } },
 ];

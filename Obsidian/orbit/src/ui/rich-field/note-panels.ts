@@ -2,7 +2,6 @@ import { StateEffect, StateField, type EditorState, type Extension, type Range }
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type {
   ContributedNotePanels,
-  FieldLife,
   NotePaneId,
   NotePanelHost,
   NotePanelSpec,
@@ -13,6 +12,8 @@ import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { noteInfoOf, paneIdOf, paragraphAt } from "./paragraph.ts";
 import { picksOf } from "./picks.ts";
+import { fieldLife } from "./ports.ts";
+import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
 export interface NotePanelsPaneHandle {
   sync(): void;
@@ -26,7 +27,14 @@ export interface NotePanelsRuntime {
   registerPane(handle: NotePanelsPaneHandle): () => void;
 }
 
+interface PanelOwner {
+  readonly id: string;
+  readonly calls: EditorCalls;
+  readonly effects: NoteEffects;
+}
+
 interface TrackedPanel {
+  readonly owner: PanelOwner;
   readonly spec: NotePanelSpec;
   readonly at: number;
 }
@@ -36,7 +44,7 @@ interface PanelsState {
   readonly decorations: DecorationSet;
 }
 
-const setPanelsEffect = StateEffect.define<{ readonly ownerId: string; readonly panels: readonly NotePanelSpec[] }>();
+const setPanelsEffect = StateEffect.define<{ readonly owner: PanelOwner; readonly panels: readonly NotePanelSpec[] }>();
 const clearPanelsEffect = StateEffect.define<{ readonly ownerId?: string }>();
 const removeOnePanelEffect = StateEffect.define<{ readonly ownerId: string; readonly id: string }>();
 
@@ -44,52 +52,16 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
-function makePanelLife(): { readonly life: FieldLife; end(): void } {
-  const ends = new Set<() => void>();
-  let ended = false;
-  const life: FieldLife = {
-    get ended() {
-      return ended;
-    },
-    own(fn: () => void) {
-      if (ended) {
-        fn();
-        return () => {};
-      }
-      const once = () => {
-        if (ends.delete(once)) fn();
-      };
-      ends.add(once);
-      return once;
-    },
-  };
-  return {
-    life,
-    end() {
-      if (ended) return;
-      ended = true;
-      for (const fn of [...ends].reverse()) {
-        try {
-          fn();
-        } catch {
-        }
-      }
-      ends.clear();
-    },
-  };
-}
-
 class NotePanelWidget extends WidgetType {
-  readonly #ownerId: string;
+  readonly #owner: PanelOwner;
   readonly #spec: NotePanelSpec;
   readonly #note: string;
   readonly #paragraph: NoteParagraph;
   #endLife: (() => void) | undefined;
-  #cleanup: (() => void) | undefined;
 
-  constructor(ownerId: string, spec: NotePanelSpec, note: string, paragraph: NoteParagraph) {
+  constructor(owner: PanelOwner, spec: NotePanelSpec, note: string, paragraph: NoteParagraph) {
     super();
-    this.#ownerId = ownerId;
+    this.#owner = owner;
     this.#spec = spec;
     this.#note = note;
     this.#paragraph = paragraph;
@@ -98,10 +70,9 @@ class NotePanelWidget extends WidgetType {
   override eq(other: WidgetType): boolean {
     if (!(other instanceof NotePanelWidget)) return false;
     return (
-      this.#spec.key !== undefined
-      && other.#ownerId === this.#ownerId
+      other.#owner === this.#owner
       && other.#spec.id === this.#spec.id
-      && other.#spec.key === this.#spec.key
+      && (other.#spec.key ?? other.#spec.id) === (this.#spec.key ?? this.#spec.id)
       && other.#note === this.#note
     );
   }
@@ -111,7 +82,7 @@ class NotePanelWidget extends WidgetType {
     const host = doc.createElement("div");
     host.className = "orbit-note-panel";
     host.contentEditable = "false";
-    host.setAttribute("data-orbit-panel-owner", this.#ownerId);
+    host.setAttribute("data-orbit-panel-owner", this.#owner.id);
     host.setAttribute("data-orbit-panel-id", this.#spec.id);
     const body = doc.createElement("div");
     body.className = "orbit-note-panel-body";
@@ -119,23 +90,26 @@ class NotePanelWidget extends WidgetType {
     if (this.#spec.label) {
       setAccessibleLabel(host, this.#spec.label, host);
     }
-    const { life, end } = makePanelLife();
-    this.#endLife = end;
-    const close = (): void => {
-      if (life.ended) return;
-      view.dispatch({ effects: removeOnePanelEffect.of({ ownerId: this.#ownerId, id: this.#spec.id }) });
-    };
-    const pane = paneIdOf(view);
-    const maybeCleanup = this.#spec.render(body, {
-      id: this.#spec.id,
-      note: this.#note,
-      pane,
-      paragraph: this.#paragraph,
-      life,
-      close,
+    const { calls, id: ownerId, effects } = this.#owner;
+    const life = fieldLife(host, undefined, error => calls.fault(ownerId, "cleanup", error));
+    this.#endLife = () => life.end();
+    const drawn = calls.run(ownerId, "render", () => {
+      const cleanup = this.#spec.render(body, {
+        id: this.#spec.id,
+        note: this.#note,
+        pane: paneIdOf(view),
+        paragraph: this.#paragraph,
+        life,
+        close: () => {
+          if (!life.ended) effects.send(removeOnePanelEffect.of({ ownerId, id: this.#spec.id }), ownerId);
+        },
+      });
+      if (cleanup) life.own(cleanup);
+      return true;
     });
-    if (typeof maybeCleanup === "function") {
-      this.#cleanup = maybeCleanup;
+    if (!drawn) {
+      life.end();
+      body.textContent = say(FIELD_WORDS.panelFailed, detectLanguage(doc.defaultView));
     }
     return host;
   }
@@ -145,15 +119,8 @@ class NotePanelWidget extends WidgetType {
   }
 
   override destroy(): void {
-    const cleanup = this.#cleanup;
-    const endLife = this.#endLife;
-    this.#cleanup = undefined;
+    this.#endLife?.();
     this.#endLife = undefined;
-    try {
-      cleanup?.();
-    } catch {
-    }
-    endLife?.();
   }
 }
 
@@ -167,7 +134,7 @@ function buildPanelDecorations(
   const doc = state.doc;
   const activePicks = picksOf(state);
   const ranges: Range<Decoration>[] = [];
-  for (const [ownerId, panels] of byOwner) {
+  for (const panels of byOwner.values()) {
     for (const tracked of panels) {
       let anchorPos = clamp(tracked.at, doc.length);
       if (tracked.spec.pickId) {
@@ -178,7 +145,7 @@ function buildPanelDecorations(
       const line = doc.lineAt(paragraph.to);
       const { at, side } = line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
       ranges.push(
-        Decoration.widget({ block: true, side, widget: new NotePanelWidget(ownerId, tracked.spec, note, paragraph) }).range(at),
+        Decoration.widget({ block: true, side, widget: new NotePanelWidget(tracked.owner, tracked.spec, note, paragraph) }).range(at),
       );
     }
   }
@@ -201,7 +168,7 @@ const notePanelsField = StateField.define<PanelsState>({
         if (tr.docChanged) {
           next.set(
             ownerId,
-            list.map(item => ({ spec: item.spec, at: clamp(tr.changes.mapPos(item.at, 1), docLen) })),
+            list.map(item => ({ ...item, at: clamp(tr.changes.mapPos(item.at, 1), docLen) })),
           );
         } else {
           next.set(ownerId, list);
@@ -210,9 +177,9 @@ const notePanelsField = StateField.define<PanelsState>({
     }
     for (const effect of tr.effects) {
       if (effect.is(setPanelsEffect)) {
-        const { ownerId, panels } = effect.value;
-        if (!panels.length) next.delete(ownerId);
-        else next.set(ownerId, panels.map(spec => ({ spec, at: clamp(spec.at, docLen) })));
+        const { owner, panels } = effect.value;
+        if (!panels.length) next.delete(owner.id);
+        else next.set(owner.id, panels.map(spec => ({ owner, spec, at: clamp(spec.at, docLen) })));
       } else if (effect.is(clearPanelsEffect)) {
         if (effect.value.ownerId === undefined) next.clear();
         else next.delete(effect.value.ownerId);
@@ -307,6 +274,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
         for (const [ownerId, contributor] of wanted) {
           if (this.#watchers.has(ownerId)) continue;
           const token = { stop: () => {}, active: true };
+          const owner = { id: ownerId, calls: runtime.calls, effects: this.#effects };
           const host: NotePanelHost = {
             get note() {
               return noteInfoOf(view.state)?.note ?? "";
@@ -317,7 +285,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
             },
             set: panels => {
               if (!token.active || !this.#alive) return;
-              this.#effects.send(setPanelsEffect.of({ ownerId, panels }), ownerId);
+              this.#effects.send(setPanelsEffect.of({ owner, panels }), ownerId);
             },
           };
           this.#watchers.set(ownerId, token);

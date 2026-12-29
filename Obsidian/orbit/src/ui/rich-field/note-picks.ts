@@ -1,6 +1,7 @@
 import { Prec, StateEffect, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { NotePaneId, NotePickAction, NoteParagraph, PicksChangeReason } from "../../contracts/editor.ts";
+import { digest } from "../../kernel/index.ts";
 import type { Life } from "../life.ts";
 import { isComposingKey } from "./core.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
@@ -108,10 +109,12 @@ class PickActionWidget extends WidgetType {
     life.on(button, "click", event => {
       event.preventDefault();
       event.stopPropagation();
-      const livePick = picksOf(view.state).find(p => p.id === this.#pick.id) ?? this.#pick;
+      const livePick = picksOf(view.state).find(p => p.id === this.#pick.id);
+      const info = noteInfoOf(view.state);
+      if (!livePick || !info) return;
       const paragraph = paragraphAt(view.state.doc, livePick.from);
       this.#calls.run(this.#trigger.id, "act", () => this.#trigger.act?.({
-        note: this.#note,
+        note: info.note,
         pane: this.#pane,
         paragraph,
         picks: [livePick],
@@ -148,7 +151,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     runtime.triggers().find(trigger => trigger.id === id);
   const paneRefreshes = new WeakMap<EditorView, () => void>();
   const liveViews = new Set<EditorView>();
-  const left = new Map<string, readonly Picked[]>();
+  type Saved = readonly { pick: Picked; question: string }[];
+  const left = new WeakMap<object, Saved>();
 
   const buildDecorations = (
     view: EditorView,
@@ -173,8 +177,11 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     for (const pick of sorted) {
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting) continue;
-      const paragraph = paragraphFor(pick.from);
-      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({ note, pane, pick, paragraph, text: () => view.state.doc.toString() }));
+      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({
+        note, pane, pick,
+        get paragraph() { return paragraphFor(pick.from); },
+        text: () => view.state.doc.toString(),
+      }));
       if (!action) continue;
       ranges.push(
         Decoration.widget({
@@ -192,6 +199,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       readonly #view: EditorView;
       readonly #pane: NotePaneId;
       readonly #unregister: () => void;
+      #file: object | undefined;
+      #passing: Saved | undefined;
       #note = "";
       #lastPicks: readonly Picked[] = [];
       readonly #effects: NoteEffects;
@@ -203,6 +212,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         this.#pane = paneIdOf(view);
         const info = noteInfoOf(view.state);
         if (info) {
+          this.#file = info.file;
           this.#note = info.note;
           this.#lastPicks = picksOf(view.state);
           this.decorations = buildDecorations(view, this.#note, this.#pane, this.#refresh);
@@ -216,20 +226,33 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         });
       }
 
-      #leave(note: string, had: readonly Picked[]): void {
-        if (!had.length) return;
-        left.set(note, had);
-        this.#tellTriggers(had, [], "closed", note);
+      #leave(doc = this.#view.state.doc): void {
+        if (this.#file && this.#passing && !doc.length && !left.has(this.#file)) left.set(this.#file, this.#passing);
+        this.#passing = undefined;
+        if (!this.#file || !this.#lastPicks.length) return;
+        left.set(this.#file, this.#lastPicks.map(pick => ({
+          pick, question: digest(paragraphAt(doc, pick.from).text),
+        })));
+        this.#tellTriggers(this.#lastPicks, [], "closed", this.#note);
       }
 
       #return(stale: readonly Picked[]): void {
-        const note = this.#note;
-        if (!stale.length && !left.has(note)) return;
+        const file = this.#file;
+        if (!file) return;
+        const saved = left.get(file);
+        if (!stale.length && !saved) return;
+        left.delete(file);
+        const snapshot = this.#view.state.doc;
+        if (!snapshot.length) {
+          this.#passing = saved;
+          return;
+        }
         Promise.resolve().then(() => {
-          if (!this.#alive || this.#note !== note) return;
+          if (!this.#alive || this.#file !== file) return;
           const { state } = this.#view;
-          const back = (left.get(note) ?? []).filter(pick => pickStands(state.doc, pick));
-          if (back.length) left.delete(note);
+          const back = saved && state.doc === snapshot ? saved
+            .filter(({ pick, question }) => pickStands(snapshot, pick) && digest(paragraphAt(snapshot, pick.from).text) === question)
+            .map(({ pick }) => pick) : [];
           const still = picksOf(state).filter(pick => stale.some(({ id }) => id === pick.id));
           if (!still.length && !back.length) return;
           this.#view.dispatch({
@@ -245,6 +268,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       };
 
       readonly #clear = (): void => {
+        this.#passing = undefined;
         if (!this.#alive) return;
         const had = this.#lastPicks;
         this.#lastPicks = [];
@@ -263,12 +287,13 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         next: readonly Picked[],
         why: PicksChangeReason,
         note: string,
+        renamed = false,
       ): void {
         for (const trigger of runtime.triggers()) {
           if (!trigger.onPicks) continue;
           const before = prev.filter(p => p.trigger === trigger.id);
           const after = next.filter(p => p.trigger === trigger.id);
-          if (why === "closed" ? before.length > 0 : !picksEqual(before, after)) {
+          if ((renamed && after.length) || !picksEqual(before, after)) {
             runtime.calls.run(trigger.id, "onPicks", () => trigger.onPicks?.({
               where: "note",
               note,
@@ -287,17 +312,18 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
           this.decorations = Decoration.none;
           return;
         }
-        if (info.note !== this.#note) {
-          const prevNote = this.#note;
-          const had = this.#lastPicks;
+        if (info.file !== this.#file) {
+          this.#leave(update.startState.doc);
+          this.#file = info.file;
           this.#note = info.note;
           this.#lastPicks = [];
-          this.#leave(prevNote, had);
           this.decorations = Decoration.none;
           this.#return(picksOf(update.state));
           return;
         }
-        if (update.docChanged) this.#return([]);
+        if (update.docChanged) this.#passing = undefined;
+        const renamed = info.note !== this.#note;
+        this.#note = info.note;
         const forced = update.transactions.some(tr =>
           tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
         );
@@ -305,12 +331,12 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         if (!forced && !nextPicks.length && !this.#lastPicks.length) {
           return;
         }
-        const changed = !picksEqual(this.#lastPicks, nextPicks);
+        const changed = renamed || !picksEqual(this.#lastPicks, nextPicks);
         if (changed) {
           const prev = this.#lastPicks;
           this.#lastPicks = nextPicks;
           const why = picksChangeReason(update.transactions);
-          this.#tellTriggers(prev, nextPicks, why, this.#note);
+          this.#tellTriggers(prev, nextPicks, why, this.#note, renamed);
         }
         if (forced || changed || update.docChanged) {
           this.decorations = buildDecorations(update.view, this.#note, this.#pane, this.#refresh);
@@ -323,7 +349,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         liveViews.delete(this.#view);
         paneRefreshes.delete(this.#view);
         this.#unregister();
-        this.#leave(this.#note, this.#lastPicks);
+        this.#leave();
         this.#lastPicks = [];
       }
     },
@@ -334,7 +360,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
 
   const runModEnter = (event: KeyboardEvent, view: EditorView): boolean => {
     if (event.defaultPrevented || !runtime.isActive()) return false;
-    if (!isModEnter(event)) return false;
+    if (!isModEnter(event) || event.target !== view.contentDOM) return false;
     if (isComposingKey(event, view) || runtime.isSuggestOpen() || isVimNormalMode(view)) return false;
     const info = noteInfoOf(view.state);
     if (!info) return false;
@@ -390,20 +416,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
 
   const handleModEnter = (event: KeyboardEvent): boolean => {
     if (event.defaultPrevented || !runtime.isActive() || !isModEnter(event)) return false;
-    const target = event.target as Node | null;
-    if (target) {
-      for (const view of liveViews) {
-        if (view.dom.contains(target)) return runModEnter(event, view);
-      }
-    }
-    const targetDoc = target?.ownerDocument ?? null;
     for (const view of liveViews) {
-      const doc = view.dom.ownerDocument;
-      if (targetDoc && doc && doc !== targetDoc) continue;
-      const activeEl = doc?.activeElement as Node | null;
-      if (view.hasFocus || (activeEl && view.dom.contains(activeEl))) {
-        return runModEnter(event, view);
-      }
+      if (event.target === view.contentDOM) return runModEnter(event, view);
     }
     return false;
   };

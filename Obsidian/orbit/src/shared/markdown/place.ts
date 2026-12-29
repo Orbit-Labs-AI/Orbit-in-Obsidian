@@ -1,6 +1,7 @@
 import type { Block, MarkdownTree, Span } from "./tree.ts"
 import { cellByColumn, columnName, columnOf } from "./table.ts"
-import { agree, byWhole, containment, hash, isLandmark, isTelling, isUnit, keyOf, likeness, rivalOf, sketchOf, SLOTS, tokens, undress, unitsOf, wholeOf, wordsOf } from "./units.ts"
+import { outlast } from "./edits.ts"
+import { agree, byWhole, containment, hash, isLandmark, isTelling, isUnit, keyOf, likeness, likenessIn, rivalOf, sketchOf, SLOTS, tokens, undress, unitsOf, wholeOf, wordsOf } from "./units.ts"
 import type { Unit, Units } from "./units.ts"
 
 declare const made: unique symbol
@@ -23,7 +24,8 @@ export type Found =
   | { readonly [shownBrand]: true; readonly state: "unsure"; readonly candidates: readonly [Spot, ...Spot[]] }
   | { readonly [shownBrand]: true; readonly state: "gone"; readonly near: Block | null }
 
-export interface Step { mapPos(at: number, side?: number): number; readonly invertedDesc: Step }
+export interface Shift { mapPos(at: number, side?: number): number; readonly invertedDesc: Shift }
+export interface Step extends Shift { iterChanges(each: (from: number, to: number, start: number, end: number, insert: { toString(): string }) => void, individual?: boolean): void }
 
 export interface Places {
   placeOf(tree: MarkdownTree, file: FileKey, spot: Spot | null): Place
@@ -286,14 +288,20 @@ export function find(tree: MarkdownTree, place: Place, isSource = false): Found 
 // ------------------------------------------------------------------ from one version to the next
 
 /** The edits between two versions, one after the other: deleted and then written anew is not the same as rewritten. */
-export class Moves {
-  readonly steps: readonly Step[]
-  constructor(steps: readonly Step[]) { this.steps = steps }
+export class Moves<S extends Shift = Shift> {
+  readonly steps: readonly S[]
+  constructor(steps: readonly S[]) { this.steps = steps }
   at(position: number, side: 1 | -1): number { return this.steps.reduce((at, step) => step.mapPos(at, side), position) }
   /** Where the characters of a span stand afterwards; null when all of them are gone at some moment. */
   span({ from, to }: Span): Span | null {
     for (const step of this.steps) { from = step.mapPos(from, 1); to = step.mapPos(to, -1); if (to <= from) return null }
     return { from, to }
+  }
+  /** Where a passage stands afterwards; null as soon as one step leaves none of its words, whatever it puts there. */
+  words(this: Moves<Step>, text: string, { from, to }: Span): Span | null {
+    let now: (Span & { readonly text: string }) | null = { from, to, text: text.slice(from, to) }
+    for (const step of this.steps) if (!(now = outlast(step, now))) return null
+    return now
   }
   /** What the very step that deleted a span wrote in its place, and where that stands now. */
   instead({ from, to }: Span): Span | null {
@@ -417,6 +425,8 @@ export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
   const pairs = new Map<Unit, { unit: Unit; by: How }>(), doubts = new Map<Unit, readonly Unit[]>(), near = new Map<Unit, Unit>()
   const twinsOf = (was: Unit) => (b.by.get(was.key) ?? []).filter(now => now.block.kind === was.block.kind)
   const score = (was: Unit, now: Unit) => likeness(wordsOf(before, was.block), wordsOf(after, now.block))
+  let inAfter: ReturnType<typeof likenessIn> | undefined, inBefore: ReturnType<typeof likenessIn> | undefined
+  const among = (was: Unit) => (inAfter ??= likenessIn(b))(wordsOf(before, was.block)), amongOld = (now: Unit) => (inBefore ??= likenessIn(a))(wordsOf(after, now.block))
   const uniqueInBoth = (was: Unit): Unit | null => {
     if (a.by.get(was.key)!.length !== 1) return null
     const [now, more] = twinsOf(was)
@@ -497,7 +507,7 @@ export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
   for (const [was, now, by] of [...marks.map(([was, now]) => [was, now, "text"] as const), ...alone]) {
     if (pairs.has(was)) continue
     const beside = stays(a.all[was.index - 1], b.all[now.index - 1]) && stays(a.all[was.index + 1], b.all[now.index + 1])
-    const copy = beside ? undefined : b.all.find(other => fresh(other) && score(was, other) >= 0.6 && !headingKeptBody(was, now, other))
+    const { like } = beside ? { like: () => 0 } : among(was), copy = beside ? undefined : b.all.find(other => fresh(other) && like(other) >= 0.6 && !headingKeptBody(was, now, other))
     if (copy) { pairs.delete(was); doubts.set(was, [now, copy]) } else pairs.set(was, { unit: now, by })
   }
 
@@ -551,9 +561,9 @@ export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
     const seat = ahead && ahead === behind ? ahead : null
     if (seat) near.set(was, seat); else if (ahead ?? behind) near.set(was, (ahead ?? behind)!)
 
-    const freeTwins = twinsOf(was).filter(unclaimed)
+    const { like, holds } = among(was), freeTwins = twinsOf(was).filter(unclaimed)
     if (freeTwins.length) {
-      if (freeTwins.length === 1 && a.by.get(was.key)!.length === 1 && isTelling(before, was.block) && !b.all.some(other => unclaimed(other) && other !== freeTwins[0] && score(was, other) >= 0.6)) {
+      if (freeTwins.length === 1 && a.by.get(was.key)!.length === 1 && isTelling(before, was.block) && !b.all.some(other => unclaimed(other) && other !== freeTwins[0] && like(other) >= 0.6)) {
         pairs.set(was, { unit: freeTwins[0]!, by: "text" }); takenB.add(freeTwins[0]!); continue
       }
       doubts.set(was, freeTwins); continue
@@ -561,18 +571,18 @@ export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
     if (seat && unclaimed(seat) && seat.block.kind === was.block.kind && score(was, seat) >= 0.4) {
       pairs.set(was, { unit: seat, by: "neighbours" }); takenB.add(seat); continue
     }
-    const like = b.all.filter(unclaimed).map(now => ({ now, score: score(was, now) })).filter(({ score }) => score >= 0.3).sort((x, y) => y.score - x.score), [best] = like
+    const alike = b.all.filter(now => unclaimed(now) && like(now) >= 0.3).map(now => ({ now, score: like(now) })).sort((x, y) => y.score - x.score), [best] = alike
     if (!best) continue
-    const rival = Math.max(...b.all.filter(now => now !== best.now && unclaimed(now)).map(now => score(was, now)), ...a.all.filter(other => other !== was).map(other => score(other, best.now)), 0)
+    const old = amongOld(best.now), rival = Math.max(b.all.reduce((most, now) => (now !== best.now && unclaimed(now) ? Math.max(most, like(now)) : most), 0), a.all.reduce((most, other) => (other !== was ? Math.max(most, old.like(other)) : most), 0))
     if (best.now.block.kind === was.block.kind && best.score - rival >= 0.3) {
       if ((best.now === ahead || best.now === behind) && (isTelling(before, was.block) || wordsOf(before, was.block).size >= 5) && best.score >= 0.65) { pairs.set(was, { unit: best.now, by: "neighbours" }); takenB.add(best.now); continue }
       if (isTelling(before, was.block) && best.score >= 0.72) { pairs.set(was, { unit: best.now, by: "text" }); takenB.add(best.now); continue }
       if (isTelling(before, was.block) && best.score >= 0.55 && containment(wordsOf(before, was.block), wordsOf(after, best.now.block)) >= 0.8) {
-        const rivalCont = Math.max(...b.all.filter(now => now !== best.now && unclaimed(now)).map(now => containment(wordsOf(before, was.block), wordsOf(after, now.block))), 0)
+        const rivalCont = b.all.reduce((most, now) => (now !== best.now && unclaimed(now) ? Math.max(most, holds(now)) : most), 0)
         if (rivalCont < 0.6) { pairs.set(was, { unit: best.now, by: "text" }); takenB.add(best.now); continue }
       }
     }
-    doubts.set(was, like.slice(0, 5).map(({ now }) => now))
+    doubts.set(was, alike.slice(0, 5).map(({ now }) => now))
   }
 
   const result = { pairs, doubts, near }

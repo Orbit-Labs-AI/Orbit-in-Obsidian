@@ -313,7 +313,7 @@ class NotePaneHarness {
   constructor(
     initialDoc: string,
     extension: Extension,
-    options: { note?: string; live?: boolean; orbitField?: boolean; docName?: string } = {},
+    options: { note?: string | { path: string }; live?: boolean; orbitField?: boolean; docName?: string } = {},
   ) {
     this.doc = new MiniDoc(options.docName ?? "main");
     this.dom = this.doc.createElement("div");
@@ -322,7 +322,7 @@ class NotePaneHarness {
 
     const infoValue = options.orbitField
       ? { file: null, orbitField: true as const }
-      : { file: options.note !== undefined ? { path: options.note } : { path: "Note.md" } };
+      : { file: typeof options.note === "object" ? options.note : { path: options.note ?? "Note.md" } };
 
     this.state = EditorState.create({
       doc: initialDoc,
@@ -338,6 +338,7 @@ class NotePaneHarness {
     this.view = {
       dom: this.dom as unknown as HTMLElement,
       scrollDOM: this.scrollDOM as unknown as HTMLElement,
+      contentDOM: this.scrollDOM as unknown as HTMLElement,
       get updateState() { return self.#updating ? 2 : 0; },
       get composing() {
         return self.composing;
@@ -405,10 +406,10 @@ class NotePaneHarness {
     this.#renderDecorations();
   }
 
-  switchNote(note: string, newDoc?: string): void {
+  switchNote(note: string | { path: string }, newDoc?: string): void {
     this.dispatch({
       ...(newDoc !== undefined ? { changes: { from: 0, to: this.state.doc.length, insert: newDoc } } : {}),
-      effects: this.#infoComp.reconfigure(editorInfoField.init(() => ({ file: { path: note } }) as never)),
+      effects: this.#infoComp.reconfigure(editorInfoField.init(() => ({ file: typeof note === "string" ? { path: note } : note }) as never)),
     });
   }
 
@@ -514,6 +515,7 @@ class NotePaneHarness {
   }
 
   fireDom(type: string, event: MiniEvent): boolean {
+    event.target ??= this.scrollDOM;
     const specs = this.state.facet(viewPluginFacet) as readonly { readonly plugin: any }[];
     for (const { plugin } of specs) {
       const handler = plugin?.domEventHandlers?.[type];
@@ -596,6 +598,119 @@ for (const method of ["waiting", "onPicks"] as const) {
     pane.dispatch({ changes: { from: 0, insert: " " } });
     assert.ok(pane.mountedWidgets.some(w => w.el.getAttribute("data-orbit-pick-id") === ada.id));
     assert.deepEqual(faults, ["bad.name." + method]);
+    pane.destroy();
+  });
+}
+
+for (const [source, accepts, end] of [
+  ["- @Ada here\n- Other", false, 1],
+  ["## @Ada here\nOther", false, 1],
+  ["1. @Ada here\n   - Other", false, 1],
+  ["@Ada here\nOther", true, 2],
+] as const) {
+  test(`Mod+Enter and the panel use the same Markdown block: ${JSON.stringify(source)}`, { tags: ["editor.submit-keys"] }, async () => {
+    const host = createNoteHost();
+    const runs: NotePickRun[] = [];
+    const trigger: Trigger<string> = { ...mention, act: run => { runs.push(run); } };
+    let panels!: NotePanelHost;
+    const contributor: ContributedNotePanels = {
+      id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
+    };
+    host.activate({ triggers: () => [trigger], noteMarks: () => [], notePanels: () => [contributor], isSuggestOpen: () => false });
+    const pane = new NotePaneHarness(source, host.extension);
+    const from = source.indexOf(ada.text);
+    pane.dispatch({ effects: addPicks.of([{ ...ada, from, to: from + ada.text.length }]), selection: { anchor: source.length } });
+    const key = () => new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS });
+    const other = key();
+    assert.equal(pane.fireDom("keydown", other), accepts);
+    assert.equal(other.defaultPrevented, accepts);
+    assert.equal(runs.length, Number(accepts));
+    panels.set([{ id: "box", at: from, pickId: ada.id, render() {} }]);
+    await flushMicrotasks();
+    assert.equal(pane.mountedWidgets.find(w => w.block)?.from, end === 1 ? source.indexOf("\n") + 1 : source.length);
+    pane.dispatch({ selection: { anchor: source.indexOf("\n") } });
+    assert.equal(pane.fireDom("keydown", key()), true, "end of the line with the pick");
+    pane.destroy();
+  });
+}
+
+test("moving the same file keeps the waiting name, and reusing its old path does not inherit it", { tags: ["editor.live-field"] }, async () => {
+  const updates: PicksUpdate[] = [];
+  const runs: string[] = [];
+  const trigger: Trigger<string> = { ...mention, onPicks: update => updates.push(update), act: run => { runs.push(run.note); } };
+  const host = createNoteHost();
+  host.activate({ triggers: () => [trigger], noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false });
+  const pane = new NotePaneHarness("@Ada ", host.extension);
+  const file = pane.state.field(editorInfoField as unknown as StateField<{ file: { path: string } }>).file;
+  pane.dispatch({ effects: addPicks.of([ada]) });
+  file.path = "Folder/Moved.md";
+  pane.dispatch({ changes: { from: 5, insert: "x" } });
+  await flushMicrotasks();
+  assert.equal(pane.mountedWidgets.length, 1);
+  assert.equal(updates.at(-1)?.note, file.path);
+  assert.ok(!updates.some(update => update.why === "closed"));
+  const event = new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS });
+  assert.ok(pane.fireDom("keydown", event));
+  assert.deepEqual(runs, [file.path]);
+  pane.switchNote(file.path, "@Ada x");
+  await flushMicrotasks();
+  assert.equal(picksOf(pane.state).length, 0);
+  file.path = "Another.md";
+  pane.switchNote(file, "@Ada x");
+  await flushMicrotasks();
+  assert.equal(picksOf(pane.state)[0]?.id, ada.id);
+  assert.equal(updates.at(-1)?.note, file.path);
+  pane.destroy();
+});
+
+for (const exit of ["switch", "destroy"] as const) {
+  test(`Obsidian clearing the old file before a ${exit} does not consume a waiting name`, { tags: ["editor.live-field"] }, async () => {
+    const host = createNoteHost();
+    host.activate({ triggers: () => [mention], noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false });
+    const file = { path: "A.md" };
+    const original = new NotePaneHarness("@Ada why?", host.extension, { note: file });
+    original.dispatch({ effects: addPicks.of([ada]) });
+    original.destroy();
+    const blank = new NotePaneHarness("", host.extension, { note: file });
+    await flushMicrotasks();
+    assert.equal(picksOf(blank.state).length, 0);
+    if (exit === "switch") blank.switchNote("Other.md", "untouched");
+    blank.destroy();
+    const reopened = new NotePaneHarness("@Ada why?", host.extension, { note: file });
+    await flushMicrotasks();
+    assert.equal(picksOf(reopened.state)[0]?.id, ada.id);
+    assert.equal(reopened.mountedWidgets.length, 1);
+    reopened.destroy();
+  });
+}
+
+for (const when of ["before restore", "after restore", "changed question"] as const) {
+  test(`a pick missing on reopen cannot authorize a paste: ${when}`, { tags: ["editor.live-field", "editor.submit-keys"] }, async () => {
+    const host = createNoteHost();
+    let asked = 0;
+    host.activate({
+      triggers: () => [{ ...mention, act() { asked++; } }],
+      noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false,
+    });
+    const pane = new NotePaneHarness("@Ada old", host.extension);
+    const file = pane.state.field(editorInfoField as unknown as StateField<{ file: { path: string } }>).file;
+    pane.dispatch({ effects: addPicks.of([ada]) });
+    pane.switchNote("Other.md", "plain");
+    await flushMicrotasks();
+    pane.switchNote(file, when === "changed question" ? "@Ada new" : "");
+    if (when === "after restore") await flushMicrotasks();
+    if (when !== "changed question") {
+      pane.dispatch({ changes: { from: 0, insert: "@Ada old" }, userEvent: "input.paste" });
+    }
+    await flushMicrotasks();
+    assert.equal(picksOf(pane.state).length, 0);
+    const key = new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS });
+    assert.equal(pane.fireDom("keydown", key), false);
+    assert.equal(asked, 0);
+    pane.switchNote("Other.md", "plain");
+    pane.switchNote(file, "@Ada old");
+    await flushMicrotasks();
+    assert.equal(picksOf(pane.state).length, 0, "a later reopen cannot retry a discarded pick");
     pane.destroy();
   });
 }
@@ -703,7 +818,17 @@ test(
     assert.equal(pane.fireDom("keydown", new MiniEvent("keydown", { key: "Enter", ...modKey })), false, "Vim normal mode must block note Mod+Enter");
     pane.setVimNormal(false);
 
-    const scopeEvent = new MiniEvent("keydown", { key: "Enter", target: pane.dom, ...modKey });
+    for (const [parent, tag] of [[pane.dom, "title"], [pane.dom, "property"], [pane.scrollDOM, "textarea"]] as const) {
+      const target = pane.doc.createElement(tag);
+      parent.appendChild(target);
+      const elsewhere = new MiniEvent("keydown", { key: "Enter", target, ...modKey });
+      assert.equal(host.handleModEnter(elsewhere as unknown as KeyboardEvent), false, tag);
+      assert.equal(pane.fireDom("keydown", elsewhere), false, tag);
+      assert.equal(elsewhere.defaultPrevented, false);
+      target.remove();
+    }
+    assert.equal(runs.length, 0);
+    const scopeEvent = new MiniEvent("keydown", { key: "Enter", target: pane.scrollDOM, ...modKey });
     assert.equal(host.handleModEnter(scopeEvent as unknown as KeyboardEvent), true, "app.scope Mod+Enter must fire before Obsidian checklist hotkey");
     assert.equal(scopeEvent.defaultPrevented, true);
     assert.equal(pane.fireDom("keydown", scopeEvent), false, "already-handled scope Mod+Enter must not double-fire in CM6 domEventHandlers");
@@ -1033,6 +1158,39 @@ test(
     host.deactivate();
   },
 );
+
+for (const [language, message] of [["zh", "无法显示此面板。"], ["en", "This panel couldn’t be displayed."]] as const) {
+  test(`a broken panel reports once and leaves the note editable (${language})`, { tags: ["editor.live-field"] }, async () => {
+    const faults: string[] = [];
+    const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+    let panels!: NotePanelHost;
+    const contributor: ContributedNotePanels = {
+      id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
+    };
+    host.activate({ triggers: () => [], noteMarks: () => [], notePanels: () => [contributor], isSuggestOpen: () => false });
+    const pane = new NotePaneHarness("first\n\nsecond ", host.extension);
+    Object.assign(pane.doc.defaultView, { localStorage: { getItem: () => language } });
+    let ended = 0;
+    let draws = 0;
+    panels.set([{ id: "box", at: 2, render(body) { draws++; body.textContent = "words in the box"; } }]);
+    for (const c of "abcd") pane.dispatch({ changes: { from: pane.state.doc.length, insert: c } });
+    assert.equal(draws, 1, "a panel without a key keeps its input by id");
+    for (const key of ["two", "three"]) {
+      panels.set([{ id: "box", key, at: 2, render(body, ctx) {
+        body.textContent = "unfinished";
+        ctx.life.own(() => { ended++; });
+        ctx.life.own(() => { throw Error("cleanup"); });
+        throw Error("render");
+      } }]);
+      assert.equal(pane.mountedWidgets[0]?.el.textContent, message);
+      pane.dispatch({ changes: { from: pane.state.doc.length, insert: "." } });
+    }
+    assert.equal(pane.state.doc.toString(), "first\n\nsecond abcd..");
+    assert.equal(ended, 2);
+    assert.deepEqual(faults, ["mention.box.render", "mention.box.cleanup"]);
+    pane.destroy();
+  });
+}
 
 test(
   "editor.note-panels draws a block widget below a paragraph, preserves DOM across edits with key, never writes into note, and cleans up on close/module-off/10x toggle",

@@ -7,7 +7,7 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
 import { standingOf } from "../../../src/modules/comment/rules.ts";
-import { contract, implement, resolveConflict, undo, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, implement, key, operation, resolveConflict, shape, undo, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
 
@@ -114,11 +114,11 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
   assert.equal(created.out.thread, threadOf(created.out.comment));
   const initialThread = one.thread(created.out.thread)!;
   assert.equal(initialThread.on, NOTE_A);
-  assert.equal(initialThread.anchor, null);
+  assert.equal(initialThread.anchors.length, 0);
   assert.equal(initialThread.last, created.out.comment);
   assert.equal(initialThread.resolved, null);
-  assert.equal(initialThread.$.made.by.person, "me");
-  assert.ok(Date.parse(initialThread.$.made.at) > 0);
+  assert.equal(initialThread.$.made.by?.person, "me");
+  assert.ok(Date.parse(initialThread.$.made.at ?? "") > 0);
 
   const firstReply = await one.call(
     replyTo,
@@ -142,11 +142,11 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
 
   const reloadedThread = one.thread(created.out.thread)!;
   assert.equal(reloadedThread.on, NOTE_A);
-  assert.equal(reloadedThread.anchor, null);
+  assert.equal(reloadedThread.anchors.length, 0);
   assert.equal(reloadedThread.resolved, null);
   assert.equal(reloadedThread.last, secondReply.out.comment);
   assert.deepEqual(
-    one.allComments().map(row => [row.comment, row.thread, row.after, row.said.text, row.$.made.by.person]),
+    one.allComments().map(row => [row.comment, row.thread, row.after, row.said.text, row.$.made.by?.person]),
     [
       [created.out.comment, created.out.thread, null, markdown, "me"],
       [firstReply.out.comment, created.out.thread, created.out.comment, "First reply.", "me"],
@@ -218,11 +218,11 @@ test("selection and passage inputs refuse instead of widening to whole note, and
   const { one } = await start(["me"]);
   await assert.rejects(
     one.call(createComment, { on: { selection: "selection:a1" }, text: "Selected passage" }),
-    refused("no-passage"),
+    refused("off"),
   );
   await assert.rejects(
-    one.call(createComment, { on: { at: "p:0/0:5", since: "v1" }, text: "Anchored passage" }),
-    refused("no-passage"),
+    one.call(createComment, { on: { passages: [{ at: "p:0/0:5", since: "v1" }] }, text: "Anchored passage" }),
+    refused("off"),
   );
   await assert.rejects(
     one.call(createComment, { on: { item: "Notes/Harbour.md" as Key }, text: "Path key" }),
@@ -538,7 +538,7 @@ test("concurrent resolve and unseen reply preserve the reply and keep the thread
     assert.equal(current.resolved, null);
     const standing = standingOf(current);
     assert.equal(standing.is, "resolved-unseen");
-    if (standing.is === "resolved-unseen") assert.equal(standing.by.person, "gh-ann");
+    if (standing.is === "resolved-unseen") assert.equal(standing.by?.person, "gh-ann");
     assert.equal(who.allComments().some(c => c.said.text === "The one in Lund is closed."), true);
   }
 
@@ -618,7 +618,7 @@ test("agent reply key compatibility deduplicates retries across devices and surf
   for (const who of [one, two]) {
     assert.equal(who.allComments().length, 2);
     assert.deepEqual(who.comment(sameId)!.$.open, []);
-    assert.equal(who.comment(sameId)!.$.made.by.agent?.id, "alphaino");
+    assert.equal(who.comment(sameId)!.$.made.by?.agent?.id, "alphaino");
   }
 
   const diffKey = "request:7c1f/reply";
@@ -708,6 +708,45 @@ test("crashing at every disk write step across create, reply, resolve and reopen
       assert.equal(finished, true, how + ":" + kind);
     }
   }
+});
+
+test("undo of a guarded comment deletion reviews the deleted row", { tags: ["comment.delete"] }, async () => {
+  const name = comments.name!, id = commentOf("review deletion");
+  const base = { name, what: name, feature: "comment.delete", does: "write", agent: "may", says: () => "Change", input: shape({ comment: key("comment") }) } as const;
+  const add = operation({ ...base, id: "comment.add", writes: [writes(comments, { create: true })] });
+  const change = operation({ ...base, id: "comment.change", writes: [writes(comments, { delete: true })] });
+  const of = contract({ id: "comment", name, operations: { add, change }, collections: [comments] });
+  const world = new World(992);
+  const device = new BaseDevice(world, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    add(tx, { comment }) { tx.create(comments, { thread: null, after: null, said: { text: "Keep this", names: [] } }, { key: comment }); },
+    change: {
+      async look({ comment }, eye) { return eye.get(comments, comment) ?? eye.deleted(comments, comment); },
+      do(tx, { comment }) { tx.delete(comments, comment); },
+    },
+  } })) }) }], "ann");
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(add, { comment: id }));
+  const removed = await world.finish(orbit.me.call(change, { comment: id }, { expect: orbit.me.get(comments, id)!.$.revision }));
+  assert.equal(orbit.me.get(comments, id), undefined);
+  await world.finish(orbit.me.call(undo, { act: removed.act! }));
+  assert.equal(orbit.me.get(comments, id)?.said?.text, "Keep this");
+  await device.close();
+});
+
+test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.write", "comment.reply"] }, async () => {
+  let shared = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  const root = await one.call(createComment, { on: { item: NOTE_A }, text: "Question" });
+  const reply = await one.call(replyTo, { thread: root.out.thread, text: "Answer" });
+  const other = await one.call(createComment, { on: { item: NOTE_A }, text: "A different question" });
+  for (const act of [reply.act!, other.act!]) {
+    shared = false;
+    await assert.rejects(one.call(undo, { act }), refused("private"));
+    shared = true;
+    await one.call(undo, { act });
+  }
+  assert.equal(one.comment(reply.out.comment), undefined);
+  assert.equal(one.thread(other.out.thread), undefined);
 });
 
 test("undoing a resolve restores the open thread state", { tags: ["comment.resolve"] }, async () => {

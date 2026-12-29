@@ -28,7 +28,8 @@
     block-size: calc(var(--orbit-text) * 1.125);
   }
 
-  .orbit-unfolding-action:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
+  .orbit-unfolding-action:is(:hover, [aria-expanded="true"], [aria-pressed="true"], [data-show-focus]:focus),
+  .orbit-unfolding-action:focus-visible:not([data-quiet-focus]) {
     background: var(--orbit-near);
     color: var(--orbit-ink);
   }

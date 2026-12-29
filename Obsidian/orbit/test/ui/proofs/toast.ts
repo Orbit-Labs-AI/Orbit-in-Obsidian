@@ -71,6 +71,72 @@ const shut = async (screen: Screen) => { for (let turn = 0; turn < 3 && await sc
 const tap = async (screen: Screen, point: { x: number; y: number }) => { await screen.touch("touchStart", point); await screen.touch("touchEnd"); await screen.rest(60); };
 
 export const toasts: readonly Proof[] = [
+  { name: "a finger on the count or card never presses the button underneath its edge", async run({ screen }) {
+    await screen.size(360, 740);
+    await screen.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await screen.run(stand);
+    await say(screen, "一", "二");
+    await screen.rest(160);
+    const hits: string[][] = [];
+    for (const selector of [".orbit-toast-waiting", ".orbit-toast-card"]) {
+      const point = await screen.run((selector: string) => {
+        const { left, top, width } = document.querySelector(selector)!.getBoundingClientRect(), x = left + width / 2;
+        const under = document.createElement("button");
+        under.id = "under";
+        under.textContent = "Archive";
+        under.onclick = () => { (window as unknown as Did).did.push("view"); };
+        document.body.append(under);
+        under.style.cssText = `position:fixed;left:${x - 40}px;top:${top - 39}px;width:80px;height:35px;z-index:10`;
+        return { x, y: top + 2 };
+      }, selector);
+      await screen.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, radiusX: 10, radiusY: 10 }] });
+      await screen.touch("touchEnd");
+      await screen.rest(100);
+      hits.push(await did(screen));
+      await tap(screen, { x: point.x, y: point.y - 25 });
+      hits.push(await did(screen));
+      await screen.run(() => document.querySelector("#under")!.remove());
+      await tap(screen, await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    }
+    assert.deepEqual(hits, [[], ["view"], [], ["view"]]);
+  } },
+  { name: "a finger just inside a message presses nothing beside or below it, also where the message has its own buttons near the edge", async run({ screen }) {
+    await screen.size(360, 740);
+    await screen.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await screen.run(stand);
+    await screen.run(() => { const under = document.createElement("button"); under.id = "under"; under.textContent = "Archive"; under.onclick = () => { (window as unknown as Did).did.push("under"); }; document.body.append(under); });
+    for (const edge of ["bottom", "right"]) for (const along of [0.5, 0.66, 0.85]) {
+      await say(screen, "一");
+      await screen.rest(60);
+      const point = await screen.run((edge: string, along: number) => {
+        const { left, top, right, bottom, width, height } = document.querySelector(".orbit-toast-card")!.getBoundingClientRect(), below = edge === "bottom", x = below ? left + width * along : right - 1, y = below ? bottom - 1 : top + height * along;
+        document.querySelector<HTMLElement>("#under")!.style.cssText = `position:fixed;left:${below ? x - 40 : right + 4}px;top:${below ? bottom + 4 : y - 17}px;width:80px;height:35px;z-index:10`;
+        return { x, y };
+      }, edge, along);
+      await screen.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, radiusX: 10, radiusY: 10 }] });
+      await screen.touch("touchEnd");
+      await screen.rest(60);
+      assert.ok(!(await did(screen)).includes("under"), `${edge}, ${along}`);
+      await wait(screen, 11);
+    }
+    await screen.run(() => document.querySelector("#under")!.remove());
+  } },
+  ...[360, 1100].map((width): Proof => ({ name: `a finger on Undo never undoes a different message that arrives before release at ${width} px`, async run({ screen }) {
+    await screen.size(width, 740, true);
+    await screen.run(stand);
+    await say(screen, "一");
+    await screen.rest(100);
+    await screen.touch("touchStart", await screen.at(".orbit-toast-card .orbit-button"));
+    await say(screen, "二");
+    await screen.rest(80);
+    await screen.touch("touchEnd");
+    await screen.rest(100);
+    assert.deepEqual(await did(screen), []);
+    await tap(screen, await screen.at(".orbit-toast-card:last-child .orbit-button"));
+    assert.deepEqual(await did(screen), ["二"]);
+    await tap(screen, await screen.at(".orbit-toast-card .orbit-button"));
+    assert.deepEqual(await did(screen), ["一"]);
+  } })),
   { name: "a click on the button of a dialog that has just opened does that alone, although a message with an Undo stood in this corner", async run({ screen }) {
     await screen.run(stand);
     await screen.run(front);
@@ -474,5 +540,32 @@ export const toasts: readonly Proof[] = [
     await screen.rest(200);
     assert.deepEqual(await texts(screen), ["没有保存"]);
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
+  } },
+  { name: "its action reads as a button beside the sentence, clearly separated and readable in light and dark", async run({ screen }) {
+    await screen.run(stand);
+    await say(screen, "一");
+    await screen.rest(60);
+    const check = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const text = document.querySelector<HTMLElement>(".orbit-toast-text")!;
+      const btn = document.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
+      const problems: string[] = [];
+      for (const theme of ["orbit-light", "orbit-dark", "default-light", "default-dark", "blue-topaz-light", "blue-topaz-dark"] as const) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
+        const gap = Math.round(btn.getBoundingClientRect().left - text.getBoundingClientRect().right);
+        const s = getComputedStyle(btn), cs = getComputedStyle(card);
+        if (gap < 8) problems.push(`${theme}: gap ${gap} < 8`);
+        if (parseFloat(s.borderTopWidth) < 1) problems.push(`${theme}: no border (${s.borderTopWidth})`);
+        if (s.backgroundColor === "rgba(0, 0, 0, 0)" || s.backgroundColor === cs.backgroundColor) problems.push(`${theme}: no button fill (${s.backgroundColor})`);
+        if (Number(s.fontWeight) < 600) problems.push(`${theme}: weight ${s.fontWeight} < 600`);
+      }
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return problems;
+    });
+    await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
+    assert.deepEqual(check, []);
   } },
 ];

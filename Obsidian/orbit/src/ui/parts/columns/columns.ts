@@ -39,7 +39,7 @@ const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 3
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
-  below: ["下面还有 {count} 项", "{count} more below"], all: ["一共 {count} 项，到底了", "That is all {count}"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
+  below: ["下面还有 {count} 项", "{count} more below"], all: ["到底了", "That is all"], none: ["这里还没有内容", "Nothing here yet"], parts: ["另有 {count} 项", "{count} more"],
   whole: ["全文", "Full name"], more: ["更多", "More"], move: ["移到…", "Move to…"], to: ["移到“{name}”", "Move to “{name}”"], is: ["现在就在这里", "It is here now"], add: ["新建", "Add"], unread: ["未读", "Unread"],
   lift: ["拿起“{name}”。左右键选一列，空格放下，Esc 取消。", "Picked up “{name}”. Left and right choose a column, Space drops it, Escape cancels."], back: ["没有移动", "Not moved"],
   wide: ["“{name}”宽 {n} 个字", "“{name}” is {n} letters wide"], least: ["“{name}”不能再窄了", "“{name}” can’t get narrower"], most: ["没有更多位置了，可以先收起别的列", "No more room; collapse another column first"], even: ["这里的列又平分位置", "These columns share the room again"],
@@ -90,14 +90,14 @@ const EntryView = component({
     if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
   });
   return ({ card, row, id, kind, depth, count, lead, how, doing }) => {
-    const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && how.done?.(row) === true;
+    const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && Boolean(how.done?.(row));
     const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), role: "gridcell" }, ...kids as Child[]);
     const about = { ...at("entry", { kind, done, depth: depth > 0, lifted: lifted.value, unread: kind === "row" && how.unread?.(row) === true }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": depth + 1, style: { "--orbit-level": depth } };
     if (kind === "more") return createElement("div", about, cell("rest", say(fill(WORDS.parts, { count }))));
     const root = path[0]?.row ?? row, project = (one: Row) => how.group ? how.groups.get(how.group(one) ?? "") : undefined, own = project(row), top = project(root);
     const steps: Step[] = [...top ? [{ id: "\ngroup", name: top }] : [], ...path.map(step => ({ id: step.id, name: asWritten(how.name(step.row)), onOpen: (beside: boolean) => doing.open(step.row, beside) }))];
     const { facts } = how, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
-    const more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row) : null;
+    const more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row, true) : null;
     const fact = ([one, cell]: typeof last[number]) => createElement("span", { ...at("fact", { end: one.end === true }), key: one.id }, createElement("span", { ...at("fact-name"), "data-unseen": one.named ? undefined : "" }, say(one.name), " "), drawCell(say, cell));
     return createElement("div", about,
       lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1 })),
@@ -138,12 +138,12 @@ const countOf = (list: readonly Card<Row>[]) => list.reduce((sum, card) => sum +
 /** Says how far the column goes, so that nobody takes the edge of the window for its end. */
 const Foot = component({
   id: "columns-foot", name: ["列底", "Foot of a column"], purpose: ["说明下面还有多少。", "Says how much there is below."], role: "none", keys: [], words: WORDS, states: {},
-  props: { lane: s.text(), count: s.number(), tracks: s.own<Live<ReadonlySet<Joined>>>(), at: s.own<Doing["at"]>(), page: s.own<() => number>() },
+  props: { lane: s.text(), tracks: s.own<Live<ReadonlySet<Joined>>>(), at: s.own<Doing["at"]>(), page: s.own<() => number>() },
 }, ui => {
   const { lane, tracks, page } = ui.props.peek(), mine = derived(() => [...tracks.value].filter(track => track.lane === lane));
   const below = derived(() => mine.value.reduce((sum, { long, cards }) => { const rest = long.rest.value, at = Math.floor(rest), cut = cards.value[at]; return sum + countOf(cards.value.slice(at + 1)) + (cut ? Math.ceil(cut.parts.length * (1 - rest + at)) : 0); }, 0));
-  return ({ at, count }) => createElement("div", { ...at("foot", { more: below.value > 0 }), onClick: () => { if (below.peek()) mine.peek()[0]?.long.scroll(page()); } },
-    below.value > 0 && createElement(Icon, { name: "arrow-down" }), ui.say(fill(below.value > 0 ? WORDS.below : WORDS.all, { count: below.value || count })));
+  return ({ at }) => createElement("div", { ...at("foot", { more: below.value > 0 }), onClick: () => { if (below.peek()) mine.peek()[0]?.long.scroll(page()); } },
+    below.value > 0 && createElement(Icon, { name: "arrow-down" }), ui.say(below.value > 0 ? fill(WORDS.below, { count: below.value }) : WORDS.all));
 });
 
 export const Columns = component({
@@ -234,7 +234,7 @@ export const Columns = component({
     const { widths } = ui.props.peek(), now = stands.peek(), at = now.ids.indexOf(id), way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!widths || single.peek() || at < 0 || !event.shiftKey || !way && event.key !== "Enter") return false;
     if (!way) { even(at); return true; }
-    const last = at === now.ids.length - 1 && at > 0, lines = way > 0 ? [[at, STEP], ...at > 0 ? [[at - 1, -STEP]] : []] as const : now.widths[at]! - STEP < LEAST ? [] : [last ? [at - 1, STEP] : [at, -STEP]] as const, name = lanes.peek().find(one => one.id === id)!.name;
+    const last = at === now.ids.length - 1 && at > 0, lines = way > 0 ? [[at, STEP], ...at > 0 ? [[at - 1, -STEP]] : []] as const : now.widths[at]! - STEP < LEAST ? [] : [last && now.spare <= 0.01 ? [at - 1, STEP] : [at, -STEP]] as const, name = lanes.peek().find(one => one.id === id)!.name;
     for (const [line, by] of lines) {
       const { widths: next } = pulled(now, line!, by!, false);
       if (Math.abs((next[id] ?? now.widths[at]!) - now.widths[at]!) < 0.1) continue;
@@ -319,6 +319,11 @@ export const Columns = component({
   }, derived(() => ways.value.steps), {
     fold() {}, enter: (id, event) => enter(id, event.metaKey || event.ctrlKey),
     key(event, id) {
+      if (cancelledDrop !== null) {
+        const dropped = cancelledDrop === id;
+        cancelledDrop = null;
+        if (dropped && (event.key === " " || event.key === "Enter")) { said.value = WORDS.back; return true; }
+      }
       const { steps: list, columnOf, places, entryOf } = ways.peek(), at = places.get(id)!, column = columnOf.get(id), entry = entryOf.get(id);
       const along = (from: number, way: 1 | -1) => { for (let next = from; list[next]; next += way) if (columnOf.get(list[next]!.id) === column) return next; return -1; };
       if (event.altKey && entry?.kind === "row" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { lift(entry); choose(event.key === "ArrowRight" ? 1 : -1); return true; }
@@ -350,12 +355,17 @@ export const Columns = component({
     const verdict = target === null ? null : target.id === current.lane ? WORDS.is : verdictOf(current.row, target.id);
     return { ...now, row: current.row, from: current.lane, to: target?.id ?? null, verdict };
   });
-  let stopMove: (() => void) | null = null;
+  let stopMove: (() => void) | null = null, keyboardLift = false, cancelledDrop: string | null = null;
   life.effect(() => {
     const now = moving.value;
     if (!now) return;
     const current = byId.value.get(now.id);
-    if (!current || !lanes.value.length || current.lane !== now.from) { stopMove?.(); moving.value = null; said.value = WORDS.back; }
+    if (!current || !lanes.value.length || current.lane !== now.from) {
+      if (keyboardLift && current && current.lane !== now.from) cancelledDrop = now.id;
+      stopMove?.();
+      moving.value = null;
+      said.value = WORDS.back;
+    }
   });
   /** Re-resolves row, target lane and verdict by ID at the moment of the act, and announces success only after onMove settles without error. */
   const move = (id: string, to: string, event: Event, expectedFrom?: string) => {
@@ -373,8 +383,10 @@ export const Columns = component({
     const current = byId.peek().get(entry.id);
     if (!ui.props.peek().onMove || stopMove || !current || !lanes.peek().length) return;
     const one = life.child();
+    keyboardLift = true;
+    cancelledDrop = null;
     stopMove = () => one.end();
-    one.own(() => { stopMove = null; moving.value = null; });
+    one.own(() => { keyboardLift = false; stopMove = null; moving.value = null; });
     moving.value = { id: entry.id, from: current.lane, to: null, x: 0, y: 0 };
     said.value = fill(WORDS.lift, { name: ui.props.peek().name(current.row) });
     one.on(ground.win.peek(), "pointerdown", () => one.end(), { capture: true });
@@ -498,6 +510,16 @@ export const Columns = component({
     };
   };
 
+  /** Which columns lie beyond an edge of the row of names: a sign stands there as long as there are any. */
+  const beyond = () => {
+    const bar = tabs.current;
+    if (!bar) return;
+    bar.toggleAttribute("data-before", bar.scrollLeft > 1);
+    bar.toggleAttribute("data-after", bar.scrollLeft < bar.scrollWidth - bar.clientWidth - 1);
+  };
+  const roll = (way: 1 | -1) => (event: Event) => { event.stopPropagation(); tabs.current?.scrollBy({ left: way * tabs.current.clientWidth * PAGE, behavior: "smooth" }); };
+  const sign = (side: "before" | "after") => createElement("span", { ...ui.at(`beyond-${side}`), "aria-hidden": "true", onClick: roll(side === "after" ? 1 : -1) }, createElement(Icon, { name: side === "after" ? "chevron-right" : "chevron-left" }));
+
   let begun = false, lastTab: string | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null;
   ui.drawn(() => {
     const at = root.current;
@@ -505,13 +527,14 @@ export const Columns = component({
     if (at && !begun) {
       begun = true;
       watch();
-      life.on(at, "pointerdown", () => { carried = false; }, { capture: true });
+      life.on(at, "pointerdown", () => { carried = false; cancelledDrop = null; }, { capture: true });
       drag(ground, life, at, carry, { hold: true });
       drag(ground, life, at, stretch);
     }
     if (single.peek() && tabs.current) {
       const openLane = laidOut.peek()[0]?.lane.id ?? null;
       if (openLane !== null && openLane !== lastTab) { lastTab = openLane; showTab(openLane); }
+      beyond();
     } else lastTab = null;
     steps.settle();
   });
@@ -531,7 +554,7 @@ export const Columns = component({
   return ({ label, rows, empty, onAdd, onOpen, widths }) => {
     const one = single.value, open = laidOut.value, now = liveMoving.value, kept = here.value === null ? undefined : ways.value.cardOf.get(here.value)?.id, language = host.language.value;
     const guard = (ref: typeof steps.before) => createElement("i", { ...ui.at("guard"), ref, tabIndex: rows.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
-    const last = lanes.value.at(-1)?.id, body = (lane: Lane) => {
+    const last = stands.value.ids.at(-1), body = (lane: Lane) => {
       const own = open.find(found => found.lane.id === lane.id), at = stands.value.ids.indexOf(lane.id), hand = sized.value[lane.id] === undefined ? undefined : stands.value.widths[at];
       if (!own) return one ? null : head(lane, countOf(cardsIn(lane.id)), false);
       const target = now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null ? isRefused(now.verdict) ? "no" : "yes" : null;
@@ -541,7 +564,7 @@ export const Columns = component({
         createElement("div", ui.at("body"), own.rows === 0 && createElement("p", ui.at("none"), ui.say("none")), own.sections.map(({ head, tracks }) => createElement("div", { ...ui.at("section"), key: head?.id ?? "\n" },
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
           createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
-        own.rows > 0 && createElement(Foot, { lane: lane.id, count: own.rows, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
+        own.rows > 0 && createElement(Foot, { lane: lane.id, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
         widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
     };
     return createElement("div", {
@@ -553,7 +576,7 @@ export const Columns = component({
     createElement("div", { ...ui.at("said"), role: "status", "data-unseen": "" }, said.value && inLanguage(said.value, language)),
     !rows.length ? createElement("div", ui.at("empty"), drawCell(ui.say, empty)) : [
       createElement("i", { ...ui.at("guard"), key: "before", ref: steps.before, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard }),
-      one && createElement("div", { ...ui.at("tabs"), key: "tabs", ref: tabs, role: "tablist", "aria-labelledby": ui.id("label") }, lanes.value.map(lane => head(lane, countOf(cardsIn(lane.id)), (shares.value.get(lane.id) ?? 0) > 0))),
+      one && createElement("div", { ...ui.at("tabs"), key: "tabs", ref: tabs, role: "tablist", "aria-labelledby": ui.id("label"), onScroll: beyond }, sign("before"), lanes.value.map(lane => head(lane, countOf(cardsIn(lane.id)), (shares.value.get(lane.id) ?? 0) > 0)), sign("after")),
       createElement("div", { ...ui.at("lanes"), key: "lanes" }, lanes.value.map(body)),
       guard(steps.after),
     ],

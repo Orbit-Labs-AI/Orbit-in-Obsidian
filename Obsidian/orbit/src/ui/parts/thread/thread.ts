@@ -70,7 +70,8 @@ export type ThreadComposer = {
 export type ThreadEntry = {
   readonly id: string;
   readonly author: ThreadAuthor;
-  readonly at: string;
+  /** Unknown for some of what an earlier version wrote. */
+  readonly at?: string | undefined;
   readonly body: ThreadBody;
   readonly anchor?: { readonly passage: string; readonly onJump?: (() => unknown) | undefined } | undefined;
   readonly steps?: ThreadSteps | undefined;
@@ -82,10 +83,16 @@ export type ThreadEntry = {
 };
 
 export type ThreadPassage = {
+  readonly key: string;
+  /** The words as they were read when somebody pointed at them. */
   readonly text: string;
-  readonly state?: "anchored" | "moved" | "detached" | undefined;
+  /** What became of them since; nothing where they stand as they were. */
+  readonly says?: Words | undefined;
+  /** Nobody can say where it stands now. */
+  readonly lost?: boolean | undefined;
   readonly onJump?: (() => unknown) | undefined;
-  readonly onReattach?: (() => unknown) | undefined;
+  readonly onChoose?: (() => unknown) | undefined;
+  readonly onRemove?: (() => unknown) | undefined;
 };
 
 export type ThreadEmpty = {
@@ -244,7 +251,8 @@ export const Thread = component({
     entries: s.own<readonly ThreadEntry[]>(),
     firstUnread: s.optional(s.text()),
     at: s.optional(s.text()),
-    passage: s.optional(s.own<ThreadPassage>()),
+    /** What it is about, in the order in which it was pointed at; none for a whole note. */
+    passages: s.preset(s.own<readonly ThreadPassage[]>(), []),
     status: s.preset(s.choice("open", "resolved", "working", "waiting"), "open"),
     place: s.optional(s.text()),
     empty: s.optional(s.own<ThreadEmpty>()),
@@ -260,10 +268,10 @@ export const Thread = component({
     reopen: ["重新打开", "Reopen"],
     resolvedLine: ["此讨论已标为已解决。", "This thread is resolved."],
     unread: ["以下为未读", "Unread below"],
-    detached: ["原位置已找不到对应文字，可以重新锚定到选中内容。", "The original passage could not be found; reattach it to a selection."],
-    moved: ["原文位置已移动", "Passage moved"],
-    reattach: ["重新锚定", "Reattach"],
-    jumpPassage: ["跳到原文", "Jump to passage"],
+    lost: ["未找到原文", "Passage not found"],
+    choose: ["重新选择原文", "Choose the passage again"],
+    remove: ["去掉这处原文", "Take this passage out"],
+    passages: ["所指的原文", "Passages it points at"],
     jumpLatest: ["回到最新", "Jump to latest"],
     writing: ["正在回答…", "Writing…"],
     stop: ["停止", "Stop"],
@@ -281,10 +289,10 @@ export const Thread = component({
   ],
   states: {
     exchange: ["人与 Agent 同场讨论，带原文锚点与折叠步骤", "People and agents together with passage anchor and folded steps"],
+    passages: ["几处原文：没变的、改过的和找不到的，各说各的", "Several passages: the same, changed and lost, each for itself"],
     streaming: ["流式回答进行中，上翻阅读时不跳走", "Live streaming answer without jumping scrolled readers"],
     long: ["四十条以上的长讨论按需绘制，撰写框常驻底部", "40+ entry thread windowed smoothly with composer pinned"],
     resolved: ["已解决讨论收起为一行，展开可直接阅读而不重新打开", "Resolved thread collapsed to one line, expandable for reading without reopening"],
-    detached: ["锚点脱离时的诚实提示与重新锚定", "Detached anchor notice with Reattach"],
     empty: ["空白讨论与快捷起步提示", "Empty thread ready to start"],
   },
 }, ui => {
@@ -341,7 +349,10 @@ export const Thread = component({
     | { readonly kind: "at" | "unread"; readonly id: string; focused: HTMLElement | null };
 
   let wasStreaming = false;
-  let prevSig = "";
+  let prevIds = new Set<string>();
+  let prevLast: { readonly id: string; readonly bodyKey: string; readonly hasBlock: boolean } | null = null;
+  let prevKeys: readonly string[] = [];
+  let pendingKeyDelta = 0;
   let prevStatus = ui.props.peek().status;
   let holding = true;
   let holdTarget: Hold | null = null;
@@ -533,7 +544,10 @@ export const Thread = component({
       showLatest.value = false;
       announcement.value = "";
       beginHold();
-      prevSig = "";
+      prevIds = new Set();
+      prevLast = null;
+      prevKeys = [];
+      pendingKeyDelta = 0;
       wasStreaming = false;
       seedPosition(entries, firstUnread, at);
     } else if (at !== currentAt) {
@@ -605,23 +619,33 @@ export const Thread = component({
       if (holding) {
         if (initialPairs.length) heights.measure(initialPairs, 0);
         applyHold(el);
-      } else {
+      }
+      if (pendingKeyDelta !== 0) {
+        const delta = pendingKeyDelta;
+        pendingKeyDelta = 0;
+        if (!holding && !followBottom.peek()) setScroll(el, el.scrollTop + delta);
+      }
+      if (!holding) {
         syncMeasurements(el, initialPairs, false);
       }
+    } else {
+      pendingKeyDelta = 0;
     }
 
     const streamingNow = entries.some(entry => entry.streaming);
     const last = entries.at(-1);
-    const sig = `${entries.length}:${last?.id ?? ""}:${last?.body.key ?? ""}:${Boolean(last?.block)}`;
-    if (sig !== prevSig) {
-      const hadEntries = prevSig !== "" && !prevSig.startsWith("0:");
-      prevSig = sig;
-      if (hadEntries && el) {
-        if (followBottom.peek()) {
-          setScroll(el, el.scrollHeight);
-        } else {
-          showLatest.value = true;
-        }
+    const hadEntries = prevIds.size > 0;
+    const hasNewLatest = Boolean(last) && (
+      !prevIds.has(last!.id)
+      || (prevLast !== null && last!.id === prevLast.id && (last!.body.key !== prevLast.bodyKey || Boolean(last!.block) !== prevLast.hasBlock))
+    );
+    prevIds = new Set(entries.map(e => e.id));
+    prevLast = last ? { id: last.id, bodyKey: last.body.key, hasBlock: Boolean(last.block) } : null;
+    if (hadEntries && hasNewLatest && el) {
+      if (followBottom.peek()) {
+        setScroll(el, el.scrollHeight);
+      } else {
+        showLatest.value = true;
       }
     }
 
@@ -746,7 +770,7 @@ export const Thread = component({
         })),
       entry.streaming
         ? createElement("span", ui.at("writing"), ui.say("writing"))
-        : createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
+        : entry.at !== undefined && createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
       drawEntryActions(entry.actions)),
     entry.anchor && createElement("button", {
       ...ui.at("quote"),
@@ -786,39 +810,60 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = (passage: ThreadPassage) => {
-    if (passage.state === "detached") {
-      return createElement("div", ui.at("passage", { state: "detached" }),
-        createElement(AlertBar, {
-          tone: "warn",
-          icon: "circle-alert",
-          text: ui.words("detached"),
-          exits: passage.onReattach ? [{ label: ui.words("reattach"), onPress: passage.onReattach }] : [],
-        }));
-    }
-    return createElement("div", ui.at("passage", { state: passage.state ?? "anchored" }),
-      createElement("button", {
-        ...ui.at("passage-btn"),
-        type: "button",
-        onClick: () => passage.onJump?.(),
-      },
-      createElement(Icon, { name: "file-text" }),
-      createElement("span", ui.at("passage-text"), `「${passage.text}」`)),
-      passage.state === "moved" && createElement(StateMark, { state: "waiting", label: ui.words("moved") }));
+  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
+    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text"), text)];
+    return createElement("li", { ...ui.at("passage", { lost }), key },
+      createElement("div", ui.at("passage-line"),
+        onJump
+          ? createElement("button", { ...ui.at("passage-btn"), type: "button", onClick: () => { void (async () => onJump())().catch(error => ui.ground.report(error)); } }, quote)
+          : createElement("div", ui.at("passage-btn", { still: true }), quote),
+        !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
+        onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
+      note && createElement("div", ui.at("passage-note"),
+        lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
+        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
+  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
+    createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passage, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;
     layoutTick.value;
 
     const drawStream = () => {
-      heights.setKeys(entries.map(e => e.id));
+      const nextKeys = entries.map(e => e.id);
+      const keysChanged = nextKeys.length !== prevKeys.length || nextKeys.some((id, idx) => id !== prevKeys[idx]);
+      let keyDelta = 0;
+      if (keysChanged) {
+        const el = streamRef.current;
+        const nextSet = new Set(nextKeys);
+        const keepPlace = el && prevKeys.length > 0 && !followBottom.peek()
+          && (!holding || (holdTarget !== null && holdTarget.kind !== "end" && !nextSet.has(holdTarget.id)));
+        let anchorId: string | undefined;
+        let oldTop = 0;
+        if (keepPlace) {
+          const start = heights.at(el.scrollTop);
+          for (let i = start; i < prevKeys.length; i += 1) {
+            const id = prevKeys[i]!;
+            if (nextSet.has(id)) { anchorId = id; oldTop = heights.top(i); break; }
+          }
+        }
+        heights.setKeys(nextKeys);
+        if (anchorId !== undefined) {
+          const newIdx = nextKeys.indexOf(anchorId);
+          if (newIdx >= 0) {
+            keyDelta = heights.top(newIdx) - oldTop;
+            pendingKeyDelta += keyDelta;
+          }
+        }
+        prevKeys = nextKeys;
+      }
       const useWindow = entries.length > VIRTUALIZE_AFTER;
       let slice = entries;
       let padTop = 0;
       let padBottom = 0;
       if (useWindow) {
-        const [from, to] = seen(heights, scrollTop.value, viewHeight.value, BUFFER_ROWS);
+        const [from, to] = seen(heights, Math.max(0, scrollTop.value + keyDelta), viewHeight.value, BUFFER_ROWS);
         slice = entries.slice(from, to);
         padTop = heights.top(from);
         padBottom = Math.max(0, heights.total - heights.top(to));
@@ -872,11 +917,11 @@ export const Thread = component({
           ui.say(fill(["{count} 条记录已归档为已解决。", "{count} entries resolved."], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
           createElement(Button, { label: ui.words("reopen"), tone: "quiet", onPress: handleReopen }))),
-      open && passage && createElement("header", ui.at("head"), drawPassage(passage)),
+      open && passages.length > 0 && createElement("header", ui.at("head"), drawPassages(passages)),
       open && drawStream());
     }
 
-    const hasHeader = Boolean(passage) || status === "working" || status === "waiting" || Boolean(onResolve);
+    const hasHeader = passages.length > 0 || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
     const hasFoot = Boolean(footer) || Boolean(composer);
 
@@ -894,7 +939,7 @@ export const Thread = component({
     createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label)),
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
     hasHeader && createElement("header", ui.at("head"),
-      passage && drawPassage(passage),
+      passages.length > 0 && drawPassages(passages),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),

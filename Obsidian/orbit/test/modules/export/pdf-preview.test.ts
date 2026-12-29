@@ -136,7 +136,7 @@ const heldPixels = (container: FakeElement) =>
   container.querySelectorAll("canvas").reduce((sum, canvas) => sum + canvas.width * canvas.height, 0);
 
 describe("the PDF preview", () => {
-  it("holds canvases only for the pages near the view while scrolling through a long PDF", async () => {
+  it("holds canvases only for the pages near the view while scrolling through a long PDF", { tags: ["export.pdf-dialog"] }, async () => {
     const { container, observers, loadPdfJs } = previewEnvironment();
     const preview = new PdfPreview(container as unknown as HTMLElement, { loadPdfJs });
     await preview.show(new Uint8Array(1));

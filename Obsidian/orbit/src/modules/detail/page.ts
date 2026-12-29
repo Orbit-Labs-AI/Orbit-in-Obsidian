@@ -1,5 +1,5 @@
 import { act, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
-import { Refusal, resolveConflict, undo, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
 import { moveInOrder, rankAfter } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
@@ -34,20 +34,52 @@ const words = {
   onlyHere: { zh: "这台设备存不下刚写的内容。请在关闭 Obsidian 之前再打开它，保存或复制。", en: "This device has no room for what you just wrote. Open it again and save or copy it before Obsidian closes." },
 } satisfies Record<string, Name>;
 export const { onlyHere } = words;
-export const reasonOf = (error: unknown): Name => !(error instanceof Refusal) ? words.failed : error.code === "changed" ? words.changed : error.code === "conflict" ? words.conflict : error.says;
+const UNSAID = new Refusal("failed", "").says.zh;
+function invalidWords(wants: string): Name {
+  const num = /^a (whole )?number from (-?\d+(?:\.\d+)?) to (-?\d+(?:\.\d+)?)$/.exec(wants);
+  if (num) return { zh: `请输入 ${num[2]} 到 ${num[3]} 之间的${num[1] ? "整数" : "数字"}。`, en: `Enter a ${num[1] ? "whole " : ""}number from ${num[2]} to ${num[3]}.` };
+  const chars = /^text of at most (\d+) characters$/.exec(wants);
+  if (chars) return { zh: `最多输入 ${chars[1]} 个字符。`, en: `At most ${chars[1]} characters.` };
+  if (wants.startsWith("a day")) return { zh: "请输入有效日期，例如 2026-12-11。", en: "Enter a valid date, such as 2026-12-11." };
+  return { zh: "输入内容不符合要求，请检查后再试。", en: `${wants[0]!.toUpperCase()}${wants.slice(1)}.` };
+}
+export const reasonOf = (error: unknown): Name => {
+  if (!(error instanceof Refusal)) return words.failed;
+  if (error.code === "changed") return words.changed;
+  if (error.code === "conflict") return words.conflict;
+  if (error.says.zh !== UNSAID) return error.says;
+  const wants = (error.detail as { readonly wants?: unknown } | null)?.wants;
+  if (typeof wants === "string" && wants) return invalidWords(wants);
+  if (error.code === "invalid") return { zh: "输入内容无效，请检查后再试。", en: error.message || words.failed.en };
+  if (error.code === "too-many") return { zh: "数量超过上限，请先移除一部分。", en: error.message || words.failed.en };
+  if (error.code === "too-large") return { zh: "内容过长，请缩短后再试。", en: error.message || words.failed.en };
+  if (error.code === "forbidden" || error.code === "not-allowed") return { zh: "你没有权限执行此更改。", en: error.message || words.failed.en };
+  return { zh: words.failed.zh, en: error.message || words.failed.en };
+};
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
 const SHOWN_AFTER_MS = 2_000, DRAWN_AFTER_MS = 300;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function namesOfChanges(was: Shown, now: Shown): string[] {
+function namesOfChanges(data: ItemData, was: Shown, now: Shown): string[] {
   const names = new Set([...Object.keys(was.values), ...Object.keys(now.values), ...Object.keys(was.texts)]);
-  const found = [...names].filter(name => !same(was.values[name], now.values[name]) || was.texts[name] && now.texts[name] && was.texts[name].text !== now.texts[name].text);
+  const found = [...names].filter(name => {
+    const field = data.fields[name];
+    if (!field || (field.in === "sentence" && !field.write)) return false;
+    return !same(was.values[name], now.values[name]) || Boolean(was.texts[name] && now.texts[name] && was.texts[name].text !== now.texts[name].text);
+  });
   return same(was.state.words, now.state.words) ? found : [...found, "state"];
 }
 
 function disputesThatChanged(was: Shown, now: Shown): string[] {
   const disputes = (one: Shown) => new Map(("open" in one ? one.open : []).flatMap(each => each.is === "other-value" ? [[`${each.field} ${each.wrote.act}`, each.field]] : [])), before = disputes(was), after = disputes(now);
   return [...before, ...after].filter(([id]) => before.has(id) !== after.has(id)).map(([, field]) => field.split("/", 1)[0]!);
+}
+
+export async function undoWrite(send: Send, id: ActId, event: unknown, ports: Ports, key: Key, title: string) {
+  const { undone, kept } = (await send({ by: undo, input: { act: id } }, event)).out;
+  if (!undone) throw new Refusal("changed-since", words.notUndone);
+  if (kept.length) ports.tell({ key: `${key}:undo`, title, says: words.partly, tone: "warn", item: key });
+  return true;
 }
 
 export class Page {
@@ -266,12 +298,7 @@ export class Page {
   #do(act: Act, writes: readonly string[], event?: unknown): Promise<Undoing | null> {
     return this.#inTurn(writes, async () => {
       const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event);
-      return !id ? null : this.#last = event => this.#inTurn(writes, async () => {
-        const { undone, kept } = (await this.#send({ by: undo, input: { act: id } }, event)).out;
-        if (!undone) throw new Refusal("changed-since", words.notUndone);
-        if (kept.length) this.#ports.tell({ key: `${this.key}:undo`, title: this.title, says: words.partly, tone: "warn", item: this.key });
-        return true;
-      });
+      return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
     });
   }
   #inTurn<T>(writes: readonly string[], write: () => Promise<T>): Promise<T> {
@@ -309,7 +336,7 @@ export class Page {
     const was = this.#settled, next = this.#isSettled() ? shownOf(now) : null;
     if (next) this.#settled = next;
     if (was && next) {
-      const own = new Set(this.#writing), foreign = namesOfChanges(was, next).filter(name => !own.has(name));
+      const own = new Set(this.#writing), foreign = namesOfChanges(this.data, was, next).filter(name => !own.has(name));
       if (was.item.revision !== next.item.revision && !foreign.length && disputesThatChanged(was, next).every(field => own.has(field))) this.#newer.set(was.item.revision, next.item.revision);
       if (foreign.length) this.news.value = [...new Set([...this.news.peek(), ...foreign])];
     }
@@ -321,7 +348,7 @@ export class Page {
   #compare(): void {
     const question = this.question.peek(), now = this.now.peek();
     if (!question || !now || this.#confirming) return;
-    const { step } = question, steps = now.fate === "here" ? now.steps : [];
+    const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
     const next = compared(question, fresh, revision => this.#newest(revision));

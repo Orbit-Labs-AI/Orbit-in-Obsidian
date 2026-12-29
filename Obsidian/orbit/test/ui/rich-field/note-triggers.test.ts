@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
-import { EditorState, Text } from "@codemirror/state";
+import { EditorState, Text, type Extension } from "@codemirror/state";
+import { StreamLanguage } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import type { EditorView } from "@codemirror/view";
 import type { App, Editor } from "obsidian";
 import { installObsidianStub } from "./obsidian-stub.ts";
@@ -15,13 +17,14 @@ const { editorInfoField } = await import("../../../src/ui/rich-field/internals.t
 const { choose, opened, readTriggerPrefix, textCommands, Triggers } = await import("../../../src/ui/rich-field/triggers.ts");
 const { addPicks, picked, picksOf, pickStands } = await import("../../../src/ui/rich-field/picks.ts");
 
-function makeFakeView(docText: string, head: number, notePath = "Note.md") {
+function makeFakeView(docText: string, head: number, notePath = "Note.md", language: Extension = []) {
   let charsRead = 0;
   let state = EditorState.create({
     doc: docText,
     selection: { anchor: head },
     extensions: [
       history(),
+      language,
       picked,
       editorInfoField.init(() => ({ file: { path: notePath } }) as never),
     ],
@@ -78,6 +81,93 @@ function makeFakeView(docText: string, head: number, notePath = "Note.md") {
       charsRead = 0;
     },
   };
+}
+
+for (const place of ["canvas", "cell", "frontmatter"] as const) {
+  test(`no hidden waiting action or block command in ${place}`, { tags: ["editor.insert-menu"] }, () => {
+    const opens = place === "frontmatter" ? "/" : "@";
+    const yaml = StreamLanguage.define({
+      token(stream) { stream.skipToEnd(); return "frontmatter"; },
+      tokenTable: { frontmatter: tags.meta },
+    });
+    const fake = makeFakeView(opens, 1, place === "canvas" ? "" : "N.md", place === "frontmatter" ? yaml : []);
+    if (place === "cell") Object.assign(fake.editor, { inTableCell: true });
+    const list = new Triggers({ workspace: {} } as App);
+    let searches = 0;
+    list.add({
+      id: "test.menu", opens, find() { searches++; return ["row"]; }, show() {}, text: () => "row",
+      ...(opens === "@" ? { waiting: () => ({ label: "Ask" }) } : {}),
+    });
+    assert.ok(!list.onTrigger({ line: 0, ch: 1 }, fake.editor));
+    assert.equal(searches, 0);
+    list.close();
+  });
+}
+
+test("fast Enter replaces through the live caret, but a stale menu cannot erase other text", { tags: ["editor.insert-menu"] }, async () => {
+  const chosen: string[] = [];
+  for (const action of ["type", "jump", "replace"]) {
+    const fake = makeFakeView("Ask @a later", 6);
+    const list = new Triggers({ workspace: {} } as App);
+    list.add({
+      id: "mention.at", opens: "@", blanks: true, find: () => ["Al"], show() {}, text: () => "@Al ",
+      value: () => "Al", chosen: (_, { asking }) => { chosen.push(asking.query); },
+    });
+    assert.ok(list.onTrigger({ line: 0, ch: 6 }, fake.editor));
+    const row = (await list.getSuggestions())[0]!;
+    if (action === "type") fake.view.dispatch({ changes: { from: 6, insert: "l" }, selection: { anchor: 7 } });
+    if (action === "jump") fake.view.dispatch({ selection: { anchor: 12 } });
+    if (action === "replace") fake.view.dispatch({ changes: { from: 4, to: 5, insert: "#" } });
+    const before = fake.getState().doc.toString();
+    list.selectSuggestion(row);
+    assert.equal(fake.getState().doc.toString(), action === "type" ? "Ask @Al  later" : before);
+    assert.equal(picksOf(fake.getState()).length, action === "type" ? 1 : 0);
+  }
+  assert.deepEqual(chosen, ["al"]);
+});
+
+for (const [how, suffix, expected] of [
+  ["Enter", "a", "@Alan Wu "],
+  ["pending input", "a", "@Alan Wu "],
+  ["Enter", "x", "@Alx"],
+  ["late", "a", "@Ala"],
+  ["Mod+Enter", "a", "@Alan Wu "],
+  ["click", "a", "@AlphainO "],
+] as const) {
+  test(`${how} on stale suggestions after typing @Al${suffix} selects only the intended row`, { tags: ["editor.insert-menu"] }, async () => {
+    const fake = makeFakeView("@Al", 3);
+    const list = new Triggers({ workspace: {} } as App);
+    const calls: string[] = [];
+    const chosen: string[] = [];
+    list.add<string>({
+      id: "mention.at", opens: "@", now: "Ask",
+      find({ query }) {
+        calls.push(query);
+        if (query === "Al") return ["AlphainO", "Alan Wu"];
+        if (how === "late") return Promise.resolve(["Alan Wu"]);
+        return { items: query === "Ala" ? ["Alan Wu"] : [], more: Promise.resolve([]) };
+      },
+      show() {}, text: name => "@" + name + " ", value: name => name,
+      chosen: name => { chosen.push(name); },
+    });
+    assert.ok(list.onTrigger({ line: 0, ch: 3 }, fake.editor));
+    const rows = await list.getSuggestions();
+    (list as unknown as SuggestList).suggestions!.setSuggestions!(rows);
+    const type = () => fake.view.dispatch({ changes: { from: 3, insert: suffix }, selection: { anchor: 4 } });
+    if (how === "pending input") Object.assign(fake.view, { observer: { forceFlush: type } });
+    else type();
+    if (how === "late") list.onTrigger({ line: 0, ch: 4 }, fake.editor);
+    if (how === "Mod+Enter") {
+      const keys = (list.scope as unknown as { keys: { key: string; modifiers: string[]; func(e: unknown): unknown }[] }).keys;
+      keys.find(k => k.key === "Enter" && k.modifiers.includes("Mod"))!.func({ key: "Enter" });
+    } else {
+      list.selectSuggestion(rows[0]!, how === "click" ? { type: "click", button: 0 } as MouseEvent : { key: "Enter" } as KeyboardEvent);
+    }
+    await Promise.resolve();
+    assert.equal(fake.getState().doc.toString(), expected);
+    assert.deepEqual(chosen, expected.endsWith(" ") ? [expected.slice(1, -1)] : []);
+    assert.equal(calls.at(-1), how === "click" ? "Al" : "Al" + suffix);
+  });
 }
 
 test("a failing find leaves the next trigger on the same character available", { tags: ["editor.insert-menu"] }, () => {
@@ -278,6 +368,7 @@ test(
       ["AlphainO", "Beta", "Note A", "Note B", "Heading 1"],
     );
     assert.equal(list.suggestions!.selectedItem, 1, "marked row must stay fixed across multiple batches");
+    assert.ok((list.suggestions!.values as { query: string }[]).every(row => row.query === ""));
 
     triggers.close();
   },
@@ -326,7 +417,8 @@ test(
     assert.equal(fake.getState().doc.toString(), "Ask @Al");
 
     triggers.onTrigger({ line: 0, ch: 7 }, fake.editor);
-    const rows2 = triggers.getSuggestions() as { trigger: Trigger; item: string }[];
+    const rows2 = triggers.getSuggestions();
+    assert.ok(Array.isArray(rows2));
     triggers.selectSuggestion(rows2[0]!);
     assert.equal(chosenCalls.length, 1);
     assert.equal(chosenCalls[0]?.now, false, "choosing in the list must never start anybody");

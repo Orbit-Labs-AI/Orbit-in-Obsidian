@@ -166,25 +166,25 @@ export const PlainField = component({
     }, kind === "secret" ? NOWHERE : keep, { now: () => clock.now(), after: (ms, run) => life.after(ms, run) });
   };
   let own = { props: ui.props.peek() }, writer = begin(own);
-  /** What stood in the field before an input method began to compose; null while none does. */
-  let before: string | null = null;
-  let pressed: Element | null = null;
-  /** Letters that are still being composed are no words yet, so they go with the field. */
-  const end = () => { if (before !== null) writer?.type(before); before = null; writer?.close(); };
-  const free = () => { if (!pressed && before === null) writer?.release(); };
+  /** An input method composes; or the window has lost the focus meanwhile, which ends that with the bare letters in the field: they are no words before the person has come back to them. */
+  let composes: "now" | "cut" | null = null;
+  const whole = () => { composes = null; writer?.whole(); };
   ui.life.effect(() => {
     const props = ui.props.value;
     if (own.props.value === props.value) { own.props = props; return; }
-    end();
+    writer?.close();
+    composes = null;
     revealed.value = false;
     writer = begin(own = { props });
   });
-  ui.life.own(end);
+  ui.life.own(() => writer?.close());
 
   const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
-  const type = (next: string) => {
+  const type = (next: string, composing = false) => {
     const { value, debounceMs } = ui.props.peek();
+    if (composing) writer?.compose();
     if (writer) writer.type(next, debounceMs); else value.value = next;
+    if (composes === "cut" && !composing) whole();
   };
   const revertToStored = (): boolean => {
     if (!writer?.words.edit.peek()) return false;
@@ -206,9 +206,11 @@ export const PlainField = component({
   };
   const beside = (target: EventTarget | null) => wrapBox.current?.contains(target as Node | null) ? null : deciding(target);
   const onFocusOut = (event: FocusEvent) => {
-    const next = event.relatedTarget as Node | null;
+    const next = event.relatedTarget as Node | null, control = event.target as Element;
+    if (composes && control === control.ownerDocument.activeElement) { composes = "cut"; return; }
     if (ui.life.ended || next && (wrapBox.current?.contains(next) || deciding(next))) return;
     if (revealed.peek()) revealed.value = false;
+    whole();
     writer?.ask();
   };
 
@@ -218,8 +220,9 @@ export const PlainField = component({
     shown = writer;
     if (ground || !wrapBox.current) return;
     ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
-    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else free(); };
-    const up = (event: Event) => { const off = pressed && deciding(event.target) !== pressed; pressed = null; if (off) free(); };
+    let pressed: Element | null = null;
+    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else writer?.release(); };
+    const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(); pressed = null; };
     ui.life.on(ground, "pointerdown", event => { down(event.target); }, { capture: true });
     ui.life.on(ground, "keydown", event => { if (event.key === " ") down(event.target); }, { capture: true });
     for (const type of ["pointerup", "pointercancel"] as const) ui.life.on(ground.ownerDocument, type, up, { capture: true });
@@ -250,6 +253,7 @@ export const PlainField = component({
     if (locked) return;
     if (event.key === "Enter" && kind !== "code") {
       event.preventDefault();
+      whole();
       writer?.ask(true);
       return;
     }
@@ -330,7 +334,7 @@ export const PlainField = component({
           "data-first": first ? "" : undefined,
           onInput: (event: InputEvent) => {
             if (locked) return;
-            type((event.currentTarget as HTMLTextAreaElement).value);
+            type((event.currentTarget as HTMLTextAreaElement).value, event.isComposing);
           },
           onKeyDown,
         }))
@@ -377,7 +381,7 @@ export const PlainField = component({
           "data-first": first ? "" : undefined,
           onInput: (event: InputEvent) => {
             if (locked) return;
-            type((event.currentTarget as HTMLInputElement).value);
+            type((event.currentTarget as HTMLInputElement).value, event.isComposing);
           },
           onKeyDown,
         }),
@@ -409,8 +413,8 @@ export const PlainField = component({
       ...ui.at(undefined, { kind }),
       ref: wrapBox,
       onFocusOut,
-      onCompositionStart: () => { before = currentText(); writer?.press(); },
-      onCompositionEnd: () => { before = null; free(); },
+      onCompositionStart: () => { composes = "now"; writer?.compose(); },
+      onCompositionEnd: () => { if (composes === "now") whole(); },
     },
     createElement(Field, {
       label, place, note, problem: err, locked, scope, changed: shownChanged,

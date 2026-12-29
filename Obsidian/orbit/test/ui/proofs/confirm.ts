@@ -69,4 +69,44 @@ export const confirms: readonly Proof[] = [
     assert.deepEqual([await asks(screen), await screen.run(() => document.querySelectorAll(".orbit-popover").length), await focused(screen)], [0, 1, "里面的删除"]);
     await screen.key("Escape");
   } },
+  { name: "destructive Cancel always shows its ring regardless of opener, while non-destructive main button stays quiet on pointer open and rings on keyboard open", async run({ screen }) {
+    const ringState = () => screen.run(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const cs = active ? getComputedStyle(active) : null;
+      return {
+        text: active?.textContent ?? "",
+        ring: Boolean(cs && cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0),
+      };
+    });
+    await screen.run(stand, "danger" as const);
+    await screen.click(await screen.at(ask));
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "取消", ring: true }, "destructive Cancel shows ring even when opened by pointer");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await asks(screen), await did(screen)], [0, []]);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "取消", ring: true }, "destructive Cancel shows ring when opened by keyboard");
+    await screen.key("Escape");
+    await screen.rest(40);
+
+    await screen.run(() => { orbit.clear(); });
+    await screen.run(stand, "main" as const);
+    await screen.click(await screen.at(ask));
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "删除", ring: false }, "non-destructive filled button needs no ring when opened by pointer");
+    await screen.key("Shift");
+    assert.deepEqual(await ringState(), { text: "删除", ring: true }, "first key lights non-destructive filled button");
+    await screen.key("Escape");
+    await screen.rest(40);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "删除", ring: true }, "non-destructive filled button rings at once when opened by keyboard");
+    await screen.key("Escape");
+  } },
 ];

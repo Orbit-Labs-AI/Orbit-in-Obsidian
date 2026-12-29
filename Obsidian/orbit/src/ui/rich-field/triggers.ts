@@ -35,7 +35,7 @@ import { addPicks, picksOf } from "./picks.ts";
 import type { Asking, Picked, Shape, Trigger, TriggerFound } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
-type WithView = Editor & { readonly cm?: EditorView };
+type WithView = Editor & { readonly cm?: EditorView; readonly inTableCell?: boolean };
 
 interface Place {
   readonly at: Pick<Asking, "where" | "note" | "sends">;
@@ -73,6 +73,7 @@ export function registeredTriggers(app: App): Iterable<Trigger> {
 }
 
 interface Row {
+  readonly query: string;
   readonly trigger: Trigger;
   readonly item: unknown;
 }
@@ -94,7 +95,12 @@ interface Open {
   readonly view: EditorView;
   readonly main: EditorView;
   readonly from: number;
+  readonly tail: number;
   readonly found: TriggerFound;
+}
+
+function rowsFor({ trigger, asking }: Open, items: readonly unknown[]): Row[] {
+  return asking.signal.aborted ? [] : items.map(item => ({ trigger, item, query: asking.query }));
 }
 
 export function isProgressiveFound<T>(found: TriggerFound<T>): found is {
@@ -134,7 +140,7 @@ export function readTriggerPrefix(doc: Text, head: number, maxBack = LONGEST + 2
   return newline >= 0 ? chunk.slice(newline + 1) : chunk;
 }
 
-const LITERAL = /codeblock|inline-code|math|comment/;
+const LITERAL = /codeblock|inline-code|math|comment|frontmatter/;
 export const literalAt = (state: EditorState, at: number): boolean =>
   LITERAL.test(syntaxTree(state).resolveInner(at, -1).type.name);
 
@@ -187,7 +193,7 @@ export function opened(
 
 export function choose(
   view: EditorView,
-  { trigger, item }: Row,
+  { trigger, item }: Pick<Row, "trigger" | "item">,
   asking: Asking,
   from: number,
   to: number,
@@ -376,7 +382,9 @@ export class Triggers extends EditorSuggest<Row> {
     const mainHead = main.state.selection.main.head;
     const activePicks = picksOf(main.state);
 
+    const noteBody = at.note && main === view && !(editor as WithView).inTableCell;
     for (const { trigger, query } of candidates) {
+      if (at.where === "note" && trigger.waiting && !noteBody) continue;
       const length = query.length + trigger.opens.length;
       const from = head - length;
       const mainFrom = mainHead - length;
@@ -406,7 +414,7 @@ export class Triggers extends EditorSuggest<Row> {
         this.#abortAsked();
         continue;
       }
-      return { trigger, asking, view, main, from, found };
+      return { trigger, asking, view, main, from, tail: view.state.doc.length - head, found };
     }
     return null;
   }
@@ -415,7 +423,8 @@ export class Triggers extends EditorSuggest<Row> {
     const live = [...initial];
     const apply = (batch: readonly unknown[]): void => {
       if (!batch.length || open.asking.signal.aborted || this.#open !== open) return;
-      for (const item of batch) live.push({ trigger: open.trigger, item });
+      const added = rowsFor(open, batch);
+      live.push(...added);
       const { suggestions } = this.#list;
       if (!suggestions) return;
       const marked = suggestions.selectedItem ?? 0;
@@ -426,7 +435,7 @@ export class Triggers extends EditorSuggest<Row> {
           suggestions.setSelectedItem(Math.min(marked, live.length - 1), false);
         }
       } else if (Array.isArray(suggestions.values)) {
-        suggestions.values.push(...batch.map(item => ({ trigger: open.trigger, item })));
+        suggestions.values.push(...added);
       }
     };
     const consume = async (): Promise<void> => {
@@ -459,8 +468,7 @@ export class Triggers extends EditorSuggest<Row> {
     const open = this.#open;
     if (!open) return [];
     const { trigger, asking, found } = open;
-    const rows = (items: readonly unknown[]): Row[] =>
-      asking.signal.aborted ? [] : items.map(item => ({ trigger, item }));
+    const rows = (items: readonly unknown[]): Row[] => rowsFor(open, items);
     const suggestEl = this.#list.suggestEl;
     if (suggestEl?.ownerDocument) {
       const way = this.#wayEl(suggestEl.ownerDocument);
@@ -551,7 +559,7 @@ export class Triggers extends EditorSuggest<Row> {
     };
     this.#calls.run(trigger.id, "show", () => trigger.show(item, el));
     if (Platform.isMobile && trigger.now && !this.#open?.asking.sends) {
-      button(trigger.now, null, () => this.#take(row, true));
+      button(trigger.now, null, () => this.#take(row, true, "click"));
     }
     if (this.#list.suggestEl && this.#calls.run(trigger.id, "into", () => trigger.into?.(item))) {
       const lang = detectLanguage(el.ownerDocument.defaultView);
@@ -561,8 +569,8 @@ export class Triggers extends EditorSuggest<Row> {
     }
   }
 
-  override selectSuggestion(row: Row): void {
-    this.#take(row, false);
+  override selectSuggestion(row: Row, event?: KeyboardEvent | MouseEvent): void {
+    this.#take(row, false, event && "button" in event ? "click" : "key");
   }
 
   get #list(): SuggestList {
@@ -574,27 +582,37 @@ export class Triggers extends EditorSuggest<Row> {
     return suggestions?.values?.[suggestions.selectedItem ?? -1] as Row | undefined;
   }
 
-  #take(row: Row, now: boolean): void {
+  #current(): Open | null {
     const open = this.#open;
-    const stillAlive = Boolean(
-      open
-      && !open.asking.signal.aborted
-      && open.view.dom.isConnected
-      && open.main.dom.isConnected,
-    );
-    this.close();
-    if (open && stillAlive) {
-      choose(
-        open.view,
-        row,
-        open.asking,
-        open.from,
-        open.from + open.trigger.opens.length + open.asking.query.length,
-        now,
-        open.main,
-        this.#calls,
-      );
+    if (!open || open.asking.signal.aborted || !open.view.dom.isConnected || !open.main.dom.isConnected) return null;
+    const { state } = open.view;
+    const { head, empty } = state.selection.main;
+    if (!empty || state.doc.length - head !== open.tail) return null;
+    const match = opened([open.trigger], readTriggerPrefix(state.doc, head), open.asking.where);
+    if (!match || open.from + open.trigger.opens.length + match.query.length !== head) return null;
+    return { ...open, asking: { ...open.asking, query: match.query } };
+  }
+
+  #take(row: Row, now: boolean, by: "key" | "click" = "key"): void {
+    if (by === "key" && this.#open) {
+      const view = this.#open.view as unknown as { observer?: { forceFlush(): void } };
+      view.observer?.forceFlush();
     }
+    const open = this.#current();
+    if (!open || row.trigger !== open.trigger) return this.close();
+    const { trigger, asking, view } = open;
+    if (by === "key" && row.query !== asking.query) {
+      const found = this.#calls.run(trigger.id, "find", () => trigger.find(asking));
+      if (!found || found instanceof Promise) return this.close();
+      if (isProgressiveFound(found) && found.more instanceof Promise) {
+        void found.more.catch(error => this.#calls.fault(trigger.id, "more", error));
+      }
+      const items = isProgressiveFound(found) ? found.items : found;
+      if (!items.length) return this.close();
+      row = { trigger, item: items[0], query: asking.query };
+    }
+    this.close();
+    choose(view, row, asking, open.from, view.state.selection.main.head, now, open.main, this.#calls);
   }
 
   #into(row: Row | undefined): boolean {
@@ -611,7 +629,7 @@ export class Triggers extends EditorSuggest<Row> {
   }
 
   #go(items: readonly unknown[]): void {
-    const open = this.#open;
+    const open = this.#current();
     if (!open) return;
     const { trigger, view, from, asking } = open;
     const start = from + trigger.opens.length;

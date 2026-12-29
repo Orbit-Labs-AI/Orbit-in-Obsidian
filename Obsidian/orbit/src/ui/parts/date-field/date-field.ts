@@ -1,4 +1,5 @@
 import { createElement, createRef } from "preact";
+import { addDays, addMonths, isDay, localDay, type Day } from "../../../shared/day.ts";
 import { component, state } from "../../component.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { hint } from "../../hint.ts";
@@ -9,12 +10,10 @@ import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import {
-  addDays, addMonths, CN_HOLIDAYS, daysInMonth, formatDay, formatIso, formatMonthTitle, formatRelativeOffset,
-  formatRepeat, formatRepeatValue, formatSpokenDay, inRange, isDay, MAX_DAY, MIN_DAY, mondayIndex, monthStart, parseIsoParts,
-  parseNaturalDate, parseRepeat, quickDateChoices, todayDay, type DateCue, type Day, type DayMark,
+  CN_HOLIDAYS, formatDay, formatMonthTitle, formatRelativeOffset, formatRepeat, formatRepeatValue, formatSpokenDay,
+  inRange, mondayIndex, monthStart, parseNaturalDate, parseRepeat, quickDateChoices, type DateCue, type DayMark,
 } from "./calendar.ts";
 
-const LAST_MONTH: Day = "2100-12-01";
 const REPEAT_PRESETS: readonly { readonly id: string; readonly label: Words }[] = [
   { id: "", label: ["不重复", "None"] },
   { id: "daily", label: ["每天", "Daily"] },
@@ -40,6 +39,7 @@ export type DateSlipSpec = {
   readonly onCommit: (day: Day, time: string, repeat: string) => void;
   readonly onClear: () => void;
   readonly onClose: (reason?: "done" | "closed" | "escape") => void;
+  readonly onBindCommit?: (commit: () => void) => void;
 };
 
 export const DateSlip = component({
@@ -83,7 +83,6 @@ export const DateSlip = component({
   const customN = state(parsedRep?.kind === "every" ? String(parsedRep.n) : "2");
   const customUnit = state<"days" | "weeks" | "months">(parsedRep?.kind === "every" ? parsedRep.unit : "weeks");
   const activeDay = state<Day>(initialDay);
-  const viewMonth = state<Day>(monthStart(initialDay));
   const inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
   const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
@@ -97,10 +96,7 @@ export const DateSlip = component({
       if (!dayTouched) {
         const nextDay = isDay(cur.savedDate) ? cur.savedDate : "";
         pendingDay.value = nextDay;
-        if (nextDay) {
-          activeDay.value = nextDay;
-          viewMonth.value = monthStart(nextDay);
-        }
+        if (nextDay) activeDay.value = nextDay;
       }
     }
     if (cur.savedTime !== lastSavedTime) {
@@ -142,20 +138,14 @@ export const DateSlip = component({
 
   const focusDay = (day: Day) => {
     activeDay.value = day;
-    const m = monthStart(day);
-    if (viewMonth.peek() !== m) viewMonth.value = m;
     ui.life.frame(() => {
       gridRef.current?.querySelector<HTMLButtonElement>(`[data-day="${day}"]`)?.focus();
     });
   };
 
   const shiftMonth = (delta: number) => {
-    const nextMonth = monthStart(viewMonth.peek(), delta);
-    if (nextMonth < MIN_DAY || nextMonth > LAST_MONTH) return;
-    viewMonth.value = nextMonth;
-    const ap = parseIsoParts(activeDay.peek())!;
-    const np = parseIsoParts(nextMonth)!;
-    activeDay.value = formatIso(np.year, np.month, Math.min(ap.day, daysInMonth(np.year, np.month)));
+    const next = addMonths(activeDay.peek(), delta);
+    if (inRange(next)) activeDay.value = next;
   };
 
   const pickDay = (day: Day) => {
@@ -165,12 +155,23 @@ export const DateSlip = component({
     typed.value = "";
     pendingDay.value = day;
     activeDay.value = day;
-    viewMonth.value = monthStart(day);
     if (!withTime && !withRepeat) {
       onCommit(day, pendingTime.peek(), currentRepeatString());
       onClose("done");
     }
   };
+
+  const commitPending = () => {
+    const { today, onCommit } = ui.props.peek().spec;
+    const parsed = parseNaturalDate(typed.peek(), today);
+    const hasParsed = Boolean(parsed && "value" in parsed);
+    if (!dayTouched && !timeTouched && !repeatTouched && !hasParsed) return;
+    const chosen = hasParsed ? (parsed as { readonly value: Day }).value : pendingDay.peek();
+    if (!chosen || !isDay(chosen) || !inRange(chosen)) return;
+    onCommit(chosen, pendingTime.peek(), currentRepeatString());
+  };
+
+  ui.props.peek().spec.onBindCommit?.(commitPending);
 
   const applyAll = () => {
     const { today, onCommit, onClose } = ui.props.peek().spec;
@@ -239,8 +240,8 @@ export const DateSlip = component({
     const cueMap = new Map<Day, DateCue[]>();
     for (const cue of cues) cueMap.set(cue.day, [...(cueMap.get(cue.day) ?? []), cue]);
 
-    const shownMonth = previewDay ? monthStart(previewDay) : viewMonth.value;
-    const monthP = parseIsoParts(shownMonth)!;
+    const shownMonth = monthStart(previewDay ?? activeDay.value);
+    const prefix = shownMonth.slice(0, 7);
     const gridStart = addDays(shownMonth, -mondayIndex(shownMonth));
     const weeks: Day[][] = [];
     for (let w = 0; w < 6; w += 1) {
@@ -250,7 +251,7 @@ export const DateSlip = component({
     }
     const headers = lang === "zh" ? ["一", "二", "三", "四", "五", "六", "日"] : ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
     const quicks = quickDateChoices(today);
-    const monthCues = cues.filter(c => c.day.startsWith(shownMonth.slice(0, 7)));
+    const monthCues = cues.filter(c => c.day.startsWith(prefix));
 
     return createElement("div", ui.at(),
       createElement("span", { class: "orbit", id: ui.id("slip-title"), "data-unseen": "" }, ui.say(spec.label)),
@@ -270,10 +271,7 @@ export const DateSlip = component({
             const next = (event.currentTarget as HTMLInputElement).value;
             typed.value = next;
             const p = parseNaturalDate(next, today);
-            if (p && "value" in p) {
-              activeDay.value = p.value;
-              viewMonth.value = monthStart(p.value);
-            }
+            if (p && "value" in p) activeDay.value = p.value;
           },
           onKeyDown: onInputKey,
         }),
@@ -304,8 +302,7 @@ export const DateSlip = component({
             headers.map(h => createElement("span", { ...ui.at("wd"), key: h, role: "columnheader" }, h))),
           weeks.map((week, wi) => createElement("div", { ...ui.at("row"), key: wi, role: "row" },
             week.map(day => {
-              const dp = parseIsoParts(day)!;
-              const outside = dp.month !== monthP.month;
+              const outside = !day.startsWith(prefix);
               const isToday = day === today;
               const isSelected = day === pendingDay.value;
               const isPreview = day === previewDay && !isSelected;
@@ -331,7 +328,7 @@ export const DateSlip = component({
                 onClick: () => pickDay(day),
               },
               createElement("span", { class: "orbit", "data-unseen": "" }, spoken),
-              createElement("span", { ...ui.at("day-num"), "aria-hidden": "true" }, dp.day),
+              createElement("span", { ...ui.at("day-num"), "aria-hidden": "true" }, Number(day.slice(8))),
               mark && createElement("span", { ...ui.at("day-mark"), "aria-hidden": "true" }, ui.say(mark.kind === "holiday" ? "holiday" : "workday")));
             }))))),
       monthCues.length > 0 && createElement("ul", ui.at("cues"),
@@ -397,7 +394,7 @@ export type DateSlipOptions = {
 };
 
 export const dateSlip = ({
-  label, value, today = todayDay(), clearable = true, chineseHolidays = true, dayMarks, cues = [], onCommit, onClose,
+  label, value, today = localDay(Date.now()), clearable = true, chineseHolidays = true, dayMarks, cues = [], onCommit, onClose,
 }: DateSlipOptions) => createElement(DateSlip, {
   spec: {
     label,
@@ -471,11 +468,13 @@ export const DateField = component({
     const p = ui.props.peek();
     if (p.locked || !triggerRef.current) return;
     if (layer?.open) return layer.close("closed");
-    const baseToday = p.today && isDay(p.today) ? p.today : todayDay();
+    const baseToday = p.today && isDay(p.today) ? p.today : localDay(Date.now());
+    let commitPending: (() => void) | null = null;
     const opened = openLayer(ui.ground, ui.life, {
       kind: "popover",
       anchor: triggerRef.current,
-      onClose: () => {
+      onClose: reason => {
+        if (reason === "outside") commitPending?.();
         if (layer === opened) { layer = null; open.value = false; }
       },
       draw: l => {
@@ -483,6 +482,7 @@ export const DateField = component({
         return createElement(DateSlip, {
           spec: {
             label: cur.label,
+            onBindCommit: fn => { commitPending = fn; },
             savedDate: cur.value.value,
             savedTime: cur.time?.value ?? "",
             savedRepeat: cur.repeat?.value ?? "",
@@ -533,7 +533,7 @@ export const DateField = component({
     const raw = value.value;
     const timeVal = time?.value ?? "";
     const repVal = repeat?.value ?? "";
-    const baseToday = today && isDay(today) ? today : todayDay();
+    const baseToday = today && isDay(today) ? today : localDay(Date.now());
     const formatted = isDay(raw) ? formatDay(raw, lang, { relative: false, base: baseToday }) : raw;
     const repText = repVal ? formatRepeat(repVal, lang) : "";
     const summary = [formatted, timeVal, repText].filter(Boolean).join(" · ");

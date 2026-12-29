@@ -41,6 +41,8 @@ export interface Act {
   readonly hops?: number;
   readonly after?: ActId;
   readonly undoes?: ActId;
+  readonly solo?: string;
+  readonly link?: { readonly author: string; readonly groups: readonly string[] };
   readonly words?: string;
   readonly do: readonly Change[];
 }
@@ -57,7 +59,8 @@ const ID = /^[a-z0-9]{12,64}\.[1-9]\d{0,8}$/;
 const valid = (id: unknown): id is string => typeof id === "string" && ID.test(id);
 const ids = (x: unknown): x is ActId[] => Array.isArray(x) && x.every(valid);
 const sum = (x: unknown): boolean => typeof x === "string" && /^[0-9a-f]{20}$/.test(x);
-const by = (x: unknown): boolean => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
+const by = (x: unknown): x is By => plain(x) && typeof x.person === "string" && (x.agent === undefined || (plain(x.agent) && typeof x.agent.id === "string"));
+export const namedAuthor = (x: unknown): x is By => by(x) && !!x.person.trim() && (!x.agent || !!x.agent.id.trim());
 const dated = (x: unknown): boolean => plain(x) && by(x.by) && typeof x.at === "string";
 const oldAuthor = (x: unknown): boolean => plain(x) && (x.by === undefined || by(x.by)) && (x.at === undefined || typeof x.at === "string");
 const isChange = (x: unknown): x is Change =>
@@ -79,6 +82,8 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
     && Number.isInteger(x.n) && Number(x.n) > 0 && Number(x.n) <= LAST_N
     && typeof x.op === "string" && typeof x.device === "string" && typeof x.via === "string"
     && (x.words === undefined || (typeof x.words === "string" && x.words.length <= 20_000))
+    && (x.solo === undefined || (typeof x.solo === "string" && /^[a-z0-9]{24}$/.test(x.solo)))
+    && (x.link === undefined || plain(x.link) && typeof x.link.author === "string" && Array.isArray(x.link.groups) && x.link.groups.every(g => typeof g === "string" && /^[a-z0-9]{24}$/.test(g)))
     && [x.after, x.cause, x.undoes].every(id => id === undefined || valid(id))
     && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
     && (x.req === undefined || (sum(x.req) && sum(x.sum))) && (x.skips === undefined || ids(x.skips))
