@@ -212,28 +212,33 @@
     background: var(--orbit-near);
   }
 
+  .orbit-schedule-span-bar,
+  .orbit-schedule-bar {
+    display: flex;
+    align-items: center;
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--orbit-here) 8%, var(--orbit-ground));
+    color: var(--orbit-ink);
+    font-size: var(--orbit-small);
+  }
+
   .orbit-schedule-span-bar {
     position: relative;
     z-index: 1;
-    display: flex;
-    align-items: center;
     gap: 5px;
     align-self: center;
     min-inline-size: 0;
     min-block-size: 24px;
     margin: 2px 4px;
     padding: 2px 7px;
-    border-radius: var(--radius-s);
-    background: color-mix(in srgb, var(--orbit-here) 8%, var(--orbit-ground));
-    color: var(--orbit-ink);
-    font-size: var(--orbit-small);
     line-height: 1.35;
     cursor: pointer;
     overflow: hidden;
     scroll-margin-block-end: 96px;
   }
 
-  .orbit-schedule-span-bar:hover {
+  .orbit-schedule-span-bar:hover,
+  .orbit-schedule-bar:hover {
     background: color-mix(in srgb, var(--orbit-here) 14%, var(--orbit-ground));
   }
 
@@ -249,11 +254,13 @@
     border-end-end-radius: 0;
   }
 
-  .orbit-schedule-span-bar[data-overdue] {
+  .orbit-schedule-span-bar[data-overdue],
+  .orbit-schedule-bar[data-overdue] {
     background: color-mix(in srgb, var(--orbit-crit) 8%, var(--orbit-ground));
   }
 
-  .orbit-schedule-span-bar[data-done] {
+  .orbit-schedule-span-bar[data-done],
+  .orbit-schedule-bar[data-done] {
     color: var(--orbit-soft);
     background: var(--orbit-near);
   }
@@ -263,7 +270,8 @@
     pointer-events: none;
   }
 
-  .orbit-schedule-span-bar[data-locked] {
+  .orbit-schedule-span-bar[data-locked],
+  .orbit-schedule-bar[data-locked] {
     cursor: default;
   }
 
@@ -801,42 +809,20 @@
   .orbit-schedule-bar {
     position: absolute;
     inset-block: 5px;
-    display: flex;
-    align-items: center;
     gap: 4px;
     padding-inline: 8px;
-    border: 1px solid var(--orbit-line);
-    border-radius: var(--radius-s);
-    background: var(--orbit-ground);
-    color: var(--orbit-ink);
-    font-size: var(--orbit-small);
     cursor: grab;
   }
 
-  .orbit-schedule-bar:hover {
-    border-color: var(--orbit-here);
-    background: var(--orbit-near);
-  }
-
   .orbit-schedule-bar[data-overdue] {
-    border-color: var(--orbit-crit);
     color: var(--orbit-crit);
   }
 
   .orbit-schedule-bar[data-conflict] {
-    border-color: var(--orbit-warn);
-  }
-
-  .orbit-schedule-bar[data-done] {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-schedule-bar[data-locked] {
-    cursor: default;
+    background: color-mix(in srgb, var(--orbit-warn) 12%, var(--orbit-ground));
   }
 
   .orbit-schedule-bar[data-dragged] {
-    border-color: var(--orbit-here);
     box-shadow: var(--shadow-s);
   }
 

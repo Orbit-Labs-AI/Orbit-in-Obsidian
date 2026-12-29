@@ -50,7 +50,6 @@ type Kept = {
   readonly scale?: TimelineScale;
   readonly left?: number;
   readonly folded?: readonly string[];
-  readonly overdueOpen?: boolean;
 };
 
 type DragPreview = {
@@ -97,6 +96,7 @@ const WORDS = {
   overdueTitle: ["已逾期", "Overdue"],
   overdueCount: ["{count} 项已逾期", "{count} overdue"],
   undatedTitle: ["没有日期", "No date"],
+  undatedCount: ["{count} 项没有日期", "{count} with no date"],
   countItems: ["{count} 项", "{count} items"],
   moreItems: ["+{count} 项", "+{count} more"],
   dayItemsTitle: ["{day}（{count} 项）", "{day} ({count})"],
@@ -133,8 +133,7 @@ function readKept(raw: unknown): Kept {
   const scale = obj.scale === "day" || obj.scale === "week" ? obj.scale : undefined;
   const left = typeof obj.left === "number" && Number.isFinite(obj.left) ? Math.max(LEFT_MIN, Math.min(LEFT_MAX, Math.round(obj.left))) : undefined;
   const folded = Array.isArray(obj.folded) && obj.folded.every(x => typeof x === "string") ? obj.folded as string[] : undefined;
-  const overdueOpen = typeof obj.overdueOpen === "boolean" ? obj.overdueOpen : undefined;
-  return { ...(mode ? { mode } : {}), ...(scale ? { scale } : {}), ...(left ? { left } : {}), ...(folded ? { folded } : {}), ...(overdueOpen !== undefined ? { overdueOpen } : {}) };
+  return { ...(mode ? { mode } : {}), ...(scale ? { scale } : {}), ...(left ? { left } : {}), ...(folded ? { folded } : {}) };
 }
 
 function itemLinkKind(kind: ScheduleItem["kind"]): "task" | "decision" | "note" | "message" {
@@ -237,7 +236,6 @@ export const Schedule = component({
   const activeScale = derived<TimelineScale>(() => scale.value === "week" ? "week" : "day");
   const customLeft = state<number | null>(kept.left ?? null);
   const folded = state<ReadonlySet<string>>(new Set(kept.folded ?? []));
-  const overdueOpen = state<boolean>(kept.overdueOpen ?? false);
   const width = state(0);
   const emPx = state(16);
   const dragging = state<DragPreview | null>(null);
@@ -264,18 +262,8 @@ export const Schedule = component({
       scale: activeScale.peek(),
       ...(customLeft.peek() !== null ? { left: customLeft.peek() } : {}),
       folded: [...folded.peek()].slice(-200),
-      overdueOpen: overdueOpen.peek(),
     });
   };
-
-  let savedOverdueOpen = overdueOpen.peek();
-  ui.life.effect(() => {
-    const cur = overdueOpen.value;
-    if (cur !== savedOverdueOpen) {
-      savedOverdueOpen = cur;
-      saveKept();
-    }
-  });
 
   const activeMode = derived<ScheduleMode>(() => {
     const p = ui.props.value;
@@ -1593,6 +1581,18 @@ export const Schedule = component({
     const rangeTitle = formatRangeTitle(isNarrow ? "week" : m, m === "month" && !isNarrow ? monthStart(a) : range.from, range.to, lang);
     const hasVisibleItems = range.days.some(d => (idx.byDay.get(d)?.length ?? 0) > 0);
     const activeDrag = dragging.value;
+    const agenda = (id: "overdue" | "undated", label: Words, count: Words) => {
+      const entries = idx[id];
+      if (!entries.length) return null;
+      return createElement("div", ui.at(id), createElement(Disclosure, {
+        label, place: `schedule-${id}:${props.place}`,
+        folds: [{
+          id, says: fill(count, { count: entries.length }),
+          draw: () => createElement("ul", ui.at("agenda-list"),
+            entries.map(entry => renderAgendaRow(entry, lang, today, props.solo))),
+        }],
+      }));
+    };
 
     return createElement("section", {
       ...ui.at(undefined, { mode: isNarrow ? "narrow" : m, narrow: isNarrow, dragging: Boolean(activeDrag) }),
@@ -1633,13 +1633,7 @@ export const Schedule = component({
         tone: f.tone,
       }))),
 
-    idx.overdue.length > 0 && createElement("div", ui.at("overdue"),
-      createElement(Disclosure, {
-        title: fill(WORDS.overdueCount, { count: idx.overdue.length }),
-        open: overdueOpen,
-      },
-      createElement("ul", ui.at("agenda-list"),
-        idx.overdue.map(entry => renderAgendaRow(entry, lang, today, props.solo))))),
+    agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
 
     !hasVisibleItems && createElement("p", ui.at("empty-banner"),
       props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
@@ -1651,14 +1645,7 @@ export const Schedule = component({
           ? renderTimeline(range.days, today, lang, timelineRows.value, props.mark)
           : renderMonthOrWeek(m, range.weeks, a, today, ws, lang, idx, props.mark, props.solo)),
 
-    idx.undated.length > 0 && createElement("div", ui.at("undated"),
-      createElement(Disclosure, {
-        title: ui.words("undatedTitle"),
-        summary: fill(WORDS.countItems, { count: idx.undated.length }),
-        place: `schedule-undated:${props.place}`,
-      },
-      createElement("ul", ui.at("agenda-list"),
-        idx.undated.map(entry => renderAgendaRow(entry, lang, today, props.solo))))),
+    agenda("undated", WORDS.undatedTitle, WORDS.undatedCount),
 
     activeDrag && createElement("div", {
       ...ui.at("ghost", { refused: Boolean(activeDrag.refused) }),
