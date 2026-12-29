@@ -1,9 +1,10 @@
 import {
-  CASTS_KEPT, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
+  CASTS_KEPT, decisionModule, decisionRefusals, decisions, getDecision, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
+import { countSeen, proposalKey } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -182,13 +183,26 @@ function cast(tx: Tx, key: DecisionKey, wording: string, options: readonly strin
 }
 
 /** What follows from an outcome is written with it, by the operations of the tasks and with their rights. */
-function carryOut(tx: Tx, row: Decision, { start = [], cancel = [], assign = [], create = [] }: NonNullable<Of<typeof conclude.input>["apply"]>) {
+type Steps = NonNullable<Of<typeof conclude.input>["apply"]>;
+
+function checkSteps(tx: Tx, row: Decision, { start = [], cancel = [], assign = [], create = [] }: Steps) {
   const keys = [...start, ...cancel, ...assign.map(one => one.task)];
   if (!keys.length && !create.length || start.some(key => cancel.includes(key))) refuse("unrelated");
   for (const key of new Set(keys)) {
     const task = tx.visible.get(tasks, key);
     if (!task || task.$.private || !(row.related.includes(key) || task.prerequisites.includes(row.key) || task.related.includes(row.key))) refuse("unrelated");
   }
+}
+
+function checkChoice(row: Decision, outcome: readonly string[], words?: string) {
+  if (!!outcome.length === !!words?.trim()) refuse("nothing-chosen");
+  if (new Set(outcome).size !== outcome.length) refuse("no-option");
+  return outcome.map(id => row.options.find(one => one.id === id)?.words ?? refuse("no-option"));
+}
+
+function carryOut(tx: Tx, row: Decision, steps: Steps) {
+  checkSteps(tx, row, steps);
+  const { start = [], cancel = [], assign = [], create = [] } = steps;
   if (start.length) tx.do(updateTask, { tasks: start, status: "in-progress" });
   if (cancel.length) tx.do(cancelTask, { tasks: cancel });
   for (const { task, add } of assign) tx.do(assignTask, { tasks: [task], add });
@@ -286,6 +300,21 @@ export function writes(device: string, team: boolean): Writes {
       }
       return said(key);
     },
+    propose(tx, { decision, wording, review, outcome = [], words, reason, apply }) {
+      const row = active(tx, decision, wording), current = team ? poll(row, tx, Date.parse(tx.now)) : null;
+      if (row.$.revision !== review) refuse("changed");
+      if (current ? current.outcome : standing(row)) refuse("decided");
+      checkChoice(row, outcome, words);
+      if (apply) checkSteps(tx, row, apply);
+      const key = proposalKey(decision, tx.by.person), before = tx.visible.get(proposals, key);
+      const answer = { ...outcome.length && { outcome }, ...words?.trim() && { words: words.trim() }, reason, ...apply && { apply } };
+      const values = { wording, count: countSeen(row, current), answer };
+      if (before) {
+        if (!before.$.private || before.decision !== decision || before.$.open.length) refuse("competing");
+        tx.change(proposals, key, values);
+      } else tx.create(proposals, { decision, ...values }, { key, private: true });
+      return said(decision);
+    },
     conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply }) {
       const row = active(tx, decision, wording);
       let tie = false;
@@ -320,9 +349,7 @@ export function writes(device: string, team: boolean): Writes {
         if (standing(row)) refuse("decided");
         clean(tx, row);
       }
-      if (!!outcome.length === !!words?.trim()) refuse("nothing-chosen");
-      if (new Set(outcome).size !== outcome.length) refuse("no-option");
-      const chosen = outcome.map(id => row.options.find(one => one.id === id)?.words ?? refuse("no-option"));
+      const chosen = checkChoice(row, outcome, words);
       const result: Outcome = { options: outcome, wording, chosen, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
       tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });
       if (apply) carryOut(tx, row, apply);

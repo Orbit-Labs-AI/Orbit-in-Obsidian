@@ -250,15 +250,37 @@ const steps = {
   start: maybe(list(key("task"), limits.links)), cancel: maybe(list(key("task"), limits.links)),
   assign: maybe(list(shape({ task: key("task"), add: list(assignee, limits.links) }), limits.links)), create: maybe(list(text(300), 20)),
 };
+const choice = {
+  outcome: maybe(list(optionId, limits.options, { zh: "选定的选项", en: "The options that were chosen" })), words: maybe(text(limits.option, { zh: "选项之外的决定", en: "A decision that is none of the options" })),
+  apply: maybe(shape(steps, { zh: "随决定一起落实：开始、取消或交办相关任务，新建后续任务", en: "What is carried out with it: related tasks to start, cancel or give out, and new ones" })),
+};
+const proposal = shape({
+  ...choice, reason: text(limits.words, { zh: "提出这个答案的理由", en: "Why to choose this answer" }),
+});
+
+export const proposals = collection({
+  id: "decision.proposals", feature: "decision.outcome", name: { zh: "拟好的决定", en: "Prepared decisions" },
+  key: { key: key("proposal") },
+  fields: { decision, wording: seen, count: text(40), answer: proposal },
+});
+
+export const propose = operation({
+  id: "decision.propose", feature: "decision.outcome", does: "write", agent: "may",
+  name: { zh: "拟好决定", en: "Prepare a decision" },
+  what: { zh: "为作决定的人拟好答案、理由和随之落实的改动。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Prepares an answer, reason and task changes for the person deciding. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change." },
+  input: shape({ decision: it, wording: seen, review, ...proposal.fields }), output: written,
+  writes: [writes(proposals, { create: true, fields: ["wording", "count", "answer"] })],
+  refuses: refuses("reworded", "changed", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated"),
+  says: saysOf({ zh: "拟好决定", en: "Prepare a decision" }),
+});
+
 export const conclude = operation({
   id: "decision.conclude", feature: "decision.outcome", does: "write", agent: "never",
   name: { zh: "作出决定", en: "Decide" },
   what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的改动，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
   input: shape({
     decision: it, wording: seen, review: maybe(review),
-    outcome: maybe(list(optionId, limits.options, { zh: "选定的选项", en: "The options that were chosen" })), words: maybe(text(limits.option, { zh: "选项之外的决定", en: "A decision that is none of the options" })),
-    reason: why, again: maybe(orNull(day()), f.again.says),
-    apply: maybe(shape(steps, { zh: "随决定一起落实：开始、取消或交办相关任务，新建后续任务", en: "What is carried out with it: related tasks to start, cancel or give out, and new ones" })),
+    ...choice, reason: why, again: maybe(orNull(day()), f.again.says),
   }),
   output: written,
   writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes", "applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
@@ -330,6 +352,7 @@ export const pollShown = shape({
   objections: list(shape({ person, words: text(limits.point) }), 1_000),
 });
 export const decisionShown = shape({
+  proposal: maybe(shape({ ...proposal.fields, by: stamp })),
   poll: maybe(pollShown), decision, revision: review, wording: seen, question: text(limits.question), state: one(decisionStates), archived: flag(), options: list(optionShown, limits.options),
   background: text(limits.words), reason: text(limits.words), closes: orNull(moment()), again: orNull(day()), due: flag({ zh: "该再看一次了", en: "It is time to look again" }), priority: one(priorities),
   outcome: orNull(shape({ options: list(optionId, limits.options), words: orNull(text(limits.option)), by: stamp })),
@@ -460,8 +483,8 @@ const metrics: readonly Metric[] = [
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
-  collections: [decisions], reads: [tasks],
-  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  collections: [decisions, proposals], reads: [tasks],
+  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
