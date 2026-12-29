@@ -1,6 +1,6 @@
 import { metricsModule, statisticsMain } from "../../contracts/metrics.ts";
 import { release, workers } from "../../contracts/services.ts";
-import { files, implement, type Json } from "../../kernel/index.ts";
+import { files, implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { answer } from "./answer.ts";
 import { Counting } from "./counting.ts";
@@ -22,7 +22,7 @@ export const createMetricsModule = (here?: Here) => implement(metricsModule, con
       listMetrics: (input, look) => answer(context, sources, input, look, here ?? local),
       listDefinitions: async () => ({ metrics: await sources.definitions() }),
       async openStatistics(input, { by }) {
-        const ui = context.use(screens), open = () => ui.open(statisticsMain, input as unknown as Json);
+        const ui = context.use(screens), open = () => ui.open(statisticsMain, { ...input });
         if (!by.agent) { await open(); return { shown: "here" }; }
         toast(ui.here, { key: "metrics.open", text: ["Agent 想给你看看统计", "Your agent wants to show you the statistics"], action: { label: ["打开统计", "Open statistics"], onPress: open }, lasting: true });
         return { shown: "offered" };

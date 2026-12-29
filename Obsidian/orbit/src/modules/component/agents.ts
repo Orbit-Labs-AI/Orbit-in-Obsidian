@@ -212,14 +212,17 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
         } catch (error) {
           throw mapPatchError(error);
         }
+        if (doc.version !== rendered.note.version) throw new Refusal("changed", toText.refuses!.changed!);
         const target = doc.blocks[0];
         if (!target) throw new Refusal("gone", toText.refuses!.gone!);
+        const patchSince = input.since ?? rendered.note.version;
+        const patchAt = input.since && input.since !== rendered.note.version ? rendered.localPlace : target.at;
         let written: Of<typeof patchNote.output>;
         try {
           ({ out: written } = await turn.call(patchNote, {
             file: rendered.note.path,
-            since: doc.version,
-            edits: [{ do: "replace", at: target.at, text: markdown }],
+            since: patchSince,
+            edits: [{ do: "replace", at: patchAt, text: markdown }],
             key: turn.key,
           }));
         } catch (error) {

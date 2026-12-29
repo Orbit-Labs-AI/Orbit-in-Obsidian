@@ -133,8 +133,6 @@ async function checkPiFolder(name: string, vault?: string, home?: string) {
   }
 }
 
-const embeddings = new WeakMap<object, { file: string; check(): void }>();
-
 const embeddingFolders = process.platform === "win32" ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
 
 export async function embeddingProgram(vault: string, directories: readonly string[] = embeddingFolders) {
@@ -151,18 +149,34 @@ export async function embeddingProgram(vault: string, directories: readonly stri
   return undefined;
 }
 
-export function embeddingCommand(file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand {
-  const files = Object.freeze({ "input.txt": texts.map(text => text.replace(/[\r\n]+/g, " ")).join("\n") });
-  embeddings.set(files, { file, check() {
-    if (!leaves()) throw new Refusal("changed", { en: "The source or model changed.", zh: "来源或模型已变。" });
-  } });
-  return { program: "llama-embedding", files, args: [] };
+export class EmbeddingPrograms {
+  readonly #handles = new WeakMap<object, { file: string; check(): void }>();
+  readonly #signal: AbortSignal;
+
+  constructor(signal: AbortSignal) { this.#signal = signal; }
+
+  readonly command = (file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand => {
+    if (this.#signal.aborted) refused();
+    const files = Object.freeze({ "input.txt": texts.map(text => text.replace(/[\r\n]+/g, " ")).join("\n") });
+    this.#handles.set(files, { file, check: () => {
+      if (this.#signal.aborted) refused();
+      if (!leaves()) throw new Refusal("changed", { en: "The source or model changed.", zh: "来源或模型已变。" });
+    } });
+    return { program: "llama-embedding", files, args: [] };
+  };
+
+  take(files: object) {
+    if (this.#signal.aborted) return;
+    const handle = this.#handles.get(files);
+    this.#handles.delete(files);
+    return handle;
+  }
 }
 
-export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string): Promise<{
+export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string, embeddings?: EmbeddingPrograms): Promise<{
   at: string; path: string; args: readonly string[]; env: NodeJS.ProcessEnv; check?(): void;
 }> {
-  const embedding = "files" in command && command.files && embeddings.get(command.files);
+  const embedding = "files" in command && command.files && embeddings?.take(command.files);
   if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
     const path = await embeddingProgram(vault);
     if (!path) refused();

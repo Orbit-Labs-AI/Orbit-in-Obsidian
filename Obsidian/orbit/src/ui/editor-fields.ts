@@ -32,6 +32,7 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
+import { DeviceWords, finishWrites } from "./unsent.ts";
 import { vaultKeep } from "./obsidian.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
@@ -98,6 +99,7 @@ function adaptTrigger(item: ContributedTrigger, language: () => "zh" | "en", cal
 }
 
 export interface OfferedEditorServices {
+  readonly ready: Promise<void>;
   readonly entries: readonly (readonly [Service, unknown])[];
   readonly fields: FieldsService;
   dispose(): void;
@@ -108,6 +110,7 @@ export function createEditorServices(
   options: EditorServiceOptions = {},
 ): OfferedEditorServices {
   let activeService: FieldsService | undefined;
+  let ready = Promise.resolve();
   let activeDispose: (() => void) | undefined;
   let moduleOf: EditorRuntimePort["moduleOf"] | undefined;
   const report: EditorReport = (where, error, owner) => {
@@ -132,6 +135,8 @@ export function createEditorServices(
         person: runtime.actor().id,
         keep: vaultKeep(app, error => options.report?.("editor.drafts", error)),
       }, runtime.holdDraft);
+      const drafts = new DeviceWords(runtime.store, runtime.clock), detach = drafts.attach(app);
+      ready = drafts.ready.catch(error => report("editor.drafts", error, "editor"));
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
@@ -247,6 +252,7 @@ export function createEditorServices(
       const dispose = () => {
         if (disposed) return;
         disposed = true;
+        detach();
         activeService = undefined;
         activeDispose = undefined;
         for (const owner of [...activeOwners]) {
@@ -276,8 +282,10 @@ export function createEditorServices(
         syncNoteMarks,
         syncNotePanels,
         focusPanel: () => noteHost.focusPanel(),
-        flush: () => writings.flush(),
-        isOpen: key => writings.isOpen(key),
+        flush: () => finishWrites([writings.flush(), drafts.flush()]),
+        forgetDraft: key => drafts.forget(key),
+        syncDrafts: () => drafts.sync().catch(error => report("editor.drafts", error, "editor")),
+        isOpen: key => writings.isOpen(key) || drafts.writing(key),
         status: () => {
           const found = look(app, calls.language);
           return {
@@ -297,6 +305,7 @@ export function createEditorServices(
   };
 
   return {
+    get ready() { return ready; },
     entries: [offer(editorHost, bridge), offer(fields, fieldsProvider)],
     fields: fieldsProvider,
     dispose: () => {

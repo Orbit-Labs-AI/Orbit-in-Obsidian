@@ -15,8 +15,20 @@ const typeOf = (setting: Setting) => setting.type as Limits;
 
 export const rangeOf = (setting: Setting) => {
   const { min, max, step, json } = typeOf(setting);
-  return { min: min ?? json?.minimum ?? 0, max: max ?? json?.maximum ?? 100, step: step ?? 1 };
+  const usual = Number(setting.normal) || 0;
+  return { min: min ?? json?.minimum ?? 0, max: max ?? json?.maximum ?? 100, step: step ?? (usual >= 500 ? 50 : usual >= 100 ? 10 : usual >= 10 ? 5 : 1) };
 };
+/** The unit of a number, as the register writes it behind the number. */
+export function unitOf(setting: Setting): { readonly many: Words; readonly one?: Words } | undefined {
+  const { unit } = setting.type as { readonly unit?: Name };
+  if (unit) return { many: [unit.zh, unit.en] };
+  const some = (setting.says as { readonly some?: Name } | undefined)?.some;
+  if (!some) return undefined;
+  const after = (words: string) => /\{[^}]*?<n[^>]*>\s*([^}]*)\}\s*([^\s，。,.{]*)/.exec(words), zh = after(some.zh), words = /<n\|([^|>]+)\|([^>]+)>/.exec(some.en), en = after(some.en);
+  const own = (zh?.[1] || /^(?:个文件|个|项|条|次|天|秒|分钟|小时|像素|行|字)/.exec(zh?.[2] ?? "")?.[0] || "").trim();
+  if (!own) return undefined;
+  return words ? { many: [own, words[2]!], one: [own, words[1]!] } : { many: [own, (en?.[1] || own).trim()] };
+}
 const lengthOf = (setting: Setting) => typeOf(setting).max ?? typeOf(setting).json?.maxLength ?? 2_000;
 export const entriesOf = (setting: Setting) => {
   const { max, of, json } = typeOf(setting);

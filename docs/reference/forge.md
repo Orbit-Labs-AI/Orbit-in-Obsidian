@@ -308,6 +308,7 @@ Post a comment with one’s own GitHub account. Only the person can press it.
 | `missing` | GitHub doesn’t find it, or this account may not see it. |
 | `offline` | You’re offline. Nothing was sent. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ### New GitHub issue (`forge.create-issue`)
@@ -347,6 +348,7 @@ Open a new issue in a GitHub repository. Only the person can press it.
 | `missing` | GitHub doesn’t find it, or this account may not see it. |
 | `offline` | You’re offline. Nothing was sent. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ### Disconnect GitHub (`forge.disconnect`)
@@ -696,6 +698,7 @@ Merge the commit on the screen into the target branch on the screen. Stops when 
 | `missing` | GitHub doesn’t find it, or this account may not see it. |
 | `offline` | You’re offline. Nothing was sent. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ### Open GitHub (`forge.open`)
@@ -823,7 +826,7 @@ Sends the plan that was just read, no more and no less, and stops when anything 
 | `read-only` | This GitHub account may not write to the repository. |
 | `refused` | GitHub refused this. |
 | `signed-out` | Connect to GitHub first. |
-| `stays-here` | It is in a private, archived or Orbit folder and stays in this vault. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `too-long` | An issue holds 65,536 characters. Publish it as a pull request. |
 | `unconfirmed` | Somebody who is no maintainer changed where it goes. A maintainer has to confirm that first. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
@@ -864,6 +867,7 @@ No output.
 | `missing` | GitHub doesn’t find it, or this account may not see it. |
 | `offline` | You’re offline. Nothing was sent. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ### Read GitHub issues and pull requests (`forge.read`)
@@ -991,6 +995,7 @@ No output.
 | `missing` | GitHub doesn’t find it, or this account may not see it. |
 | `offline` | You’re offline. Nothing was sent. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ### Retry GitHub connection (`forge.retry-connection`)
@@ -1059,6 +1064,7 @@ Give a verdict on the commit that is on the screen. Nothing is sent after a push
 | `offline` | You’re offline. Nothing was sent. |
 | `own` | This is your own pull request. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ### Settle an act on GitHub (`forge.settle-attempt`)
@@ -1122,6 +1128,7 @@ Close or reopen, mark as ready for review, add or remove a label, assign it to o
 | `offline` | You’re offline. Nothing was sent. |
 | `only-pull` | Only a pull request can do this. |
 | `refused` | GitHub refused this. |
+| `stays-here` | Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
 ## Plain features

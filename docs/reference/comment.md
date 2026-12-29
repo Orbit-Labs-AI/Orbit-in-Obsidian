@@ -9,16 +9,17 @@ Keeps threads on a note, block, passage or several notes.
 | Module | `comment` |
 | Needs | [`identity`](identity.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 24 all, 2 different ([details](platforms.md)) |
+| Platforms | 23 all, 3 different ([details](platforms.md)) |
 
 ## Commands
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
-| `comment.create-on-block` | Comment on a paragraph, table or picture | — | — | — |
-| `comment.open` | Open comments in the sidebar | — | — | — |
+| `comment.open-all` | Show all comments in the sidebar | — | `comment.open-list` | — |
+| `comment.open-list` | Show comments in the sidebar | — | `comment.open-list` | — |
 | `comment.open-new` | Comment on the selection or the note | `Mod+Shift+M` | `comment.open-new` | A note is open |
-| `comment.toggle-margin` | Show or hide comments beside the text | — | — | — |
+| `comment.open-on-block` | Choose a block and comment on it | `Mod+Shift+K` | `comment.open-on-block` | A note is open |
+| `comment.toggle-margin` | Expand or collapse the comments beside the text | — | `comment.toggle-margin` | A note is open |
 
 ## Settings
 
@@ -38,21 +39,52 @@ A small mark stays and opens them at a press.
 | `true` | Comments beside the text collapse when nobody uses them. |
 | `false` | Comments beside the text always stay open. |
 
-### Show comments in the margin (`comment.show-in-margin`)
+### Collapse the margin when nobody uses it (`comment.collapse-margin`)
 
-The sidebar always has all comments.
+Never while there is a draft or a control in use.
 
 | Property | Value |
 | --- | --- |
 | Normal | `true` |
 | Type and limits | `boolean` |
-| Who may set it | Person (all devices) |
+| Who may set it | This device only |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | When nobody uses them, comments beside the text collapse. |
+| `false` | Comments beside the text stay expanded. |
+
+### Width of the margin (`comment.margin-width`)
+
+In pixels; you can also drag the left edge of the margin.
+
+| Property | Value |
+| --- | --- |
+| Normal | `280` |
+| Type and limits | `integer (220..400)` |
+| Who may set it | This device only |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `280` | Comments beside the text are 280 pixels wide. |
+
+### Show comments beside the text (`comment.show-in-margin`)
+
+Where there is no room only small marks stand there; one press opens the thread.
+
+| Property | Value |
+| --- | --- |
+| Normal | `true` |
+| Type and limits | `boolean` |
+| Who may set it | This device only |
 | Level | Main |
 
 | Value | Sentence |
 | --- | --- |
-| `true` | Comments stand beside the text. |
-| `false` | Comments stand only in the sidebar. |
+| `true` | On this device, comments stand beside the text. |
+| `false` | On this device, comments stand only in the sidebar. |
 
 ### Show resolved threads too (`comment.show-resolved`)
 
@@ -99,9 +131,12 @@ Lets a thread point at one or several more passages of the same note; those it h
 
 | Code | Meaning |
 | --- | --- |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
+| `missing` | Item not found. |
 | `no-passage` | The passage that was chosen isn’t on this device any more; choose it again |
 | `other-note` | All passages of a thread stand in one note |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `stale` | The note has changed; read it again |
 | `too-many` | A thread points at 20 passages at most |
 | `unproven` | This place is no longer certain; choose again |
@@ -154,10 +189,13 @@ Starts a thread on one or several passages of a note, on a whole note or on an i
 
 | Code | Meaning |
 | --- | --- |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
 | `empty` | Nothing is written yet |
+| `missing` | Item not found. |
 | `no-passage` | The passage that was chosen isn’t on this device any more; choose it again |
 | `other-note` | All passages of a thread stand in one note |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `stale` | The note has changed; read it again |
 | `taken` | Another comment stands under this key. Nothing was written, and your words are still here |
 | `too-many` | A thread points at 20 passages at most |
@@ -200,9 +238,12 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
+| `missing` | Item not found. |
 | `not-yours` | Only the author or the owner of the agent that wrote it can delete or restore this |
 | `old-record` | Comments from older Orbit versions cannot be deleted or restored yet |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `unknown-author` | Comments without a known author cannot be deleted or restored yet |
 
 #### Example
@@ -239,9 +280,12 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
+| `missing` | Item not found. |
 | `not-yours` | Only the author or the owner of the agent that wrote it can delete or restore this |
 | `old-record` | Comments from older Orbit versions cannot be deleted or restored yet |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `unknown-author` | Comments without a known author cannot be deleted or restored yet |
 
 #### Example
@@ -281,32 +325,6 @@ Updates positions only for verified moves, without notifying anyone.
 | Code | Meaning |
 | --- | --- |
 | `not-prepared` | No verified move is available. |
-
-### Release an unused selection (`comment.forget-selection`)
-
-Remove a selection on this device only if no draft uses it.
-
-| Property | Value |
-| --- | --- |
-| Kind | Silent device write |
-| Rights | Person or agent |
-| Feature | `comment.drafts` |
-
-#### Input
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `selection` | `key(selection)` | Yes | — |
-
-#### Answer
-
-No output.
-
-#### Refusals
-
-| Code | Meaning |
-| --- | --- |
-| `person-only` | Only a person chooses in the window |
 
 ### Read a thread (`comment.get`)
 
@@ -504,6 +522,49 @@ Lists threads by note or item, state, who took part and words, those with the la
 }
 ```
 
+### List the earlier wordings of a comment (`comment.list-wordings`)
+
+Every wording of a comment with who wrote it and when, the latest first.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `comment.edit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `comment` | `key(comment)` | Yes | Which comment |
+| `after` | `string (<= 400)` | No | more of the answer before |
+| `most` | `integer (1..50)` | No | How many at most; 20 without it |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `wordings` | `array<object> (<= 50)` | Yes | — |
+| `more` | `string (<= 400) \| null` | Yes | Where more is left: pass it as after |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `deleted` | It was deleted |
+| `missing` | This comment can’t be found |
+| `private` | Earlier wordings of a private comment are shown to you only. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "comment": "comment:k7m2q9xd4p"
+  }
+}
+```
+
 ### Open a thread (`comment.open`)
 
 Shows the note or item of a thread and stops at the thread or at one comment in it.
@@ -520,6 +581,7 @@ Shows the note or item of a thread and stops at the thread or at one comment in 
 | --- | --- | --- | --- |
 | `thread` | `key(thread)` | Yes | Which thread |
 | `comment` | `key(comment)` | No | Which comment |
+| `fromLink` | `boolean` | No | — |
 
 #### Answer
 
@@ -532,6 +594,7 @@ Shows the note or item of a thread and stops at the thread or at one comment in 
 | Code | Meaning |
 | --- | --- |
 | `other-thread` | That comment isn’t in this thread |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 
 #### Example
 
@@ -539,6 +602,40 @@ Shows the note or item of a thread and stops at the thread or at one comment in 
 {
   "input": {
     "thread": "thread:k7m2q9xd4p"
+  }
+}
+```
+
+### Show comments in the sidebar (`comment.open-list`)
+
+Lists the threads of the open note in the sidebar; with path it opens that note first, with all it lists those of every note and item.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `comment.side-view` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `all` | `boolean` | No | Of every note and item |
+| `path` | `string (<= 1100)` | No | Which note; the open one without it |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {},
+  "output": {
+    "shown": "here"
   }
 }
 ```
@@ -559,6 +656,7 @@ Opens the box: on what is selected, else on the whole note. Nothing is written y
 | --- | --- | --- | --- |
 | `on` | `string (<= 400)` | No | A whole note or an item; without it, what is selected now |
 | `selection` | `key(selection)` | No | A kept passage selection to continue |
+| `path` | `string (<= 1100)` | No | Which note; the open one without it |
 
 #### Answer
 
@@ -572,7 +670,7 @@ Opens the box: on what is selected, else on the whole note. Nothing is written y
 | --- | --- |
 | `needs-key` | Register the note as the agent before opening comments. |
 | `no-note` | Open a note first |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 
 #### Example
 
@@ -580,6 +678,83 @@ Opens the box: on what is selected, else on the whole note. Nothing is written y
 {
   "input": {
     "on": "file:k7m2q9xd4p"
+  }
+}
+```
+
+### Choose a block and comment on it (`comment.open-on-block`)
+
+Lets the person choose one block or several in a row with keys or the pointer, then opens the box. Nothing is written yet.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `comment.write` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | No | Which note; the open one without it |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-note` | Open a note first |
+
+#### Example
+
+```json
+{
+  "input": {},
+  "output": {
+    "shown": "here"
+  }
+}
+```
+
+### React to a comment (`comment.react`)
+
+Likes or dislikes a comment. Each person has one reaction; null withdraws one’s own.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `comment.react` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `comment` | `key(comment)` | Yes | Which comment |
+| `reaction` | `enum: like \| dislike \| null` | Yes | Which reaction; null withdraws it |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "comment": "comment:k7m2q9xd4p",
+    "reaction": "like"
   }
 }
 ```
@@ -608,7 +783,10 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
+| `missing` | Item not found. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 
 #### Example
 
@@ -651,10 +829,13 @@ Answers in a thread; a resolved one is open again. To answer nothing that you ha
 
 | Code | Meaning |
 | --- | --- |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
 | `empty` | Nothing is written yet |
+| `missing` | Item not found. |
 | `other-passage` | This thread doesn’t point at that passage |
 | `other-thread` | That comment isn’t in this thread |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `taken` | Another comment stands under this key. Nothing was written, and your words are still here |
 
 #### Example
@@ -670,7 +851,7 @@ Answers in a thread; a resolved one is open again. To answer nothing that you ha
 
 ### Resolve a thread (`comment.resolve`)
 
-Closes a thread as you read it; a reply that you hadn’t seen opens it again.
+Resolve what you read. To include other threads on the same item, give each revision. Unseen replies keep their threads open.
 
 | Property | Value |
 | --- | --- |
@@ -683,6 +864,7 @@ Closes a thread as you read it; a reply that you hadn’t seen opens it again.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `thread` | `key(thread)` | Yes | Which thread |
+| `also` | `array<string> (<= 999)` | No | Other threads of this item to resolve together |
 
 #### Answer
 
@@ -692,7 +874,12 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
+| `missing` | Item not found. |
+| `not-allowed` | You cannot resolve these threads together. |
+| `other-item` | Only threads on the same item can be resolved together. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 
 #### Example
 
@@ -728,9 +915,12 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
+| `closed` | Discussions on this item are read-only. |
+| `deleted` | This item was deleted. You can still read the discussion. |
+| `missing` | Item not found. |
 | `not-yours` | Only the author or the owner of the agent that wrote it can delete or restore this |
 | `old-record` | Comments from older Orbit versions cannot be deleted or restored yet |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 | `unknown-author` | Comments without a known author cannot be deleted or restored yet |
 
 #### Example
@@ -767,7 +957,7 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
 
 #### Example
 
@@ -779,38 +969,86 @@ No output.
 }
 ```
 
-### Remember the passages that were chosen (`comment.set-selection`)
+### Expand or collapse the comments beside the text (`comment.toggle-margin`)
 
-Called by Orbit itself; stays on this device, so that a draft still points at the words that were read after a restart.
+Only in this pane of this device; a comment that is being written stays open.
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
+| Kind | Read |
 | Rights | Person or agent |
-| Feature | `comment.drafts` |
+| Feature | `comment.margin` |
 
 #### Input
 
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `selection` | `key(selection)` | No | — |
-| `file` | `key(file)` | Yes | — |
-| `reads` | `array<object> (<= 20)` | Yes | — |
+No input.
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `selection` | `key(selection)` | Yes | — |
+| `shown` | `enum: here \| offered` | Yes | — |
 
 #### Refusals
 
 | Code | Meaning |
 | --- | --- |
-| `no-passage` | The passage that was chosen isn’t on this device any more; choose it again |
-| `other-note` | All passages of a thread stand in one note |
-| `person-only` | Only a person chooses in the window |
-| `private` | Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again. |
+| `no-note` | Open a note first |
+
+#### Example
+
+```json
+{
+  "input": {},
+  "output": {
+    "shown": "here"
+  }
+}
+```
+
+### Change a comment (`comment.update`)
+
+Replaces the words of one’s own comment; every earlier wording can still be read. Give the revision that you read back as expect. An agent changes only what it wrote itself and nobody has changed since.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `comment.edit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `comment` | `key(comment)` | Yes | Which comment |
+| `text` | `string (<= 20000)` | Yes | The words, in Markdown |
+| `names` | `array<object> (<= 100)` | No | Who and what the words name, as it was picked; a pasted name is only text |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `changed-by-person` | Somebody has changed the words of this comment, so an agent can’t change them any more |
+| `empty` | Nothing is written yet |
+| `not-yours` | Only its author, or the owner of the agent that wrote it, can change this |
+| `old-record` | Comments from older Orbit versions can’t be changed; you can reply |
+| `private` | Orbit can’t confirm who can see this discussion on this note. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device. |
+| `unknown-author` | Comments without a known author can’t be changed; you can reply |
+
+#### Example
+
+```json
+{
+  "input": {
+    "comment": "comment:k7m2q9xd4p",
+    "text": "Check the fee table before Thursday."
+  }
+}
+```
 
 ## Plain features
 

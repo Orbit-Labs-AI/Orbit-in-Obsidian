@@ -21,7 +21,8 @@
     line-height: 1.5;
   }
 
-  .orbit-plain-field-input:focus-visible {
+  .orbit-plain-field-input:focus-visible,
+  .orbit-plain-field-area:focus-visible {
     outline: none;
   }
 
@@ -55,6 +56,12 @@
     max-inline-size: 9ch;
     border-block-end: 1px solid transparent;
     text-align: end;
+  }
+
+  @media (hover: none) {
+    .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
+      min-inline-size: var(--orbit-target);
+    }
   }
 
   @supports (field-sizing: content) {
@@ -91,7 +98,7 @@
   }
 
   .orbit-plain-field-step:last-child {
-    margin-inline-end: calc((1em - var(--orbit-target)) / 2);
+    margin-inline-end: max(-10px, calc((1em - var(--orbit-target)) / 2));
   }
 
   .orbit-plain-field-step:disabled {
@@ -127,6 +134,7 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .orbit-plain-field-notice,
   .orbit-plain-field-keychain {
     display: flex;
     align-items: baseline;

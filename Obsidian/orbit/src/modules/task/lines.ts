@@ -63,7 +63,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
   const pending = new Map<TaskKey, Task>(), previous = new Map<TaskKey, Task>();
   const submitted = new Map<TaskKey, { before: Task; title: string }>();
   const byFile = work.homes;
-  context.live(tasks, {}, (rows, diff, caller) => {
+  context.defer(context.live(tasks, {}, (rows, diff, caller) => {
     const touched = diff.all ? new Set([...previous.keys(), ...rows.filter(row => row.home && uniqueHome(row)).map(row => row.key)]) : [...diff.came, ...diff.changed, ...diff.went];
     for (const key of touched) {
       const old = previous.get(key), row = context.get(tasks, key), source = submitted.get(key);
@@ -95,7 +95,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         }
       }, caller);
     }
-  });
+  }));
   function linked(file: FileKey, look: Look) {
     return work.register?.keysOf(file, look).some(key => [...byFile.get(key) ?? []].some(task => previous.get(task)?.home?.as === "line"));
   }

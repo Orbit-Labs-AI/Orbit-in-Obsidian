@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { after, before, describe, test } from "node:test";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
 import type { RawRegisterRow } from "./harness.ts";
 
-const registerPath = path.resolve(import.meta.dirname, "../../../scripts/settings/register.jsonl");
-const RAW_ROWS: readonly RawRegisterRow[] = fs.readFileSync(registerPath, "utf8")
-  .trim().split(/\r?\n/).map(line => JSON.parse(line) as RawRegisterRow);
+const RAW_ROWS = allSettings() as readonly RawRegisterRow[];
 
 describe("config settings pages in Chrome", () => {
   let files: Awaited<ReturnType<typeof serve>>;
@@ -56,7 +53,7 @@ describe("config settings pages in Chrome", () => {
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
   }), text, timeoutMs);
 
-  test("renders all 3 group shapes, all 5 setting types, parts, loading delay, and error isolation", async () => {
+  test("renders all setting controls, parts, loading delay, fold, and error isolation", async () => {
     const screen = await openBlank();
     try {
       await screen.run((rows: readonly RawRegisterRow[]) => {
@@ -99,7 +96,7 @@ describe("config settings pages in Chrome", () => {
           modules,
           parts,
         });
-        const pages = groups[0].rows;
+        const pages = groups.flatMap((g: any) => g.rows);
         const box = document.createElement("div");
         box.id = "cfg-stage";
         box.style.cssText = "max-width:680px;margin:0 auto;padding:16px;";
@@ -109,10 +106,7 @@ describe("config settings pages in Chrome", () => {
           (window as any).cfg.stop?.();
           const p = pages.find((x: any) => x.id === id);
           if (!p) throw new Error(`missing page ${id}`);
-          (window as any).cfg.stop = harness.renderTabPageInto(box, p, (sub: any) => {
-            (window as any).cfg.stop?.();
-            (window as any).cfg.stop = harness.renderTabPageInto(box, sub);
-          });
+          (window as any).cfg.stop = harness.renderTabPageInto(box, p);
         };
         (window as any).cfg.openPage("general");
       }, RAW_ROWS);
@@ -120,15 +114,15 @@ describe("config settings pages in Chrome", () => {
       await screen.rest(60);
 
       await screen.run(() => {
-        document.querySelector<HTMLElement>('[data-row-id="ui.language"] .orbit-editable-word')!.focus();
+        document.querySelector<HTMLElement>('[data-row-id="ui.language"] .orbit-setting-select')!.focus();
       });
       await screen.key("Enter");
       await screen.rest(60);
-      assert.ok(await screen.run(() => document.querySelector(".orbit-layer .orbit-editable-word-about")?.textContent?.includes("语言")));
+      assert.ok(await screen.run(() => document.querySelector('.orbit-layer[data-kind="menu"]') !== null));
       await screen.key("ArrowDown");
       await screen.key("Escape");
       await screen.rest(240);
-      assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")), null);
+      assert.equal(await screen.run(() => document.querySelector('.orbit-layer[data-kind="menu"]')), null);
       assert.equal(await screen.run(() => document.activeElement?.closest("[data-row-id]")?.getAttribute("data-row-id")), "ui.language");
 
       await screen.key("Enter");
@@ -139,10 +133,8 @@ describe("config settings pages in Chrome", () => {
       assert.equal(await screen.run(() => (window as any).cfg.standin.values()["ui.language"]), "zh-CN");
       assert.equal(await screen.run(() => document.activeElement?.closest("[data-row-id]")?.getAttribute("data-row-id")), "ui.language");
 
-      await screen.click(await screen.at('[data-row-id="layout.text-width-default"] .orbit-editable-word'));
-      await screen.rest(60);
       await screen.run(() => {
-        const num = document.querySelector<HTMLInputElement>('.orbit-layer .orbit-plain-field-input')!;
+        const num = document.querySelector<HTMLInputElement>('[data-row-id="layout.text-width-default"] .orbit-plain-field-input')!;
         num.focus();
         num.value = "900";
         num.dispatchEvent(new Event("input", { bubbles: true }));
@@ -150,31 +142,25 @@ describe("config settings pages in Chrome", () => {
       await screen.key("Enter");
       await screen.rest(80);
       assert.equal(await screen.run(() => (window as any).cfg.standin.values()["layout.text-width-default"]), 900);
-      await screen.key("Escape");
-      await screen.rest(200);
 
       await screen.run(() => { (window as any).cfg.openPage("notify"); });
       await screen.rest(60);
-      await screen.click(await screen.at('[data-row-id="notify.mentions"] .orbit-checkbox'));
+      await screen.click(await screen.at('[data-row-id="notify.mentions"] .orbit-switch'));
       await screen.rest(60);
       assert.equal(await screen.run(() => (window as any).cfg.standin.values()["notify.mentions"]), false);
 
       await screen.run(() => { (window as any).cfg.openPage("files"); });
       await screen.rest(60);
-      assert.equal(await screen.run(() => document.querySelector('[data-page-id="files.advanced"]')), null);
-      await screen.click(await screen.at('[data-row-id="document.excluded-folders"] .orbit-editable-word'));
-      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelector('[data-row-id="files.advanced"]')), null);
       await screen.run(() => {
-        const input = document.querySelector<HTMLInputElement>('.orbit-layer .orbit-setting-list-editor-add input')!;
+        const input = document.querySelector<HTMLInputElement>('[data-row-id="document.excluded-folders"] .orbit-setting-list-editor-add input')!;
         input.focus();
         input.value = "Attachments";
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      await screen.click(await screen.at('.orbit-layer .orbit-setting-list-editor-add button'));
+      await screen.key("Enter");
       await screen.rest(80);
       assert.deepEqual(await screen.run(() => (window as any).cfg.standin.values()["document.excluded-folders"]), ["Templates", "Attachments"]);
-      await screen.key("Escape");
-      await screen.rest(200);
 
       await screen.run(() => { (window as any).cfg.openPage("sync"); });
       await waitForText(screen, "正在加载…");
@@ -183,12 +169,14 @@ describe("config settings pages in Chrome", () => {
         item: document.querySelector(".orbit-setting-item")?.textContent ?? "",
         loading: document.body.textContent?.includes("正在加载…") ?? false,
         broken: document.body.textContent?.includes("这一部分暂时无法显示。") ?? false,
+        branchMountedBeforeFold: document.querySelector('[data-row-id="git.branch"] input') !== null,
         ready: document.body.textContent?.includes("远程状态已就绪。") ?? false,
       }));
       assert.ok(syncStateMid.todo.includes("同步所有其他文件类型"));
       assert.ok(syncStateMid.item.includes("MacBook Pro"));
       assert.equal(syncStateMid.loading, true);
       assert.equal(syncStateMid.broken, true);
+      assert.equal(syncStateMid.branchMountedBeforeFold, false);
       assert.equal(syncStateMid.ready, false);
 
       await screen.run(() => { (window as any).cfg.finishSlow(); });
@@ -203,14 +191,13 @@ describe("config settings pages in Chrome", () => {
       await screen.click(await screen.at(".orbit-setting-todo button"));
       await screen.rest(40);
       assert.equal(await screen.run(() => (window as any).cfg.standin.stats.invokeCalls.length), 1);
-
-      await screen.click(await screen.at('[data-page-id="sync.advanced"]'));
+      const summary = () => screen.run(() => document.querySelector<HTMLElement>('[data-row-id="sync.advanced"] .orbit-setting-fold-says')!.offsetHeight);
+      assert.ok(await summary() > 0);
+      await screen.click(await screen.at('[data-row-id="sync.advanced"] .orbit-setting-fold'));
       await screen.rest(60);
-      assert.ok(await screen.run(() => document.querySelector('[data-row-id="git.branch"] .orbit-setting-line-label')?.textContent?.includes("同步的分支")));
-      await screen.click(await screen.at('[data-row-id="git.branch"] .orbit-editable-word'));
-      await screen.rest(60);
+      assert.equal(await summary(), 0);
       await screen.run(() => {
-        const input = document.querySelector<HTMLInputElement>('.orbit-layer input[type="text"]')!;
+        const input = document.querySelector<HTMLInputElement>('[data-row-id="git.branch"] .orbit-plain-field-input')!;
         input.focus();
         input.value = "main";
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -218,8 +205,6 @@ describe("config settings pages in Chrome", () => {
       await screen.key("Enter");
       await screen.rest(80);
       assert.equal(await screen.run(() => (window as any).cfg.standin.values()["git.branch"]), "main");
-      await screen.key("Escape");
-      await screen.rest(200);
 
       await screen.run(() => { (window as any).cfg.stop?.(); });
       assert.equal(await screen.run(() => (window as any).cfg.standin.stats.activeSettingListeners), 0);
@@ -257,7 +242,7 @@ describe("config settings pages in Chrome", () => {
           },
         });
         const groups = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules });
-        const pages = groups[0].rows;
+        const pages = groups.flatMap((g: any) => g.rows);
         const box = document.createElement("div");
         box.style.cssText = "max-width:680px;margin:0 auto;padding:16px;";
         document.body.append(box);
@@ -265,35 +250,27 @@ describe("config settings pages in Chrome", () => {
         const openPage = (id: string) => {
           stop?.();
           const p = pages.find((x: any) => x.id === id);
-          stop = harness.renderTabPageInto(box, p, (sub: any) => {
-            stop?.();
-            stop = harness.renderTabPageInto(box, sub);
-          });
+          stop = harness.renderTabPageInto(box, p);
         };
         Object.assign(window, { refTest: { standin, pages, openPage, stop: () => stop?.() } });
         openPage("general");
       }, RAW_ROWS);
       await screen.rest(60);
 
-      await screen.click(await screen.at('[data-row-id="ui.language"] .orbit-editable-word'));
-      await screen.rest(60);
-      const overrideSlip = await screen.run(() => ({
-        note: document.querySelector(".orbit-layer .orbit-editable-word-note")?.textContent,
-        reset: document.querySelector(".orbit-layer .orbit-editable-word-foot button")?.textContent,
+      const overrideRow = await screen.run(() => ({
+        note: document.querySelector('[data-row-id="ui.language"] .orbit-setting-row-note')?.textContent ?? "",
+        reset: document.querySelector('[data-row-id="ui.language"] .orbit-setting-row-head button')?.textContent ?? "",
       }));
-      assert.equal(overrideSlip.note, "团队建议：英文");
-      assert.equal(overrideSlip.reset, "移除我的选择");
-      await screen.click(await screen.at(".orbit-layer .orbit-editable-word-foot button"));
-      await screen.rest(240);
+      assert.ok(overrideRow.note.includes("团队建议：英文"), overrideRow.note);
+      assert.ok(overrideRow.reset.includes("恢复为“英文”"), overrideRow.reset);
+      await screen.click(await screen.at('[data-row-id="ui.language"] .orbit-setting-row-head button'));
+      await screen.rest(120);
       assert.deepEqual(await screen.run(() => (window as any).refTest.standin.stats.updateCalls.at(-1)), {
         id: "ui.language",
         value: null,
         scope: "person",
       });
-
-      await screen.click(await screen.at('[data-row-id="ui.language"] .orbit-editable-word'));
-      await screen.rest(60);
-      assert.equal(await screen.run(() => document.querySelector(".orbit-layer .orbit-editable-word-foot button")), null);
+      assert.equal(await screen.run(() => document.querySelector('[data-row-id="ui.language"] .orbit-setting-row-head button')), null);
 
       await screen.run(() => {
         const { standin } = (window as any).refTest;
@@ -307,58 +284,59 @@ describe("config settings pages in Chrome", () => {
           return Object.assign(new Error("setting.locked"), { says: { zh: "维护者刚锁定了这项设置。", en: "A maintainer has just locked this setting." } });
         });
       });
-      await screen.click(await screen.at(".orbit-layer [role=radio]", 0));
-      await screen.rest(260);
+      await screen.click(await screen.at('[data-row-id="ui.language"] .orbit-setting-select'));
+      await screen.rest(60);
+      await screen.click(await screen.at('.orbit-layer[data-kind="menu"] [role="menuitemcheckbox"]', 0));
+      await screen.rest(240);
       const afterRefusal = await screen.run(() => ({
-        state: document.querySelector('[data-row-id="ui.language"] .orbit-editable-word')?.getAttribute("data-state"),
-        word: document.querySelector('[data-row-id="ui.language"] .orbit-editable-word')?.textContent,
+        locked: document.querySelector('[data-row-id="ui.language"] .orbit-setting-select')?.getAttribute("aria-disabled"),
+        now: document.querySelector('[data-row-id="ui.language"] .orbit-setting-select-now')?.textContent ?? "",
+        note: document.querySelector('[data-row-id="ui.language"] .orbit-setting-row-note')?.textContent ?? "",
         toast: document.querySelector('.orbit-layer[data-kind="message"]')?.textContent ?? "",
       }));
-      assert.equal(afterRefusal.state, "locked");
-      assert.ok(afterRefusal.word?.includes("简体中文"));
-      assert.ok(afterRefusal.toast.includes("维护者刚锁定了这项设置。"));
+      assert.equal(afterRefusal.locked, "true");
+      assert.ok(afterRefusal.now.includes("简体中文"), afterRefusal.now);
+      assert.ok(afterRefusal.note.includes("林澈"), afterRefusal.note);
+      assert.ok(afterRefusal.toast.includes("维护者刚锁定了这项设置。"), afterRefusal.toast);
 
       await screen.run(() => { (window as any).refTest.standin.setRefuse(null); });
       await screen.run(() => { (window as any).refTest.openPage("team"); });
       await screen.rest(60);
-      assert.equal(await screen.run(() => document.querySelector('[data-row-id="decision.tie-breaker"] .orbit-editable-word')?.getAttribute("data-state")), "locked");
+      const tieLocked = await screen.run(() => ({
+        readOnly: document.querySelector<HTMLInputElement>('[data-row-id="decision.tie-breaker"] .orbit-plain-field-input')?.readOnly,
+        note: document.querySelector('[data-row-id="decision.tie-breaker"] .orbit-setting-row-note')?.textContent ?? "",
+      }));
+      assert.equal(tieLocked.readOnly, true);
+      assert.ok(tieLocked.note.includes("只能由维护者修改"), tieLocked.note);
 
       await screen.run(() => { (window as any).refTest.openPage("sync"); });
       await screen.rest(60);
-      await screen.click(await screen.at('[data-row-id="sync.method"] .orbit-editable-word'));
-      await screen.rest(60);
-      await screen.click(await screen.at(".orbit-layer [role=radio]", 1));
+      await screen.click(await screen.at('[data-row-id="sync.method"] [role="radio"]', 1));
       await screen.rest(80);
       const pendingSync = await screen.run(() => ({
-        slipStillOpen: document.querySelector('.orbit-layer[data-kind="popover"]') !== null,
-        note: document.querySelector(".orbit-layer .orbit-editable-word-note")?.textContent ?? "",
-        restartBtn: document.querySelector(".orbit-layer .orbit-editable-word-notice button")?.textContent ?? "",
-        sentence: document.querySelector('[data-row-id="sync.method"] .orbit-sentence-pattern')?.textContent ?? "",
+        note: document.querySelector('[data-row-id="sync.method"] .orbit-setting-row-note .orbit-setting-row-said')?.textContent ?? "",
+        restartBtn: document.querySelector('[data-row-id="sync.method"] .orbit-setting-row-note button')?.textContent ?? "",
         pageValue: (window as any).refTest.pages.find((p: any) => p.id === "sync").value(),
       }));
-      assert.equal(pendingSync.slipStillOpen, true);
       assert.equal(pendingSync.note, "同步重新启动后生效。");
       assert.equal(pendingSync.restartBtn, "立即重新启动");
-      assert.ok(pendingSync.sentence.includes("当前为 Obsidian Sync，重新启动后"));
       assert.equal(pendingSync.pageValue, "Git（重启后生效）");
 
-      await screen.click(await screen.at(".orbit-layer .orbit-editable-word-notice button"));
-      await screen.rest(240);
+      await screen.click(await screen.at('[data-row-id="sync.method"] .orbit-setting-row-note button'));
+      await screen.rest(120);
       const afterRestart = await screen.run(() => ({
         restarts: (window as any).refTest.standin.stats.restartCalls,
-        sentence: document.querySelector('[data-row-id="sync.method"] .orbit-sentence-pattern')?.textContent ?? "",
+        noteCount: document.querySelectorAll('[data-row-id="sync.method"] .orbit-setting-row-note').length,
         pageValue: (window as any).refTest.pages.find((p: any) => p.id === "sync").value(),
       }));
       assert.deepEqual(afterRestart.restarts, ["sync"]);
-      assert.ok(!afterRestart.sentence.includes("重新启动后"));
+      assert.equal(afterRestart.noteCount, 0);
       assert.equal(afterRestart.pageValue, "Git");
 
-      await screen.click(await screen.at('[data-page-id="sync.advanced"]'));
-      await screen.rest(60);
-      await screen.click(await screen.at('[data-row-id="git.branch"] .orbit-editable-word'));
+      await screen.click(await screen.at('[data-row-id="sync.advanced"] .orbit-setting-fold'));
       await screen.rest(60);
       await screen.run(() => {
-        const input = document.querySelector<HTMLInputElement>('.orbit-layer input[type="text"]')!;
+        const input = document.querySelector<HTMLInputElement>('[data-row-id="git.branch"] .orbit-plain-field-input')!;
         input.focus();
         input.value = "feature/draft-safe";
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -373,9 +351,9 @@ describe("config settings pages in Chrome", () => {
       });
       await screen.rest(60);
       const draftCheck = await screen.run(() => ({
-        inputVal: document.querySelector<HTMLInputElement>('.orbit-layer input[type="text"]')?.value,
-        note: document.querySelector(".orbit-layer .orbit-field-frame-changed-said")?.textContent ?? "",
-        actions: [...document.querySelectorAll(".orbit-layer .orbit-field-frame-changed-acts button")].map(one => one.textContent),
+        inputVal: document.querySelector<HTMLInputElement>('[data-row-id="git.branch"] .orbit-plain-field-input')?.value,
+        note: document.querySelector('[data-row-id="git.branch"] .orbit-field-frame-changed-said')?.textContent ?? "",
+        actions: [...document.querySelectorAll('[data-row-id="git.branch"] .orbit-field-frame-changed-acts button')].map(one => one.textContent),
       }));
       assert.equal(draftCheck.inputVal, "feature/draft-safe");
       assert.equal(draftCheck.note, "Marta刚改为了： release");
@@ -390,10 +368,8 @@ describe("config settings pages in Chrome", () => {
         });
       });
       await screen.rest(60);
-      const lockDraft = await screen.run(() => document.querySelector(".orbit-layer .orbit-editable-word-reason")?.textContent ?? "");
-      assert.ok(lockDraft.includes("feature/draft-safe"));
-      await screen.key("Escape");
-      await screen.rest(200);
+      const lockNote = await screen.run(() => document.querySelector('[data-row-id="git.branch"] .orbit-setting-row-note')?.textContent ?? "");
+      assert.ok(lockNote.includes("林澈"), lockNote);
 
       await screen.run((rows: readonly RawRegisterRow[]) => {
         (window as any).refTest.stop();
@@ -403,16 +379,13 @@ describe("config settings pages in Chrome", () => {
         const phone = harness.createBrowserStandin({ workspace: { kind: "solo" }, form: "phone", modules });
         const groups = harness.buildTabGroups({ host: orbit.host, stay: phone.stay, modules });
         const box = document.querySelector<HTMLElement>("div")!;
-        (window as any).phoneStop = harness.renderTabPageInto(box, groups[0].rows.find((row: { id: string }) => row.id === "sync"));
+        const syncPage = groups.flatMap((g: any) => g.rows).find((row: { id: string }) => row.id === "sync");
+        (window as any).phoneStop = harness.renderTabPageInto(box, syncPage);
       }, RAW_ROWS);
       await screen.rest(60);
-      await screen.click(await screen.at('[data-row-id="sync.method"] .orbit-editable-word'));
-      await screen.rest(60);
-      const phoneChoices = await screen.run(() => [...document.querySelectorAll(".orbit-layer [role=radio]")].map(el => el.textContent ?? ""));
+      const phoneChoices = await screen.run(() => [...document.querySelectorAll('[data-row-id="sync.method"] [role="radio"]')].map(el => el.textContent ?? ""));
       assert.equal(phoneChoices.length, 2);
       assert.equal(phoneChoices.some(text => text.includes("Git")), false);
-      await screen.key("Escape");
-      await screen.rest(180);
       await screen.run(() => { (window as any).phoneStop?.(); });
     } finally {
       await screen.close();
@@ -429,16 +402,14 @@ describe("config settings pages in Chrome", () => {
         const { modules } = configHarness.buildSettingsFromRows(rows, [id]);
         const standin = configHarness.createBrowserStandin({ modules });
         const groups = configHarness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules });
-        const page = groups[0].rows.find((row: { id: string }) => row.id === "writing");
+        const page = groups.flatMap((g: any) => g.rows).find((row: { id: string }) => row.id === "writing");
         const box = document.createElement("div");
         document.body.append(box);
         const stop = configHarness.renderTabPageInto(box, page);
         Object.assign(window, { cssSetting: { standin, stop } });
       }, RAW_ROWS, id);
-      await waitForText(screen, "use no CSS of your own");
-      await screen.click(await screen.at(`[data-row-id="${id}"] .orbit-editable-word`));
       await screen.rest();
-      await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea")!.focus());
+      await screen.run((id: string) => document.querySelector<HTMLTextAreaElement>(`[data-row-id="${id}"] textarea`)!.focus(), id);
       const writes = () => screen.run(() => (window as any).cssSetting.standin.stats.updateCalls);
       await screen.type("h1 {");
       await screen.key("Enter");
@@ -446,7 +417,7 @@ describe("config settings pages in Chrome", () => {
       assert.deepEqual(await writes(), []);
       await screen.key(`${mod}+Enter`);
       assert.deepEqual(await writes(), [{ id, value: "h1 {\n  color: teal }", scope: "person" }]);
-      await waitForText(screen, "add the CSS you wrote");
+      assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA");
       await screen.run(() => (window as any).cssSetting.stop());
     } finally {
       await screen.close();
@@ -491,13 +462,20 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
-  test("Section 10 DOM cost budgets: at most 1 explain per setting on open, 1 sentence redrawn on edit, 0 listeners after close", async t => {
+  test("Section 10 DOM cost budgets: at most 1 explain per main setting on open, 0 for folded advanced rows, 1 row redrawn on edit, 0 listeners after close", async t => {
     const screen = await openBlank();
     try {
       const report = await screen.run(async (rows: readonly RawRegisterRow[]) => {
         const harness = (window as any).configHarness;
         const orbit = (window as any).orbit;
-        const ids = ["comment.show-in-margin", "card.paste-as-card", "card.fetch-online", "export.replace-builtin-pdf"];
+        const ids = [
+          "comment.show-in-margin",
+          "comment.auto-collapse-margin",
+          "card.paste-as-card",
+          "card.fetch-online",
+          "export.replace-builtin-pdf",
+          "export.pdf-custom-css",
+        ];
         const { modules } = harness.buildSettingsFromRows(rows, ids);
         const standin = harness.createBrowserStandin({ workspace: { kind: "solo" }, modules });
 
@@ -506,9 +484,11 @@ describe("config settings pages in Chrome", () => {
 
         const box = document.createElement("div");
         document.body.append(box);
-        const stop = harness.renderTabPageInto(box, groups[0].rows.find((row: { id: string }) => row.id === "writing"));
+        const writing = groups.flatMap((g: any) => g.rows).find((row: { id: string }) => row.id === "writing");
+        const stop = harness.renderTabPageInto(box, writing);
         await new Promise(done => requestAnimationFrame(() => setTimeout(done, 40)));
         const explainOnOpen = { ...standin.stats.explainById };
+        const advMountedBeforeFold = box.querySelector('[data-row-id="comment.auto-collapse-margin"] .orbit-setting-row') !== null;
 
         const mutatedRows = new Set<string>();
         const observer = new MutationObserver(records => {
@@ -524,11 +504,17 @@ describe("config settings pages in Chrome", () => {
         observer.disconnect();
         const explainAfterEdit = { ...standin.stats.explainById };
 
+        box.querySelector<HTMLButtonElement>('[data-row-id="writing.advanced"] .orbit-setting-fold')!.click();
+        await new Promise(done => requestAnimationFrame(() => setTimeout(done, 40)));
+        const advMountedAfterFold = box.querySelector('[data-row-id="comment.auto-collapse-margin"] .orbit-setting-row') !== null;
+
         stop();
         return {
           readsBeforeOpen,
           explainOnOpen,
           explainAfterEdit,
+          advMountedBeforeFold,
+          advMountedAfterFold,
           mutatedRows: [...mutatedRows],
           listenersAfterClose: standin.stats.activeSettingListeners,
         };
@@ -538,6 +524,12 @@ describe("config settings pages in Chrome", () => {
       for (const count of Object.values(report.explainOnOpen) as number[]) {
         assert.ok(count <= 1, `expected <= 1 explain on open, got ${count}`);
       }
+      assert.equal(report.advMountedBeforeFold, false, "folded rows must not mount while fold is closed");
+      assert.equal(report.advMountedAfterFold, true, "folded rows mount once fold opens");
+      assert.equal(report.explainOnOpen["comment.show-in-margin"], 1);
+      assert.equal(report.explainOnOpen["card.paste-as-card"], 1);
+      assert.equal(report.explainOnOpen["card.fetch-online"], 1);
+      assert.equal(report.explainOnOpen["export.replace-builtin-pdf"], 1);
       assert.deepEqual(report.mutatedRows, ["card.paste-as-card"]);
       assert.equal(report.explainAfterEdit["comment.show-in-margin"], 1);
       assert.equal(report.explainAfterEdit["card.fetch-online"], 1);
@@ -548,7 +540,7 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
-  test("holds geometry, contrast, hit targets, long paths, and narrow slips at 360, 580, and 700 px across themes, languages, and solo/team", async () => {
+  test("holds geometry, contrast, hit targets, long paths, and narrow layout at 700, 580, and 360 px across themes, languages, and solo/team", async () => {
     const screen = await openBlank();
     const THEMES = ["orbit-light", "orbit-dark", "default-light", "default-dark", "blue-topaz-light", "blue-topaz-dark"];
     const WIDTHS = [700, 580, 360] as const;
@@ -595,7 +587,7 @@ describe("config settings pages in Chrome", () => {
             for (const language of ["zh", "en"] as const) {
               orbit.speak(language);
               const groups = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules, parts: harness.createSampleParts(), language });
-              const pages = groups[0].rows;
+              const pages = groups.flatMap((g: any) => g.rows);
               for (const theme of themes) {
                 orbit.wear(theme, "16");
                 for (const page of pages) {
@@ -617,63 +609,148 @@ describe("config settings pages in Chrome", () => {
         }, RAW_ROWS, THEMES, width, touch);
         assert.deepEqual(wrong, []);
       }
+    } finally {
+      await screen.close();
+    }
+  });
 
-      await screen.size(360, 800, true);
-      await screen.run((rows: readonly RawRegisterRow[]) => {
+  test("maintainers lock and unlock allowed settings in place; non-maintainers, device settings, and disallowed values get no lock control", { tags: ["config.team-policy"] }, async () => {
+    const screen = await openBlank();
+    try {
+      const result = await screen.run(async (rows: readonly RawRegisterRow[]) => {
         const harness = (window as any).configHarness;
         const orbit = (window as any).orbit;
-        orbit.wear("blue-topaz-dark", "16");
-        orbit.speak("zh");
-        const { modules } = harness.buildSettingsFromRows(rows, [
-          "layout.text-width-default",
-          "git.program",
-          "document.excluded-folders",
-        ]);
-        const standin = harness.createBrowserStandin({
-          workspace: { kind: "solo" },
-          form: "computer",
-          carrier: "git",
+        orbit.wear("orbit-light", "16");
+        orbit.speak("en");
+        const chosen = rows
+          .filter(row => ["notify.system-banners", "notify.mentions", "notify.tasks", "notify.comments"].includes(row.id))
+          .map(row => row.id === "notify.mentions"
+            ? { ...row, locks: [true, false] }
+            : row.id === "notify.tasks"
+              ? { ...row, locks: [false] }
+              : row.id === "notify.comments"
+                ? { ...row, locks: [] }
+                : row);
+        const { modules } = harness.buildSettingsFromRows(chosen);
+
+        const wait = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 40)));
+        const headLockBtn = (root: Element, id: string) =>
+          [...root.querySelectorAll<HTMLButtonElement>(`[data-row-id="${id}"] .orbit-setting-row-head .orbit-unfolding-action`)].find(b => b.textContent?.includes("Lock for team")) ?? null;
+        const noteUnlockBtn = (root: Element, id: string) =>
+          root.querySelector<HTMLButtonElement>(`[data-row-id="${id}"] .orbit-setting-row-note .orbit-unfolding-action`);
+
+        const box = document.createElement("div");
+        document.body.append(box);
+        const maintainer = harness.createBrowserStandin({
+          workspace: { kind: "team", name: "Coastal birds", role: "maintainer" },
           modules,
-          initial: {
-            "git.program": "/opt/homebrew/Cellar/git/2.48.0/libexec/git-core/git",
-            "document.excluded-folders": ["产品与研发/Orbit in Obsidian/设计稿与会议记录"],
+        });
+        const mPage = harness.buildTabGroups({ host: orbit.host, stay: maintainer.stay, modules, language: "en" })
+          .flatMap((g: any) => g.rows).find((r: { id: string }) => r.id === "notify");
+        const stopM = harness.renderTabPageInto(box, mPage);
+        await wait();
+
+        const before = {
+          deviceBtn: Boolean(headLockBtn(box, "notify.system-banners")),
+          mentionsBtn: headLockBtn(box, "notify.mentions")?.textContent?.trim() ?? null,
+          tasksWhenTrue: Boolean(headLockBtn(box, "notify.tasks")),
+          commentsEmptyLocks: Boolean(headLockBtn(box, "notify.comments")),
+        };
+
+        headLockBtn(box, "notify.mentions")!.click();
+        await wait();
+        const afterLock = {
+          calls: [...maintainer.stats.updateCalls],
+          headLockGone: !headLockBtn(box, "notify.mentions"),
+          unlockLabel: noteUnlockBtn(box, "notify.mentions")?.textContent?.trim() ?? "",
+          switchDisabled: box.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note .orbit-setting-row-said')?.textContent?.trim() ?? "",
+        };
+
+        box.querySelector<HTMLButtonElement>('[data-row-id="notify.mentions"] [role="switch"]')!.click();
+        await wait();
+        const afterEditWhileLocked = {
+          lastCall: maintainer.stats.updateCalls.at(-1),
+          stillUnlockable: Boolean(noteUnlockBtn(box, "notify.mentions")),
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note .orbit-setting-row-said')?.textContent?.trim() ?? "",
+        };
+
+        noteUnlockBtn(box, "notify.mentions")!.click();
+        await wait();
+        const afterUnlock = {
+          lastCall: maintainer.stats.updateCalls.at(-1),
+          headLockBack: Boolean(headLockBtn(box, "notify.mentions")),
+          noteGone: !box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note'),
+        };
+
+        box.querySelector<HTMLButtonElement>('[data-row-id="notify.tasks"] [role="switch"]')!.click();
+        await wait();
+        const tasksWhenFalse = Boolean(headLockBtn(box, "notify.tasks"));
+        headLockBtn(box, "notify.tasks")!.click();
+        await wait();
+        const tasksLockedCall = maintainer.stats.updateCalls.at(-1);
+        stopM();
+
+        const memberBox = document.createElement("div");
+        document.body.append(memberBox);
+        const member = harness.createBrowserStandin({
+          workspace: { kind: "team", name: "Coastal birds", role: "member" },
+          modules,
+          initial: { "notify.mentions": { value: false, from: "team" } },
+          locked: {
+            "notify.mentions": {
+              act: "act:l1",
+              at: new Date(2026, 11, 29, 10, 0, 0).getTime(),
+              by: { kind: "person", id: "linche", name: "Lin" },
+              device: "d1",
+            },
           },
         });
-        const groups = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules });
-        const box = document.querySelector<HTMLElement>("#geo-stage")!;
-        box.style.cssText = "width:360px;padding:12px;box-sizing:border-box;";
-        const allRows = groups[0].rows.flatMap((p: any) => p.groups.flatMap((g: any) => g.rows.flatMap((r: any) => "groups" in r ? r.groups.flatMap((sg: any) => sg.rows) : [r])));
-        const flatPage = { id: "narrow-check", name: "Narrow check", desc: "", value: () => "", warns: () => false, shown: () => true, groups: [{ id: "all", rows: allRows.filter((r: any) => ["layout.text-width-default", "git.program", "document.excluded-folders"].includes(r.id)) }] };
-        (window as any).narrowStop = harness.renderTabPageInto(box, flatPage);
-      }, RAW_ROWS);
-      await screen.rest(60);
+        const memPage = harness.buildTabGroups({ host: orbit.host, stay: member.stay, modules, language: "en" })
+          .flatMap((g: any) => g.rows).find((r: { id: string }) => r.id === "notify");
+        const stopMem = harness.renderTabPageInto(memberBox, memPage);
+        await wait();
+        const memberState = {
+          anyLockBtn: [...memberBox.querySelectorAll('.orbit-setting-row-head .orbit-unfolding-action')].filter(b => b.textContent?.includes("Lock")).length,
+          anyUnlockBtn: memberBox.querySelectorAll('.orbit-setting-row-note .orbit-unfolding-action').length,
+          mentionsDisabled: memberBox.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
+          mentionsChecked: memberBox.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-checked"),
+          mentionsNote: memberBox.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
+        };
+        stopMem();
+        box.remove();
+        memberBox.remove();
 
-      const tap = async (at: { x: number; y: number }) => {
-        await screen.touch("touchStart", at);
-        await screen.touch("touchEnd");
-        await screen.rest(320);
-      };
-      for (const id of ["layout.text-width-default", "git.program", "document.excluded-folders"]) {
-        const spot = await screen.run((rowId: string) => {
-          const el = document.querySelector(`[data-row-id="${rowId}"] .orbit-editable-word`)!;
-          el.scrollIntoView({ block: "nearest", inline: "nearest" });
-          const rect = el.getClientRects()[0] ?? el.getBoundingClientRect();
-          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        }, id);
-        await tap(spot);
-        const box = await screen.run((rowId: string) => {
-          const layer = document.querySelector<HTMLElement>('.orbit-layer[data-kind="popover"]');
-          if (!layer) return { missing: true, rowId, errors: (window as any).orbit.errors };
-          const rect = layer.getBoundingClientRect();
-          return { missing: false, rowId, left: rect.left, right: rect.right, scrollW: layer.scrollWidth, clientW: layer.clientWidth };
-        }, id);
-        assert.equal(box.missing, false, `no popover opened for ${JSON.stringify(box)}`);
-        assert.ok((box.left ?? 0) >= -1 && (box.right ?? 999) <= 361, `slip for ${id} out of 360px viewport: ${JSON.stringify(box)}`);
-        assert.ok((box.scrollW ?? 999) <= (box.clientW ?? 0) + 2, `slip for ${id} overflows internally: ${JSON.stringify(box)}`);
-        await screen.key("Escape");
-        await screen.rest(320);
-      }
-      await screen.run(() => { (window as any).narrowStop?.(); });
+        return { before, afterLock, afterEditWhileLocked, afterUnlock, tasksWhenFalse, tasksLockedCall, memberState };
+      }, RAW_ROWS);
+
+      assert.equal(result.before.deviceBtn, false);
+      assert.equal(result.before.mentionsBtn, "Lock for team");
+      assert.equal(result.before.tasksWhenTrue, false);
+      assert.equal(result.before.commentsEmptyLocks, false);
+
+      assert.deepEqual(result.afterLock.calls, [{ id: "notify.mentions", value: true, scope: "team", lock: true }]);
+      assert.equal(result.afterLock.headLockGone, true);
+      assert.equal(result.afterLock.unlockLabel, "Unlock");
+      assert.equal(result.afterLock.switchDisabled, null);
+      assert.equal(result.afterLock.note, "Maintainer 林澈 locked this for the team to “On”");
+
+      assert.deepEqual(result.afterEditWhileLocked.lastCall, { id: "notify.mentions", value: false, scope: "team", lock: true });
+      assert.equal(result.afterEditWhileLocked.stillUnlockable, true);
+      assert.equal(result.afterEditWhileLocked.note, "Maintainer 林澈 locked this for the team to “Off”");
+
+      assert.deepEqual(result.afterUnlock.lastCall, { id: "notify.mentions", value: false, scope: "team", lock: false });
+      assert.equal(result.afterUnlock.headLockBack, true);
+      assert.equal(result.afterUnlock.noteGone, true);
+
+      assert.equal(result.tasksWhenFalse, true);
+      assert.deepEqual(result.tasksLockedCall, { id: "notify.tasks", value: false, scope: "team", lock: true });
+
+      assert.equal(result.memberState.anyLockBtn, 0);
+      assert.equal(result.memberState.anyUnlockBtn, 0);
+      assert.equal(result.memberState.mentionsDisabled, "true");
+      assert.equal(result.memberState.mentionsChecked, "false");
+      assert.match(result.memberState.mentionsNote, /Lin set this for the whole team on 29 Dec; ask them to change it/);
     } finally {
       await screen.close();
     }

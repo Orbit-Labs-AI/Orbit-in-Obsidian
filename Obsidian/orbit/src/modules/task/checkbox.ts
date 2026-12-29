@@ -72,8 +72,14 @@ export function boxes(text: string) {
   return found;
 }
 
-export function plain(text: string, at: string) {
-  const matches = boxes(text).filter(box => box.at === at);
+const mark = (ticked: boolean) => ticked ? "x" : " ";
+
+export function flipped({ raw, tick, ticked }: Box) {
+  return digest(raw.slice(0, tick) + mark(!ticked) + raw.slice(tick + 1));
+}
+
+export function plain(text: string, at: string, position?: number) {
+  const matches = boxes(text).filter(box => box.at === at && (position === undefined || box.from === position));
   if (matches.length > 1) throw ambiguous();
   const box = matches[0];
   if (!box) throw different();
@@ -84,7 +90,7 @@ export function plain(text: string, at: string) {
 
 export function change(box: Box, ticked?: boolean, words?: string): Change[] {
   const edits: Change[] = [];
-  if (ticked !== undefined && ticked !== box.ticked) edits.push({ from: box.from + box.tick, to: box.from + box.tick + 1, insert: ticked ? "x" : " " });
+  if (ticked !== undefined && ticked !== box.ticked) edits.push({ from: box.from + box.tick, to: box.from + box.tick + 1, insert: mark(ticked) });
   if (words !== undefined && words !== box.title) {
     if (!box.words.length || !words.trim() || /[\r\n]/.test(words)) throw invalid();
     const encoded = [...words].map(char => titleCharacters.includes(char) ? encode(char) : char).join("");

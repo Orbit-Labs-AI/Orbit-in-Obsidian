@@ -258,23 +258,23 @@ test("inbox.excerpts renders metadata and expands and collapses long excerpts in
   assert.equal(mounted.el.querySelectorAll(".orbit-list-more").length, 0, "no third line while folded");
   assert.ok(!mounted.el.textContent?.includes("First sentence"));
 
-  const openRowMenu = async () => {
-    const moreBtn = [...mounted.el.querySelectorAll("button")].find(b => /More|更多/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+  const findRowAction = async (re: RegExp) => {
+    const direct = [...mounted.el.querySelectorAll<HTMLButtonElement>("[data-id] button")].find(b => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+    if (direct) return direct;
+    const moreBtn = [...mounted.el.querySelectorAll<HTMLButtonElement>("[data-id] button")].find(b => /More|更多/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     assert.ok(moreBtn, "row More menu button is rendered");
     moreBtn.click();
     await settle(world, dom);
+    return [...dom.win.document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(b => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
   };
-  const findDocAction = (re: RegExp) => [...dom.win.document.querySelectorAll<HTMLElement>("button, [role='menuitem']")].find(b => re.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
 
-  await openRowMenu();
-  const expandBtn = findDocAction(/Expand excerpt/i);
+  const expandBtn = await findRowAction(/Expand excerpt/i);
   assert.ok(expandBtn, "Expand excerpt action is offered for long excerpts");
   expandBtn.click();
   await settle(world, dom);
   assert.ok(mounted.el.textContent?.includes("for spring review."), "clicking Expand excerpt reveals full text in place");
 
-  await openRowMenu();
-  const collapseBtn = findDocAction(/Collapse excerpt/i);
+  const collapseBtn = await findRowAction(/Collapse excerpt/i);
   assert.ok(collapseBtn, "Collapse excerpt action is offered once expanded");
   collapseBtn.click();
   await settle(world, dom);

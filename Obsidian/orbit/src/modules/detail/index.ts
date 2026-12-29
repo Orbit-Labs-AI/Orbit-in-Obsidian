@@ -20,7 +20,9 @@ const note = { offered: ["Agent 想让你看一处笔记", "An agent wants to sh
 
 export default implement(detailModule, context => {
   let pair: Pair | undefined, homes = new Map<string, Home>();
-  const homesReady = new Promise<void>(done => { context.modules(all => { homes = homesOf(all); done(); }); });
+  const homesReady = new Promise<void>(done => {
+    context.defer(context.modules(all => { homes = homesOf(all); done(); }));
+  });
   const seated = <S extends Screen>(screen: S, all: Pair): S => {
     const { ui } = screen, desk = screen.desk = new Desk({
       stay: ui.stay(context.signal), during: signal => ui.stay(AbortSignal.any([context.signal, signal])), pressed: event => ui.pressed(event),

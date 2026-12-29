@@ -16,22 +16,25 @@ const SLACK_PX = 4, HOLD_MS = 350;
  * One gesture for mouse, pen and finger. A finger that should also scroll has to rest first (`hold`).
  * `start` is asked when the pointer has really moved; null leaves the event to others.
  */
-export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (event: PointerEvent, life: Life) => Drag | null, { hold = false } = {}): End {
+export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (event: PointerEvent, life: Life, direction: { dx: number; dy: number }) => Drag | null, { hold = false } = {}): End {
   let running: Life | null = null;
   const own = life.child();
   own.own(() => running?.end());
+  let pulling = false;
+  own.on(handle, "touchmove", event => { if (pulling && event.cancelable) event.preventDefault(); }, { passive: false });
   own.on(handle, "pointerdown", down => {
     if (running || down.button !== 0 || !down.isPrimary) return;
     const waits = hold && down.pointerType === "touch", startWin = ground.win.peek();
     let drag: Drag | null = null;
     const one = running = own.child();
-    one.own(() => { running = null; if (drag) { const ended = drag; drag = null; ended.cancel(); } });
+    one.own(() => { running = null; pulling = false; if (drag) { const ended = drag; drag = null; ended.cancel(); } });
     one.effect(() => { if (ground.win.value !== startWin) one.end(); });
     one.on(startWin, "pagehide", () => one.end());
-    const begin = () => {
+    const begin = (dx = 0, dy = 0) => {
       if (!handle.isConnected || ground.win.peek() !== startWin) return one.end();
-      drag = start(down, one);
+      drag = start(down, one, { dx, dy });
       if (!drag) return one.end();
+      pulling = down.pointerType === "touch";
       handle.setPointerCapture(down.pointerId);
       one.on(view, "dragstart", event => event.preventDefault());
       /** A finger is held by the part it came down on: that one losing it to the handle bubbles up to here as well. */
@@ -47,7 +50,7 @@ export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (ev
       if (!drag) {
         if (Math.hypot(dx, dy) < SLACK_PX) return;
         if (waits) return one.end();
-        begin();
+        begin(dx, dy);
       }
       drag?.move(dx, dy, event);
     });
@@ -61,7 +64,6 @@ export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (ev
       ended.drop(event);
     });
     one.on(view, "pointercancel", event => { if (event.pointerId === down.pointerId) one.end(); });
-    one.on(view, "touchmove", event => { if (drag) event.preventDefault(); }, { passive: false });
   });
   return () => own.end();
 }

@@ -134,7 +134,7 @@ export const announce = operation({
 
 export const remind = setting({
   id: "calendar.reminders", feature: "calendar.reminders", type: flag(), normal: true, for: "person", level: "main", agent: "may", at: "notify/kinds", order: 10,
-  name: { zh: "任务到期", en: "A task is due" }, what: { zh: "从截止前三天起每天提醒一次，直到处理完。", en: "Reminds once a day from three days before, until it is dealt with." },
+  name: { zh: "任务到期提醒", en: "Task due reminders" }, what: { zh: "任务临近截止日期时发送提醒，从截止前三天起每日提醒一次，直至任务完成、取消或调整日期。", en: "Sends daily reminders starting three days before a task's due date until the task is completed, canceled, or rescheduled." },
   says: { on: { zh: "任务到期时，{通知我}。", en: "When a task is due, {tell me}." }, off: { zh: "任务到期时，{不通知我}。", en: "When a task is due, {don't tell me}." } },
   words: [{ zh: "提醒 截止日期 到期 待办 闹钟", en: "reminders due date deadline overdue alerts" }, { zh: "任务快到期了没有提醒我", en: "no reminder for overdue tasks" }],
   replaces: [{ key: "team/orbit-identity/setting/remindersEnabled" }, { key: "personal/orbit-personal/setting/remindersEnabled" }],
@@ -176,19 +176,13 @@ export const calendarMain = view({ id: "calendar.main", feature: "calendar.page"
 
 export const holidays = setting({
   id: "calendar.holidays", feature: "calendar.holidays", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "general/window", order: 40,
-  name: { zh: "法定节假日", en: "Chinese holidays" }, what: { zh: "在日历里标出放假和调休上班的日子。", en: "Marks days off and the weekends that are worked instead." },
+  name: { zh: "法定节假日", en: "Chinese holidays" }, what: { zh: "在日历视图中标出中国法定节假日与调休上班日期。仅影响日历显示，不修改任何任务或日程数据。", en: "Marks Chinese public holidays and adjusted workdays in the calendar view. Affects display only and does not alter any tasks or schedules." },
   says: { on: { zh: "日历{标出法定节假日和调休}。", en: "The calendar {marks Chinese holidays and the days worked instead}." }, off: { zh: "日历{不标出法定节假日}。", en: "The calendar {doesn't mark Chinese holidays}." } },
   words: [{ zh: "节假日 放假 调休 补班 休 班", en: "public holidays days off adjusted workdays China" }],
 });
 
-// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into calendarModule; the last one removes this.
-
-export const toBuild = {
-  page: {
-    operations: { openCalendar }, settings: [holidays],
-    gives: [calendarMain, command(openCalendar, { icon: "calendar-days" }), way("link", openCalendar, { id: "calendar.link" })],
-  },
-} as const;
+const calendarCommand = command(openCalendar, { icon: "calendar-days" });
+const calendarLink = way("link", openCalendar, { id: "calendar.link" });
 
 export const exportScopes = {
   all: { zh: "全部日程", en: "All dates" },
@@ -247,8 +241,9 @@ const exportCommand = command(exportCalendar, { icon: "download" });
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
   uses: [files, saveAs, surroundings], reads: [projects],
-  operations: { announce, exportCalendar, listDated, listReminders, markRead, openReminders }, collections: [announced, readReminders], points: [dated],
-  alarms: true, signals: [reminded], settings: [reminderCount, remind], gives: [exportCommand, exportDialog, myReminders, reminderStatus],
+  operations: { announce, exportCalendar, listDated, listReminders, markRead, openCalendar, openReminders }, collections: [announced, readReminders], points: [dated],
+  alarms: true, signals: [reminded], settings: [holidays, reminderCount, remind],
+  gives: [exportCommand, exportDialog, calendarLink, calendarMain, calendarCommand, myReminders, reminderStatus],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",

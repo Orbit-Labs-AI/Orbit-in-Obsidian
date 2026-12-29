@@ -17,6 +17,24 @@ Shows what has happened in the vault, one thing after the other, and marks what 
 | --- | --- | --- | --- | --- |
 | `activity.open` | Open Activity | — | `activity.open` | — |
 
+## Settings
+
+### Open new activity on start (`activity.open-on-start`)
+
+Opens Activity on this device after startup sync when there is something new since your last visit.
+
+| Property | Value |
+| --- | --- |
+| Normal | `false` |
+| Type and limits | `boolean` |
+| Who may set it | This device only |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | When this device starts with new activity, open Activity. |
+| `false` | When this device starts, don’t open Activity automatically. |
+
 ## Operations
 
 ### List what has happened (`activity.list`)
@@ -34,15 +52,19 @@ Lists what has happened to notes, tasks, comments and decisions, newest first: w
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `period` | `enum: fresh \| today \| week \| month \| all` | No | Which time; everything without it |
-| `who` | `array<string (<= 170)> (<= 50)` | No | Who did it: me, agents, others, outside, or an id from who in the answer |
+| `who` | `array<string (<= 170)> (<= 50)` | No | Who did it: me (the person himself), mine (his other devices), agents, others, outside, or an id from who in the answer |
 | `what` | `array<string (<= 100)> (<= 50)` | No | Which modules or kinds, such as task, task.finished or document |
 | `where` | `string (<= 1000)` | No | A folder, or the key of a project |
 | `search` | `string (<= 200)` | No | Words in the title, the place or the name |
 | `concerns` | `boolean` | No | Only what concerns the person |
+| `own` | `boolean` | No | false leaves out what the person did with his own hands; without it that is listed too |
 | `record` | `string (<= 400)` | No | Only this item |
 | `since` | `date-time` | No | Only what came after this |
 | `before` | `string (<= 400)` | No | next of the last answer, to read on from there |
 | `limit` | `integer (1..500)` | No | How many at most, 50 without it |
+| `each` | `boolean` | No | Every single one, also where several in a row would make one line |
+| `soon` | `boolean` | No | Don't wait for slow sources; they are named in missing |
+| `git` | `boolean` | No | Read the commits of Git too, which starts a program: only while somebody looks. Without it true for an agent, false for everybody else |
 
 #### Answer
 
@@ -53,6 +75,7 @@ Lists what has happened to notes, tasks, comments and decisions, newest first: w
 | `who` | `array<object> (<= 1000)` | Yes | Everybody who did something in this time |
 | `what` | `array<object> (<= 300)` | Yes | The kinds of things that happened in this time |
 | `since` | `date-time \| null` | Yes | Everything after this is here; empty if nothing is missing |
+| `partial` | `boolean` | Yes | Some changes haven't reached this device or can't be read |
 | `arrived` | `string (<= 1000000)` | Yes | — |
 | `missing` | `array<object> (<= 50)` | Yes | Sources that could not be read, so the list is not complete |
 
@@ -93,6 +116,28 @@ No output.
 | --- | --- |
 | `not-looked` | Only what the person has looked at themselves counts as seen |
 
+### Note which notes have changed (`activity.note-changes`)
+
+Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and only the last 120 days on which Obsidian was open, with no more than 10,000 entries in all.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `activity.personal-log` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changes` | `array<object> (<= 5000)` | Yes | — |
+| `noted` | `date-time` | Yes | Everything up to this moment is noted |
+| `began` | `date-time` | No | When a record from before is brought over: where it begins |
+
+#### Answer
+
+No output.
+
 ### Open Activity (`activity.open`)
 
 Opens Activity, for a time, a person, a kind or a place if you like, for this visit only.
@@ -108,11 +153,12 @@ Opens Activity, for a time, a person, a kind or a place if you like, for this vi
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `period` | `enum: fresh \| today \| week \| month \| all` | No | Which time; everything without it |
-| `who` | `array<string (<= 170)> (<= 50)` | No | Who did it: me, agents, others, outside, or an id from who in the answer |
+| `who` | `array<string (<= 170)> (<= 50)` | No | Who did it: me (the person himself), mine (his other devices), agents, others, outside, or an id from who in the answer |
 | `what` | `array<string (<= 100)> (<= 50)` | No | Which modules or kinds, such as task, task.finished or document |
 | `where` | `string (<= 1000)` | No | A folder, or the key of a project |
 | `search` | `string (<= 200)` | No | Words in the title, the place or the name |
 | `concerns` | `boolean` | No | Only what concerns the person |
+| `own` | `boolean` | No | false leaves out what the person did with his own hands; without it that is listed too |
 
 #### Answer
 

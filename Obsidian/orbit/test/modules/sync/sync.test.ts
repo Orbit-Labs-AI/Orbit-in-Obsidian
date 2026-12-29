@@ -1,4 +1,5 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
+import { oldConflictWriter } from "../../../src/contracts/conflict.ts";
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
@@ -8,7 +9,7 @@ import {
   chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncNow, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
-import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
+import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { backupLine } from "../../../src/modules/sync/backup.ts";
 import { editingWords } from "../../../src/modules/sync/presence.ts";
@@ -58,7 +59,7 @@ class Road implements Transport {
 }
 
 async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
   device.setup = () => ({
     person: previous ? "gh-ada" : "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer", ...(previous && { role: "maintainer" as const }) },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : [], ...previous ? legacyVault(previous, () => ({ me: "gh-ada", team: true })) : []],
@@ -260,6 +261,67 @@ test("held files are never labelled Synced after a completed round", { tags: ["s
   strictEqual(said(status).mark, "waiting");
   deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "quiet" }, "it says so, and calls nobody who has nothing to decide");
   strictEqual(said(now({ waiting: 1 })).mark, "waiting");
+});
+
+test("settings stop saying Synced when a legacy conflict arrives without a transport hold", { tags: ["sync.delivery-status", "sync.conflict-records"] }, async t => {
+  const { world, orbit, call } = await open(t);
+  let entry: Item<PageData, Lines> | undefined;
+  orbit.me.items(settingsParts, items => { entry = items.find(one => one.id === "sync.state"); })();
+  ok(entry);
+  let line: Line | undefined;
+  const stop = (await entry.load())(orbit.me, rows => { line = rows[0]; });
+  try {
+    await world.finish(orbit.still());
+    ok(line?.kind === "state");
+    strictEqual(line.tone, "good");
+    const id = "01234567-89ab-4def-8123-456789abcdef";
+    const side = (words: string) => ({ words, sum: words, copy: null, by: { person: null, device: null, at: null } });
+    await world.finish(orbit.me.call(oldConflictWriter.solo, {
+      key: `conflict:old-${id}`, private: false,
+      record: {
+        from: "sync.old-conflicts:" + id, place: `Collaboration/state/conflicts/${id}.json`, edition: "team",
+        values: { path: "Plan.md", issue: { file: null, kind: "text", base: "Mon", anchor: null, first: side("Tue"), second: side("Wed") } },
+      },
+    }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    const status = await call(syncStatus, {});
+    deepStrictEqual([status.phase, status.held, status.conflicts, status.asks], ["settled", 0, 1, 1]);
+    strictEqual(line.tone, "warn");
+    strictEqual(line.says?.en, said(status).long[1]);
+  } finally { stop?.(); }
+});
+
+test("sync.state renders one state line with said(status).long and mark while Git carries the vault", { tags: ["sync.delivery-status"] }, async t => {
+  const { world, road, orbit } = await open(t);
+  let entry: Item<PageData, Lines> | undefined;
+  orbit.me.items(settingsParts, items => { entry = items.find(one => one.id === "sync.state"); })();
+  ok(entry);
+  let lines: readonly Line[] = [];
+  const stop = (await entry.load())(orbit.me, next => { lines = next; });
+  try {
+    await world.finish(orbit.still());
+    strictEqual(lines.length, 1);
+    strictEqual(lines[0]?.kind, "state");
+    if (lines[0]?.kind === "state") {
+      strictEqual(lines[0].tone, "good");
+      strictEqual(lines[0].says?.en, said(now({})).long[1]);
+      strictEqual(lines[0].act && "by" in lines[0].act ? lines[0].act.by.id : null, "sync.open");
+    }
+    road.state = { ...settled, phase: "working", waiting: 2 };
+    road.tell();
+    await world.finish(orbit.still());
+    strictEqual(lines[0]?.kind === "state" ? lines[0].tone : null, "busy");
+    road.state = { ...settled, phase: "stopped", cause: "authentication" };
+    road.tell();
+    await world.finish(orbit.still());
+    strictEqual(lines[0]?.kind === "state" ? lines[0].tone : null, "warn");
+    strictEqual(lines[0]?.kind === "state" ? lines[0].says?.en : null, said(now({ phase: "stopped", cause: "authentication" })).long[1]);
+    await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" }));
+    await world.finish(orbit.still());
+    strictEqual(lines.length, 0);
+  } finally {
+    stop?.();
+  }
 });
 
 test("sync.holds: ending one batch cannot release another, and a crash leaves its name until explicit release", { tags: ["sync.holds"] }, async t => {

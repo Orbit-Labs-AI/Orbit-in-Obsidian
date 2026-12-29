@@ -256,6 +256,7 @@ export const reviewRefusals = {
   "too-many": { zh: "请减少审阅人数。", en: "Ask fewer reviewers." },
   "past-due": { zh: "请选择今天或之后的日期。", en: "Choose today or a later date." },
   "nobody-asked": { zh: "请选择由谁审阅。", en: "Choose who should review it." },
+  "members-unavailable": { zh: "暂时无法读取成员名单，请稍后再试。", en: "The member list is unavailable. Try again in a moment." },
   "unknown-person": { zh: "找不到这位成员，或他已离开团队。", en: "This member can’t be found, or has left the team." },
   "already-asked": { zh: "这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。", en: "This note is under review already. Whoever asked can change the people and the day." },
   answered: { zh: "已经答复的人不能移除，他的意见保留到下一轮。", en: "Somebody who has answered can’t be taken off. The answer stays until the next round." },
@@ -272,7 +273,7 @@ const askFields = {
   people: maybe(list(person, limits.people, { zh: "请哪些成员审阅；Agent 不写就是请它的使用者", en: "Which members should review it; an agent that names nobody asks its own person" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
 };
-const askRefusals = ["nobody-asked", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
+const askRefusals = ["nobody-asked", "members-unavailable", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
 const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly file?: FileKey; readonly path?: string }, language: Language, nameOf: (key: string) => string): string => {
   const label = input.path ?? (input.file ? nameOf(input.file) : input.review ? nameOf(input.review) : "");
   return label ? `${verb[language]}${language === "zh" ? "：" : ": "}${label}` : verb[language];
@@ -472,7 +473,7 @@ export const handIn = operation({
     notes: maybe(list(notePath, limits.handedIn)), tasks: maybe(list(key("task"), limits.handedIn)), decisions: maybe(list(key("decision"), limits.handedIn)), people: askFields.people,
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
-  refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("unknown-person") },
+  refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("members-unavailable", "unknown-person") },
   says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
 });
@@ -495,13 +496,15 @@ export const openWaiting = operation({
 });
 
 export const enoughApprovals = setting({
-  id: "review.enough", feature: "review.several", type: one(enoughs), normal: "one", for: "team", level: "main", agent: "asks", when: { workspace: "team" },
-  name: { zh: "几个人通过才算数", en: "How many have to approve" }, what: { zh: "选“每个人”后，发起人不能放宽审阅要求。", en: "If everybody must approve, the person requesting a review cannot loosen that rule." },
+  id: "review.enough", feature: "review.several", at: "team/rules", order: 20, type: one(enoughs), normal: "one", for: "team", level: "main", agent: "asks", when: { workspace: "team" },
+  words: [{ zh: "审阅 通过 所有人 几个人 规则", en: "review approval everyone required reviewers" }, { zh: "为什么一个人就能通过", en: "why one person can approve a note" }],
+  name: { zh: "多人审阅通过规则", en: "Required approvals" }, what: { zh: "设置请求多位成员审阅时的通过条件：任意一人通过即可，或需要每位审阅人都通过。设为“每个人都要通过”后，发起人不能单方面放宽。", en: "Sets how many reviewers must approve when several members are asked: any one reviewer, or everybody. When set to everybody, the requester cannot lower the requirement." },
   says: { one: { zh: "请了几个人审阅时，{一人通过即可}。", en: "When several people review a note, {one approval is enough}." }, every: { zh: "请了几个人审阅时，{每个人都要通过}。", en: "When several people review a note, {everybody has to approve}." } },
 });
 export const freeProperties = setting({
   id: "review.free-properties", feature: "review.what-counts", type: list(text(100), 50), normal: ["Status", "Reviewer", "updated", "modified"], for: "team", level: "advanced", agent: "asks", at: "writing/reviews", order: 10,
-  name: { zh: "修改后不必重新审阅的属性", en: "Properties exempt from review" }, what: { zh: "只改了这些属性时，通过仍然有效；其他任何修改都会标出。", en: "An approval still counts if only these properties change." },
+  words: [{ zh: "审阅 属性 通过 重新审阅", en: "review approval properties status" }, { zh: "改了属性为什么要重新审阅", en: "why changing a property needs another review" }],
+  name: { zh: "豁免重审的笔记属性", en: "Review-exempt properties" }, what: { zh: "笔记通过审阅后，若仅修改列表中的属性，原有的通过状态继续有效；其他任何内容或属性修改都会标出。留空则任何属性修改都需要重新审阅。", en: "Changes limited to these properties keep an existing approval valid; any other edit is marked as changed since approval. Leave empty to require re-review after any property edit." },
   says: { none: { zh: "通过之后，{任何属性}有修改都要重新审阅。", en: "After an approval, a change of {any property} needs another look." }, one: { zh: "通过之后，只改了属性{<first>}时不必重新审阅。", en: "After approval, only {<first>} can change without another review." }, some: { zh: "通过之后，只改了{<first> 等 <n> 个属性}时不必重新审阅。", en: "After approval, {<first> and <more|other property|other properties>} can change without another review." } },
 });
 

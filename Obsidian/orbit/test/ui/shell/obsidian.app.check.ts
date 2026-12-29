@@ -147,7 +147,9 @@ if (scenario === "detail") {
     }
     await quietly(hand);
     await choose(hand, "A broken act");
-    await hand.until("the error is said", shows, "That did not work.");
+    await hand.until("the error is said", shows, "“A broken act” did not work.");
+    assert.equal(await hand.run(shows, "Try again"), true);
+    assert.equal(await hand.run(shows, "reopen Orbit"), false);
     assert.equal(await hand.run(() => document.querySelectorAll(".notice").length), 0);
     await quietly(hand);
   });
@@ -359,7 +361,7 @@ if (scenario === "detail") {
       await hand.until("it is neutral", (says: string) => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes(says), NOTHING);
       assert.deepEqual(await pane(), { says: NOTHING, buttons: [], state });
       const { title, icon, page } = await hand.run(() => { const { view } = (window as any).app.workspace.activeLeaf; return { title: view.getDisplayText(), icon: view.getIcon(), page: document.body.innerText }; });
-      assert.deepEqual([title, icon, ours.test(page)], ["Orbit", "orbit", false]);
+      assert.deepEqual([title, icon, ours.test(page)], ["Orbit", "orbit-mark", false]);
     }
     await hand.picture("neutral");
   });
@@ -507,9 +509,9 @@ if (scenario === "detail") {
     await hand.picture("dialog");
     await hand.press("close", "关闭");
     await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
-    await hand.until("it is off", shows, "“样例”已关闭。");
+    await hand.until("it is off", shows, "“样例”已停用。");
     await hand.picture("off");
-    await hand.press("on", "开启");
+    await hand.press("on", "启用");
     await hand.until("it is back", shows, "清单 全部");
     await show("orbit-crew.view");
     await hand.until("what is for a team stays neutral", shows, "这里现在没有可以显示的内容。");

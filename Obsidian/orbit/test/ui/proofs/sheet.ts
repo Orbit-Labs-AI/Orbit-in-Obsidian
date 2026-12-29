@@ -31,6 +31,59 @@ const open = () => {
   });
 };
 export const sheets: readonly Proof[] = [
+  { name: "phone sheet: a short dialog is as high as what it holds, gets higher with what comes later and never lower; one to write in has the whole page", async run({ screen }) {
+    await size(screen, 390, 844, "phone");
+    await screen.run(() => {
+      const holds = orbit.state({ lines: 2, writes: false });
+      Object.assign(window, { holds });
+      orbit.stand("owner-sheet", () => null);
+      orbit.openDialog(orbit.grounds.get("owner-sheet")!, orbit.lives.get("owner-sheet")!, {
+        title: ["水鸟普查", "Waterbird census"], key: "census:short", start: {},
+        draw: () => [...Array.from({ length: holds.value.lines }, (_, index) => orbit.createElement("p", { key: index }, "核对浅滩上的数量。")), holds.value.writes && orbit.createElement("input", { key: "field" })],
+      });
+    });
+    const hold = async (lines: number, writes = false) => {
+      await screen.run((lines: number, writes: boolean) => { (window as unknown as { holds: { value: object } }).holds.value = { lines, writes }; }, lines, writes);
+      await screen.rest(90);
+      return at(screen, dialog);
+    };
+    const short = await hold(2), more = await hold(8), less = await hold(2);
+    assert.ok(short.height < 300 && more.height > short.height && more.height < 700, JSON.stringify({ short, more }));
+    assert.deepEqual([short.bottom, more.bottom, less.bottom, less.height], [844, 844, 844, more.height]);
+    const field = await hold(2, true);
+    assert.deepEqual([field.y, field.height], [0, 844]);
+    await screen.key("Escape");
+  } },
+  { name: "every sheet shows the sign to pull, round corners above and its ground down to the lower edge, and a tablet's dialog a sign in its corner", async run({ screen }) {
+    await size(screen, 390, 844, "phone");
+    await screen.run(() => {
+      document.body.style.setProperty("--modal-radius", "14px");
+      orbit.stand("holder", () => [
+        orbit.h(orbit.Button, { label: ["菜单", "Menu"], onPress: orbit.menu([{ id: "one", label: ["打开", "Open"], onPress: () => {} }]) }),
+        orbit.h(orbit.Button, { label: ["筛选", "Filter"], onPress: orbit.popover({ title: ["筛选", "Filter"], draw: () => orbit.h(orbit.Button, { label: ["清除", "Clear"], onPress: () => {} }) }) }),
+        orbit.h(orbit.Button, { label: ["删除", "Delete"], onPress: orbit.confirm({ title: ["永久删除？", "Delete for good?"], says: ["不能撤销。", "This cannot be undone."], act: { label: ["删除", "Delete"], onPress: () => {} } }) }),
+      ], "padding:20px");
+    });
+    const drawn = (selector: string, sign: string) => screen.run((selector: string, sign: string) => {
+      const one = document.querySelector(selector)!, { width, height, content, backgroundColor } = getComputedStyle(one, sign), { borderTopLeftRadius, borderBottomLeftRadius } = getComputedStyle(one);
+      return { sign: content !== "none" && [width, height].every(size => parseFloat(size) >= 4), painted: backgroundColor !== "rgba(0, 0, 0, 0)", corners: [borderTopLeftRadius, borderBottomLeftRadius] };
+    }, selector, sign);
+    for (const [index, panel] of [".orbit-layer[data-kind=menu]", ".orbit-layer[data-kind=popover]", ".orbit-confirm"].entries()) {
+      await screen.click(await screen.at("#holder button", index));
+      await screen.rest(80);
+      assert.deepEqual(await drawn(panel, "::before"), { sign: true, painted: true, corners: ["14px", "0px"] }, panel);
+      await screen.key("Escape");
+      await screen.rest(260);
+    }
+    await screen.run(open);
+    await screen.rest(90);
+    assert.deepEqual(await drawn(dialog, "::before"), { sign: true, painted: true, corners: ["14px", "0px"] });
+    await size(screen, 820, 1180, "tablet");
+    assert.equal((await drawn(dialog, "::before")).sign, false);
+    for (const edge of ["se", "sw"]) assert.ok((await drawn(`${dialog}-edge[data-edge=${edge}]`, "::after")).sign, edge);
+    await screen.key("Escape");
+    await screen.run(() => { document.body.style.removeProperty("--modal-radius"); });
+  } },
   { name: "a thrown sheet closes on release while reduced motion keeps it still and a cancelled pull changes nothing", async run({ screen }) {
     await size(screen, 390, 844, "phone");
     await screen.media({ "prefers-reduced-motion": "reduce" });
