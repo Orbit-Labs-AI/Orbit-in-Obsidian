@@ -370,6 +370,22 @@ export class Table {
     }
     this.#ordered = undefined;
   }
+  /** The same records, of which only `ids` can be changed: all others stay the objects that they are, in both tables. */
+  copy(ids: Iterable<string>): Table {
+    const table = new Table(this.of, this.#order);
+    for (const [id, row] of this.rows) table.rows.set(id, row);
+    for (const id of ids) {
+      const row = this.rows.get(id);
+      if (row) table.rows.set(id, {
+        ...row, tips: [...row.tips], heads: new Map(row.heads), ...(row.first && { first: new Map(row.first) }), ...(row.holes && { holes: new Set(row.holes) }),
+        ...(row.snapshots && { snapshots: row.snapshots.map(one => ({ ...one })) }),
+      });
+    }
+    for (const [key, answer] of this.answers) table.answers.set(key, answer);
+    table.#last = this.#last;
+    table.#shared = this.#shared;
+    return table;
+  }
   static from(of: AnyCollection, text: string, order?: Order): Table {
     const table = new Table(of, order);
     table.overlay(text);

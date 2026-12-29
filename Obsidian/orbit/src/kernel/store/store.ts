@@ -338,7 +338,7 @@ export class Store {
   }
   async #draft(act: Act, name: string, signal?: AbortSignal, onSaved?: () => void): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
-      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
+      const table = this.#tables.get(name)!, of = table.of, next = table.copy(act.do.map(c => c.id));
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
