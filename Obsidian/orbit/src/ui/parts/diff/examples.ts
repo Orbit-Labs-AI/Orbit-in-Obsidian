@@ -8,5 +8,7 @@ const after = before.replace("draft", "approved").replace("12 只", "18 只").re
 export const examples: readonly Example[] = [
   { name: ["对比审核稿和当前笔记", "Compare the approved and current notes"], shows: ["review"], draw: () =>
     createElement(Diff, { before, after, names: { before: ["审核稿", "Approved"], after: ["当前笔记", "Current"] } }) },
+  { name: ["选择要保留的版本", "Choose the version to keep"], shows: ["choose"], draw: () =>
+    createElement(Diff, { before, after, decide: async () => {} }) },
   { name: ["内容相同", "Identical notes"], shows: ["same"], draw: () => createElement(Diff, { before, after: before }) },
 ];

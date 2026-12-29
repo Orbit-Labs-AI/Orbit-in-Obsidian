@@ -46,6 +46,19 @@
   .orbit-diff-mark { background: var(--orbit-ground); text-decoration: underline; }
   .orbit-diff-line[data-side="before"] .orbit-diff-mark { text-decoration: line-through; }
 
+  .orbit-diff-hunk {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25em 0.5em;
+    padding: 0.4em 1em;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-diff-refused, .orbit-diff-reopened { color: var(--orbit-crit); }
+  .orbit-diff-chosen { color: var(--orbit-soft); font-size: var(--orbit-side); }
+
   .orbit-diff-fold {
     display: list-item;
     min-block-size: var(--orbit-target);
