@@ -241,7 +241,7 @@ interface Writer {
 
 interface FileBackend extends Pick<Files, "all" | "get" | "read" | "bytes"> {
   write(path: string, seen: string | null, text: string, writer: Writer): Promise<boolean>;
-  move(from: string, to: string, writer: Writer): Promise<boolean>;
+  move(from: string, to: string, writer: Writer, links?: "stay"): Promise<boolean>;
   trash(path: string, writer: Writer): Promise<void>;
 }
 
@@ -293,11 +293,12 @@ export function fileAccess(
             ? assertVaultPath(path, pathOptions) : writableFile(path, options.configDir);
           return change([clean], () => backend.write(clean, seen, text, writer));
         },
-        async move(from, to) {
+        async move(from, to, options) {
           const source = assertVaultPath(from, pathOptions);
           const target = assertVaultPath(to, pathOptions);
           if (source === target) return false;
-          return change([source, target], () => backend.move(source, target, effect("lifecycle.archive")));
+          const links = options?.links;
+          return change([source, target], () => backend.move(source, target, effect("lifecycle.archive"), links));
         },
         async trash(path) {
           const clean = assertVaultPath(path, pathOptions);
@@ -554,7 +555,7 @@ export function createObsidianFiles(options: {
         retire?.();
       }
     },
-    async move(cleanFrom, cleanTo, writer) {
+    async move(cleanFrom, cleanTo, writer, links) {
       await checkPhysical(cleanFrom);
       await checkPhysical(cleanTo);
       const source = app.vault.getAbstractFileByPath(cleanFrom);
@@ -570,8 +571,10 @@ export function createObsidianFiles(options: {
       protection.check(cleanTo, writer.origin);
       if (source.path !== cleanFrom) return false;
       const retire = mark(writer, cleanTo, "moved");
-      try { await app.fileManager.renameFile(source, cleanTo); }
-      catch (error) {
+      try {
+        if (links === "stay") await app.vault.rename(source, cleanTo);
+        else await app.fileManager.renameFile(source, cleanTo);
+      } catch (error) {
         if ((error as { code?: string })?.code === "EEXIST") return false;
         throw error;
       } finally { retire(); }
