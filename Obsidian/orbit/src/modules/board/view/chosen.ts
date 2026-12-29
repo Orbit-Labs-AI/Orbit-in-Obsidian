@@ -122,7 +122,7 @@ const pickerPopover = (board: Board, title: Words, options: () => readonly Picke
 
 export const ChosenBar = component({
   id: "board-chosen", name: ["批量修改栏", "Batch edit bar"],
-  purpose: ["对已选的多项任务一次修改状态、日期、负责人、项目、优先级、归档或删除。", "Changes state, due date, assignee, project, priority, archive or delete for chosen tasks in one act."],
+  purpose: ["对已选的多项任务一次修改状态、日期、负责人、项目、优先级、归档或删除。", "Changes status, due date, assignee, project, priority, archive or delete for chosen tasks at once."],
   props: { board: s.own<Board>(), rows: s.own<Rows>() }, words, role: "region", keys: [], states: { rest: ["已选任务", "Tasks chosen"] },
 }, () => ({ board, rows }) => {
   const chosenIds = board.chosen.value, shownIds = new Set(rows.items().map(one => one.key))

@@ -13,6 +13,15 @@ export interface RestorePassage {
   readonly then: TextSpan;
 }
 
+export function restorePassage(passage: Passage, beforeStart: number, afterStart: number): RestorePassage {
+  const now = afterStart + passage.after.from;
+  const then = beforeStart + passage.before.from;
+  return {
+    now: { from: now, to: now + passage.after.text.length },
+    then: { from: then, to: then + passage.before.text.length },
+  };
+}
+
 export type ChangeLocation =
   | { readonly is: "here"; readonly span: TextSpan; readonly exact: boolean }
   | {

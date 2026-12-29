@@ -15,7 +15,6 @@ import { changed, planAction, type PlanDeps } from "./plan.ts";
 import { performMove, type OutcomeEntry } from "./move.ts";
 import { pathKey } from "./attachments.ts";
 import { bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
-import type { ActionPlan } from "./plan.ts";
 import { watchOwnWays } from "./ask.ts";
 import { drawCare } from "./care.ts";
 
@@ -52,7 +51,6 @@ export default implement(lifecycleModule, async context => {
   const lists = createAttachmentListsController(context, register);
 
   const results = new Map<string, OutcomeEntry>();
-  const pendingRestores = new Map<string, ActionPlan>();
   const returnOrigins = new Map<string, Origin>();
   context.hear(filesChanged, change => {
     for (const file of change.files) {
@@ -71,7 +69,7 @@ export default implement(lifecycleModule, async context => {
     referenceSources: () => sources,
     pathRuleSources: () => ruleSources,
   };
-  const backDeps: BackDeps = { ...planDeps, results, pendingRestores, returnOrigins };
+  const backDeps: BackDeps = { ...planDeps, results, returnOrigins };
   context.defer(watchOwnWays(context));
 
   const confirm = (action: Away) => ({
@@ -114,6 +112,10 @@ export default implement(lifecycleModule, async context => {
           action,
           destination: root.destination,
           evidence: root.evidence,
+          ...(plan.disposal ? { disposal: {
+            goes: plan.disposal.goes,
+            withoutCopy: plan.disposal.withoutCopy.filter(path => path === root.path || along.some(item => item.path === path)),
+          } } : {}),
           along,
           taken: i === 0 ? takenIds : [],
         }, plan.private ? { private: true } : undefined);
@@ -153,8 +155,19 @@ export default implement(lifecycleModule, async context => {
       deleteNote: confirm("delete"),
       restoreNote: confirmRestore(backDeps),
       noteCopies(tx, { ticket, files: keptFiles }) {
-        if (tx.get(copied, ticket)) tx.change(copied, ticket, { files: keptFiles });
-        else tx.create(copied, { files: keptFiles }, { key: ticket });
+        const move = tx.get(moves, ticket);
+        if (!move || move.action !== "delete" || move.$.made.device !== context.device || move.$.made.by?.person !== context.me) throw changed();
+        const approved = new Set(move.along.map(item => item.path));
+        if (!move.folder) approved.add(move.path);
+        const existing = tx.get(copied, ticket);
+        const merged = new Map(existing?.files.map(item => [item.path, item]));
+        for (const item of keptFiles) {
+          if (!approved.has(item.path) || (merged.has(item.path) && merged.get(item.path)?.copy !== item.copy)) throw changed();
+          merged.set(item.path, item);
+        }
+        const files = [...merged.values()];
+        if (existing) tx.change(copied, ticket, { files });
+        else tx.create(copied, { files }, { key: ticket });
       },
       async openPreview(input, eye) {
         if (!context.has(screens)) return { shown: "offered" as const };
@@ -189,6 +202,8 @@ export default implement(lifecycleModule, async context => {
             state: outcome.state,
             destination: outcome.destination,
             left: outcome.left,
+            ...(outcome.routes ? { routes: outcome.routes } : {}),
+            ...(outcome.returning ? { returning: outcome.returning } : {}),
             ...(added.length ? { back: { add: added, remove: [] } } : {}),
           });
         } else {
@@ -197,6 +212,8 @@ export default implement(lifecycleModule, async context => {
             destination: outcome.destination,
             left: outcome.left,
             back: outcome.back ? [...outcome.back] : [],
+            ...(outcome.routes ? { routes: outcome.routes } : {}),
+            ...(outcome.returning ? { returning: outcome.returning } : {}),
           }, { key: ticket, ...(liveMove.$.private ? { private: true } : {}) });
         }
       },
