@@ -50,6 +50,7 @@ test("a task and its board card wait, become ready, wait again and follow a repl
   await ready(false);
   const key = (await call(createDecision, { question: "Which press?", replaces: [decision] })).out.decisions[0]!;
   assert.equal((await get(decision)).state, "replaced");
+  await assert.rejects(decide(decision, 0, "Too late"), only("replaced"));
   await assert.rejects(call(updateDecision, { decision, set: { replaces: { add: [key] } } }), only("circle"));
   await call(conclude, { decision: key, wording: (await get(key)).wording, words: "South" });
   await ready(true);

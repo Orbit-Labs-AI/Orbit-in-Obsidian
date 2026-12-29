@@ -90,6 +90,7 @@ export const decisionRefusals = {
   competing: { zh: "问题或选项有两个版本，请先选定一个。", en: "There are two versions of the question or an option. Choose one first." },
   "nothing-chosen": { zh: "请选一个选项，或写下你的决定", en: "Choose an option or write what you decided" },
   "no-option": { zh: "找不到这个选项", en: "There is no such option" },
+  replaced: { zh: "这条决策已被取代，请打开后续决策。", en: "This decision has been replaced. Open its successor instead." },
   archived: { zh: "请先从归档恢复这条决策。", en: "Restore this decision from the archive first." },
   circle: { zh: "决策不能取代自己", en: "A decision can't replace itself" },
 } as const satisfies Record<string, Name>;
@@ -156,7 +157,7 @@ export const conclude = operation({
   }),
   output: written,
   writes: [writes(decisions, { fields: ["outcome", "reason", "again"] })],
-  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided"),
+  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
   replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
 });
@@ -267,7 +268,7 @@ export const decisionItem = on.item({
     reason: on.part({ name: decisionFields.reason, place: "main", order: 150, as: "text", empty: { zh: "为什么这样决定，以后回头看时用得着", en: "Why it was decided so, for the day you look at it again" } }),
     background: on.part({ name: decisionFields.background, place: "main", order: 200, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
     waiting: on.part<"task">({
-      name: { zh: "在等这个决定", en: "Waiting for this" }, place: "beside", order: 100, as: "rows",
+      name: { zh: "后续任务", en: "Dependent tasks" }, place: "beside", order: 100, as: "rows",
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
         chosen: ({ key, revision }, one) => act(updateTask, { tasks: [one.key], set: { prerequisites: { add: [key] } } }, [revision, one.revision]),

@@ -84,6 +84,7 @@ export function writes(device: string): Writes {
       const row = editable(tx, decision);
       if (wording !== wordingOf(row)) refuse("reworded");
       if (standing(row)) refuse("decided");
+      for (const other of tx.all(decisions)) if (other.replaces.includes(decision)) refuse("replaced");
       if (!!outcome.length === !!words?.trim()) refuse("nothing-chosen");
       if (new Set(outcome).size !== outcome.length || outcome.some(id => !row.options.some(one => one.id === id))) refuse("no-option");
       tx.change(decisions, decision, { outcome: { options: outcome, wording, ...words?.trim() && { words: words.trim() } }, ...reason !== undefined && { reason }, ...again !== undefined && { again } });

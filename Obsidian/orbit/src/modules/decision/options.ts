@@ -20,10 +20,11 @@ export const options = (context: Context): Draw => (screen, stay) => {
       write: (key, value) => ground.host.keep.write(`${prefix}:${id}:${key}`, value),
     });
     const entries = new Map<string, State<string>>(), error = state<Words | null>(null);
-    const current = surface.watch<Decision | undefined>(show => stay.live(decisions, { where: row => row.key === item }, rows => show(rows[0])), undefined);
+    const nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
+    const current = () => nearby.value.find(one => one.key === item);
     let shown = "";
     life.effect(() => {
-      const row = current.value, wording = row && wordingOf(row);
+      const row = current(), wording = row && wordingOf(row);
       if (wording !== shown || row && standing(row)) { choose.value = ""; shown = wording ?? ""; }
       for (const one of [...row?.options ?? [], ...row?.points ?? []]) {
         const value = entries.get(one.id);
@@ -34,10 +35,10 @@ export const options = (context: Context): Draw => (screen, stay) => {
       if (event.key === "Escape" && choose.peek() && !event.isComposing) { event.preventDefault(); event.stopPropagation(); choose.value = ""; }
     });
     return () => {
-      const row = current.value;
+      const row = current();
       if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
       const outcome = standing(row), revision = row.$.revision, wording = wordingOf(row);
-      const blocked = row.archived || !!outcome || row.$.open.some(one => one.is === "other-value");
+      const blocked = row.archived || !!outcome || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value");
       const update = async (change: Changes, event?: Event) => {
         try {
           const { act } = await send({ by: updateDecision, input: { decision: item, ...change }, expect: [revision] }, event);
@@ -75,16 +76,16 @@ export const options = (context: Context): Draw => (screen, stay) => {
       return [
         error.value && h(AlertBar, { text: error.value, tone: "crit", onDismiss: () => { error.value = null; } }),
         blocked ? row.options.map(one => sentence(["{name} {note}", "{name} {note}"], { name: asWritten((outcome?.options.includes(one.id) ? "✓ " : "") + one.words), note: asWritten(notes(one.id).join(" · ")) })) :
-          h(Segmented, { value: choose, along: "column", label: pair(decisionFields.options), options: [
+          h(Segmented, { value: choose, onPick: () => { adding.value = editing.value = false; }, along: "column", label: pair(decisionFields.options), options: [
             ...row.options.map(one => ({ id: one.id, label: asWritten(one.words), note: asWritten(notes(one.id).join(" · ")) })),
             { id: other, label: own },
           ] as Option[] }),
         !row.archived && [
           h(ActionRow, { label: pair(decisionFields.options) },
-            h(Button, { label: add, icon: "plus", onPress: () => { adding.value = !adding.value; } }),
-            !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { editing.value = !editing.value; } })),
-          !deciding && (adding.value || !row.options.length) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
-          !row.options.length && !deciding && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => {
+            (!!row.options.length || blocked || deciding) && h(Button, { label: add, icon: "plus", onPress: () => { choose.value = ""; adding.value = !adding.value; } }),
+            !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { choose.value = ""; editing.value = !editing.value; } })),
+          !deciding && (adding.value || !row.options.length && !blocked) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
+          !row.options.length && !blocked && !deciding && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => {
             active.frame(() => screen.el.querySelector<HTMLElement>("input[data-first]")?.focus());
           } }),
           editing.value && row.options.map(one => [
