@@ -59,5 +59,5 @@ export const genuiModule = contract({
   id: "genui",
   name: { zh: "交互块", en: "Interactive blocks" },
   what: { zh: "笔记里的统计图、数字、目录、按钮和表单，以及插入和修改它们的办法。", en: "Charts, numbers, contents, buttons and forms in a note, and ways to insert and change them." },
-  gives: [buttonKind, chartKind, contentsKind, editBlock, formKind, insertBlock, numbersKind],
+  gives: [buttonKind, formKind],
 });
