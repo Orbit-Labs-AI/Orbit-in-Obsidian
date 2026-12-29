@@ -331,7 +331,7 @@ export class Answers implements Answering {
     const suffix = isNote(place) ? place.closing ?? "" : "";
     const lost = !isNote(to) ? null : typeof found === "string" ? found : !place ? "unsafe" : suffix ? "close" : now && now.over !== null && isStill(to, now) ? "unsure" : null;
     return { to: place, seen: {
-      text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: null, drew }) : row.says ?? null, how: to?.how ?? null,
+      text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: lost === "unsafe" || lost === "close" ? keptWhys[lost] : null, drew }) : row.says ?? null, how: to?.how ?? null,
       was: isNote(to) ? to.was : null, now: now && wordsOf(now), over: now?.over ?? null,
       seen: place && wayTo("request:any", { to: place, text }) ? digest(JSON.stringify([row.$.revision, text, place, press])) : null,
     } };
