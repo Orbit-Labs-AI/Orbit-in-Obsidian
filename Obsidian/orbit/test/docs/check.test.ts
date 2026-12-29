@@ -10,7 +10,7 @@ import { buildPagesLineMap, checkPages, renderSheet, renderTables } from "../../
 import { checkGuide } from "../../scripts/docs/guide.ts";
 import { checkEntries, MARK_END, MARK_START, renderEntrySection, syncEntries } from "../../scripts/docs/entries.ts";
 import { generatePreviewHandout } from "../../scripts/docs/handout.ts";
-import { extractLabelsFromSource } from "../../scripts/docs/labels.ts";
+import { collectInterfaceLabels, extractLabelsFromSource } from "../../scripts/docs/labels.ts";
 import { boldSites, pairSites, parseOneLanguageExemptions, proseDriftSites } from "../../scripts/docs/pairs.ts";
 import { checkGuideValues, syncGuideValues } from "../../scripts/docs/values.ts";
 import { runDocsCheck } from "../../scripts/docs.ts";
@@ -430,6 +430,17 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
     });
     assert.ok(res.faults.some(f => /bold label "Ghost button" has no matching interface label/.test(f.message)));
     assert.ok(res.faults.some(f => /bold label "Export" belongs to module export/.test(f.message)));
+  });
+
+  it("knows the module of a contract that is one of several", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-docs-labels-"));
+    try {
+      for (const folder of ["contracts", "modules/system", "modules/obsidian-sync"]) mkdirSync(join(dir, folder), { recursive: true });
+      writeFileSync(join(dir, "contracts", "system-guide.ts"), `export const way = { zh: "看看第一步怎么走", en: "Take the first steps" };`);
+      writeFileSync(join(dir, "contracts", "obsidian-sync.ts"), `export const part = { zh: "同步设置", en: "Sync settings" };`);
+      writeFileSync(join(dir, "contracts", "files.ts"), `export const own = { zh: "文件", en: "Files" };`);
+      assert.deepEqual(new Map(collectInterfaceLabels(dir).labels.map(({ en, module }) => [en, module])), new Map([["Take the first steps", "system"], ["Sync settings", "obsidian-sync"], ["Files", "files"]]));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("pairs split locale dictionaries by key, never by position or across objects", () => {

@@ -54,7 +54,16 @@ const FirstPage = component({
   id: "config-first-page",
   name: ["首页", "First page"],
   purpose: ["第一次启动时，用几句话说清 Orbit 设成了什么样。", "Says in a few sentences how Orbit is set when it starts for the first time."],
-  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), ways: s.own<() => readonly MenuLine[]>(), onDone: s.act() },
+  props: {
+    stay: s.own<SettingsStay>(),
+    again: s.flag(),
+    lines: s.own<readonly Line[]>(),
+    intro: s.words(),
+    ways: s.own<() => readonly MenuLine[]>(),
+    /** What a module offers to somebody who is new here, such as the guide. */
+    aside: s.own<() => readonly MenuLine[]>(),
+    onDone: s.act(),
+  },
   words: {},
   role: "group",
   keys: [],
@@ -67,9 +76,12 @@ const FirstPage = component({
     for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
     onDone();
   };
-  return ({ stay, lines, intro, ways, onDone }) => {
-    const open = ways();
-    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
+  return ({ stay, again, lines, intro, ways, aside, onDone }) => {
+    const open = ways(), beside = again ? [] : aside();
+    return h(SettingSheet, {
+      act: h(Button, { label: words.go, tone: "main", onPress: go }),
+      ...beside.length > 0 && { beside: beside.map(({ id, icon, label, onPress }) => h(Button, { key: id, label, ...icon && { icon }, onPress: from => { onDone(); return onPress(from); } })) },
+    },
       h(SettingIntro, { text: intro }),
       ...lines.map((line): Child => "setting" in line
         ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
@@ -95,7 +107,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
+    draw: form => h(FirstPage, { stay, again, lines: untold, ways: () => ui.lines("ribbon"), aside: () => ui.lines("config.start"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
     onClose: reason => {
       if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
     },

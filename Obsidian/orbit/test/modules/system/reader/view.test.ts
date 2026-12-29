@@ -87,7 +87,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         const afterFirstCounts = h.guideUnpackCounts();
         const plainDialog = await runCase("dialog", ["card.show"]);
         const unwrittenDialog = await runCase("dialog", ["inbox.open"]);
-        const teamSoloDialog = await runCase("dialog", ["task.people"]);
+        const teamSoloDialog = await runCase("dialog", ["decision.vote"]);
         const viewNotDialog = await runCase("view", ["task.create"]);
 
         return {

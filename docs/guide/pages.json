@@ -115,12 +115,22 @@
           "for": "everybody",
           "from": [],
           "owns": [
-            "config.first-start",
+            "config.first-start"
+          ],
+          "says": "What its sentences mean, that each can be changed later, and that it comes once."
+        },
+        {
+          "id": "first-steps",
+          "en": "First steps and the tour",
+          "zh": "上手步骤和界面导览",
+          "for": "everybody",
+          "from": [],
+          "owns": [
             "system.getting-started-guide",
             "system.guide-reader",
             "system.interface-tour"
           ],
-          "says": "What its sentences mean, that each can be changed later, and that it comes once."
+          "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },
         {
           "id": "try",

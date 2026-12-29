@@ -27,6 +27,14 @@ The opening window shows what Orbit found and set on this device, written as sen
 
 Press **Start** to close it. It appears once; if Obsidian closes before you dismiss it, it appears once more on the next start. When a later update adds new settings, **Orbit was updated** opens in the same way to show only what is new.
 
+To begin with a few guided steps, press **Take the first steps**: the guide opens instead of the board.
+
+## First steps and the tour
+
+Above the first page of the guide stands a short list: write down a task, comment on a note, find a setting, look around. The next step says what it is good for and has a button that takes you there; **Read how** beside it opens the page that explains it. A step is marked as done once you have really done it. When you have written a task and a comment, the list folds into one line; press the line to open it again.
+
+**Look around** starts the tour. It points at the board, the inbox, comments and decisions, one after another. You can try each place while its card stays open. Close the card whenever you like: the guide goes on from there, even after a restart. The tour leaves out whatever is switched off.
+
 ## Five things to try
 
 Each guide page below walks through one task from start to finish:

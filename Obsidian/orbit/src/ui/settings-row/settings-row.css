@@ -58,9 +58,15 @@
   }
 
   .orbit-setting-sheet-act {
-    display: grid;
-    justify-content: end;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
     margin-block-start: 10px;
+  }
+
+  .orbit-setting-sheet-main {
+    margin-inline-start: auto;
   }
 
   .orbit-setting-find,

@@ -185,6 +185,10 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-list-more > .orbit-action-row {
+    margin-block-start: 8px;
+  }
+
   .orbit-list-under {
     display: flex;
     flex-wrap: wrap;

@@ -168,7 +168,7 @@ test("system.guide-reader: no place in the Places line, no ribbon icon, command 
       seenTops.splice(0, seenTops.length, ...items.map(i => i.id));
     });
     await world.finish(orbit.part("system").start());
-    assert.deepEqual(seenTops, ["quality.checklist"]);
+    assert.deepEqual(seenTops, ["system.first-steps", "quality.checklist"]);
     stop();
 
     // General settings entry points to openGuide

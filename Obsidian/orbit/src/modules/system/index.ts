@@ -3,11 +3,13 @@ import { diagnostic, flush, logDialog, problems, recordHealth, systemModule } fr
 import { implement, leaving } from "../../kernel/index.ts";
 import { buildHandlers } from "./build/index.ts";
 import { careHandlers } from "./care/index.ts";
+import { guideHandlers } from "./guide/index.ts";
 import { DeviceLog } from "./log.ts";
 import { readerHandlers } from "./reader/index.ts";
 
 export default implement(systemModule, (context, caller) => {
   const care = careHandlers(context, caller);
+  const guide = guideHandlers(context, caller);
   const reader = readerHandlers(context, caller);
   const log = new DeviceLog(context);
   context.hear(diagnostic, (entry, from) => {
@@ -24,6 +26,7 @@ export default implement(systemModule, (context, caller) => {
   return {
     operations: {
       ...build.operations, ...care.operations,
+      ...guide.operations,
       ...reader.operations,
       recent: filter => log.recent(filter),
       stats: (_, eye) => log.stats(eye),
@@ -35,6 +38,7 @@ export default implement(systemModule, (context, caller) => {
     },
     gives: {
       ...build.gives, ...care.gives,
+      ...guide.gives,
       ...reader.gives,
       "system.status": (stay, show) => {
         const stop = log.watch(() => show({ words: log.aside ? stay.say(log.newer ? log.warning : { zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));

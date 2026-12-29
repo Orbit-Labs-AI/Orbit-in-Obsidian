@@ -127,9 +127,9 @@ test("system.guide-reader: a team page and a team word cannot be reached by some
   assert.equal(unwrittenAddsDirect.kind, "home", "maintainer page with no written common target falls back to home");
 
   // Way 5: How this works (team-only feature returns null for solo, resolves for team)
-  assert.equal(soloAccess.ownerFor(["task.people"]), null);
+  assert.equal(soloAccess.ownerFor(["board.accepts"]), null);
   assert.equal(soloAccess.ownerFor(["identity.invite"]), null);
-  assert.equal(memberAccess.ownerFor(["task.people"])?.page, "share-tasks");
+  assert.equal(memberAccess.ownerFor(["board.accepts"])?.page, "share-tasks");
   assert.equal(memberAccess.ownerFor(["identity.invite"]), null);
   assert.equal(maintainerAccess.ownerFor(["identity.invite"])?.page, "lead-start");
 

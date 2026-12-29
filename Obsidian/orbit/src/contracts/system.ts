@@ -3,6 +3,7 @@ import { startsWithOrbit } from "./config.ts";
 import { clipboard } from "./services.ts";
 import { buildContract } from "./system-build.ts";
 import { careContract } from "./system-care.ts";
+import { firstSteps, guideContract, startWay } from "./system-guide.ts";
 import { readerContract } from "./system-reader.ts";
 
 const health = "system.health-indicator", log = "system.diagnostics-log", query = "system.diagnostics-query";
@@ -79,17 +80,17 @@ export const logDialog = dialog({ id: "system.device-report", name: deviceLog.na
 const { operations: { cleanDevice }, gives: [care, rebuild] } = careContract;
 const { operations: { checkBuild, copyUpdate, releaseNotes, restartBuild, updateGuide }, gives: [build, version] } = buildContract;
 
-const [guideView, guideCommand, readerPart] = readerContract.gives;
+const [guideView, guideCommand, readerPart] = readerContract.gives, { noteSeen, startTour } = guideContract.operations;
 
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
-  collections: [deviceLog], signals: [diagnostic],
-  operations: { checkBuild, cleanDevice, copyReport, copyUpdate, flush, ...readerContract.operations, recent, releaseNotes, restartBuild, stats, updateGuide },
+  collections: [deviceLog, ...guideContract.collections], signals: [diagnostic],
+  operations: { checkBuild, cleanDevice, copyReport, copyUpdate, flush, noteSeen, ...readerContract.operations, recent, releaseNotes, restartBuild, startTour, stats, updateGuide },
   gives: [
-    build, care, rebuild, logDialog, readerPart, guideView,
+    build, care, rebuild, logDialog, firstSteps, readerPart, guideView,
     give(startsWithOrbit, { id: "system.listen", feature: log, data: null }),
     settingsPart({ id: "system.log", feature: log, name: logDialog.name, icon: logDialog.icon, at: "maintenance/tools" }),
-    guideCommand, problems,
+    guideCommand, problems, startWay,
     settingsPart({ id: "system.state", feature: health, name, icon: "activity", warnsWhenWaiting: true }),
     give(statusItems, { id: "system.status", feature: health, when: { device: "computer" },
       data: { id: "system.status", feature: health, name, icon: "activity", opens: problems } }),

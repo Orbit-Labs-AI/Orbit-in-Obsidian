@@ -21,11 +21,15 @@ function walkSourceFiles(dir: string): string[] {
   return out;
 }
 
-function moduleOfSource(relPosix: string): string {
+function moduleOfSource(relPosix: string, folders: ReadonlySet<string>): string {
   const mod = /^modules\/([a-z0-9-]+)\//.exec(relPosix);
   if (mod) return mod[1]!;
   const contract = /^contracts\/([a-z0-9-]+)\.ts$/.exec(relPosix);
-  if (contract) return contract[1]!;
+  if (contract) {
+    let id = contract[1]!;
+    while (!folders.has(id) && id.includes("-")) id = id.slice(0, id.lastIndexOf("-"));
+    return folders.has(id) ? id : contract[1]!;
+  }
   if (relPosix === "platform/word-adapter.ts" || relPosix.startsWith("platform/desktop/pdf-") || relPosix.startsWith("platform/desktop/word-")) {
     return "export";
   }
@@ -86,11 +90,11 @@ export function collectInterfaceLabels(orbitSrcDir: string): {
   readonly labels: readonly LabelPair[];
   readonly needsByModule: ReadonlyMap<string, readonly string[]>;
 } {
-  const labels: LabelPair[] = [];
+  const labels: LabelPair[] = [], folders = new Set(readdirSync(join(orbitSrcDir, "modules")));
   const needsByModule = new Map<string, string[]>();
   for (const absPath of walkSourceFiles(orbitSrcDir)) {
     const rel = relative(orbitSrcDir, absPath).split(sep).join("/");
-    const module = moduleOfSource(rel);
+    const module = moduleOfSource(rel, folders);
     const code = readFileSync(absPath, "utf8");
     labels.push(...extractLabelsFromSource(code, module));
     const contract = /^contracts\/([a-z0-9-]+)\.ts$/.exec(rel);
