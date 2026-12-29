@@ -22,11 +22,11 @@ export default implement(agentModule, async context => {
       admit(request, context.me, runs.session, context.now(), eye);
       return { terms: await runs.terms(request, eye.signal), now: context.now() };
     },
-    do(tx: Tx, request: NewRequest, { terms, now }: { readonly terms: Terms; readonly now: number }) {
+    do(tx: Tx, request: NewRequest, { terms, now }: { readonly terms: Terms; readonly now: number }, agreed = false) {
       const { ask, until } = request;
       admit(request, context.me, runs.session, now, tx);
       tx.create(requests, {
-        state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms),
+        state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, agreed),
       }, { key: ask.request });
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
     },

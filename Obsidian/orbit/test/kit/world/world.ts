@@ -33,7 +33,7 @@ export class World {
   // Between two steps some promises go on, but not necessarily all: a slow processor is a legal order too.
   // Only before the end a real turn of the event loop makes sure that nothing is left.
   async run(until?: number): Promise<void> {
-    const limit = until ?? this.now + 600_000, last = this.steps + 60_000;
+    const limit = until ?? this.now + 3_600_000, last = this.steps + 60_000;
     for (let sure = false; ;) {
       if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
       if (sure) await new Promise(resolve => setImmediate(resolve)); else for (let i = 0; i < 24; i++) await null;

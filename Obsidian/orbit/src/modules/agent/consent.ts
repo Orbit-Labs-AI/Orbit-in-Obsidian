@@ -3,7 +3,7 @@ import type { NewRequest } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Eye, type Item, type Key, type Look, type Tx } from "../../kernel/index.ts";
 
 type Rule = (consent: Key, request: NewRequest, look: Pick<Look, "get">) => Agreed;
-interface Create<Seen> { look(request: NewRequest, eye: Eye): Promise<Seen>; do(tx: Tx, request: NewRequest, seen: Seen): unknown }
+interface Create<Seen> { look(request: NewRequest, eye: Eye): Promise<Seen>; do(tx: Tx, request: NewRequest, seen: Seen, agreed?: boolean): unknown }
 interface Input extends NewRequest { readonly consent: Key }
 
 const notAgreed = () => new Refusal("not-agreed", startRequest.refuses["not-agreed"]);
@@ -36,7 +36,7 @@ export function starting<Seen extends { readonly terms: Terms }>(context: Contex
     do(tx: Tx, input: unknown, { seen, rule }: { readonly seen: Seen; readonly rule: Rule }) {
       const asked = input as Input, { ask, until } = asked;
       check(asked, { terms: seen.terms, rule }, tx);
-      create.do(tx, { ask, until }, seen);
+      create.do(tx, { ask, until }, seen, true);
     },
   };
 }
