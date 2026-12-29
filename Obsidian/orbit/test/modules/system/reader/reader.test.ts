@@ -247,19 +247,22 @@ test("system.guide-reader: settings groups carry features for How this works whi
     assert.ok(headedGroups.length > 0, "headed settings groups carry their feature IDs");
 
     const soloHelp = createGuideHelp(() => ({ workspace: "solo" }), async () => {});
+    assert.equal(soloHelp.find(["inbox.open"]), null);
+    assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "startup inbox must not unpack guide data");
     const exportGroup = headedGroups.find(g => g.id === "writing/export");
     assert.ok(exportGroup, "writing/export headed settings group exists");
-    const exportLink = await soloHelp.resolve(exportGroup!.features!);
+    const exportLink = soloHelp.find(exportGroup!.features!);
     assert.ok(exportLink && exportLink.page === "export" && exportLink.section === "page", "writing/export settings group resolves to export#page");
 
     const commentsAdvGroup = headedGroups.find(g => g.id === "writing/comments");
     assert.ok(commentsAdvGroup, "writing/comments headed group exists");
-    assert.equal(await soloHelp.resolve(commentsAdvGroup!.features!), null, "unowned advanced feature group hides How this works");
+    assert.equal(soloHelp.find(commentsAdvGroup!.features!), null, "unowned advanced feature group hides How this works");
 
     // Plain feature and unwritten feature return null via GuideHelp
-    assert.equal(await soloHelp.resolve(["inbox.open"]), null, "unwritten page hides How this works");
+    assert.equal(soloHelp.find(["inbox.open"]), null, "unwritten page hides How this works");
+    assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "settings must not unpack guide data");
     const meta = await loadGuideMeta();
-    assert.equal(await soloHelp.resolve([meta.plain[0]!]), null, "plain feature hides How this works");
+    assert.equal(soloHelp.find([meta.plain[0]!]), null, "plain feature hides How this works");
 
     // Settings search does not list guide pages
     const search = finder({
@@ -302,7 +305,7 @@ test("system.guide-reader: gzip + base64 pack round-trip works through Web Decom
   };
   const rawBody = { pages: { start: { en: "# Start\n\nHello", zh: "# 开始\n\n你好" } }, drawings: {} };
   const encode = (v: unknown) => gzipSync(Buffer.from(JSON.stringify(v), "utf8"), { level: 9 }).toString("base64");
-  setGuidePackForTest({ v: 1, meta: encode(rawMeta), body: encode(rawBody) });
+  setGuidePackForTest({ v: 1, owners: {}, meta: encode(rawMeta), body: encode(rawBody) });
   try {
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 });
     const meta = await loadGuideMeta();

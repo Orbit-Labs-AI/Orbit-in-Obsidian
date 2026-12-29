@@ -47,7 +47,11 @@ export interface GuideBody {
   readonly drawings: Readonly<Record<string, string>>;
 }
 
+export type GuideOwner = readonly [page: string, section: string, audience: GuideAudience];
+export type GuideOwners = Readonly<Record<string, readonly GuideOwner[]>>;
+
 export interface PackedGuide {
+  readonly owners: GuideOwners;
   readonly v: 1;
   readonly meta: string;
   readonly body: string;
@@ -75,8 +79,6 @@ export type GuideResolution =
 export interface GuideOwnerLink {
   readonly page: string;
   readonly section: string;
-  readonly title: GuideBilingual;
-  readonly heading: GuideBilingual;
 }
 
 export interface GuideSearchHit {
@@ -101,6 +103,5 @@ export interface GuideDeviceHotkeys {
 
 export interface GuideHelp {
   find(features: readonly string[]): GuideOwnerLink | null;
-  resolve(features: readonly string[]): Promise<GuideOwnerLink | null>;
   open(target: GuideTarget, event?: unknown): Promise<void>;
 }

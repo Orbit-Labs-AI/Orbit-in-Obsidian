@@ -5,7 +5,9 @@ import type {
   GuideGroup,
   GuideLanguage,
   GuideMeta,
+  GuideOwner,
   GuideOwnerLink,
+  GuideOwners,
   GuidePageMeta,
   GuideReadablePage,
   GuideResolution,
@@ -47,6 +49,38 @@ function audienceRank(audience: GuideAudience): number {
   return audience === "maintainer" ? 2 : audience === "team" ? 1 : 0;
 }
 
+export function guideOwners(meta: GuideMeta): GuideOwners {
+  const owners: Record<string, GuideOwner[]> = Object.create(null);
+  const written = new Set(meta.written);
+  const plain = new Set(meta.plain);
+  const groups = new Map(meta.groups.map(group => [group.id, group.for]));
+  for (const page of meta.pages) {
+    if (!written.has(page.id)) continue;
+    const group = groups.get(page.group);
+    if (!group) continue;
+    for (const section of page.sections) {
+      const audience = audienceRank(group) > audienceRank(section.for) ? group : section.for;
+      const owner: GuideOwner = [page.id, section.id, audience];
+      for (const feature of section.owns) {
+        if (!plain.has(feature)) (owners[feature] ??= []).push(owner);
+      }
+    }
+  }
+  return owners;
+}
+
+export function guideOwnerFor(owners: GuideOwners, env: GuideWhenEnv, features: readonly string[]): GuideOwnerLink | null {
+  let best: GuideOwner | undefined;
+  for (const feature of features) {
+    if (!Object.hasOwn(owners, feature)) continue;
+    for (const candidate of owners[feature]!) {
+      if (best && audienceRank(best[2]) >= audienceRank(candidate[2])) continue;
+      if (matchesGuideWhen(audienceWhen(candidate[2]), env)) best = candidate;
+    }
+  }
+  return best ? { page: best[0], section: best[1] } : null;
+}
+
 function pageModules(page: GuidePageMeta, sections: readonly GuideSection[]): readonly string[] {
   const found = new Set<string>();
   for (const section of sections) {
@@ -74,7 +108,7 @@ export interface GuideAccess {
 
 export function guideAccess(meta: GuideMeta, env: GuideWhenEnv): GuideAccess {
   const written = new Set(meta.written);
-  const plain = new Set(meta.plain);
+  let owners: GuideOwners | undefined;
   const groupById = new Map(meta.groups.map(g => [g.id, g]));
   const pageById = new Map(meta.pages.map(p => [p.id, p]));
 
@@ -167,32 +201,8 @@ export function guideAccess(meta: GuideMeta, env: GuideWhenEnv): GuideAccess {
     return { kind: "page", page, ...(section ? { section } : {}) };
   };
 
-  const ownerFor = (features: readonly string[]): GuideOwnerLink | null => {
-    let best: { readonly link: GuideOwnerLink; readonly rank: number; readonly order: number } | null = null;
-    for (let i = 0; i < features.length; i++) {
-      const feature = features[i]!;
-      if (plain.has(feature)) continue;
-      for (const page of visiblePages()) {
-        for (const section of visibleSections(page)) {
-          if (!section.owns.includes(feature)) continue;
-          const rank = audienceRank(section.for);
-          if (!best || rank > best.rank || (rank === best.rank && i < best.order)) {
-            best = {
-              rank,
-              order: i,
-              link: {
-                page: page.id,
-                section: section.id,
-                title: { en: page.en, zh: page.zh },
-                heading: { en: section.en, zh: section.zh },
-              },
-            };
-          }
-        }
-      }
-    }
-    return best?.link ?? null;
-  };
+  const ownerFor = (features: readonly string[]): GuideOwnerLink | null =>
+    guideOwnerFor(owners ??= guideOwners(meta), env, features);
 
   const readPage = (body: GuideBody, pageId: string, language: GuideLanguage, section?: string): GuideReadablePage | null => {
     const resolved = resolveTarget({ page: pageId, section }, language);

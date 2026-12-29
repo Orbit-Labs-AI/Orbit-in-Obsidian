@@ -1,63 +1,21 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { build } from "esbuild";
-import { readFile } from "node:fs/promises";
-import { hostPackages } from "../../../../scripts/policy.ts";
-import { emptyPackedGuide, packGuide } from "../../../../scripts/guide-pack.ts";
+import { join } from "node:path";
+import { emptyPackedGuide } from "../../../../scripts/guide-pack.ts";
 import { openOrbitApp } from "../../../e2e/app.ts";
-import { Hand, installWith, walk } from "../../../e2e/hand.ts";
+import { Hand, installWith, sampleBundle, walk } from "../../../e2e/hand.ts";
 
-const packageDir = resolve(import.meta.dirname, "../../../..");
-const repoRoot = resolve(packageDir, "../..");
+const sample = "../../test/modules/system/reader/sample.ts";
 const shotsDir = process.argv[2] ?? process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
 if (shotsDir) console.log(`[shots] ${shotsDir}`);
 const FORBIDDEN_SOLO = /\b(?:colleague|teammate|share tasks|team space)\b|同事|团队空间/i;
-
-async function buildSampleBundle(withPack: boolean): Promise<Uint8Array> {
-  const registry = join(packageDir, "src/modules/index.ts");
-  const samplePath = "../../test/modules/system/reader/sample.ts";
-  const packed = withPack ? packGuide(repoRoot) : emptyPackedGuide();
-  const { outputFiles } = await build({
-    absWorkingDir: packageDir,
-    entryPoints: ["src/main.ts"],
-    bundle: true,
-    platform: "browser",
-    format: "cjs",
-    target: "es2022",
-    minify: true,
-    write: false,
-    outdir: "x",
-    supported: { "dynamic-import": false },
-    external: [...hostPackages, "electron", "node:*"],
-    define: { ORBIT_WORKERS: "{}", ORBIT_GUIDE: JSON.stringify(packed) },
-    plugins: [{
-      name: "sample",
-      setup: it => {
-        it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({
-          contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`,
-          loader: "js",
-        }));
-        it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) =>
-          path === registry && !suffix
-            ? {
-                contents: `import { modules as given } from ${JSON.stringify(samplePath)}; import { modules as own } from "./index.ts?own"; export const modules = [...own, ...given]; export const loadExport = () => import("./export/index.ts");`,
-                resolveDir: join(packageDir, "src/modules"),
-                loader: "ts",
-              }
-            : undefined);
-      },
-    }],
-  });
-  return outputFiles[0]!.contents;
-}
 
 const session = await openOrbitApp({
   name: "guide-walk",
   deadlineMs: 170_000,
   seedFiles: { "Notes/Welcome.md": "# Welcome\n\nA solo vault for checking the offline Guide.\n" },
 });
-await installWith(session.pluginDir, "../../test/modules/system/reader/sample.ts", "modules", true);
+await installWith(session.pluginDir, sample, "modules", true);
 
 const hand = new Hand(
   (method, params) => session.host.cdp!.send(method, params),
@@ -93,6 +51,7 @@ step("opening Guide from General in Settings closes Settings, shows top 3 pages 
     [...document.querySelectorAll<HTMLElement>(".modal.mod-settings button, .modal.mod-settings [role='button']")]
       .some(el => /Open the guide|打开指南/.test(el.innerText.trim() || el.getAttribute("aria-label") || "")));
 
+  assert.deepEqual(await hand.run(() => (window as any).__orbitGuideUnpackCounts?.()), { meta: 0, body: 0 }, "General keeps the Guide packed");
   const began = Date.now();
   await hand.press("Open the guide in General settings", "Open the guide");
   await hand.until("Guide home renders with Start here", () =>
@@ -246,9 +205,14 @@ step("How this works appears beside Export in Settings and opens export#page", a
 });
 
 step("measure plugin start time before and after packing the guide", async () => {
-  const [withoutPack, withPack] = await Promise.all([buildSampleBundle(false), buildSampleBundle(true)]);
+  const withoutPack = await sampleBundle(sample, "modules", true, { minify: true, guide: emptyPackedGuide() });
+  const withPack = await sampleBundle(sample, "modules", true, { minify: true });
   const measure = async (bundle: Uint8Array): Promise<number> => {
-    await hand.run(async () => { await (window as any).app.plugins.disablePlugin("orbit"); });
+    await hand.run(async () => {
+      const app = (window as any).app;
+      app.workspace.detachLeavesOfType("orbit-system.guide-view");
+      await app.plugins.disablePlugin("orbit");
+    });
     await writeFile(join(session.pluginDir, "main.js"), bundle);
     const ms = await hand.run(async () => {
       const t0 = performance.now();
@@ -257,6 +221,7 @@ step("measure plugin start time before and after packing the guide", async () =>
         if ((window as any).app?.plugins?.plugins?.orbit?.running) break;
         await new Promise(r => setTimeout(r, 10));
       }
+      if (!(window as any).app.plugins.plugins.orbit?.running) throw new Error("Orbit did not start");
       return Math.round(performance.now() - t0);
     });
     return ms;

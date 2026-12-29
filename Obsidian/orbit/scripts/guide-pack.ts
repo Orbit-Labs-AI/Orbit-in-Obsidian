@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
+import { guideOwners } from "../src/shared/guide/audience.ts";
 import type { GuideBody, GuideMeta, GuidePageMeta, GuidePageText, PackedGuide } from "../src/shared/guide/types.ts";
 import type { PagesBook } from "./docs/types.ts";
 
@@ -23,7 +24,7 @@ export function emptyPackedGuide(): PackedGuide {
     written: [],
   };
   const body: GuideBody = { pages: {}, drawings: {} };
-  return { v: 1, meta: compressJson(meta), body: compressJson(body) };
+  return { v: 1, owners: {}, meta: compressJson(meta), body: compressJson(body) };
 }
 
 export function guideInputFiles(repoRoot: string): string[] {
@@ -103,6 +104,7 @@ export function packGuide(repoRoot: string): PackedGuide {
   const body: GuideBody = { pages: pagesText, drawings };
   return {
     v: 1,
+    owners: guideOwners(meta),
     meta: compressJson(meta),
     body: compressJson(body),
   };
@@ -111,5 +113,5 @@ export function packGuide(repoRoot: string): PackedGuide {
 if (import.meta.main) {
   const root = resolve(import.meta.dirname, "../../..");
   const packed = packGuide(root);
-  console.log(`guide-pack: meta=${packed.meta.length} chars, body=${packed.body.length} chars, total=${JSON.stringify(packed).length} bytes`);
+  console.log(`guide-pack: meta=${packed.meta.length} chars, body=${packed.body.length} chars, total=${Buffer.byteLength(JSON.stringify(packed))} bytes`);
 }

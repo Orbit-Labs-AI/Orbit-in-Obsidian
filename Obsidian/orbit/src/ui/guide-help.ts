@@ -1,5 +1,5 @@
-import { guideAccess, type GuideHelp, type GuideTarget, type GuideWhenEnv } from "../shared/guide/index.ts";
-import { guideMetaVersion, loadGuideMeta, peekGuideMeta } from "./guide-pack.ts";
+import { guideOwnerFor, type GuideHelp, type GuideTarget, type GuideWhenEnv } from "../shared/guide/index.ts";
+import { packedGuideOwners } from "./guide-pack.ts";
 
 export type { GuideHelp };
 
@@ -9,23 +9,9 @@ export function createGuideHelp(
 ): GuideHelp {
   return {
     find(features) {
-      guideMetaVersion.value;
-      if (!features.length) return null;
+      const owners = packedGuideOwners();
       const env = readEnv();
-      if (!env) return null;
-      const meta = peekGuideMeta();
-      if (!meta) {
-        void loadGuideMeta().catch(() => {});
-        return null;
-      }
-      return guideAccess(meta, env).ownerFor(features);
-    },
-    async resolve(features) {
-      if (!features.length) return null;
-      const env = readEnv();
-      if (!env) return null;
-      const meta = await loadGuideMeta();
-      return guideAccess(meta, env).ownerFor(features);
+      return owners && env ? guideOwnerFor(owners, env, features) : null;
     },
     open,
   };

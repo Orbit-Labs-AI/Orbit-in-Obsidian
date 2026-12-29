@@ -139,32 +139,24 @@ export function createObsidianSettingsTab(
       ...(group.heading && features?.length && options.guide ? {
         extraButtons: [btn => {
           const placeholder = btn.extraSettingsEl;
-          const hostEl = placeholder.parentElement;
-          placeholder.style.display = "none";
-          if (disposed || !hostEl) {
+          const link = !disposed && options.guide!.find(features);
+          if (!link) {
             placeholder.remove();
             return;
           }
-          void options.guide!.resolve(features).then(link => {
-            if (disposed || !hostEl || !hostEl.isConnected) return;
-            if (!link) {
-              placeholder.remove();
-              return;
-            }
-            const doc = hostEl.ownerDocument;
-            const button = doc.createElement("button");
-            button.type = "button";
-            button.className = "orbit orbit-button orbit-guide-help";
-            button.dataset.tone = "quiet";
-            button.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
-            button.addEventListener("click", event => {
-              event.preventDefault();
-              event.stopPropagation();
-              (manager() as { close?(): void } | undefined)?.close?.();
-              void options.guide!.open({ page: link.page, section: link.section }, event);
-            });
-            placeholder.replaceWith(button);
-          }, () => { placeholder.remove(); });
+          const doc = placeholder.ownerDocument;
+          const button = doc.createElement("button");
+          button.type = "button";
+          button.className = "orbit orbit-button orbit-guide-help";
+          button.dataset.tone = "quiet";
+          button.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
+          button.addEventListener("click", event => {
+            event.preventDefault();
+            event.stopPropagation();
+            (manager() as { close?(): void } | undefined)?.close?.();
+            void options.guide!.open({ page: link.page, section: link.section }, event);
+          });
+          placeholder.replaceWith(button);
         }],
       } : {}),
       items: group.rows.map(toItem),

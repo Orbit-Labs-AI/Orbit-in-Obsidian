@@ -39,7 +39,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     return screen;
   };
 
-  test("system.guide-reader: Advanced in a dialog lazily unpacks meta and shows How this works only for written non-plain solo-visible features (with planted fault)", {
+  test("system.guide-reader: Advanced in a dialog leaves the guide packed and shows How this works only for written non-plain solo-visible features (with planted fault)", {
     tags: ["system.guide-reader"],
   }, async () => {
     const screen = await openPage();
@@ -67,10 +67,6 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
                 h.createElement("p", null, "Inside advanced")),
             ),
           );
-          for (let i = 0; i < 40; i++) {
-            if (box.querySelector(".orbit-advanced-help button")) break;
-            await new Promise(r => setTimeout(r, 25));
-          }
           const btn = box.querySelector<HTMLButtonElement>(".orbit-advanced-help button");
           const label = btn?.textContent?.trim() ?? null;
           if (btn) btn.click();
@@ -100,7 +96,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
       });
 
       assert.deepEqual(result.beforeCounts, { meta: 0, body: 0 }, "no unpack before Advanced renders");
-      assert.deepEqual(result.afterFirstCounts, { meta: 1, body: 0 }, "Advanced unpacks only meta, never body");
+      assert.deepEqual(result.afterFirstCounts, { meta: 0, body: 0 }, "Advanced must not unpack the guide");
       assert.equal(result.writtenDialog, "How this works");
       assert.deepEqual(result.opened, [{ page: "tasks", section: "write" }]);
       assert.equal(result.plainDialog, null, "plain feature hides How this works");
@@ -131,10 +127,6 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
           const mounted = h.mount(host, box, () =>
             h.withSurfacePlace(surface, h.createElement(h.EmptyState, { reason: ["空", "Nothing here yet"], ...props })),
           );
-          for (let i = 0; i < 40; i++) {
-            if (box.textContent?.includes("How this works")) break;
-            await new Promise(r => setTimeout(r, 20));
-          }
           const buttons = [...box.querySelectorAll<HTMLButtonElement>(".orbit-empty-state-exits button")].map(b => b.textContent?.trim() ?? "");
           const helpBtn = [...box.querySelectorAll<HTMLButtonElement>(".orbit-empty-state-exits button")].find(b => b.textContent?.trim() === "How this works");
           if (helpBtn && props.clickHelp) helpBtn.click();
@@ -161,9 +153,10 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         const plainFeature = await runCase({}, { kind: "view", features: ["card.show"] });
         const unwrittenFeature = await runCase({}, { kind: "view", features: ["inbox.open"] });
 
-        return { zeroExits, twoExits, threeExits, filteredKind, inlineDensity, plainFeature, unwrittenFeature, opened };
+        return { zeroExits, twoExits, threeExits, filteredKind, inlineDensity, plainFeature, unwrittenFeature, opened, counts: h.guideUnpackCounts() };
       });
 
+      assert.deepEqual(result.counts, { meta: 0, body: 0 }, "empty views at startup must not unpack the guide");
       assert.deepEqual(result.zeroExits, ["How this works"]);
       assert.deepEqual(result.opened, [{ page: "tasks", section: "write" }]);
       assert.deepEqual(result.twoExits, ["Create", "Import", "How this works"], "appended as last exit when fewer than 3 exits");

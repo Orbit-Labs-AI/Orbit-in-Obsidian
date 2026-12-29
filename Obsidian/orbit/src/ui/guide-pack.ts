@@ -1,4 +1,3 @@
-import { signal } from "@preact/signals";
 import type { GuideBody, GuideMeta, PackedGuide } from "../shared/guide/index.ts";
 
 declare const ORBIT_GUIDE: PackedGuide | undefined;
@@ -20,8 +19,6 @@ let bodyPromise: Promise<GuideBody> | null = null;
 let metaUnpacks = 0;
 let bodyUnpacks = 0;
 
-export const guideMetaVersion = signal(0);
-
 function currentPack(): PackedGuide | undefined {
   if (overridePack !== undefined) return overridePack ?? undefined;
   return typeof ORBIT_GUIDE !== "undefined" ? ORBIT_GUIDE : undefined;
@@ -39,8 +36,8 @@ async function gunzipBase64(base64: string): Promise<string> {
   return text;
 }
 
-export function peekGuideMeta(): GuideMeta | null {
-  return metaValue;
+export function packedGuideOwners(): PackedGuide["owners"] | undefined {
+  return currentPack()?.owners;
 }
 
 export function guideUnpackCounts(): { readonly meta: number; readonly body: number } {
@@ -59,7 +56,6 @@ export function loadGuideMeta(): Promise<GuideMeta> {
     metaPromise = gunzipBase64(pack.meta)
       .then(raw => {
         metaValue = JSON.parse(raw) as GuideMeta;
-        guideMetaVersion.value += 1;
         return metaValue;
       })
       .catch(error => {
@@ -100,5 +96,4 @@ export function setGuidePackForTest(packed: PackedGuide | null | undefined): voi
   bodyPromise = null;
   metaUnpacks = 0;
   bodyUnpacks = 0;
-  guideMetaVersion.value += 1;
 }
