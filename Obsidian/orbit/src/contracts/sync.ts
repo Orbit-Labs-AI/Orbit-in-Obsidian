@@ -293,7 +293,6 @@ export const syncChoose = operation({
   output: shape({ accepted: flag() }),
   says: ({ path, action }, language) => heldActions[action][language] + (language === "zh" ? "：" : ": ") + path,
   example: { input: { path: "Plan.md", version: "reviewed", action: "send" } },
-  replaces: ["team/orbit-sync/operation/sync.access"],
 });
 
 export const editing = collection({
