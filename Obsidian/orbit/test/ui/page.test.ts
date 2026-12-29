@@ -1,6 +1,7 @@
 import { provePages } from "./kit/pages.ts";
 import { above } from "./proofs/above.ts";
 import { actions } from "./proofs/actions.ts";
+import { charts } from "./proofs/charts.ts";
 import { confirms } from "./proofs/confirm.ts";
 import { dialog } from "./proofs/dialog.ts";
 import { fields } from "./proofs/fields.ts";
@@ -10,6 +11,7 @@ import { facts } from "./proofs/facts.ts";
 import { layers } from "./proofs/layers.ts";
 import { list } from "./proofs/list.ts";
 import { mistakes } from "./proofs/mistakes.ts";
+import { pages } from "./proofs/page.ts";
 import { parts } from "./proofs/parts.ts";
 import { patterns } from "./proofs/patterns.ts";
 import { places } from "./proofs/places.ts";
@@ -21,4 +23,4 @@ import { tones } from "./proofs/tones.ts";
 import { windows } from "./proofs/window.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ above, confirms, windows, toasts, folds, actions, words, sizes, tones, dialog, fields, layers, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });
+provePages({ above, confirms, windows, toasts, folds, actions, charts, words, sizes, tones, dialog, fields, layers, pages, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });
