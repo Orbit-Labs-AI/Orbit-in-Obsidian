@@ -52,7 +52,7 @@ For a plugin-only ZIP, use the checksum commands above with its actual filename 
 
 ## Verify that installation worked
 
-Close Settings. If **Orbit is ready** appears, choose an appearance and select **Start**. Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux. Run **Open the board**, create a test task and check that it returns after restarting Obsidian. Orbit stores its records in `Orbit-Ob/` at the vault root. Your notes stay in Markdown.
+Close Settings. Orbit starts right away without changing your theme (if **Orbit is ready** appears for a setting that needs your choice, select **Start**). Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux. Run **Open the board**, create a test task and check that it returns after restarting Obsidian. Orbit stores its records in `Orbit-Ob/` at the vault root. Your notes stay in Markdown.
 
 ## Install on iPhone and iPad
 
