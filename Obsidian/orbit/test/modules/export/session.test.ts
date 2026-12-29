@@ -78,6 +78,8 @@ describe("one export to PDF", () => {
       await world.settle(400);
       session.options.text("theme").value = "app";
       first.open();
+      await world.settle(10);
+      assert.equal(session.failed.value, null);
       await world.settle(1000);
       assert.deepEqual([session.failed.value, session.printed.value?.info.pages], [null, 3]);
       world.onBuild = () => { throw new Error("Printing took too long."); };

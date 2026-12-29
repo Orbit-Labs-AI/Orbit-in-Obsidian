@@ -336,6 +336,7 @@ try {
   await hostNew.launch();
   await hostNew.openVault();
   await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 960, deviceScaleFactor: 1, mobile: false });
+  await hostNew.eval(() => { window.localStorage.setItem("language", "zh"); });
   const enNew = await hostNew.enablePlugins(["orbit"]);
   assert.deepEqual(enNew.errors, {}, JSON.stringify(enNew));
   await hostNew.waitFor(() => Boolean(window.app?.plugins?.plugins?.orbit?.exportPdf && window.app.commands.commands["orbit:export.open"]), [], { timeout: 30_000, label: "orbit loaded" });
@@ -359,7 +360,6 @@ try {
   );
 
   await hostNew.eval(async () => {
-    window.localStorage.setItem("language", "zh-CN");
     const mod = window.app.plugins.plugins.orbit.exportPdf;
     mod.settings.pageSize = "A4";
     mod.settings.landscape = false;
@@ -367,7 +367,6 @@ try {
     mod.settings.headerLeft = "";
     mod.choose({ replaceBuiltin: true, customCss: "" });
     mod.settings.openAfterExport = false;
-    await mod.saveSettings();
   });
   check(
     "Saving Orbit settings never touches legacy orbit-pdf/data.json",
