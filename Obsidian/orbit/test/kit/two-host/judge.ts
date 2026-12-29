@@ -1,9 +1,9 @@
 import { journeys } from "./journeys.ts";
 import type {
-  AdapterName, BlameLine, Capability, Comment, CommentThreadRead, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
 } from "./types.ts";
 
-export type { AdapterName, BlameLine, Capability, Comment, CommentThreadRead, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace };
+export type { AdapterName, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace };
 export const sides = ["here", "mini"] as const;
 
 type Fields = Record<string, unknown>;
@@ -85,8 +85,29 @@ function isNotesMap(value: unknown): value is Record<string, string> {
   return Object.values(value as Fields).every(isText);
 }
 
+function isConflictLook(value: unknown): boolean {
+  if (value === undefined) return true;
+  const { total, conflict, first, second, current, allowed, dialog, choice, error } = fields(value);
+  if (!isInt(total)) return false;
+  if (conflict !== undefined && !isText(conflict)) return false;
+  if (first !== undefined && !isText(first)) return false;
+  if (second !== undefined && !isText(second)) return false;
+  if (current !== undefined && !isText(current)) return false;
+  if (allowed !== undefined && !isTexts(allowed)) return false;
+  if (error !== undefined && !isText(error)) return false;
+  if (dialog !== undefined) {
+    const entry = fields(dialog);
+    if (!isBool(entry.shown) || !isTexts(entry.halves)) return false;
+  }
+  if (choice !== undefined) {
+    const entry = fields(choice);
+    if (![entry.chosen, entry.wording].every(isText) || !isBool(entry.dialogClosed) || !isInt(entry.afterTotal)) return false;
+  }
+  return true;
+}
+
 function isLook(value: unknown): value is Look {
-  const { threads, comments, shown, shownComments, commentThreads, note, noteShown, blame, places, conflictCards, sync, vaultFiles, notes, tasks, decisions } = fields(value);
+  const { threads, comments, shown, shownComments, commentThreads, note, noteSha256, noteBytes, noteShown, blame, places, conflictCards, conflict, sync, vaultFiles, notes, tasks, decisions } = fields(value);
   return (
     isInt(threads) &&
     Array.isArray(comments) && comments.every(isComment) &&
@@ -94,10 +115,13 @@ function isLook(value: unknown): value is Look {
     (shownComments === undefined || (Array.isArray(shownComments) && shownComments.every(isVisibleComment))) &&
     (commentThreads === undefined || (Array.isArray(commentThreads) && commentThreads.every(isCommentThreadRead))) &&
     isText(note) &&
+    (noteSha256 === undefined || isText(noteSha256)) &&
+    (noteBytes === undefined || isInt(noteBytes)) &&
     (noteShown === undefined || isText(noteShown)) &&
     Array.isArray(blame) && blame.every(isBlameLine) &&
     Array.isArray(places) && places.every(isWordingPlace) &&
     isTexts(conflictCards) &&
+    isConflictLook(conflict) &&
     isSyncSnapshot(sync) &&
     (vaultFiles === undefined || (Array.isArray(vaultFiles) && vaultFiles.every(isVaultFileEntry))) &&
     (notes === undefined || isNotesMap(notes)) &&
@@ -119,7 +143,7 @@ function isChecks(value: unknown): value is ReportChecks {
 }
 
 function isReport(value: unknown): value is Report {
-  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, looks, checks, unproven } = fields(value);
+  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, looks, checks, unproven, shots } = fields(value);
   if (
     ![run, pair, seed, person, machine].every(isText) ||
     (personId !== undefined && !isNonEmpty(personId)) ||
@@ -128,7 +152,8 @@ function isReport(value: unknown): value is Report {
     !isBool(ownApp) ||
     (adapter !== undefined && (!isText(adapter) || !ADAPTERS.has(adapter))) ||
     !isChecks(checks) ||
-    (unproven !== undefined && (!Array.isArray(unproven) || !unproven.every(isUnprovenGap)))
+    (unproven !== undefined && (!Array.isArray(unproven) || !unproven.every(isUnprovenGap))) ||
+    (shots !== undefined && !isTexts(shots))
   ) {
     return false;
   }
