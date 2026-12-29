@@ -7,15 +7,15 @@ import { contract, implement, resolveConflict, undo, updateSettings, type Eye, t
 import { Hub } from "../../../kit/world/carriers.ts";
 import { World } from "../../../kit/world/world.ts";
 import { VaultDevice } from "../../document/harness.ts";
-import { conflictRule, records } from "../../../../src/modules/sync/conflict/records.ts";
+import { conflictRule, receiptKey, records } from "../../../../src/modules/sync/conflict/records.ts";
 import {
   conflictCollections, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter, recordConflict,
   type ConflictChoice, type ConflictIssue, type ConflictLedger,
 } from "../../../../src/contracts/conflict.ts";
 
 test("only the exact in-flight request can name a proposal, not a second call with the same ID", { tags: ["sync.conflict-records"] }, () => {
-  const key = Object.freeze({ conflict: "conflict:one" });
   for (const op of [recordConflict, keepConflictReceipt]) {
+    const key = Object.freeze({ conflict: "conflict:one", step: op === recordConflict ? "open" : "prepared" });
     assert.ok(op.input.check(key, "") === key);
     assert.ok(op.input.check({ ...key }, "") !== key);
     assert.equal(op.input.check({ ...key, choice: { take: "first" } }).ok, false);
@@ -59,7 +59,8 @@ async function open(t: TestContext, world = new World(), person = "ada", team = 
   ];
   const device = new VaultDevice(world, modules, person);
   if (team) {
-    const setup = device.setup.bind(device);
+    const setup = device.setup.bind(device), host = device.host.bind(device);
+    device.host = () => ({ ...host(), privacy: { tell() {} } });
     device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Team" }, environment: { role: "maintainer" } });
   }
   device.vault.seed(path, "Tue");
@@ -83,10 +84,28 @@ async function open(t: TestContext, world = new World(), person = "ada", team = 
   return { device, orbit, me, ledger, local, reads: () => reads, revoke: () => { visible = false; }, list, wait, create, prepare, saved, choose };
 }
 
+test("a new private question and its decision never appear in the team log", { tags: ["sync.conflict-records"] }, async t => {
+  const { ledger, wait, me, device, list, choose } = await open(t, new World(), "ada", true);
+  const target = "Private/Draft.md";
+  await wait(ledger.save({ conflict, path: target, issue: sample(), private: true }, me));
+  assert.equal((await list()).entries[0]?.path, target);
+  assert.equal(me.get(conflicts, conflict)?.$.private, true);
+  await choose(choice);
+  assert.ok(device.local.names("private/log/").some(name => device.local.peek(name)?.includes(target)));
+  assert.ok(!device.disk.names("log/").some(name => device.disk.peek(name)?.includes(conflict)));
+});
+
+test("receipt steps and ledger decisions have distinct inputs for retries", { tags: ["sync.conflict-records"] }, () => {
+  assert.ok(recordConflict.input.check({ conflict, step: "open" }).ok);
+  assert.ok(recordConflict.input.check({ conflict, step: "choose" }).ok);
+  assert.ok(keepConflictReceipt.input.check({ conflict, step: "prepared" }).ok);
+  assert.ok(keepConflictReceipt.input.check({ conflict, step: "saved" }).ok);
+});
+
 test("a replay keeps one immutable question, while different evidence or a forged or out-of-order save fails", { tags: ["sync.conflict-records"] }, async t => {
   const { me, ledger, wait, list, create, prepare, saved } = await open(t);
   const first = create();
-  const fake = wait(me.call(recordConflict, Object.freeze({ conflict })));
+  const fake = wait(me.call(recordConflict, Object.freeze({ conflict, step: "open" as const })));
   await assert.rejects(fake, { code: "denied" });
   await first;
   const { revision } = await wait(ledger.find(conflict, me));
@@ -95,7 +114,7 @@ test("a replay keeps one immutable question, while different evidence or a forge
   await assert.rejects(create({ ...sample(), base: "different" }), { code: "stale" });
   assert.equal(me.get(conflicts, conflict)?.$.revision, revision);
   assert.equal((await list()).total, 1);
-  await assert.rejects(wait(me.call(keepConflictReceipt, { conflict })), { code: "denied" });
+  await assert.rejects(wait(me.call(keepConflictReceipt, { conflict, step: "prepared" })), { code: "person-only" });
   await assert.rejects(saved(), { code: "stale" });
   await assert.rejects(wait(ledger.save({ conflict, revision, choice }, me)), { code: "stale" });
   await prepare();
@@ -165,7 +184,7 @@ test("local Pages evidence never reaches a teammate, an agent or the shared log,
   await assert.rejects(wait(ledger.save({ conflict, path, issue: { ...sample(), first: { ...sample().first, copy: { path: "Private/copy.md", sum: "A" } } } }, me)));
   for (const stage of ["prepared", "saved"] as const) await wait(ledger.keep(entry.conflict, { intent: intent(choice), stage }, me));
   assert.equal((await list()).total, 0);
-  assert.equal(me.get(conflictReceipts, entry.conflict)?.stage, "saved");
+  assert.equal(me.get(conflictReceipts, receiptKey(entry.conflict))?.stage, "saved");
   assert.equal([...me.all(conflicts)].length, 0);
   assert.ok(!device.disk.names().some(name => device.disk.peek(name)?.includes("unsent")));
   local[0] = local[0]!.replace("later", "newer");
@@ -238,7 +257,7 @@ test("a prepared receipt is bound to this actor, target and revision and cannot 
   device.vault.rename(path, "Archive/Plan.md");
   await wait(orbit.still());
   await assert.rejects(saved(), { code: "stale" });
-  assert.equal(me.get(conflictReceipts, conflict)?.stage, "prepared");
+  assert.equal(me.get(conflictReceipts, receiptKey(conflict))?.stage, "prepared");
 });
 
 test("the saved step survives quitting before the choice without exposing the receipt in the shared log", { tags: ["sync.conflict-records"] }, async t => {
@@ -252,7 +271,7 @@ test("the saved step survives quitting before the choice without exposing the re
   await wait(again.still());
   const { entries } = (await wait(again.me.call(listConflicts, {}))).out;
   assert.equal(entries[0]?.state, "retry");
-  assert.equal(again.me.get(conflictReceipts, conflict)?.stage, "saved");
+  assert.equal(again.me.get(conflictReceipts, receiptKey(conflict))?.stage, "saved");
   assert.ok(!device.disk.names("log/").some(name => device.disk.peek(name)?.includes("exact")));
 });
 

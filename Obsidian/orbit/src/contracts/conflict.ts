@@ -51,13 +51,13 @@ export type ConflictChoice = Of<typeof choice>;
 
 export const conflicts = collection({
   id: "sync.conflicts", feature: "sync.conflict-records", name: { en: "Conflicting versions", zh: "有冲突的版本" },
-  key: { key: shared }, shownAs: "path", fields: { path, issue, choice: maybe(choice) }, oldRights: { choice: [] },
+  key: { key: shared }, shownAs: "path", fields: { path, issue, choice: maybe(choice) }, quiet: ["path", "issue"], oldRights: { choice: [] },
 });
 export const conflictReceipts = collection({
   id: "sync.conflict-receipts", feature: "sync.conflict-safe-choice", place: "device",
   name: { en: "Choices on this device", zh: "本机的冲突选择" },
-  key: { key: conflict }, fields: {
-    intent: shape({ review, choice, before: orNull(sum), after: orNull(sum) }), stage: one("prepared", "saved"), binding: maybe(sum),
+  key: { key: key("conflict-receipt", { en: "Local receipt", zh: "本机保存进度" }) }, fields: {
+    intent: shape({ review, choice, before: orNull(sum), after: orNull(sum) }), stage: one("prepared", "saved"), binding: maybe(sum), actor: maybe(sum),
   },
 });
 export const conflictCollections = [conflictReceipts, conflicts] as const;
@@ -117,17 +117,17 @@ export const recordConflict = operation({
   id: "sync.record-conflict", feature: "sync.conflict-records", does: "write", agent: "may",
   name: saveName,
   what: { en: "Records only a pending comparison or a confirmed save from this device.", zh: "只登记本机正在核对的两版内容或已确认写入的选择。" },
-  input: keepIdentity({ conflict: shared }), writes: [writes(conflicts, { create: true, fields: ["choice"] })],
-  example: { input: { conflict: "conflict:plan" } },
+  input: keepIdentity({ conflict: shared, step: one("open", "choose") }), writes: [writes(conflicts, { create: true, fields: ["choice"] })],
+  example: { input: { conflict: "conflict:plan", step: "open" } },
   says: (_, language) => saveName[language],
 });
 export const keepConflictReceipt = operation({
-  id: "sync.keep-conflict-receipt", feature: "sync.conflict-safe-choice", does: "write", silent: true, agent: "may",
+  id: "sync.keep-conflict-receipt", feature: "sync.conflict-safe-choice", does: "write", silent: true, agent: "never",
   name: { en: "Remember where a choice stopped", zh: "记下选择进行到哪一步" },
   what: { en: "Keeps the pending write on this device so a retry cannot apply it twice.", zh: "在本机记下待完成的写入，避免重试时重复应用。" },
-  input: keepIdentity({ conflict }),
-  writes: [writes(conflictReceipts, { create: true, fields: ["intent", "stage", "binding"] })],
-  example: { input: { conflict: "local-conflict:draft" } },
+  input: keepIdentity({ conflict, step: one("prepared", "saved") }),
+  writes: [writes(conflictReceipts, { create: true, fields: ["intent", "stage", "binding", "actor"] })],
+  example: { input: { conflict: "local-conflict:draft", step: "prepared" } },
 });
 
 const showName = { en: "Review sync conflicts", zh: "查看同步冲突" };
@@ -190,7 +190,7 @@ export const conflictFiles = service<ConflictFiles>("sync.conflict-files", {
 }, ["sync"]);
 
 export type ConflictUpdate =
-  | { readonly conflict: Key<"conflict">; readonly path: string; readonly issue: ConflictIssue }
+  | { readonly conflict: Key<"conflict">; readonly path: string; readonly issue: ConflictIssue; readonly private?: boolean }
   | { readonly conflict: Key<"conflict">; readonly revision: Revision; readonly choice: ConflictChoice };
 
 export interface ConflictLedger {

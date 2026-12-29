@@ -14,8 +14,9 @@ import { legacyConflict } from "./legacy.ts";
 type Row = Rec<typeof conflicts>;
 type Receipt = Values<typeof conflictReceipts>;
 type Found = Awaited<ReturnType<ConflictLedger["find"]>>;
-type Proposal = ConflictUpdate | { conflict: ConflictKey; receipt: Receipt; binding: string; previous: Revision | undefined };
+type Proposal = ConflictUpdate | { conflict: ConflictKey; receipt: Receipt; binding: string; actor: string; previous: Revision | undefined };
 type Local = { key: Key<"local-conflict">; entry: ConflictEntry; issue?: ConflictIssue; binding: string };
+export const receiptKey = (id: ConflictKey): Key<"conflict-receipt"> => `conflict-receipt:${digest(id)}`;
 const denied = () => new Refusal("denied", conflictHelp.denied);
 const stale = () => new Refusal("stale", conflictHelp.changed);
 const waiting = () => new Refusal("waiting", conflictHelp.waiting);
@@ -65,7 +66,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
   function place(row: Pick<Row, "path" | "issue">, eye: Look, personal: boolean) {
     const { file, first, second } = row.issue;
     if (personal && (eye.by.agent || eye.by.person !== context.me)) return;
-    const state = file && register?.about(file);
+    const state = file && register?.about(file, eye);
     if (file && (!state || state.is === "unknown" || !eye.get(registeredFiles, file))) return;
     const path = state && state.is !== "unknown" && state.path || row.path;
     for (const p of [row.path, path, first.copy?.path, second.copy?.path]) {
@@ -74,8 +75,8 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
       if (!privacy || privacy === "unknown" || !personal && privacy !== "shared") return;
     }
     if (state && state.is !== "unknown" && (state.private && !personal || state.key !== file && !eye.get(registeredFiles, state.key))) return;
-    const here = file ? state && (state.is === "here" || state.is === "deleted" && row.issue.kind === "deleted" && !register?.keyOf(path))
-      : !register?.keyOf(path);
+    const here = file ? state && (state.is === "here" || state.is === "deleted" && row.issue.kind === "deleted" && !register?.keyOf(path, eye))
+      : !register?.keyOf(path, eye);
     const missing = [first, second].some(({ copy }) => copy && (!copy.sum || !vault?.get(copy.path)));
     return { path, ready: !!here && !missing };
   }
@@ -102,7 +103,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
     if (!target) return;
     const picks = alternatives(row, eye, solo);
     const stamp = round(row, target.path);
-    const receipt = eye.get(conflictReceipts, row.key);
+    const receipt = eye.get(conflictReceipts, receiptKey(row.key));
     const state = !target.ready || !picks ? "waiting" : picks.length ? "competing" : receipt?.binding === stamp ? "retry" : "open";
     const entry: ConflictEntry = { conflict: row.key, path: target.path, ...evidence(row.issue), round: stamp, state };
     const hideName = (side: ConflictIssue["first"]) => ({ ...side, by: { ...side.by, person: null } });
@@ -111,7 +112,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
   }
 
   function draft(one: Local, eye: Look) {
-    const kept = eye.get(conflictReceipts, one.key);
+    const kept = eye.get(conflictReceipts, receiptKey(one.key));
     if (!kept || kept.binding !== one.binding) return one.entry;
     if (kept.stage !== "saved") return { ...one.entry, state: "retry" as const };
   }
@@ -157,18 +158,19 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
     if ("receipt" in update) throw denied();
     const row = tx.visible.get(conflicts, input.conflict);
     if ("issue" in update) {
-      if (!place(update, tx.visible, false)) throw denied();
-      if (!row) tx.create(conflicts, { path: update.path, issue: update.issue }, { key: input.conflict });
-      else if (row.$.private || !same(row.issue, update.issue) || row.path !== update.path && !row.issue.file) throw stale();
+      const personal = !!update.private;
+      if (!place(update, tx.visible, personal)) throw denied();
+      if (!row) tx.create(conflicts, { path: update.path, issue: update.issue }, { key: input.conflict, private: personal });
+      else if (row.$.private !== personal || !same(row.issue, update.issue) || row.path !== update.path && !row.issue.file) throw stale();
       return;
     }
     if (!row || row.$.revision !== update.revision) throw stale();
     const view = visible(row, tx.visible);
     if (!view) throw denied();
     if (view.entry.state === "waiting") throw waiting();
-    const receipt = tx.visible.get(conflictReceipts, row.key);
+    const receipt = tx.visible.get(conflictReceipts, receiptKey(row.key));
     if (!receipt || receipt.stage !== "saved" || receipt.binding !== view.entry.round ||
-        !same(receipt.intent.choice, update.choice) || !same(receipt.$.last.by, tx.by)) throw stale();
+        !same(receipt.intent.choice, update.choice) || receipt.actor !== digest(canonical(tx.by))) throw stale();
     approved.set(update.choice, (actor, before) => !context.signal.aborted && actor.device === context.device &&
       sameActor(actor, tx.by) && before.key === row.key && before.$.revision === update.revision);
     tx.expect(update.revision);
@@ -179,36 +181,37 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
   function keep(tx: Tx, input: { conflict: ConflictKey }) {
     const update = proposed(tx, input);
     if (!("receipt" in update)) throw denied();
-    const { conflict, receipt: { intent, stage }, binding, previous } = update;
-    const had = tx.visible.get(conflictReceipts, conflict);
+    const { conflict, receipt: { intent, stage }, binding, actor, previous } = update;
+    const key = receiptKey(conflict);
+    const had = tx.visible.get(conflictReceipts, key);
     if (had?.$.revision !== previous) throw stale();
-    if (shared(conflict)) {
-      const row = tx.visible.get(conflicts, conflict);
-      const found = row && visible(row, tx.visible);
-      if (!found || found.entry.round !== binding || found.entry.state === "waiting") throw stale();
-    } else if (!localOwner(tx.by)) throw denied();
-    const matches = had && had.binding === binding && same(had.intent, intent) && same(had.$.last.by, tx.by);
+    const matches = had && had.binding === binding && same(had.intent, intent) && had.actor === actor;
     if (stage === "saved" && !matches) throw stale();
     if (matches && (had.stage === stage || had.stage === "saved")) return;
     if (had && had.binding === binding && !matches) throw stale();
-    const values = { intent, stage, binding };
-    if (!had) tx.create(conflictReceipts, values, { key: conflict });
+    const values = { intent, stage, binding, actor };
+    if (!had) tx.create(conflictReceipts, values, { key });
     else {
       tx.expect(had.$.revision);
-      tx.change(conflictReceipts, conflict, values);
+      tx.change(conflictReceipts, key, values);
     }
   }
 
   async function submit(proposal: Proposal, caller: Speaker) {
     const { by, signal } = caller;
-    const input = Object.freeze({ conflict: proposal.conflict });
-    pending.set(input, { by, proposal });
-    try {
-      if ("receipt" in proposal) await caller.call(keepConflictReceipt, input, { signal });
-      else await caller.call(recordConflict, input as { conflict: Row["key"] }, { signal, ...("revision" in proposal && { expect: proposal.revision }) });
-    } finally {
-      if ("choice" in proposal) approved.delete(proposal.choice);
-      pending.delete(input);
+    if ("receipt" in proposal) {
+      const input = Object.freeze({ conflict: proposal.conflict, step: proposal.receipt.stage });
+      pending.set(input, { by: context.own.by, proposal });
+      try { await context.own.call(keepConflictReceipt, input, { signal }); }
+      finally { pending.delete(input); }
+    } else {
+      const input = Object.freeze({ conflict: proposal.conflict, step: "issue" in proposal ? "open" as const : "choose" as const });
+      pending.set(input, { by, proposal });
+      try { await caller.call(recordConflict, input, { signal, ...("revision" in proposal && { expect: proposal.revision }) }); }
+      finally {
+        if ("choice" in proposal) approved.delete(proposal.choice);
+        pending.delete(input);
+      }
     }
   }
 
@@ -216,7 +219,8 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
     list, find,
     save: (update, caller) => submit("choice" in update ? { ...update, choice: Object.freeze({ ...update.choice }) } : update, caller),
     async keep(conflict, receipt, caller) {
-      const previous = context.get(conflictReceipts, conflict)?.$.revision;
+      if (caller.by.person !== context.me) throw stale();
+      const previous = context.own.get(conflictReceipts, receiptKey(conflict))?.$.revision;
       let binding: string;
       if (shared(conflict)) {
         const row = context.get(conflicts, conflict);
@@ -228,7 +232,8 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
         if (!one?.issue) throw waiting();
         binding = one.binding;
       }
-      await submit({ conflict, receipt, binding, previous }, caller);
+      if (receipt.binding !== undefined && receipt.binding !== binding) throw stale();
+      await submit({ conflict, receipt, binding, actor: digest(canonical(caller.by)), previous }, caller);
     },
   };
   const take: typeof oldConflictWriter.take = (tx, item) => {
