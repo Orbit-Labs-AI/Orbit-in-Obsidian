@@ -417,14 +417,16 @@ test("after a colleague joins, a solo decision stays owned by its creator across
   ]);
 
   const makeDevice = (host: ThisDevice, person: string, team: boolean, name: string, called: string, maintains = false) => {
+    const config = { person, team };
     class RealDevice extends Device {
+      readonly config = config;
       override host() { return { ...super.host(), device: { id: host.id } }; }
       override setup() {
         const base = super.setup();
         return {
           ...base,
-          person,
-          workspace: { kind: team ? "team" as const : "solo" as const, name: team ? "Press" : "" },
+          person: config.person,
+          workspace: { kind: config.team ? "team" as const : "solo" as const, name: config.team ? "Press" : "" },
           ...(maintains ? { environment: { role: "maintainer" as const } } : {}),
           services: [...base.services!, ...deviceServices(host, { name, form: "computer", called })],
         };
@@ -466,19 +468,8 @@ test("after a colleague joins, a solo decision stays owned by its creator across
   assert.equal(openRaw.$.made.device, hostA1.id);
   await world.finish(a1Dev.orbit.close());
 
-  const teamSetup = (device: Device, host: ThisDevice, person: string, name: string, called: string) => {
-    const prev = device.setup.bind(device);
-    device.setup = () => {
-      const base = prev();
-      return {
-        ...base,
-        person,
-        workspace: { kind: "team" as const, name: "Press" },
-        services: [...base.services!.filter(([svc]) => svc.id !== "identity.this-device"), ...deviceServices(host, { name, form: "computer", called })],
-      };
-    };
-  };
-  teamSetup(a1Dev, hostA1, "ann", "Ann Mac", "Ann");
+  a1Dev.config.person = "ann";
+  a1Dev.config.team = true;
 
   const a1 = await startDevice(a1Dev);
   const a2Dev = makeDevice(hostA2, "ann", true, "Ann Pad", "Ann");
@@ -516,11 +507,12 @@ test("after a colleague joins, a solo decision stays owned by its creator across
       }
       await assert.rejects(peer.call(reopenDecision, { decision: decidedA2! }), only("not-owner"));
       await assert.rejects(peer.call(updateDecision, { decision: openKey!, set: { priority: "high" } }), only("not-owner"));
+      const seenDec2 = await peer.get(decidedA2!);
       await assert.rejects(peer.call(archiveDecision, { decisions: [decidedA2!] }), only("not-owner"));
-      await assert.rejects(peer.call(deleteDecision, { decisions: [decidedA2!] }), only("not-owner"));
+      await assert.rejects(peer.call(deleteDecision, { decisions: [decidedA2!] }, { expect: seenDec2.revision }), only("not-owner"));
     }
     const b1OpenUntrusted = await b1.get(openKey!);
-    await assert.rejects(b1.call(vote, { decision: openKey!, wording: b1OpenUntrusted.wording, options: [b1OpenUntrusted.options[1]!.id] }), only("not-voting"));
+    await assert.rejects(b1.call(vote, { decision: openKey!, wording: b1OpenUntrusted.wording, options: [b1OpenUntrusted.options[1]!.id] }, { expect: b1OpenUntrusted.revision }), only("not-voting"));
 
     const turnedOnB1: { decision: DecisionKey; state: string }[] = [];
     b1.me.on(turned, ev => { turnedOnB1.push(ev); });

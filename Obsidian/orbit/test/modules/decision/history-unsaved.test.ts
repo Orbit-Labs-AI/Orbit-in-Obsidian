@@ -305,7 +305,7 @@ test("decision.unsaved hides unsaved drafts and private reasons from own-chat ag
       return { ...super.setup(), person: "ada", workspace: { kind: "team" as const, name: "Studio" } };
     }
   }
-  const device = new LocalTeamDevice(world, [...modules, agentTool.module, probeModule], "ada");
+  const device = new LocalTeamDevice(world, [...modules.filter(m => m.of.id !== agentTool.module.of.id), agentTool.module, probeModule], "ada");
   const orbit = await device.open();
   await world.finish(orbit.part("tool").start());
   await world.finish(orbit.part("decision").start());

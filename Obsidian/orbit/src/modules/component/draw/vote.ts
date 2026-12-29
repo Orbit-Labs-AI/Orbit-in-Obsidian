@@ -1,5 +1,5 @@
 import type { Act, BlockFrame, VotePart } from "../../../contracts/component.ts";
-import { now, sentence as joinSentences } from "../../../shared/block/say.ts";
+import { now, say, sentence as joinSentences } from "../../../shared/block/say.ts";
 import { ActionRow, Answers, Button, counted, h, Native, state, type Answer, type Child, type From, type Life, type Words } from "../../../ui/index.ts";
 import type { OutcomeHandler } from "./button.ts";
 
