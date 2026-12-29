@@ -1,10 +1,11 @@
 import { isEntryPoint } from "./entry.ts";
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { API } from "typescript/sync";
+import * as ts from "typescript/ast";
+import { API, type Checker, type Symbol } from "typescript/sync";
 import { deadCodeErrors } from "./dead-exports.ts";
 import { imports, paths } from "./imports.ts";
-import { layer, violation } from "./policy.ts";
+import { forbiddenRead, layer, violation } from "./policy.ts";
 
 type ReferenceSource = {
   libReferenceDirectives: readonly { fileName: string }[];
@@ -16,13 +17,85 @@ function references(source: ReferenceSource) {
   return [...source.libReferenceDirectives, ...source.typeReferenceDirectives, ...source.referencedFiles].map(ref => ref.fileName);
 }
 
+function vaultReads(checker: Checker, file: string, source: ts.SourceFile, errors: string[]) {
+  const aliases = new Map<Symbol, string>();
+  const names = new Set<string>();
+  function member(base: string, key: string) {
+    if (key === "vault") return "vault";
+    return base === "vault" || base === "vault.adapter" ? `${base}.${key}` : "";
+  }
+  function path(node: ts.Expression): string {
+    if (ts.isIdentifier(node)) {
+      if (node.text === "vault") return "vault";
+      if (names.has(node.text)) {
+        const symbol = checker.getSymbolAtLocation(node);
+        if (symbol) return aliases.get(symbol) ?? "";
+      }
+    }
+    if (ts.isPropertyAccessExpression(node)) return member(path(node.expression), node.name.text);
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLikeNode(node.argumentExpression))
+      return member(path(node.expression), node.argumentExpression.text);
+    if (ts.isNonNullExpression(node) || ts.isParenthesizedExpression(node) || ts.isAsExpression(node)
+      || ts.isTypeAssertion(node) || ts.isSatisfiesExpression(node)) return path(node.expression);
+    return "";
+  }
+  function bind(name: ts.BindingName, base: string) {
+    if (ts.isIdentifier(name)) {
+      if (!base) return;
+      const symbol = checker.getSymbolAtLocation(name);
+      if (symbol) { aliases.set(symbol, base); names.add(name.text); }
+    } else if (ts.isObjectBindingPattern(name)) {
+      for (const entry of name.elements) {
+        if (!entry.name) continue;
+        const key = entry.propertyName ?? entry.name;
+        if (ts.isIdentifier(key) || ts.isStringLiteralLikeNode(key)) bind(entry.name, member(base, key.text));
+      }
+    }
+  }
+  function reader(node: ts.Node): string | undefined {
+    for (let next = node.parent; next; next = next.parent) {
+      if (!ts.isFunctionLike(next)) continue;
+      if (ts.isFunctionDeclaration(next)) return next.name?.text;
+      if (ts.isArrowFunction(next) && next.parent && ts.isVariableDeclaration(next.parent)
+        && ts.isIdentifier(next.parent.name)) return next.parent.name.text;
+      break;
+    }
+    return undefined;
+  }
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && node.initializer) bind(node.name, path(node.initializer));
+    if (ts.isCallExpression(node)) {
+      const read = path(node.expression);
+      if (read && forbiddenRead(file, read, reader(node))) {
+        errors.push(`${file}: ${read}: use a privacy-checked reader (see readVaultFile in modules/review/state.ts)`);
+      }
+    }
+    node.forEachChild(visit);
+  }
+  visit(source);
+}
+
+function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
+  const program = api.createProgram(files.map(file => resolve(dir, file)), {
+    types: [], allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true,
+  });
+  for (const file of files) {
+    const source = program.getSourceFile(resolve(dir, file));
+    if (!source) throw new Error(`Missing boundary input: ${file}`);
+    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/")) && source.text.includes("vault"))
+      vaultReads(program.getProject().checker, file, source, errors);
+  }
+}
+
 export function boundaryErrors(dir: string) {
   const api = new API();
   const errors: string[] = [];
   const shared: string[] = [];
   const rejected = new Set<string>();
   try {
-    for (const file of paths(dir, "src/**/*.ts")) {
+    const files = paths(dir, "src/**/*.ts");
+    checkCalls(api, dir, files, errors);
+    for (const file of files) {
       const source = layer(file);
       if (!source) {
         errors.push(`${file}: outside the source layout`);

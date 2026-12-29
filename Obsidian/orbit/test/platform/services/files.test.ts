@@ -10,7 +10,7 @@ test("a vault lookup collapses mixed separators without changing a note's name",
   assert.equal(normalizeVaultPath(" A/Note.md "), " A/Note.md ");
 });
 
-test("200 files of one pull coalesce into a single filesChanged signal", async () => {
+test("200 files of one pull coalesce into a single filesChanged signal", { tags: ["events.changed-paths"] }, async () => {
   const world = new World(1);
   const device = new Device(world, []);
   const stop = new AbortController();
@@ -35,7 +35,7 @@ test("200 files of one pull coalesce into a single filesChanged signal", async (
   stop.abort();
 });
 
-test("only a proven folder rename becomes a single move", async () => {
+test("only a proven folder rename becomes a single move", { tags: ["events.changed-paths"] }, async () => {
   const world = new World(2);
   const device = new Device(world, []);
   const stop = new AbortController();
@@ -70,7 +70,7 @@ test("only a proven folder rename becomes a single move", async () => {
   stop.abort();
 });
 
-test("edits follow a proven rename chain to the final path, without claiming the move was typed", () => {
+test("edits follow a proven rename chain to the final path, without claiming the move was typed", { tags: ["events.changed-paths"] }, () => {
   const origin = { is: "other" } as const;
   const result = coalesceFileEvents([
     { kind: "changed", path: "a.md", bytes: 10, changed: 1, origin: { is: "typed" } },
@@ -180,7 +180,7 @@ test("a cancelled file writer cannot change a queued path or take credit for ano
   assert.deepEqual(received[0]?.files[0]?.origin, { is: "orbit", by, module: "tasks" });
 });
 
-test("everybody who hears of one change that a carrier brought learns it, and the next change is asked anew", async () => {
+test("everybody who hears of one change that a carrier brought learns it, and the next change is asked anew", { tags: ["events.changed-paths"] }, async () => {
   const origins = new OriginTracker(new Device(new World(6), []).clock);
   origins.markCarrier("a.md");
   assert.equal(origins.carries("a.md"), true);

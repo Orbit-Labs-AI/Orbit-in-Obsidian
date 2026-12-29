@@ -22,7 +22,7 @@ function ids(index: PassageIndex, query: PassageQuery) {
   return finish(index, query).hits.map(hit => hit.passageId);
 }
 
-test("literal retrieval verifies a Chinese phrase before limiting, without a model", () => {
+test("literal retrieval verifies a Chinese phrase before limiting, without a model", { tags: ["store.parsed-index"] }, () => {
   const index = new PassageIndex();
   const text = "🚆 退款期限（离站前）";
   const address = "file:37:9/cell:表|7";
@@ -79,7 +79,7 @@ test("equal hits use opaque source then passage IDs, not paths or insertion orde
   }
 });
 
-test("replacement only retires that source; a rename changes the route, not the citation", () => {
+test("replacement only retires that source; a rename changes the route, not the citation", { tags: ["store.parsed-index"] }, () => {
   const index = new PassageIndex();
   const other = { ...note, sourceId: "other" };
   const edit = { ...note, sequence: 2, revision: "v2" };

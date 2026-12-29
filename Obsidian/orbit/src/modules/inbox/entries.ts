@@ -1,15 +1,17 @@
 import { watchItems } from "../../shared/points.ts";
 import {
-  clock, kinds, limits, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, theClock, updateEntries, waiting,
+  clock, kinds, limits, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
   type Kind, type Listed, type listWaiting, type Waiting, type WaitingSource,
 } from "../../contracts/inbox.ts";
-import { leaving, Refusal, type Context, type Eye, type Item, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
+import { leaving, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
+import { readMarkState, type MarkChange } from "./marks.ts";
 
 type Source = Item<Record<never, never>, WaitingSource>;
 export type Answer = Of<typeof listWaiting.output>;
 export type InboxTab = "waiting" | "away";
-export type MarkChange = Of<typeof updateEntries.input>["set"];
+export type { MarkChange };
+export const theClock = "clock:inbox" satisfies Key<"clock">;
 const ranks = new Map(Object.keys(kinds).map((id, at) => [id as Kind, at]));
 
 const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -36,7 +38,7 @@ export function readCachedSnapshot(stay: Pick<Stay, "get" | "me" | "workspace">,
   return { entries: cached.entries, all: cached.all, counts: cached.counts, missing: [] };
 }
 
-export function snapshotSignature(data: Pick<Answer, "entries" | "all" | "counts">): string {
+function snapshotSignature(data: Pick<Answer, "entries" | "all" | "counts">): string {
   const { counts, all, entries } = data;
   return `${all}|${counts.waiting},${counts.unread},${counts.away}|${entries.map(one =>
     `${one.entry}:${one.round}:${one.kind}:${Number(one.read)}:${one.until ?? ""}:${one.due ?? ""}:${one.title}`).join("\u001f")}`;
@@ -61,60 +63,46 @@ export async function markShownRead(speaker: Pick<Speaker, "call">, shown: reado
   await markEntries(speaker, unread, { read: true });
 }
 
-export interface LeavingFlush {
-  track<T>(work: PromiseLike<T>): Promise<T>;
-  saveSnapshot(of: InboxTab, answer: Answer): void;
-  flush(caller?: Pick<Speaker, "call">): Promise<void>;
-}
+type LeavingStay = Pick<Stay, "call" | "get" | "me" | "workspace" | "leaving"> & Partial<Pick<Stay, "on">>;
 
-export function createLeavingFlush(stay: Pick<Stay, "call" | "get" | "me" | "workspace" | "leaving"> & Partial<Pick<Stay, "on">>): LeavingFlush {
-  const pending = new Set<Promise<unknown>>();
-  const saved = new Map<InboxTab, string>();
-  let queued: { readonly of: InboxTab; readonly answer: Answer; readonly sig: string } | null = null;
+export class LeavingFlush {
+  readonly #stay: LeavingStay;
+  readonly #pending = new Set<Promise<unknown>>();
+  readonly #saved = new Map<InboxTab, string>();
 
-  const track = <T>(work: PromiseLike<T>): Promise<T> => {
+  constructor(stay: LeavingStay) {
+    this.#stay = stay;
+    stay.leaving(() => this.flush());
+    if (typeof stay.on === "function") stay.on(leaving, () => this.flush());
+  }
+
+  track<T>(work: PromiseLike<T>): Promise<T> {
     const promise = Promise.resolve(work);
-    pending.add(promise);
-    void promise.finally(() => { pending.delete(promise); });
+    this.#pending.add(promise);
+    void promise.finally(() => { this.#pending.delete(promise); });
     return promise;
-  };
+  }
 
-  const writeSnapshot = (speaker: Pick<Speaker, "call">, of: InboxTab, answer: Answer, sig: string): Promise<unknown> => {
-    saved.set(of, sig);
-    const entries = answer.entries.slice(0, limits.page);
-    return track(speaker.call(saveSnapshot, { of, entries, all: answer.all, counts: answer.counts }).then(
-      () => undefined,
-      () => { if (saved.get(of) === sig) saved.delete(of); },
-    ));
-  };
-
-  const save = (of: InboxTab, answer: Answer) => {
+  saveSnapshot(of: InboxTab, answer: Answer): void {
     if (answer.missing.length > 0) return;
     const entries = answer.entries.slice(0, limits.page);
     const sig = snapshotSignature({ entries, all: answer.all, counts: answer.counts });
-    if (saved.get(of) === sig) return;
-    const current = readCachedSnapshot(stay, of);
-    if (current && snapshotSignature(current) === sig) { saved.set(of, sig); return; }
-    queued = { of, answer: { ...answer, entries }, sig };
-    const next = queued;
-    queued = null;
-    void writeSnapshot(stay, next.of, next.answer, next.sig);
-  };
+    if (this.#saved.get(of) === sig) return;
+    const current = readCachedSnapshot(this.#stay, of);
+    if (current && snapshotSignature(current) === sig) { this.#saved.set(of, sig); return; }
+    this.#saved.set(of, sig);
+    void this.track(this.#stay.call(saveSnapshot, { of, entries, all: answer.all, counts: answer.counts }).then(
+      () => undefined,
+      () => { if (this.#saved.get(of) === sig) this.#saved.delete(of); },
+    ));
+  }
 
-  const flush = async (caller?: Pick<Speaker, "call">): Promise<void> => {
-    if (queued) {
-      const next = queued;
-      queued = null;
-      void writeSnapshot(caller ?? stay, next.of, next.answer, next.sig);
-    }
-    if (pending.size > 0) await Promise.allSettled([...pending]);
-  };
-
-  stay.leaving(() => flush());
-  if (typeof stay.on === "function") stay.on(leaving, (_value, caller) => flush(caller));
-
-  return { track, saveSnapshot: save, flush };
+  async flush(): Promise<void> {
+    if (this.#pending.size > 0) await Promise.allSettled([...this.#pending]);
+  }
 }
+
+export const createLeavingFlush = (stay: LeavingStay): LeavingFlush => new LeavingFlush(stay);
 
 export class Entries {
   readonly #context: Context;

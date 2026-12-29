@@ -38,6 +38,7 @@ export default implement(boardModule, context => {
       },
       moveCard(tx, { task, to }) {
         const row = tx.visible.get(taskRecords, task) ? tx.get(taskRecords, task) : undefined, refuse = (code: keyof typeof refusals, as: string = code): never => { throw new Refusal(as, refusals[code]) }
+        if (to.status === "done") return refuse("person-only")
         if (!row) return refuse("missing-id", "missing")
         if (row.archived) return refuse("archived")
         const calls = callsOf({ key: task, status: row.status }, to)

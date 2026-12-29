@@ -86,7 +86,7 @@ test("an unlisted local log stays named while unreadable and clears on recovery"
   assert.ok(!b.store.log.unread.has(path));
 });
 
-test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", async () => {
+test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");
   await a.create("two");
