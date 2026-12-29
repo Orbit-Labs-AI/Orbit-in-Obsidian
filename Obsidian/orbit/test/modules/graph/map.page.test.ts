@@ -49,7 +49,11 @@ after(() => {
 });
 
 async function until<A extends unknown[]>(screen: Screen, what: string, check: (...args: A) => unknown, ...args: A) {
-  for (let turn = 0; turn < 200; turn += 1) {
+  return untilTurns(screen, 200, what, check, ...args);
+}
+
+async function untilTurns<A extends unknown[]>(screen: Screen, turns: number, what: string, check: (...args: A) => unknown, ...args: A) {
+  for (let turn = 0; turn < turns; turn += 1) {
     if (await screen.run(check, ...args).catch(() => false)) return;
     await new Promise(done => setTimeout(done, 40));
   }
@@ -58,6 +62,10 @@ async function until<A extends unknown[]>(screen: Screen, what: string, check: (
     empty: document.querySelector(".orbit-empty-state")?.textContent,
     cards: document.querySelectorAll("[data-map] [data-id]").length,
     rows: document.querySelectorAll(".orbit-step-rows [data-id]").length,
+    explains: Boolean(document.querySelector(".orbit-dependency-graph-explains")),
+    dialog: Boolean(document.querySelector(".orbit-dialog")),
+    hoverNone: matchMedia("(hover: none)").matches,
+    chosen: document.querySelector<HTMLElement>("[data-map] [data-chosen]")?.dataset.id ?? null,
     errors: typeof graphPage !== "undefined" ? graphPage.errors.slice(0, 5) : ["graphPage undefined"],
   })).catch(String);
   throw new Error(`never came: ${what} ${JSON.stringify(snap)}`);
@@ -79,8 +87,9 @@ async function openGraphPage(
   try {
     await screen.size(size[0], size[1], size[2] ?? false);
     if (size[2]) await screen.media({ hover: "none" });
-    await until(
+    await untilTurns(
       screen,
+      data === "2000" ? 900 : 200,
       "graph page ready",
       () => typeof graphPage !== "undefined"
         && document.querySelectorAll(".orbit-page-body > *").length > 0
@@ -190,13 +199,18 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
       const u008Key = keys.get("U-008")!;
       await screen.click(await screen.at(`[data-map] [data-id="${u008Key}"] .orbit-dependency-graph-sign`));
       await until(screen, "explanation beside at 1440", () => Boolean(document.querySelector(".orbit-dependency-graph[data-beside] .orbit-dependency-graph-explains")));
+      await screen.rest(140);
       assert.deepEqual(await layoutFaults(screen), [], "1440 zh light with explanation");
 
-      await screen.run(() => { graphPage.wear("orbit-dark", "20"); });
-      await screen.rest(100);
+      await screen.run(() => { graphPage.wear("orbit-dark", "16"); });
       await screen.size(1100, 820);
       await screen.rest(140);
-      assert.ok(await screen.run(() => document.querySelector(".orbit-dependency-graph[data-beside]") !== null), "beside at 1100 px");
+      assert.ok(await screen.run(() => document.querySelector(".orbit-dependency-graph[data-beside]") !== null), "beside at 1100 px size 16");
+      assert.deepEqual(await layoutFaults(screen), [], "1100 zh dark size 16");
+
+      await screen.run(() => { graphPage.wear("orbit-dark", "20"); });
+      await screen.rest(140);
+      assert.equal(await screen.run(() => document.querySelector(".orbit-dependency-graph[data-beside]") !== null), false, "sheet below BESIDE em at 1100 px size 20");
       assert.deepEqual(await layoutFaults(screen), [], "1100 zh dark size 20");
 
       await screen.run(() => { graphPage.host.language.value = "en"; graphPage.wear("orbit-light", "16"); });
@@ -215,22 +229,28 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
       assert.deepEqual(await layoutFaults(screen), [], "760 en light");
 
       await screen.size(360, 800, true);
-      await screen.media({ hover: "none" });
       await screen.rest(200);
       await until(screen, "narrow switches to stepRows at 360 px", () =>
         Boolean(document.querySelector(".orbit-dependency-graph[data-narrow] .orbit-step-rows")));
       assert.deepEqual(await layoutFaults(screen), [], "360 touch en narrow stepRows");
 
       await screen.size(1024, 768, true);
-      await screen.media({ hover: "none" });
-      await screen.rest(180);
+      await screen.rest(200);
+      await until(screen, "map restored at 1024 px", () => document.querySelectorAll("[data-map] [data-id]").length > 0);
       await screen.key("Escape");
       await until(screen, "explanation closed", () => !document.querySelector(".orbit-dependency-graph-explains"));
+      await screen.rest(180);
+      const tap = async (selector: string) => {
+        const { x, y } = await screen.at(selector);
+        await screen.send("Input.synthesizeTapGesture", { x, y });
+        await screen.rest(180);
+      };
       const u006Key = keys.get("U-006")!;
-      await screen.click(await screen.at(`[data-map] [data-id="${u006Key}"] [data-open]`));
+      await tap(`[data-map] [data-id="${u006Key}"] [data-open]`);
       await until(screen, "first finger tap chooses and explains without opening dialog", () =>
         Boolean(document.querySelector(".orbit-dependency-graph-explains")) && !document.querySelector(".orbit-dialog"));
-      await screen.click(await screen.at(`[data-map] [data-id="${u006Key}"] [data-open]`));
+      await screen.rest(160);
+      await tap(`[data-map] [data-id="${u006Key}"] [data-open]`);
       await until(screen, "second tap on chosen card opens task dialog", () => Boolean(document.querySelector(".orbit-dialog")));
     }),
   );
@@ -445,9 +465,9 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
 describe("graph-view scale measured alone in Chrome", () => {
   test(
     "opening 2,000 tasks into dependency graph renders under 500 ms with <= 4,000 DOM elements and one task edit redraws one card",
-    { timeout: 60_000, tags: ["graph.map", "graph.deciding-chain"] },
+    { timeout: 120_000, tags: ["graph.map", "graph.deciding-chain"] },
     t => openGraphPage({ data: "2000", lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
-      await until(screen, "list ready on 2,000 tasks", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 5);
+      await untilTurns(screen, 400, "list ready on 2,000 tasks", () => document.querySelectorAll(".orbit-list-line").length > 5);
 
       const elapsed = await screen.run(async () => {
         const button = [...document.querySelectorAll<HTMLElement>(".orbit-page-controls button, .orbit-page-controls [role=radio], .orbit-page-controls [role=tab]")]

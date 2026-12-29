@@ -213,7 +213,7 @@ export const DependencyGraph = component({
   const byFinger = () => ground.win.peek().matchMedia("(hover: none)").matches;
   const onClick = (event: MouseEvent) => {
     const target = event.target as Element, part = (name: string) => target.closest<HTMLElement>(`[data-${name}]`)?.dataset[name], beside = event.metaKey || event.ctrlKey, word = part("word"), into = part("into"), id = part("id");
-    if (event.defaultPrevented || part("whole") !== undefined || !ground.win.peek().getSelection()?.isCollapsed) return;
+    if (event.defaultPrevented || target.closest('[role="button"][data-whole]') !== null || !ground.win.peek().getSelection()?.isCollapsed) return;
     if (word !== undefined) reveal(Number(word));
     else if (into !== undefined) props.peek().onGoal(into);
     else if (id !== undefined) { if (target.closest("[data-open]") && (current.peek() === id || !byFinger())) openIt(id, beside); else choose(id); }
