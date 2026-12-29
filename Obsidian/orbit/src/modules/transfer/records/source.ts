@@ -1,11 +1,11 @@
 import { lifecyclePath } from "../../../contracts/old-lifecycle.ts";
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal } from "../../../kernel/index.ts";
-import { canonical, oldTeamConfig, plain } from "../../../shared/old.ts";
+import { canonical, hiddenEvent, isOldMarker, oldTeamConfig, plain } from "../../../shared/old.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 
-const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
-const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
+const team = /^(?:collaboration|agent\/collaboration|\.orbit-collab)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
+const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/(?:[^/]+\/)?[^/]+\.json$/;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
 const unreadable = { en: "This event pack could not be read.", zh: "无法读取这个事件包。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
@@ -68,7 +68,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && oldTeamConfig.test(path)))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (oldTeamConfig.test(path) || isOldMarker(path))))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       files.push({ path });
       continue;
@@ -203,7 +203,7 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   const paths = new Set<string>();
   for await (const path of host.paths()) {
     await pause();
-    if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
+    if (hiddenEvent.test(path) || !/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
   }
   const texts = new Set<string>();
   const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];

@@ -32,6 +32,7 @@ interface Work {
   readonly signal: AbortSignal;
   readonly lifetime: AbortSignal;
   privateRead: boolean;
+  recorded: boolean;
 }
 
 const changed = () => new Refusal("changed", allowSteps.refuses.changed);
@@ -179,7 +180,7 @@ export class Changes implements Steps {
     });
     const life = new AbortController();
     const until = new Date(this.#context.now() + limits.waits).toISOString();
-    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), advanced: new Map(), until, signal, lifetime: life.signal, privateRead: false };
+    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), advanced: new Map(), until, signal, lifetime: life.signal, privateRead: false, recorded: false };
     try {
       for (const [n, input] of inputs.entries()) {
         const resolved = input(steps);
@@ -198,6 +199,8 @@ export class Changes implements Steps {
 
   #save(work: Work, state: Plan["state"], waiting?: Pick<Saved, "asked" | "chosen" | "question">, expect?: Revision): Promise<Plan> {
     const { plan, steps, until, proposal: { on, why, run } } = work, { id, model, session } = run.by.agent!;
+    if (work.recorded && !this.#book.get(plan)) throw new Refusal("over", allowSteps.refuses.over);
+    work.recorded = true;
     return this.#book.save(plan, {
       state, steps: steps.slice(), session: this.#book.session, agent: { id, model: model ?? null, session: session ?? null },
       until, on, ...why !== undefined && { why }, ...waiting ?? { asked: [], chosen: [], question: null },
@@ -357,7 +360,9 @@ export class Changes implements Steps {
     stopped.onabort = finish;
     try {
       if (!stopped.aborted) { check(); await ready.promise; }
-      return this.#book.get(work.plan) ?? row;
+      const current = this.#book.get(work.plan);
+      if (!current) throw new Refusal("over", allowSteps.refuses.over);
+      return current;
     } finally {
       off();
       answered();
@@ -424,9 +429,10 @@ export class Changes implements Steps {
           proposal.rests?.(true);
         } catch (error) {
           const latest = this.#book.get(work.plan);
-          if (latest?.state === "declined") return latest;
+          if (!latest) throw error;
+          if (latest.state === "declined") return latest;
           if (over()) break;
-          if (latest?.state === "waits" && !same(latest.chosen, selected)) { row = latest; continue; }
+          if (latest.state === "waits" && !same(latest.chosen, selected)) { row = latest; continue; }
           if (!(error instanceof Refusal)) throw error;
           const n = selected[0];
           if (n) steps[n - 1] = { ...steps[n - 1]!, state: "failed", why: error.says };

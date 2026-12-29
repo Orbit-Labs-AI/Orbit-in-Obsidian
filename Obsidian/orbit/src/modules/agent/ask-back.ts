@@ -79,7 +79,7 @@ export class AskBackManager {
 
       const done = Promise.withResolvers<AskBackRow | null>();
       const check = (row: AskBackRow | undefined) => {
-        if (!row) return;
+        if (!row) return done.resolve(null);
         if (row.state === "answered" || row.state === "cancelled") done.resolve(row);
       };
       const off = this.#context.live(askBacks, { where: row => row.askBack === key }, rows => check(rows[0]));

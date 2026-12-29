@@ -21,6 +21,35 @@ test("waiting for an editor sends a boolean over CDP, never the editor tree", as
   assert.deepEqual(replies, [true, false, true]);
 });
 
+test("a picture waits for a finite animation to end, takes an endless one as it is, and is bounded", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-hand-"));
+  const moving = (iterations: number) => [{ playState: "running", effect: { getComputedTiming: () => ({ iterations }) } }];
+  let frames = moving(1), shots = 0;
+  const hand = new Hand(async (method, params) => {
+    if (method === "Page.captureScreenshot") { shots += 1; return { data: "" }; }
+    const value = await runInNewContext(String(params!.expression), {
+      document: { getAnimations: () => frames },
+      performance,
+      requestAnimationFrame: (work: (now: number) => void) => setTimeout(() => work(performance.now()), 1),
+    });
+    return { result: { value } };
+  }, dir + "/");
+  const movingShot = hand.picture("moving");
+  await new Promise(done => setTimeout(done, 40));
+  assert.equal(shots, 0, "the picture was taken while the transition ran");
+  frames = [];
+  await movingShot;
+  assert.equal(shots, 1);
+  frames = moving(Infinity);
+  const began = Date.now();
+  await hand.picture("turning");
+  assert.ok(Date.now() - began < 500, "an endless animation held the picture");
+  frames = moving(1);
+  await hand.picture("stuck");
+  assert.equal(shots, 3, "a finite animation that never ends still yields its picture");
+  await rm(dir, { recursive: true, force: true });
+});
+
 function makeDomHand(step: (tick: number) => {
   disabled?: boolean;
   coveredBy?: string;
@@ -98,7 +127,7 @@ test("reachBeside rejects when the target stays covered until timeout", async ()
 test("picture creates a trailing-slash shot directory before writing", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-hand-pic-"));
   try {
-    const hand = new Hand(async () => ({ data: Buffer.from("png").toString("base64") }), join(dir, "shots") + "/");
+    const hand = new Hand(async method => method === "Runtime.evaluate" ? { result: { value: undefined } } : { data: Buffer.from("png").toString("base64") }, join(dir, "shots") + "/");
     await hand.picture("1-first-page");
     assert.equal(existsSync(join(dir, "shots", "1-first-page.png")), true);
   } finally {

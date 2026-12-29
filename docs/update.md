@@ -2,7 +2,7 @@
 
 English | [简体中文](update.zh-CN.md)
 
-The new offline installer has not been published yet. These steps are for disposable test vaults only. If you are moving from the former multi-plugin setup, read [Moving from earlier multi-plugin setups](#moving-from-earlier-multi-plugin-setups) before running anything.
+These steps are for disposable test vaults only. If you are moving from the former multi-plugin setup, read [Moving from earlier multi-plugin setups](#moving-from-earlier-multi-plugin-setups) before running anything.
 
 > [!CAUTION]
 > Pause sync and quit Obsidian on every test device. Copy the entire test vault, including `.obsidian/`, to a separate location outside sync. Keep the previous package. A vault copy does not include device-local drafts and keys. Save any drafts you need separately.
@@ -13,7 +13,7 @@ The new offline installer has not been published yet. These steps are for dispos
 2. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows. On Linux, run `bash ./install.sh` in the extracted folder. Confirm the existing test vault by path or enter its number. The installer replaces `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/orbit/`, enables `orbit` and keeps `data.json`.
 3. Reopen the vault. Check the version in “Settings → Community plugins”, then open the board and compare tasks, comments and settings with the backup. Check each device before resuming sync.
 
-With a [manual preview or source build](install.md#manual-installation), replace only those three files while Obsidian is closed. Do not replace the whole plugin folder. The [fifth preview notes](release-notes/0.1.0-dev.24.md#verification-status) describe that package’s checks, not a verified upgrade to the new installer.
+For a [manual installation or source build](install.md#manual-installation), replace only those three files while Obsidian is closed. Keep the plugin folder and `data.json`. Before importing records, check the [known issues](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) for this build.
 
 ### What happens to records
 
@@ -32,7 +32,7 @@ The new `orbit` plugin replaces the former Team and Personal plugin sets. Instal
 
 ### Older builds
 
-Moving from `0.1.0-dev.23` to `0.1.0-dev.24` means switching from several plugins to one. The earlier plugin-only preview also bears `0.1.0-dev.24`. Its version number alone does not tell you whether record import is available.
+Several downloads carry the version `0.1.0-dev.24`. Check the archive against the `SHA256SUMS` on its release page, and see [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for what was actually tried.
 
 ### Legacy plugins recognized by Orbit
 
