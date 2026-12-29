@@ -24,7 +24,7 @@ Under **Protection rules and signing** in team settings, a verified maintainer c
 
 Team members can [archive, delete and restore files](files.md) where the rules allow it. Orbit checks permission to remove a file for archiving or deletion and to create it where it will be restored. If Orbit cannot check the team’s rules, it stops before moving the files.
 
-Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
+Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Mass-deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
 ## Show the rules in a note
 

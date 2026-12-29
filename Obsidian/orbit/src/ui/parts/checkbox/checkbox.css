@@ -58,6 +58,12 @@
     background: var(--orbit-here);
   }
 
+  .orbit-checkbox[data-tone="quiet"][data-checked] .orbit-checkbox-box {
+    border-color: transparent;
+    background: var(--orbit-near);
+    color: var(--orbit-soft);
+  }
+
   .orbit-checkbox[data-wrong] .orbit-checkbox-box {
     border-color: var(--orbit-crit);
   }

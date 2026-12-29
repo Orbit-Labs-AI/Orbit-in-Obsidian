@@ -97,6 +97,7 @@
 
   .orbit-heatmap-nav-btn {
     min-block-size: var(--orbit-target);
+    min-inline-size: var(--orbit-target);
     padding-inline: 6px;
     color: var(--orbit-here);
     font-size: var(--orbit-small);

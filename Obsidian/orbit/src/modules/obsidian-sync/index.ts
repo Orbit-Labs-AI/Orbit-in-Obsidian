@@ -1,4 +1,4 @@
-import { implement, Refusal, type Line, type Lines } from "../../kernel/index.ts";
+import { implement, Refusal, type Line, type Lines, type Words } from "../../kernel/index.ts";
 import {
   enableConflictCopies, enableObsidianSyncOtherTypes,
   obsidianSync,
@@ -8,26 +8,23 @@ import {
   type ObsidianSyncReport,
 } from "../../contracts/obsidian-sync.ts";
 
+type Said = { readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Words; readonly says?: Words };
+/** The state in its name, and below it what follows from it. A failure has a reason of its own. */
+const STATES: Readonly<Record<ObsidianSyncReport["phase"], Said>> = {
+  "not-set-up": { tone: "off", name: { zh: "尚未设置 Obsidian Sync", en: "Obsidian Sync is not set up" } },
+  settled: { tone: "good", name: { zh: "Obsidian Sync 已连接", en: "Obsidian Sync is connected" } },
+  working: { tone: "busy", name: { zh: "Obsidian Sync 正在同步", en: "Obsidian Sync is syncing" }, says: { zh: "修改正在这台设备与 Obsidian 的同步服务之间传输。", en: "Changes are on their way between this device and Obsidian's service." } },
+  offline: { tone: "warn", name: { zh: "Obsidian Sync 已离线", en: "Obsidian Sync is offline" } },
+  paused: { tone: "warn", name: { zh: "Obsidian Sync 已暂停", en: "Obsidian Sync is paused" }, says: { zh: "恢复后，Obsidian Sync 会继续同步修改。", en: "Obsidian Sync will transfer changes when it resumes." } },
+  stopped: { tone: "warn", name: { zh: "已停止检查 Obsidian Sync 状态", en: "Orbit no longer checks Obsidian Sync" } },
+  failed: { tone: "warn", name: { zh: "Obsidian Sync 需要处理", en: "Obsidian Sync needs attention" } },
+  unknown: { tone: "off", name: { zh: "无法读取 Obsidian Sync 状态", en: "Obsidian Sync status is unavailable" } },
+};
 function stateLines(report: ObsidianSyncReport): Line[] {
   const open = { by: openObsidianSyncSettings, input: {}, name: openObsidianSyncSettings.name, icon: "settings" };
-  if (report.phase !== "failed" && report.phase !== "paused") {
-    const lines: Line[] = [{
-      kind: "says", id: "obsidian-sync.summary",
-      says: { zh: "{status}", en: "{status}" }, places: { status: { words: report.summary } },
-    }];
-    if (report.canOpenSettings && (report.phase === "not-set-up" || report.phase === "unknown")) {
-      lines.push({ kind: "act", id: "obsidian-sync.open-settings-action", act: open });
-    }
-    return lines;
-  }
-  const act = report.canEnableOtherTypes
-    ? { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name }
-    : report.canOpenSettings ? open : undefined;
-  const lines: Line[] = [{ kind: "todo", id: "obsidian-sync.warning", says: report.summary, ...(act && { act }) }];
-  if (report.canEnableOtherTypes && report.canOpenSettings) lines.push({
-    kind: "act", id: "obsidian-sync.open-settings-action", act: open,
-  });
-  return lines;
+  const mend = { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name };
+  const acts = [...report.canEnableOtherTypes ? [mend] : [], ...report.canOpenSettings ? [open] : []], [act, ...or] = acts, { tone, name, says = report.summary } = STATES[report.phase];
+  return [{ kind: "state", id: "obsidian-sync.summary", tone, name, says, ...act && { act }, ...or.length > 0 && { or } }];
 }
 
 export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
@@ -47,9 +44,10 @@ export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
 }
 
 function drawSyncState(adapter: ObsidianSyncAdapter): Lines {
-  return (_stay, show) => {
-    const stop = adapter.watch(report => show(linesFromReport(report)));
-    try { show(linesFromReport(adapter.inspect())); }
+  return (_, show) => {
+    const draw = (report: ObsidianSyncReport) => { show(linesFromReport(report)); };
+    const stop = adapter.watch(draw);
+    try { draw(adapter.inspect()); }
     catch (error) { stop(); throw error; }
     return stop;
   };
