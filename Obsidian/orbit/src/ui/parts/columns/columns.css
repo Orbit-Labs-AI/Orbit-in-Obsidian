@@ -357,9 +357,19 @@
     color: var(--orbit-soft);
   }
 
+  .orbit-columns-path .orbit-path-step,
+  .orbit-columns-quiet,
   .orbit-columns-rest,
   .orbit-columns-full-word {
     line-height: 24px;
+  }
+
+  .orbit-columns-path .orbit-path[data-line] .orbit-path-step {
+    white-space: normal;
+  }
+
+  .orbit-columns-path .orbit-path-item:has(> .orbit-path-more) {
+    flex: none;
   }
 
   .orbit-columns-full-word,
@@ -452,6 +462,8 @@
       min-width: var(--orbit-target);
     }
 
+    .orbit-columns-path .orbit-path-step,
+    .orbit-columns-quiet,
     .orbit-columns-rest,
     .orbit-columns-full-word {
       line-height: var(--orbit-target);

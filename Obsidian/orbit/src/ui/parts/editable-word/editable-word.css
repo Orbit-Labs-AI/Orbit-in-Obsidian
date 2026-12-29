@@ -128,7 +128,8 @@
       --orbit-air: 5px;
     }
 
-    .orbit-editable-word:not(.orbit-sentence-pattern *) {
+    .orbit-editable-word:not(.orbit-sentence-pattern *),
+    .orbit-sentence-pattern .orbit-editable-word[data-short] {
       --orbit-below: calc((44px - var(--orbit-lead)) / 2);
       display: inline-block;
       min-inline-size: 44px;
