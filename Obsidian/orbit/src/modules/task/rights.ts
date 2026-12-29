@@ -111,10 +111,11 @@ export const ownAssignees = (assignees: readonly Assignee[], by: By): readonly A
   assignees.filter(one => one.person === by.person && (!by.agent || one.to === "agent" && one.agent === by.agent.id));
 
 function authority(by: By, device: string, solo: boolean, maintains: boolean) {
-  const who = identities(solo ? "solo" : "team", by.person, device);
+  const live = identities(solo ? "solo" : "team", by.person, device);
+  const who = identities(solo ? "solo" : "team", by.person, device, { old: true });
   const actor = { ...actorOf(by), maintains, solo };
   const stood = (wrote: KnownTask["wrote"]): By | undefined => {
-    const now = wrote("status"), author = authorOf(now), person = now && author ? who(author.person, now, "writer") : null;
+    const now = wrote("status"), author = authorOf(now), person = now && author ? live(author.person, now, "writer") : null;
     return author && person ? { ...author, person } : undefined;
   };
   const heldBy = ({ before, wrote }: KnownTask): Held => ({
