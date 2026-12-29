@@ -64,9 +64,9 @@ const forgottenRule = recordRule(forgotten, (change, by) => {
   if (change.is === "change") {
     if (change.field !== "lifted") return denied;
     if (!by.restores) return change.new === true ? { yes: true } : denied;
-    return by.maintains || change.wrote("lifted")?.by?.person === by.person ? { yes: true } : denied;
+    return change.before.$.private || by.maintains || change.wrote("lifted")?.by?.person === by.person ? { yes: true } : denied;
   }
-  return by.restores && (by.maintains || change.before.$.made.by?.person === by.person) ? { yes: true } : denied;
+  return by.restores && (change.before.$.private || by.maintains || change.before.$.made.by?.person === by.person) ? { yes: true } : denied;
 });
 
 export const modules: readonly Module[] = [
