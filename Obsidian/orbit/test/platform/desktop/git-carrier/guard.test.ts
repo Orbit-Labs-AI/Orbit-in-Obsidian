@@ -393,3 +393,34 @@ test("switching Git sync on or swapping guards does not overflow when ignoresCha
   await a.now();
   assert.equal(a.carrier.state.phase, "settled");
 });
+test("a path the scan has not seen gets a live Git answer when asked, and stays unknown outside the vault", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  assert.equal(lookup?.("not-scanned.md"), null);
+  assert.equal(await a.carrier.ignored("Fresh.md"), false);
+  assert.equal(await a.carrier.ignored("Notes/fresh.secret"), true);
+  assert.deepEqual([lookup?.("Fresh.md"), lookup?.("Notes/fresh.secret")], [false, true]);
+  for (const outside of ["../outside.md", "/etc/passwd", "Notes/../../outside.md", ".git/config", "C:\\Windows\\win.ini", ""]) {
+    assert.equal(await a.carrier.ignored(outside), null, outside);
+  }
+  await a.write(".gitignore", "*.secret\nFresh.md\n");
+  a.carrier.touched(".gitignore");
+  assert.equal(lookup?.("Fresh.md"), null);
+  assert.equal(await a.carrier.ignored("Fresh.md"), true);
+  await a.stop();
+  assert.equal(await a.carrier.ignored("Fresh.md"), null);
+});
+
+test("a question about an unscanned path warms the answer for the next question", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  for (const [path, answer] of [["Warm.md", false], ["Warm.secret", true]] as const) {
+    assert.equal(lookup?.(path), null);
+    for (let round = 0; round < 250 && lookup?.(path) === null; round++) await new Promise(done => setTimeout(done, 20));
+    assert.equal(lookup?.(path), answer, path);
+  }
+});

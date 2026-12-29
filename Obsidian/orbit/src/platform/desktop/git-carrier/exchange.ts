@@ -50,6 +50,9 @@ interface Parts {
 const away = (error: unknown): never => {
   throw error instanceof GitError && error.kind === "not-repository" ? new GitError("offline") : error;
 };
+const insideVault = (path: string) => path.length > 0 && !path.includes("\\")
+  && path.split("/").every(part => part && part !== "." && part !== ".." && !/^\.git$/i.test(part))
+  && Buffer.from(path).toString() === path;
 const foldPath = (path: string) => path.normalize("NFC").toLowerCase();
 function sharesCaseRename(from: string, to: string): boolean {
   if (foldPath(from) === foldPath(to)) return true;
@@ -86,6 +89,9 @@ export class Exchange {
 
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
+  readonly #wanted = new Set<string>();
+  #warming: Promise<void> | undefined;
+  #epoch = 0;
   #refresh = true;
   #generation = -1;
   #guard?: Guard;
@@ -118,7 +124,37 @@ export class Exchange {
 
   readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
 
+  async ask(path: string, signal: AbortSignal): Promise<boolean | null> {
+    if (this.#coverage.has(path)) return this.#coverage.get(path)!;
+    if (!insideVault(path)) return null;
+    const epoch = this.#epoch;
+    const ignored = await ignoredPaths(this.#is, [path], this.#rules, signal).catch(() => null);
+    if (!ignored) return null;
+    const answer = ignored.has(path);
+    if (epoch === this.#epoch) this.#coverage.set(path, answer);
+    return answer;
+  }
+
+  warm(path: string, signal: AbortSignal): void {
+    if (this.#coverage.has(path) || !insideVault(path) || this.#wanted.has(path)) return;
+    this.#wanted.add(path);
+    this.#warming ??= this.#drain(signal).finally(() => { this.#warming = undefined; });
+  }
+
+  async #drain(signal: AbortSignal): Promise<void> {
+    while (this.#wanted.size && !signal.aborted) {
+      const paths = [...this.#wanted].splice(0, 500);
+      for (const path of paths) this.#wanted.delete(path);
+      const epoch = this.#epoch;
+      const ignored = await ignoredPaths(this.#is, paths, this.#rules, signal).catch(() => null);
+      if (!ignored) { this.#wanted.clear(); return; }
+      if (epoch === this.#epoch) for (const path of paths) this.#coverage.set(path, ignored.has(path));
+    }
+  }
+
   invalidateRules() {
+    this.#epoch++;
+    this.#wanted.clear();
     this.#coverage.clear();
     this.#refresh = true;
     this.#is.ignoresChanged();
