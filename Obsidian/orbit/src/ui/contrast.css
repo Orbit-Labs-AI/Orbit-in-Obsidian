@@ -108,7 +108,9 @@
     }
 
     .orbit[aria-pressed="true"] > .orbit-icon,
-    .orbit-filter-chip[data-on] > .orbit-icon {
+    .orbit-filter-chip[data-on] > .orbit-icon,
+    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
+    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
       color: inherit;
     }
 
@@ -116,7 +118,9 @@
       border: 1px solid ButtonText;
     }
 
-    .orbit-filter-chip-ring {
+    .orbit-filter-chip-ring,
+    .orbit-person-mark-seal,
+    .orbit-margin-pill {
       border: 1px solid currentColor;
     }
 
@@ -137,7 +141,9 @@
     }
 
     .orbit-segmented[data-along="row"] > .orbit-segmented-option[aria-checked="true"]::after,
-    .orbit-columns-tab[aria-selected="true"]::after {
+    .orbit-columns-tab[aria-selected="true"]::after,
+    .orbit-metric-part,
+    .orbit-loading-state-fill {
       forced-color-adjust: none;
       background-color: Highlight;
     }
@@ -214,61 +220,15 @@
       color: HighlightText;
     }
 
-    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
-    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
-      color: inherit;
-    }
-
     .orbit[aria-selected="true"]:not([role="tab"]),
     .orbit-list-line[data-chosen],
-    .orbit-table-line[data-chosen] {
+    .orbit-table-line[data-chosen],
+    .orbit-step-rows-item[data-chosen] {
       outline: 2px solid Highlight;
       outline-offset: -2px;
     }
 
-    .orbit-columns-strip {
-      border: 1px solid CanvasText;
-    }
-
-    .orbit-columns-strip:hover {
-      border-color: Highlight;
-    }
-
-    .orbit-person-mark-seal {
-      border: 1px solid currentColor;
-    }
-
-    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
-      forced-color-adjust: none;
-      border-color: Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
-    .orbit-metric-share {
-      block-size: 6px;
-      border: 1px solid CanvasText;
-    }
-
-    .orbit-metric-part {
-      forced-color-adjust: none;
-      background-color: Highlight;
-    }
-
-    .orbit-loading-state-track {
-      block-size: 6px;
-      border: 1px solid CanvasText;
-    }
-
-    .orbit-loading-state-fill {
-      forced-color-adjust: none;
-      background-color: Highlight;
-    }
-
-    .orbit-loading-state-bar {
-      border: 1px solid GrayText;
-    }
-
+    .orbit-columns-strip,
     .orbit-failed-state-raw,
     .orbit-plain-field-code-wrap,
     .orbit-alert-bar,
@@ -282,6 +242,27 @@
       border: 1px solid CanvasText;
     }
 
+    .orbit-columns-strip:hover {
+      border-color: Highlight;
+    }
+
+    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
+      forced-color-adjust: none;
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-metric-share,
+    .orbit-loading-state-track {
+      block-size: 6px;
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-loading-state-bar {
+      border: 1px solid GrayText;
+    }
+
     .orbit-answers-share::before,
     .orbit-bar-chart-fill,
     .orbit-bar-chart-seg,
@@ -291,10 +272,6 @@
       background-color: Highlight;
     }
 
-    .orbit-margin-pill {
-      border: 1px solid currentColor;
-    }
-
     .orbit-diff-row[data-changed],
     .orbit-diff-hunk {
       border-block: 1px solid CanvasText;
@@ -302,11 +279,6 @@
 
     .orbit-diff-mark {
       outline: 1px solid Highlight;
-    }
-
-    .orbit-step-rows-item[data-chosen] {
-      outline: 2px solid Highlight;
-      outline-offset: -2px;
     }
 
     .orbit-step-rows-item[data-cause] {
