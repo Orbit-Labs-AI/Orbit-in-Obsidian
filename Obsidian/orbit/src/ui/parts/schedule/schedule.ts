@@ -747,7 +747,7 @@ export const Schedule = component({
       const title = bar.querySelector<HTMLElement>(".orbit-schedule-span-title");
       if (!meta || !title) continue;
       meta.hidden = false;
-      if (title.scrollWidth > title.clientWidth + 1 || bar.scrollWidth > bar.clientWidth + 1) {
+      if (title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 || bar.scrollWidth > bar.clientWidth + 1) {
         meta.hidden = true;
       }
     }

@@ -274,11 +274,13 @@
   }
 
   .orbit-schedule-span-title {
-    flex: 0 1 auto;
+    flex: 1 1 0;
     min-inline-size: 0;
-    white-space: nowrap;
+    display: -webkit-box;
     overflow: hidden;
-    text-overflow: ellipsis;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    overflow-wrap: anywhere;
   }
 
   .orbit-schedule-span-meta {
