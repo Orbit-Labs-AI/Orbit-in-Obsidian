@@ -8,6 +8,7 @@ import { contextLimits } from "./context.ts";
 import { drafts, noteMarks } from "./editor.ts";
 import { asked, type RequestKey } from "./ask.ts";
 import { privateFiles, workers } from "./services.ts";
+import { undoSteps } from "./tool.ts";
 
 export type ChatKey = Key<"chat">;
 export type TurnKey = Key<"turn">;
@@ -237,6 +238,20 @@ export async function saveNext(stay: Pick<Stay, "get" | "call">, input: Of<typeo
   } else if (row) await stay.call(clearNext, { chat: input.chat, ...(input.after !== undefined && { after: input.after }) }, { expect: row.$.revision });
 }
 
+export const undoRun = operation({
+  id: "alphaino.undo-run",
+  feature: "alphaino.undo-run",
+  does: "reach",
+  agent: "asks",
+  name: { zh: "撤销一个回答带来的全部修改", en: "Take back all changes of one answer" },
+  what: undoSteps.what,
+  input: undoSteps.input,
+  output: undoSteps.output,
+  refuses: undoSteps.refuses,
+  says: undoSteps.says,
+  example: undoSteps.example,
+});
+
 export const sendQuestion = operation({
   id: "alphaino.send-question",
   feature: "alphaino.program",
@@ -313,7 +328,7 @@ export const alphainoModule = contract({
   collections: [chats, nexts, readings, turns],
   reads: [answers, drafts, requests],
   uses: [privateFiles],
-  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, updateChat },
+  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, undoRun, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",

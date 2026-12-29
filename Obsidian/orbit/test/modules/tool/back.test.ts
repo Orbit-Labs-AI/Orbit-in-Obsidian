@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { alphainoModule, undoRun } from "../../../src/contracts/alphaino.ts";
 import { getBlocks, keepIntent, patchNote } from "../../../src/contracts/docmodel.ts";
 import { plans, steps, toolModule, undoSteps, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, contract, type Context } from "../../../src/kernel/index.ts";
@@ -68,6 +69,9 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, redoes
     const undoneAgain = await world.finish(device.orbit.me.call(undoSteps, { plan: became.plan }, { press: device.orbit.press() }));
     assert.equal(undoneAgain.out.back, 1);
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta");
+
+    const alphainoPart = modules.find(({ of }) => of === alphainoModule)!;
+    assert.ok(alphainoPart.of.operations.undoRun === undoRun);
   } finally {
     await device.close();
   }

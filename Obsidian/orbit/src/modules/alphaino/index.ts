@@ -1,4 +1,5 @@
 import { alphainoModule } from "../../contracts/alphaino.ts";
+import { undoSteps } from "../../contracts/tool.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { chatHandlers } from "./chats.ts";
@@ -17,6 +18,12 @@ export default implement(alphainoModule, async context => {
   const program = await Program.open(context), page = chatPage(context, { list: drawList, along: drawAlong, passages: kept.passages, uses: usesOf });
   return {
     gives: { "alphaino.driver": program, "alphaino.chat": page.draw, "alphaino.asked-about": kept.marks, "alphaino.sources": drawSources(context) },
-    operations: { ...chatHandlers(context.me), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) } },
+    operations: {
+      ...chatHandlers(context.me),
+      ...page.operations,
+      ...sourceHandlers(context),
+      sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) },
+      undoRun: { run: async (input, from) => (await from.call(undoSteps, input)).out },
+    },
   };
 });
