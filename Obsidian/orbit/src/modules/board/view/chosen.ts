@@ -1,5 +1,5 @@
 import { priorities, statuses, taskFields, type Priority, type Status, type TaskKey } from "../../../contracts/task.ts"
-import { Refusal } from "../../../kernel/index.ts"
+import { Refusal, type Day } from "../../../kernel/index.ts"
 import { isDay } from "../../../shared/day.ts"
 import {
   asWritten, Button, component, dateSlip, fill, FootLine, h, openDialog, PickerList, popover, s, sentence, state, toast, Toolbar,
@@ -30,6 +30,12 @@ const words = {
   confirmCancel: ["取消", "Cancel"],
   refusedHead: ["以下 {n} 项无法修改，将保留选中：", "{n} cannot be changed and will stay chosen:"],
 } as const satisfies Record<string, Words>
+
+const parseDay = (raw: string): Day | null => {
+  if (!isDay(raw)) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  return m ? `${Number(m[1])}-${m[2]!}-${m[3]!}` : null
+}
 
 const asTarget = (item: { readonly key: TaskKey; readonly title: string; readonly row: { readonly $: { readonly revision: ManyTarget["revision"] }; readonly status: Status; readonly archived: boolean } }): ManyTarget => ({
   key: item.key, title: item.title, revision: item.row.$.revision, status: item.row.status, archived: item.row.archived,
@@ -141,7 +147,7 @@ export const ChosenBar = component({
     sentence(fill(words.chosen, { n: chosenIds.size }), {}),
     hidden > 0 && sentence(fill(words.hidden, { n: hidden }), {}),
     h(Button, { label: words.status, icon: "circle-dot", onPress: statusPop }),
-    h(Button, { label: words.due, icon: "calendar", onPress: popover({ title: words.due, head: "heard", draw: close => dateSlip({ label: words.due, value: "", today: board.today.peek(), clearable: true, onClose: why => { if (why !== "done") close() }, onCommit: next => { close(); void runBatch(board, rows, { kind: "due", due: isDay(next) ? next : null }) } }) }) }),
+    h(Button, { label: words.due, icon: "calendar", onPress: popover({ title: words.due, head: "heard", draw: close => dateSlip({ label: words.due, value: "", today: board.today.peek(), clearable: true, onClose: why => { if (why !== "done") close() }, onCommit: next => { close(); void runBatch(board, rows, { kind: "due", due: parseDay(next) }) } }) }) }),
     board.people && h(Button, { label: board.alone ? words.agent : words.assignee, icon: "user", onPress: assigneePop }),
     h(Button, { label: words.project, icon: "folder", onPress: projectPop }),
     h(Button, { label: words.priority, icon: "flag", onPress: priorityPop }),
