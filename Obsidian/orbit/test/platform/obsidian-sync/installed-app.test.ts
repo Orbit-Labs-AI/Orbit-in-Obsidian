@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
-
-const OBSIDIAN_ASAR = "/Applications/Obsidian.app/Contents/Resources/obsidian.asar";
-const OBSIDIAN_PLIST = "/Applications/Obsidian.app/Contents/Info.plist";
+const app = process.env.ORBIT_E2E_OBSIDIAN_APP || "/Applications/Obsidian.app";
+const OBSIDIAN_ASAR = join(app, "Contents/Resources/obsidian.asar");
+const OBSIDIAN_PLIST = join(app, "Contents/Info.plist");
 
 function readAppJsFromAsar(asarPath: string): string {
   const buf = readFileSync(asarPath);
@@ -22,7 +23,7 @@ function readAppJsFromAsar(asarPath: string): string {
 
 test("Obsidian 1.16.2 still has the observed Sync shapes, including the retired capabilities", { tags: ["obsidian-sync.adapter"] }, t => {
   if (!existsSync(OBSIDIAN_ASAR)) {
-    t.skip("Obsidian.app is not installed at /Applications/Obsidian.app");
+    t.skip(`Obsidian.app is not installed at ${app}`);
     return;
   }
   const plist = existsSync(OBSIDIAN_PLIST) ? readFileSync(OBSIDIAN_PLIST, "utf8") : "";
