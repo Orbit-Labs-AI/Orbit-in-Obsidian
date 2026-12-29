@@ -141,7 +141,7 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
     const cm = leaf1.view.editor.cm;
     const betaEnd = cm.state.doc.toString().indexOf("Beta") + 4;
     cm.dispatch({ selection: { anchor: betaEnd } });
-    cm.contentDOM.focus();
+    cm.focus();
   });
 
   await host.cdp.send("Input.insertText", { text: " typed" });
@@ -154,7 +154,7 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
   await host.eval(() => {
     const { leaf1 } = window.__orbitPagesTest;
     const cm = leaf1.view.editor.cm;
-    cm.contentDOM.focus();
+    cm.focus();
   });
   await host.cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
 
@@ -346,8 +346,14 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
       return origEmit(sig, val);
     };
     const cm = leaf.view.editor.cm;
+    cm.contentDOM.blur();
+    document.getSelection().removeAllRanges();
     cm.dispatch({ selection: { anchor: cm.state.doc.length } });
-    cm.contentDOM.focus();
+    cm.focus();
+    const selection = document.getSelection();
+    if (!cm.hasFocus || cm.posAtDOM(selection.anchorNode, selection.anchorOffset) !== cm.state.doc.length) {
+      throw new Error("The browser cursor and the editor must agree before typing");
+    }
     window.__orbitOriginTest = { leaf, leaf2, events, origEmit, path };
   }, { path: originPath, desktop: isDesktop });
 
@@ -391,7 +397,7 @@ async function runPagesSuite(host, vaultPath, tag, isDesktop) {
     const cm = leaf.view.editor.cm;
     const end = cm.state.doc.length;
     cm.dispatch({ changes: { from: end, to: end, insert: " pasted-or-plugin" }, userEvent: "input.paste" });
-    cm.contentDOM.focus();
+    cm.focus();
   });
   await host.cdp.send("Input.insertText", { text: "!" });
   await host.waitFor(

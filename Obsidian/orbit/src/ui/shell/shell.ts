@@ -112,6 +112,13 @@ export class Shell extends Component {
       pressed: this.pressed,
       again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
+      visible: view => {
+        const declared = this.#declared.get(view);
+        if (!declared) return false;
+        const type = (view.data as ViewData).type;
+        return [typeOf(declared), ...type ? [type] : []].some(name =>
+          this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
+      },
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => noteTop(this.#plugin.app, this.host, this.host.life, setup),
       noteMargin: setup => this.#margins.keep(setup),
