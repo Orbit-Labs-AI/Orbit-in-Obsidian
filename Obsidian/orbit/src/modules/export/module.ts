@@ -5,6 +5,8 @@ import type { NoteExportWays } from "./note.ts";
 import { openSession } from "./dialog.ts";
 import type { ShowMarkdown } from "./markdown/look.ts";
 import type { MakeBundle, MarkdownPlace } from "./markdown/parts.ts";
+import { defaultPaperForLanguage } from "../../shared/word-themes.ts";
+import { MOBILE_PAPER_CHOICES } from "./options.ts";
 import { fontChoices } from "./pdf/fonts.ts";
 import { ExportPdfModule, type ExportMemory } from "./pdf/module.ts";
 import { inspectNotesForWord, runExportOperation, type ExportRunInput, type ExportRunOutput, type ExportRunProgress, type WordInspectionResult } from "./run.ts";
@@ -60,26 +62,45 @@ export class ExportModule {
     openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), initial);
   }
 
-  /** A PDF with the last options: it only asks where to save. */
   async quick(note: ExportNoteRef): Promise<void> {
+    const pdf = this.pdf;
+    if (pdf.unloaded || !this.canPrint) return;
+    const mobile = this.isMobilePdf, settings = { ...this.settings };
+    if (mobile && !Object.hasOwn(MOBILE_PAPER_CHOICES, settings.pageSize)) settings.pageSize = defaultPaperForLanguage(this.adapter.paperLocale());
+    const job: ReturnType<ExportPdfModule["createDocument"]> & { checkSources?(): void | Promise<void> } = pdf.createDocument([note], note.basename);
+    pdf.activeJobs.add(job);
     try {
-      if (this.isMobilePdf) {
-        await this.pdf.exportNative(note);
-        if (this.pdf.unloaded) return;
-        this.say(sentToPdf());
+      await job.build(settings);
+      if (job.destroyed || pdf.unloaded) return;
+      if (settings.internalLinks !== "plain" && job.vaultLinks(false)) {
+        if (settings.internalLinks === "path") this.say(["导出的 PDF 会包含笔记路径。请先检查链接选项。", "The PDF will include note paths. Review the link options before exporting."], "warn");
+        this.open([note], "pdf");
         return;
       }
-      const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
-      if (!target || this.pdf.unloaded) return;
-      await this.pdf.exportFile(note, target);
-      await this.pdf.rememberSettings(null, desktop.dirnamePath(target));
-      if (this.pdf.unloaded) return;
+      await job.apply(settings);
+      if (job.destroyed || pdf.unloaded) return;
+      if (mobile) {
+        await job.printToNative(settings);
+        if (!pdf.unloaded) this.say(sentToPdf());
+        return;
+      }
+      const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, settings.lastDir || undefined);
+      if (!target || job.destroyed || pdf.unloaded) return;
+      const bytes = await job.printToBytes(settings);
+      await job.checkSources?.();
+      if (job.destroyed || pdf.unloaded) return;
+      await desktop.writeFile(target, bytes);
+      await pdf.rememberSettings(null, desktop.dirnamePath(target));
+      if (pdf.unloaded) return;
       this.say(wasSaved(target));
-      if (this.settings.openAfterExport) desktop.openPath(target);
+      if (settings.openAfterExport) desktop.openPath(target);
     } catch (error) {
-      if (this.pdf.unloaded) return;
+      if (pdf.unloaded) return;
       console.error(error);
       this.say(notMade(error), "crit");
+    } finally {
+      pdf.activeJobs.delete(job);
+      job.destroy();
     }
   }
 
