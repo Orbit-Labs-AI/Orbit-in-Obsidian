@@ -631,6 +631,7 @@ export const Picker = component({
   const handleCreate = (raw: string): PickerOption | string | void => {
     const { onCreate } = ui.props.peek();
     if (!onCreate) return;
+    const res = onCreate(raw);
     const created: PickerOption = res && typeof res === "object" ? res : {
       id: typeof res === "string" ? res : raw.toLowerCase().replace(/\s+/g, "-"),
       label: asWritten(raw), icon: "tag",
