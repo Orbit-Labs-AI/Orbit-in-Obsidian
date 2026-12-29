@@ -1,5 +1,6 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
+import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
@@ -10,6 +11,7 @@ import type { ExportModule, ExportRunInput, ExportRunOutput } from "./modules/in
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
+import type { ObsidianDiagramRuntime } from "./platform/diagram-adapter.ts";
 
 export default class OrbitPlugin extends Plugin {
   readonly setup: Omit<Setup, "workspace"> = {};
@@ -26,6 +28,8 @@ export default class OrbitPlugin extends Plugin {
   #pages: PagesRuntime | undefined;
   #home: Running | undefined;
   #editor: OfferedEditorServices | undefined;
+  #diagrams: ObsidianDiagramRuntime | undefined;
+  #diagramStop: (() => void) | undefined;
   #closing: Promise<void> | undefined;
 
   override async onload() {
@@ -49,7 +53,8 @@ export default class OrbitPlugin extends Plugin {
       import("./ui/editor-fields.ts"),
       import("./platform/services/settings-tab.ts"),
       import("./ui/note-layer/index.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }]) => {
+      import("./platform/diagram-adapter.ts"),
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       this.registerEditorExtension(noteLayer);
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
@@ -77,8 +82,14 @@ export default class OrbitPlugin extends Plugin {
         get carrier() { return services.surroundings.service.carrier; },
       } });
       this.register(() => tab.dispose());
+      const diagrams = this.#diagrams = createObsidianDiagramAdapter({
+        app: this.app,
+        getLanguage: () => services.surroundings.service.language,
+        clipboard: services.clipboard,
+      });
+      diagrams.start();
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = () => {
       const previous = this.#window;
@@ -94,7 +105,7 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
-        const { start, modules, setup, services, pages, shell, editor } = runtime;
+        const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, restart });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
@@ -106,6 +117,14 @@ export default class OrbitPlugin extends Plugin {
           this.pages = pages;
           this.fields = editor.fields;
           this.running = running;
+          this.#diagramStop?.();
+          const syncDiagrams = () => diagrams.host.applySettings({
+            orbitTheme: running.orbit.me.setting(diagramOrbitTheme),
+            fitWidth: running.orbit.me.setting(diagramFitWidth),
+            fullSizeButton: running.orbit.me.setting(diagramFullSizeButton),
+          });
+          syncDiagrams();
+          this.#diagramStop = running.orbit.me.settings([diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton], syncDiagrams);
           await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit)).catch(error => { console.error(error); tell(exportFailed); });
         }
       }).catch(async error => {
@@ -132,6 +151,12 @@ export default class OrbitPlugin extends Plugin {
 
   get exportPdf() { return this.exportModule?.pdf; }
 
+  async checkDiagrams(target: string) {
+    if (this.running) return (await this.running.orbit.me.call(checkDiagrams, { target })).out;
+    if (this.#diagrams) return this.#diagrams.host.check(target);
+    throw new Error("Diagrams has not started.");
+  }
+
   async runExport(input: ExportRunInput): Promise<ExportRunOutput> {
     if (!this.exportModule) throw new Error("Export has not started.");
     return this.exportModule.run(input);
@@ -141,6 +166,10 @@ export default class OrbitPlugin extends Plugin {
 
   close(): Promise<void> {
     this.running = undefined;
+    this.#diagramStop?.();
+    this.#diagramStop = undefined;
+    this.#diagrams?.dispose();
+    this.#diagrams = undefined;
     this.exportModule?.stop();
     this.exportModule = undefined;
     this.services = undefined;
