@@ -11,7 +11,7 @@ const L = zh
       asks: "“iPad”是你的吗？", step: "还差一步，在“iPad”上", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "可以从这里请它做事",
       still: "“iPhone”还接受“iPad”", isNew: "当作新设备", statusNew: "这台设备算作新设备", earlier: "重新算作新设备之前", failed: "未能保存", name: "书桌", first: "白", rest: "鹭" }
   : { mine: "It’s mine", allow: "Allow requests", rename: "Rename", remove: "Remove", removing: "Remove device", wrote: "I wrote that", takeBack: "Take it back", advanced: "Advanced", agents: "Agents here", devices: "My devices",
-      asks: "Is iPad yours?", step: "One step left, on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "Can be asked from here",
+      asks: "Is iPad yours?", step: "One step left, on iPad", also: "also press “Allow requests” above", then: "Once it has synced, you can ask AlphainO here from iPad", both: "Confirmed both ways", asked: "iPad can ask it", elsewhere: "you can ask it from here",
       still: "iPhone still lets iPad in", isNew: "counts this device as a new one", statusNew: "This device counts as new", earlier: "before this device counted as a new one", failed: "Could not save", name: "Study", first: "Har", rest: "bour" };
 
 const session = await openOrbitApp({ name: "identity-two-" + language, deadlineMs: 170_000, seedFiles: { "Notes/Welcome.md": "# Welcome\n" } });

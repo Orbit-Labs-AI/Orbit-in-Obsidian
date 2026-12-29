@@ -337,6 +337,24 @@ export const list: readonly Proof[] = [
     const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
   } },
+  { name: "in a sidebar what is cut off below a name can be read in full, and what stands there whole needs no hint", async run({ screen }) {
+    const long = "AlphainO, in Salinity and turbidity at the estuary, December 2026";
+    await screen.run((long: string) => {
+      type Item = { readonly id: string; readonly from: string };
+      const rows: readonly Item[] = [{ id: "Shall I fill it in?", from: long }, { id: "Order the paper", from: "AlphainO" }];
+      orbit.stand("cut-check", () => orbit.list<Item>({
+        label: ["收件箱", "Inbox"], empty: ["没有", "None"], place: "proof:cut", rows, id: row => row.id, name: row => row.id, after: row => [row.from, row.from],
+        facts: [{ id: "at", name: ["时间", "When"], width: 104, end: true, draw: () => ["12月20日", "20 Dec"] }],
+      }), "width:260px;padding:20px");
+    }, long);
+    await screen.rest(60);
+    const told = async (which: number) => {
+      await screen.move(await screen.at("#cut-check .orbit-list-under > .orbit-list-after", which));
+      await screen.rest(550);
+      return screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? null);
+    };
+    assert.deepEqual([await told(0), await told(1)], [long, null]);
+  } },
   { name: "a blank fact draws nothing and neither blank nor filled facts have leader dots", async run({ screen }) {
     await screen.size(1100, 760, false);
     await screen.run(() => {

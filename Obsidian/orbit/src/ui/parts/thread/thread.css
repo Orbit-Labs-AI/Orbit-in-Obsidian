@@ -23,6 +23,14 @@
     box-shadow: 0 -4px 0 var(--orbit-ground);
   }
 
+  .orbit-thread-head[data-wide] {
+    flex-wrap: wrap;
+  }
+
+  .orbit-thread-head[data-wide] > :first-child {
+    flex-basis: 100%;
+  }
+
   .orbit-thread-head-tools {
     flex: none;
     margin-inline-start: auto;
@@ -41,7 +49,8 @@
     min-inline-size: 0;
     max-block-size: 40vh;
     overflow: hidden auto;
-    padding: 0;
+    margin: -3px -6px;
+    padding: 3px 6px;
     list-style: none;
   }
 
