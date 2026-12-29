@@ -80,7 +80,7 @@ export class Runs {
     const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
       agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
-    return { ...run, get: (of, key) => entry.get(run, of, key) };
+    return { ...run, speaker: run, get: (of, key) => entry.get(run, of, key) };
   }
 
   #only(): Item<DriverData, Driver> {

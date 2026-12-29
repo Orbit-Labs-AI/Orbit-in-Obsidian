@@ -115,6 +115,16 @@ test("what was chosen again counts, in the words that the thread shows", { tags:
   assert.doesNotMatch(part.text, /nine of them/);
 });
 
+test("a comment deep in a long note brings the paragraphs around its passage before the distant beginning", { tags: ["context.pack", "context.budget"] }, async t => {
+  const long = Array.from({ length: 140 }, (_, i) => `Paragraph ${i} tells of the harbour and of nothing else that matters here.`).join("\n\n");
+  const { env, read } = await asked([WORDS], {}, `# Log\n\n${long}\n\n${BODY}`);
+  t.after(env.close);
+  const packet = await read(3200), text = packet.sources.map(one => one.text).join("\n");
+  assert.ok(text.includes("The quay is long.") && text.includes("The rest pay in spring."));
+  assert.ok(!text.includes("Paragraph 0 tells"));
+  assert.equal(packet.used, JSON.stringify(packet).length);
+});
+
 test("neither a long note nor a long discussion pushes the passage out", { tags: ["context.pack", "anchor.agent-read", "context.budget"] }, async t => {
   const long = Array.from({ length: 900 }, (_, i) => `Paragraph ${i} tells of the harbour and of nothing else that matters here.`).join("\n\n");
   const { env, thread, read } = await asked([WORDS], {}, `# Log\n\n${long}\n\n${BODY}`);

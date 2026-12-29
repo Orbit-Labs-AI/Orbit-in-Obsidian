@@ -35,6 +35,8 @@ export class Packet {
     if (this.#left < 0) throw tooLong();
   }
 
+  get remaining() { return this.#left; }
+
   get full() {
     return this.#left <= summaryReserve || this.#sources.length >= contextLimits.maxSources;
   }

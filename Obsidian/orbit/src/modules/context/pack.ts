@@ -78,6 +78,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
+  const focus = new Map<FileKey, Place>();
   const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
 
@@ -117,7 +118,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
     await stays(path);
     const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
-    value.add(packet, pick);
+    value.add(packet, pick, focus.get(file));
   }
 
   /** What a thread stands on: each passage as it was chosen and as it stands today, with the rights and the privacy of its own note. */
@@ -145,6 +146,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
       for (const { anchor, was, now } of out.passages) {
         const { row, file } = found.get(anchor)!, { path, hidden } = opened.get(file)!, words = row.chosen ?? row.read ?? was;
         if (!words || !quoteOf(words)) continue;
+        if (now.is === "here" && now.target && !focus.has(file)) focus.set(file, now.target.at as Place);
         const text = passageText(words, now, anchors.indexOf(anchor) + 1, anchors.length);
         packet.add({
           address: anchor, why, seen: null, kind: "passage", title: titleOf(path), private: hidden || row.$.private,

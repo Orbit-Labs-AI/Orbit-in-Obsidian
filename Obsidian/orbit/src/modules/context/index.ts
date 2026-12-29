@@ -31,7 +31,7 @@ export default implement(contextModule, async context => {
     return {
       of: path => now.of(path),
       async show(file, path, as) {
-        const engine = await first(engines, noAnchors), was = now.of(path), { text } = await now.read({ file }, as);
+        const engine = await first(engines, noAnchors), was = now.of(path), { text } = await now.read({ file }, as.speaker ?? as);
         if (now.of(path) === was) engine.see(file, text);
       },
     };
