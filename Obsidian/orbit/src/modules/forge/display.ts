@@ -20,8 +20,8 @@ export const bound = (look: Look, repo: string, preferred?: unknown) => {
 };
 
 export type CopyTarget = { readonly comment: number } | { readonly review: number } | { readonly branch: string } | { readonly whole: "repository" };
-export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget, host = "github.com"): string {
-  const base = `https://${host || "github.com"}/${repo}`;
+export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget): string {
+  const base = `https://github.com/${repo}`;
   if (!of) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
   if ("whole" in of) return base;
   if ("branch" in of) return `${base}/tree/${of.branch.split("/").map(encodeURIComponent).join("/")}`;

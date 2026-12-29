@@ -10,23 +10,19 @@ import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
 import { doings } from "./once.ts";
-import { copiesCleared } from "../../contracts/forge-act.ts";
-import { accountLines, clearLines, connectDialog } from "./connection/page.ts";
 import { makePlan } from "./publish/plan.ts";
 import { listPublishedNotes, recordPublicationWrite } from "./publish/records.ts";
 import { publishNoteReach } from "./publish/send.ts";
 import { openPublishWindow } from "./publish/window.ts";
 import { PullReader } from "./pull.ts";
 import { RepositoryReader } from "./repository.ts";
-import { Session } from "./session.ts";
+import { account, Session } from "./session.ts";
 
 export default implement(forgeModule, ctx => {
   const session = new Session(ctx), observers = new Set<() => void>();
   const pullReader = new PullReader(ctx, session), repoReader = new RepositoryReader(ctx, session);
   const afterAct = (repo: string, number?: number) => session.refreshAfterAct(repo, number);
-  const refreshTies = () => { for (const refresh of observers) refresh(); };
-  ctx.hear(changed, refreshTies);
-  ctx.hear(copiesCleared, refreshTies);
+  ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
     operations: {
       ...doings,
@@ -64,34 +60,24 @@ export default implement(forgeModule, ctx => {
       async copyLink({ repository: repo, number, of }, eye) {
         if (eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
         if (of && ("whole" in of || "branch" in of)) {
-          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of, session.host) });
+          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of) });
           return;
         }
         const item = session.find(repo, number);
         if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        await ctx.use(clipboard).write({ text: urlOf(repo, item, of, session.host) });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item, of) });
       },
-      rotate(tx, { old }) {
+      rotate(tx) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
-        const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
-        const fields = { revision, copies: [], blocked: true, active: null, old: !!(old || row?.old) };
-        if (row) tx.change(connection, session.key, fields);
-        else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
+        const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
+        if (row) tx.change(connection, account, { revision, copies: [] });
+        else tx.create(connection, { revision }, { key: account });
         return { revision };
       },
       keepCopies(tx, { revision }) {
-        const row = tx.get(connection, session.key);
-        if (tx.by.person !== ctx.me || (row?.revision ?? 1) !== revision) return;
-        if (row) tx.change(connection, session.key, session.saved);
-        else tx.create(connection, { ...session.saved, revision, cleared: 0, old: false }, { key: session.key });
-      },
-      getAccount(_, eye) {
-        return { account: eye.by.person === ctx.me && eye.get(connection, session.key) ? session.info : null };
-      },
-      clearCopies(tx) {
-        if (tx.by.person !== ctx.me) throw new Refusal("not-allowed", "Only the current member can clear these copies.");
-        const row = tx.get(connection, session.key);
-        if (row) tx.change(connection, session.key, { copies: [], cleared: row.cleared + 1 });
+        const copies = session.copies;
+        if (copies && tx.by.person === ctx.me && tx.get(connection, account)?.revision === revision)
+          tx.change(connection, account, { copies });
       },
       readGitHub: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
         ? session.read(input.repository, input.number, input.mode) : empty("denied"),
@@ -112,10 +98,7 @@ export default implement(forgeModule, ctx => {
       },
     },
     gives: {
-      "forge.entry": { change: session.change, opened: session.opened },
-      "forge.account": accountLines(ctx, session),
-      "forge.maintenance": clearLines,
-      "forge.connect": connectDialog(ctx, session),
+      "forge.entry": { change: session.change },
       "forge.github": view(ctx, session),
       "forge.item": detail(ctx, session),
       "forge.ties": {

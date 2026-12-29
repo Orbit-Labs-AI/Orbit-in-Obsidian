@@ -50,7 +50,6 @@ import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
-import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianThemes } from "./themes.ts";
@@ -255,7 +254,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
 
-  const keychain = createObsidianSecrets(app, borrowed), secretsSvc = keychain?.service;
+  const secretsSvc = createObsidianSecrets(app, borrowed);
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
@@ -347,7 +346,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);
     if (service) entries.push(offer(banners, service));
   }
-  if (keychain) entries.push(offer<Secrets>(secrets, keychain.service), offer(oldSecret, keychain.old));
+  if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

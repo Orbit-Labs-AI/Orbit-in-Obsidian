@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  contract, files, filesChanged, flag, implement, leaving, offer, operation, Orbit, Refusal, shape, text,
+  contract, files, filesChanged, flag, implement, leaving, operation, Orbit, Refusal, shape, text,
   type Context, type FileChange, type Module, type Service,
 } from "../../../src/kernel/index.ts";
 import { clipboard, net, printing, processes, saveAs, secrets, surroundings, surroundingsChanged, workers, type Leaving, type Surroundings } from "../../../src/contracts/services.ts";
 import { createTestServices, type ServiceKey } from "../../kit/services/index.ts";
-import { oldSecret } from "../../../src/contracts/transfer.ts";
-import { oldGitHubKey } from "../../../src/platform/services/secrets.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const probeAll = operation({
@@ -178,34 +176,6 @@ test("each optional service can be absent alone with bilingual missing text whil
     await world.finish(orbit.close());
     await kit.dispose();
   }
-});
-
-test("only forge can read a legacy GitHub key, and the login is never interpreted as a path", async () => {
-  const world = new World(), mac = new Device(world, []), names: string[] = [];
-  const api = oldGitHubKey({ getSecret(name) {
-    names.push(name);
-    if (name.endsWith("-missing")) return null;
-    if (name.endsWith("-locked")) throw new Error("unrelated secret");
-    return "synthetic";
-  } });
-  const seen: string[] = [];
-  const modules = ["outside", "forge"].map(id => naming(id, [], context => {
-    if (id === "outside") {
-      assert.equal(context.has(oldSecret), false);
-      assert.throws(() => context.use(oldSecret), { code: "off" });
-    } else assert.ok(context.has(oldSecret));
-    seen.push(id);
-  }).module);
-  const orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(oldSecret, api)] }));
-  for (const { of } of modules) await world.finish(orbit.part(of.id).start());
-  assert.deepEqual(seen, ["outside", "forge"]);
-  for (const id of ["orbit-projects-github-one/two", "other-user", "orbit-projects-github-user.*", "orbit-projects-github-"])
-    await assert.rejects(api.get(id), { code: "invalid" });
-  assert.equal(names.length, 0);
-  assert.equal(await api.get("orbit-projects-github-alice"), "synthetic");
-  assert.equal(await api.get("orbit-projects-github-missing"), null);
-  await assert.rejects(api.get("orbit-projects-github-locked"), error => !String(error).includes("unrelated secret"));
-  await world.finish(orbit.close());
 });
 
 test("a module gets the services that it names in uses and is refused every other one", { tags: ["host.offline-default"] }, async () => {

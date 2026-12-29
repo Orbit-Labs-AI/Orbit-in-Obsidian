@@ -1,6 +1,5 @@
 import { amongOf, openItem, type ItemCode, type ItemTool, type Mark } from "../../contracts/detail.ts";
-import { changed, connectGitHub, copyLink, linkItem, openGitHub, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../contracts/forge.ts";
-import { copiesCleared } from "../../contracts/forge-act.ts";
+import { changed, copyLink, linkItem, openGitHub, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../contracts/forge.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
@@ -17,7 +16,8 @@ const words = {
   github: ["GitHub", "GitHub"], project: ["项目", "Project"], repository: ["GitHub 仓库", "GitHub repository"],
   add: ["添加仓库", "Add repository"], format: ["请输入 owner/name。", "Enter owner/name."],
   projectFirst: ["先新建项目，再为它添加 GitHub 仓库。", "Create a project first, then add its GitHub repository."],
-  connect: ["连接 GitHub", "Connect to GitHub"],
+  token: ["GitHub 个人访问令牌", "GitHub personal access token"], connect: ["连接 GitHub", "Connect to GitHub"],
+  keychain: ["只保存在这台设备的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
   search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], clear: ["清除筛选", "Clear filters"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
@@ -94,7 +94,6 @@ export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context
     tell(problem ? empty(problem) : undefined);
     if (!problem) void show("open");
   });
-  stay.on(copiesCleared, () => { serial++; tell(empty()); });
   ctx.work.minute(() => {
     if (visible && point && ctx.now() - at >= lifetime) void show("open");
   }, signal);
@@ -125,10 +124,10 @@ function status(reading: Reading, now: number, refresh: () => Promise<void>): Ch
     ...(problem && problem !== "signed-out" && problem !== "rejected" && { exits: [{ label: words.retry, onPress: refresh }] }) });
 }
 
-function actions(ctx: Context, stay: Stay, repo: string, item: Item, host: string): ItemTool[] {
+function actions(ctx: Context, stay: Stay, repo: string, item: Item): ItemTool[] {
   return [
     { id: "browser", name: pair(words.openWeb), icon: "external-link", run: () => {
-      ctx.use(screens).here.win.peek().open(urlOf(repo, item, undefined, host), "_blank", "noopener,noreferrer");
+      ctx.use(screens).here.win.peek().open(urlOf(repo, item), "_blank", "noopener,noreferrer");
     } },
     { id: "copy", name: pair(words.copyLink), icon: "copy", run: async event => {
       const ui = ctx.use(screens);
@@ -155,7 +154,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     const all = surface.live<Project>(projects, { where: (row: Project) => !row.archived });
     const input = openGitHub.input.check(screen.input ?? {});
     const selected = state<string>(input.ok ? input.value.project ?? input.value.id ?? "" : ""), repo = state("");
-    const read = state<Reading | undefined>(undefined), typed = state(""), adding = state(false);
+    const read = state<Reading | undefined>(undefined), typed = state(""), token = state(""), adding = state(false);
     const kind = state("all"), scope = state("all"), search = state(""), error = state<Words | null>(null);
     const project = derived(() => all.value.find(row => row.key === selected.value) ?? all.value[0]);
     const reader = observe(ctx, stay, life.signal, value => { read.value = value; });
@@ -176,11 +175,15 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       search.value = "";
       error.value = null;
     });
-    stay.on(changed, ({ reset, repository }) => { if (reset && !repository) search.value = ""; });
-    void session.opened().then(result => {
-      if (!life.signal.aborted && "problem" in result && result.problem !== "signed-out") error.value = reasons[result.problem];
-    });
-    const disconnect = async ({ event }: From) => { await session.change(null, stay, screen.pressed(event)); };
+    stay.on(changed, ({ reset, repository }) => { if (reset && !repository) { search.value = ""; token.value = ""; } });
+    life.own(() => { token.value = ""; });
+    const connect = (disconnect: boolean) => async ({ event }: From) => {
+      const secret = token.peek();
+      token.value = "";
+      error.value = null;
+      const result = await session.change(disconnect ? null : secret, stay, screen.pressed(event));
+      if ("problem" in result && !disconnect) error.value = reasons[result.problem];
+    };
     const add = async () => {
       const row = project.peek(), name = typed.peek().trim();
       if (!row || !repository(name)) { error.value = words.format; return; }
@@ -207,7 +210,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const listed = !!reading && reading.source !== "none";
       const more: Line[] = [
         ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
-        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: disconnect }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: connect(true) }] : []),
       ];
       const told = reading && status(reading, ctx.now(), reader.refresh), calm = !!reading && !reading.problem && !reading.partial && !(reading.until && reading.until > ctx.now());
       return h(Page, {
@@ -225,7 +228,10 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
           h(Button, { label: words.add, icon: "plus", onPress: add }),
         ],
-        !!name && !login && reading && h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
+        !!name && !login && reading && [
+          h(PlainField, { label: words.token, value: token, kind: "secret", keychain: words.keychain }),
+          h(Button, { label: words.connect, tone: "main", onPress: connect(false), ...(!token.value.trim() && { blocked: words.token }) }),
+        ],
         !!name && !reading && h(LoadingState, {}),
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,
@@ -239,7 +245,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
             { id: "when", name: words.updates, width: 110, draw: item => h(Time, { at: item.updated }) },
             { id: "checks", name: words.checks, width: 130, draw: item => item.kind === "pull" ? words[item.checks] : null },
           ],
-          actions: item => actions(ctx, stay, name, item, session.host).map(({ id, icon, name, run }) => ({
+          actions: item => actions(ctx, stay, name, item).map(({ id, icon, name, run }) => ({
             id, icon, label: [name.zh, name.en], onPress: ({ event }) => run(event),
           })),
           onOpen: item => {
@@ -333,7 +339,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
         const stateName = item ? words[item.state] : reading?.problem ? reasons[reading.problem] : words.loading;
         show({
           fate: "here", item: { key, title, revision: String(reading?.checked ?? 0) as Revision },
-          tools: [{ id: "refresh", icon: "refresh-cw", name: pair(words.refresh), run: reader.refresh }, ...item ? actions(ctx, stay, point.repository, item, session.host) : []],
+          tools: [{ id: "refresh", icon: "refresh-cw", name: pair(words.refresh), run: reader.refresh }, ...item ? actions(ctx, stay, point.repository, item) : []],
           state: { words: pair(stateName), mark: item ? mark[item.state] : "waiting" },
           values: { title }, texts: {}, path: [{ title: point.repository + "#" + point.number }], lines: [], steps: [], mayNot: ["title"], open: [],
         });
