@@ -4,7 +4,7 @@ import {
   conflictLimits, conflicts, showConflicts, type ConflictEntry, type ConflictLedger,
 } from "../../../../src/contracts/conflict.ts";
 import type { WaitingSource } from "../../../../src/contracts/inbox.ts";
-import type { Context, Eye } from "../../../../src/kernel/index.ts";
+import type { Eye } from "../../../../src/kernel/index.ts";
 import { waiting } from "../../../../src/modules/sync/conflict/waiting.ts";
 
 const tags = ["sync.conflict-todo"];
@@ -18,7 +18,6 @@ function feed(mine: ConflictEntry[], others: ConflictEntry[] = []) {
     by: { person: "lin" }, signal: new AbortController().signal, may: () => ({ yes: true }),
     get: (of: unknown, key: string) => of === conflicts ? { $: { private: key === "conflict:note-200" } } : undefined,
   } as unknown as Eye;
-  const context = { ...eye, me: "lin", workspace: { kind: "team", name: "Studio" } } as unknown as Context;
   const ledger: ConflictLedger = {
     async list({ offset = 0 }, _, onlyMine) {
       const entries = onlyMine ? mine : [...others, ...mine];
@@ -28,7 +27,7 @@ function feed(mine: ConflictEntry[], others: ConflictEntry[] = []) {
     save: async () => assert.fail("counting must not save a decision"),
     keep: async () => assert.fail("counting must not save a receipt"),
   };
-  const source: WaitingSource = waiting(context, ledger);
+  const source: WaitingSource = waiting(ledger);
   return { read: async () => (await source.read(eye)).entries, source };
 }
 

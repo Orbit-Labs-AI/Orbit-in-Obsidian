@@ -11,7 +11,16 @@ const secret = "Private.txt";
 const encode = (words: string) => new TextEncoder().encode(words);
 const words = (bytes: Uint8Array | null) => bytes && new TextDecoder().decode(bytes);
 const hold = ({ path }: Divergence) => ({ path, hold: "clash" as const });
-const options = (join: JoinConflicts, guard: Guard = simpleGuard): Setup & { join: JoinConflicts } => ({ join, guard });
+const options = (plan: JoinConflicts, guard: Guard = simpleGuard): Setup => ({
+  guard,
+  async join(batch, signal, turn) {
+    const results = await plan(batch, signal, turn);
+    return Promise.all(results.map(async result => {
+      if ("hold" in result || await turn?.land(result.path, result.bytes)) return result;
+      return { path: result.path, hold: "clash" as const };
+    }));
+  },
+});
 
 async function pair(t: TestContext, join: JoinConflicts, guard = simpleGuard) {
   const repo = await shared(t, { [path]: "original", [secret]: "before" });
