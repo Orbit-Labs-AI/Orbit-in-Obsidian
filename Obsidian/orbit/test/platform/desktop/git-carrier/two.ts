@@ -56,12 +56,13 @@ export interface Side {
 
 export type Setup = Partial<GitCarrierOptions> & { readonly guard?: Guard | null };
 
-export async function shared(t: TestContext, first: Readonly<Record<string, string>> = { "Plan.md": "one\n" }) {
+export async function shared(t: TestContext, first: Readonly<Record<string, string>> = { "Plan.md": "one\n" }, format: "sha1" | "sha256" = "sha1") {
   const sides: Side[] = [];
   t.after(() => Promise.all(sides.map(side => side.stop())));
   const { home, at } = await lab(t), server = join(home, "server.git"), seed = join(home, "seed");
-  await at(home, "init", "-q", "--bare", "-b", "main", server);
-  await at(home, "clone", "-q", server, seed);
+  await at(home, "init", "-q", "--bare", "--object-format=" + format, "-b", "main", server);
+  await at(home, "init", "-q", "--object-format=" + format, "-b", "main", seed);
+  await at(seed, "remote", "add", "origin", server);
   for (const [path, text] of Object.entries(first)) {
     await mkdir(dirname(join(seed, path)), { recursive: true });
     await writeFile(join(seed, path), text);

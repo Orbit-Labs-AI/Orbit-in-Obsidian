@@ -28,7 +28,9 @@ Before rewriting a note, Pages saves its path, file timestamps and both versions
 
 A successful read must show the intended bytes. If another plugin also edited the note, Pages accepts its version only when merging the intended change into it adds nothing and finds no conflict. A refused write leaves no pending record. After an exact read-back, Pages keeps a copy under `private/pages-confirmed/<id>.json` until the next startup check, in case the operating system had buffered the write. This covers up to 512 recent notes and 16,777,216 UTF-16 code units of text or Base64, retaining the newest copy even when it alone exceeds the limit.
 
-At startup, Pages waits for the [guard](../../modules/guard/README.md) before repairing interrupted writes. It restores the former bytes of an empty or truncated note, or the confirmed bytes if both file timestamps still match a buffered write. A complete version, including an intentional empty result, is left alone. A missing or replaced file with a recorded identity, or a newer edit that looks like a cut, is not overwritten. An unreadable or protected file waits for a later start without blocking other notes.
+At startup, Pages waits for the [guard](../../modules/guard/README.md) before repairing interrupted writes. It restores the former bytes of an empty or truncated note, or the confirmed bytes if both file timestamps still match a buffered write. A complete version, including an intentional empty result, is left alone.
+
+If a write was interrupted and the file’s identity or later edits make repair uncertain, Pages keeps the fuller copy in the [guard’s versions](../../modules/guard/README.md) instead of overwriting the file. An empty file or a cut-off beginning gets a recovery prompt. After a confirmed write with a later change, only an empty file or one filled with NUL bytes gets that prompt. A missing file or a shortened beginning keeps the confirmed copy silently. Other edits after confirmation need no action. The recovery line names the newest note first and says how many more need attention. Select the name to open the note, or use the button beside it to restore that version. The guard keeps the current file first. Restored notes share a single message. A record waits if the file is unreadable or protected, the device cannot keep a copy, or the choice has not yet been shown.
 
 ## Where things are
 
@@ -50,3 +52,5 @@ The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`,
 `test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`; the last two take `--phone` and `--only=`, followed by the names of cases.
 
 Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after killing the isolated app during ten batches and two streamed answers, one in a closed note and one in an open note.
+
+Run `node Obsidian/orbit/test/platform/pages/recovery-notice.app.check.mjs` to check the file timestamps, the recovery links and the order of two restores in an isolated app.

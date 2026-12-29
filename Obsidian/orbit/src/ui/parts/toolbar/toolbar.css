@@ -1,6 +1,7 @@
 @layer orbit.parts {
   .orbit-toolbar {
-    --orbit-hang: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
+    --orbit-target: var(--orbit-bar);
+    --orbit-hang: max(-14px, calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2));
     position: relative;
     display: flex;
   }
