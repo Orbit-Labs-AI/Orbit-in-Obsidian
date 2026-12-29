@@ -252,6 +252,7 @@ export function createEditorServices(
         syncTriggers,
         syncNoteMarks,
         syncNotePanels,
+        focusPanel: () => noteHost.focusPanel(),
         flush: () => writings.flush(),
         isOpen: key => writings.isOpen(key),
         status: () => {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   evaluateReview, reviewRights, versionOf, type Review, type ReviewDecision, type ReviewRequest, type ReviewTeam,
 } from "../../../src/contracts/review.ts";
+import type { FileRegister } from "../../../src/contracts/document.ts";
 import type { Context, Eye, FileInfo, Files, Look, Stamp } from "../../../src/kernel/index.ts";
 import { countedReviews } from "../../../src/modules/review/counted.ts";
 import { Reviews } from "../../../src/modules/review/read.ts";
@@ -132,28 +133,35 @@ test("who may do what follows from the state, his part and what he has answered;
   assert.deepEqual(mayDo(actor("carol"), waiting, "alice"), ["send-back"], "she has approved this version and can still ask for changes");
   assert.deepEqual(mayDo(actor("alice", { writes: true }), waiting, "alice"), ["submit", "update", "withdraw"]);
   assert.deepEqual(mayDo(actor("dan", { writes: true }), waiting, "alice"), [], "somebody who isn't asked can't put himself in");
-  assert.deepEqual(mayDo(actor("bob", { agent: { id: "alphaino" } }), waiting, "alice"), []);
-  assert.deepEqual(mayDo(actor("alice", { agent: { id: "alphaino" } }), waiting, "alice"), ["submit", "update"]);
+  assert.deepEqual(mayDo(actor("bob", { agent: { id: "alphaino" } }), waiting, "alice"), ["give-back"]);
+  assert.deepEqual(mayDo(actor("alice", { agent: { id: "alphaino" } }), waiting, "alice"), ["submit", "update", "withdraw"]);
   assert.deepEqual(mayDo(actor("dan", { writes: true }), null, null), ["submit"]);
   assert.deepEqual(mayDo(actor("me", { solo: true, maintains: true, writes: true }), evaluateReview({ requests: [asks("me")], decisions: [] }, v1), null), ["submit", "approve", "send-back", "withdraw"]);
-  for (const [action, { agent }] of Object.entries(reviewRights)) if (["approve", "send-back", "give-back", "reopen", "withdraw"].includes(action)) assert.equal(agent, "never", action);
+  for (const [action, { agent }] of Object.entries(reviewRights)) {
+    if (["approve", "send-back", "reopen"].includes(action)) assert.equal(agent, "never", action);
+    else assert.equal(agent, "may", action);
+  }
 });
 
 test("a note is read once, again only when it has changed, and never answered with an old version", { tags: ["review.list"] }, async () => {
-  const notes = new Map([["a.md", { text: "one", changed: 1 }], ["b.md", { text: "two", changed: 1 }]]);
+  const notes = new Map([["a.md", { text: "one", changed: 1 }], ["b.md", { text: "two", changed: 1 }], ["Private/s.md", { text: "secret", changed: 1 }]]);
   let reads = 0;
   const vault = {
     get: (path: string) => { const one = notes.get(path); return one && { path, bytes: one.text.length, changed: one.changed, folder: false } satisfies FileInfo; },
     read: async (path: string) => { reads++; const one = notes.get(path); if (!one) throw new Error("gone"); return one.text; },
   } as unknown as Files, versions = new Versions(() => vault);
-  assert.equal(versions.peek("a.md"), undefined);
-  await versions.read(["a.md", "b.md", "a.md", "missing.md"]);
-  assert.deepEqual([versions.peek("a.md"), versions.peek("b.md"), versions.peek("missing.md"), reads], [v1, v2, undefined, 2]);
-  await versions.read(["a.md", "b.md"]);
+  const look = { by: { person: "me" } } as unknown as Look;
+  const register = { privacy: (path: string) => path.startsWith("Private/") ? "unknown" : "shared" } as unknown as FileRegister;
+  assert.equal(versions.peek("a.md", look, register), undefined);
+  await versions.read(["a.md", "b.md", "a.md", "missing.md", "Private/s.md"], look, register);
+  assert.deepEqual([versions.peek("a.md", look, register), versions.peek("b.md", look, register), versions.peek("missing.md", look, register), versions.peek("Private/s.md", look, register), reads], [v1, v2, undefined, undefined, 2]);
+  await versions.read(["a.md", "b.md", "Private/s.md"], look, register);
   assert.equal(reads, 2);
   notes.set("a.md", { text: "two", changed: 2 });
-  assert.equal(versions.peek("a.md"), undefined);
-  assert.deepEqual([await versions.of("a.md"), await versions.of("a.md"), reads], [v2, v2, 3]);
+  assert.equal(versions.peek("a.md", look, register), undefined);
+  assert.deepEqual([await versions.of("a.md", look, register), await versions.of("a.md", look, register), reads], [v2, v2, 3]);
   notes.delete("a.md");
-  assert.equal(await versions.of("a.md"), null);
+  assert.equal(await versions.of("a.md", look, register), null);
+  assert.equal(await versions.of("Private/s.md", look, register), null);
+  assert.equal(await versions.of("a.md", look, undefined), null);
 });

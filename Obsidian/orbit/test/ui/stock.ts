@@ -4,6 +4,8 @@ import { ActionRow } from "../../src/ui/parts/action-row/action-row.ts";
 import { examples as actionRow } from "./parts/action-row/examples.ts";
 import { examples as advanced } from "./parts/advanced/examples.ts";
 import { AlertBar } from "../../src/ui/parts/alert-bar/alert-bar.ts";
+import { Answers } from "../../src/ui/parts/answers/answers.ts";
+import { examples as answers } from "./parts/answers/examples.ts";
 import { examples as alertBar } from "./parts/alert-bar/examples.ts";
 import { examples as barChart } from "./parts/bar-chart/examples.ts";
 import { BarChart } from "../../src/ui/parts/bar-chart/bar-chart.ts";
@@ -27,6 +29,8 @@ import { examples as heatmap } from "./parts/heatmap/examples.ts";
 import { Heatmap } from "../../src/ui/parts/heatmap/heatmap.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "../../src/ui/parts/dialog/dialog.ts";
+import { DependencyGraph } from "../../src/ui/parts/dependency-graph/dependency-graph.ts";
+import { examples as dependencyGraph } from "./parts/dependency-graph/examples.ts";
 import { Diff } from "../../src/ui/parts/diff/diff.ts";
 import { examples as diff } from "./parts/diff/examples.ts";
 import { Disclosure } from "../../src/ui/parts/disclosure/disclosure.ts";
@@ -45,6 +49,8 @@ import { examples as interactiveBlock } from "./parts/interactive-block/examples
 import { InteractiveBlock } from "../../src/ui/parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "../../src/ui/parts/item-link/item-link.ts";
+import { examples as keptAfterDelete } from "./parts/kept-after-delete/examples.ts";
+import { KeptAfterDelete } from "../../src/ui/parts/kept-after-delete/kept-after-delete.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "../../src/ui/parts/key-hint/key-hint.ts";
 import { examples as loadingState } from "./parts/loading-state/examples.ts";
@@ -58,11 +64,17 @@ import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
 import { examples as places } from "./parts/places/examples.ts";
+import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
+import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
 import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "../../src/ui/parts/person-mark/person-mark.ts";
+import { examples as notes } from "./parts/notes/examples.ts";
+import { Notes } from "../../src/ui/parts/notes/notes.ts";
+import { examples as people } from "./parts/people/examples.ts";
+import { People } from "../../src/ui/parts/people/people.ts";
 import { examples as picker } from "./parts/picker/examples.ts";
 import { Picker } from "../../src/ui/parts/picker/picker.ts";
 import { examples as plainField } from "./parts/plain-field/examples.ts";
@@ -79,6 +91,8 @@ import { examples as sentencePattern } from "./parts/sentence-pattern/examples.t
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
+import { examples as stepRows } from "./parts/step-rows/examples.ts";
+import { StepRows } from "../../src/ui/parts/step-rows/step-rows.ts";
 import { examples as table } from "./parts/table/examples.ts";
 import { Table } from "../../src/ui/parts/table/table.ts";
 import { Switch } from "../../src/ui/parts/switch/switch.ts";
@@ -124,10 +138,13 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
+  { group: "actions", declaration: Answers.declaration, examples: answers },
   { group: "actions", declaration: WindowSample.declaration, examples: windowSample },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
+  { group: "fields", declaration: Notes.declaration, examples: notes },
+  { group: "fields", declaration: People.declaration, examples: people },
   { group: "fields", declaration: Picker.declaration, examples: picker },
   { group: "fields", declaration: DateField.declaration, examples: dateField },
   { group: "fields", declaration: Switch.declaration, examples: switchExamples },
@@ -138,14 +155,17 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Toast.declaration, examples: toast },
   { group: "layers", declaration: FootLine.declaration, examples: footLine },
   { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
+  { group: "layers", declaration: KeptAfterDelete.declaration, examples: keptAfterDelete },
   { group: "layers", declaration: Confirm.declaration, examples: confirm },
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: Diff.declaration, examples: diff },
   { group: "lists", declaration: List.declaration, examples: list },
+  { group: "lists", declaration: StepRows.declaration, examples: stepRows },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
+  { group: "lists", declaration: DependencyGraph.declaration, examples: dependencyGraph },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
@@ -154,6 +174,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
   { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
   { group: "patterns", declaration: Places.declaration, examples: places },
+  { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },

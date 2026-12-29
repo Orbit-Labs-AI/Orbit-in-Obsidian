@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { placeAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { privacy, type ContextPacket } from "../../../src/contracts/context.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { contract, give, implement } from "../../../src/kernel/index.ts";
@@ -23,8 +22,7 @@ for (const marker of ["packet", "source"]) test(`a later private ${marker} count
   assert.deepEqual([desk.by(SECRET).length, desk.became(sent)?.why, desk.became(sent)?.drew], [0, "private", true]);
 });
 
-const ALONE = "private, without a press", kinds = ["private", ALONE, "shared", "share while waiting"];
-for (const kind of kinds) test(`the classifier sees the destination at the write: ${kind}`, { tags: ["agent.answer-in-note", "context.privacy"], ...(kind === ALONE && { todo: "#7311: the kernel lets a run that has read something private write into no note, not even into a private one" }) }, async () => {
+for (const kind of ["private", "shared", "share while waiting"]) test(`the classifier sees the destination at the write: ${kind}`, { tags: ["agent.answer-in-note", "context.privacy"] }, async () => {
   const hidden = "Private/Offers.md", secret = "Offer: 41 boats.", note = kind === "shared" ? NOTE : "Private/Harbour.md";
   let visible = kind === "shared", replied = false, checked = false;
   const of = contract({ id: "edge", gives: [give(privacy, { id: "edge.check", feature: "context.privacy", data: {} })] });
@@ -51,12 +49,8 @@ for (const kind of kinds) test(`the classifier sees the destination at the write
   await lab.ends(request);
   await lab.pass();
   assert.equal(read, kind !== "shared");
-  if (kind === "private") {
-    const { request: key } = request.ask, { me } = lab.orbit, { seen } = (await lab.soon(me.call(viewAnswer, { request: key }))).out;
-    assert.deepEqual([lab.kept(request)?.state, lab.kept(request)?.why, lab.kept(request)?.text], ["kept", "private", secret]);
-    await lab.soon(me.call(placeAnswer, { request: key, seen: seen! }, { press: lab.orbit.press() }));
-  }
-  assert.equal(lab.notes.files.get(note)!.includes(secret), kind.startsWith("private"));
+  assert.equal(lab.notes.files.get(note)!.includes(secret), kind === "private");
+  if (kind === "private") assert.deepEqual([lab.kept(request)?.state, lab.kept(request)?.why], ["placed", null], "the person's own private note takes it without a press");
   if (kind === "shared") assert.deepEqual([lab.kept(request)?.state, lab.kept(request)?.drew, lab.notes.files.get(note)!.includes("Public only.")], ["placed", false, true], "what was left out holds nothing back");
   if (read) assert.ok(checked);
   if (kind === "share while waiting") {

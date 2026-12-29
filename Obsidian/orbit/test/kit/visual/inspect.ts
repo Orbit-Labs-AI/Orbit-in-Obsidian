@@ -11,6 +11,7 @@ import {
   isSvg,
   makeElementRule,
   nearestPaintedBox,
+  paintsBox,
   nodeRefOf,
   normalizeRules,
   overlayLayerOf,
@@ -107,6 +108,12 @@ const CONTROL_SELECTOR = [
 
 const CONTAINER_ROLES = new Set([
   "dialog", "treegrid", "grid", "listbox", "menu", "tablist", "toolbar", "region", "row",
+]);
+
+const NATIVE_CONTROL_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary"]);
+const WIDGET_ROLES = new Set([
+  "button", "link", "tab", "switch", "checkbox", "radio", "menuitem", "menuitemcheckbox",
+  "menuitemradio", "option", "combobox", "slider", "spinbutton", "textbox", "searchbox", "treeitem",
 ]);
 
 const TEXT_INPUT_EXCLUDED = new Set([
@@ -232,11 +239,24 @@ function checkOverlap(
   const { add, isCapped } = collector;
   const controlBoxes: IndexedBox[] = [];
   const controlIndex = new Map<Element, number>();
+  const controlRectsOf = (el: Element): readonly Bounds[] => {
+    if (styleOf(el, ctx).display === "inline" && typeof el.getClientRects === "function") {
+      const raw = Array.from(el.getClientRects())
+        .filter(r => r.width >= 1 && r.height >= 1)
+        .map(r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }));
+      if (raw.length > 0) return raw;
+    }
+    return [rectOf(el, ctx)];
+  };
+
   for (let i = 0; i < controls.length; i += 1) {
     const el = controls[i]!;
     controlIndex.set(el, i);
-    const vis = paintedNow(rectOf(el, ctx), outerClipOf(el, ctx), ctx);
-    if (vis && vis.width >= 1 && vis.height >= 1) controlBoxes.push({ index: i, box: vis });
+    const clip = outerClipOf(el, ctx);
+    for (const r of controlRectsOf(el)) {
+      const vis = paintedNow(r, clip, ctx, el);
+      if (vis && vis.width >= 1 && vis.height >= 1) controlBoxes.push({ index: i, box: vis });
+    }
   }
 
   controlBoxes.sort((a, b) => a.box.left - b.box.left || a.box.top - b.box.top);
@@ -252,6 +272,7 @@ function checkOverlap(
       if (isCapped("control-overlap")) break;
       const b = controlBoxes[j]!;
       if (b.box.left >= a.box.right - overlapPx) break;
+      if (a.index === b.index) continue;
       const hit = intersectBounds(a.box, b.box);
       if (!hit || hit.width <= overlapPx || hit.height <= overlapPx) continue;
       const area = hit.width * hit.height;
@@ -295,7 +316,7 @@ function checkOverlap(
           height: r.height - padY * 2,
         };
         if (trimmed.width <= 0 || trimmed.height <= 0) continue;
-        const clipped = paintedNow(trimmed, ownerClip, ctx);
+        const clipped = paintedNow(trimmed, ownerClip, ctx, run.owner);
         if (clipped) textBoxes.push({ index: i, box: clipped });
       }
     }
@@ -359,10 +380,23 @@ function checkOverlap(
     if (cs.pointerEvents === "none") continue;
     if ((el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true" || safeClosest(el, "[inert]")) continue;
     const layer = overlayLayerOf(el, ctx);
-    const vis = paintedNow(rectOf(el, ctx), outerClipOf(el, ctx), ctx);
-    if (!vis || vis.width < 2 || vis.height < 2) continue;
-    const cx = vis.left + vis.width / 2;
-    const cy = vis.top + vis.height / 2;
+    const clip = outerClipOf(el, ctx);
+    let hitPoint: readonly [number, number] | null = null;
+    let bestArea = 0;
+    for (const r of controlRectsOf(el)) {
+      const cand = paintedNow(r, clip, ctx, el);
+      if (!cand || cand.width < 2 || cand.height < 2) continue;
+      const rcx = r.left + r.width / 2;
+      const rcy = r.top + r.height / 2;
+      if (rcx < cand.left || rcx > cand.right || rcy < cand.top || rcy > cand.bottom) continue;
+      const area = cand.width * cand.height;
+      if (area > bestArea) {
+        bestArea = area;
+        hitPoint = [rcx, rcy];
+      }
+    }
+    if (!hitPoint) continue;
+    const [cx, cy] = hitPoint;
     if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
     const hit = ctx.doc.elementFromPoint(cx, cy);
     if (!hit || !ctx.rootEl.contains(hit)) continue;
@@ -409,29 +443,70 @@ function checkHorizontalSpill(
     isAllowedExpectedOverflow(ctx.rootEl, "x", ctx, overflowRules) ||
     (scrollRoot !== ctx.rootEl && isAllowedExpectedOverflow(scrollRoot, "x", ctx, overflowRules));
 
+  const docEl = ctx.doc.documentElement;
+  const vw = docEl?.clientWidth || ctx.view.innerWidth || Infinity;
+  const docScrollsX = Boolean(docEl && docEl.clientWidth > 0 && docEl.scrollWidth > docEl.clientWidth + tolerancePx);
+  const negMargins = (el: Element, bound: Element): readonly [number, number] => {
+    let negL = 0;
+    let negR = 0;
+    for (let cur: Element | null = el; cur && cur !== bound; cur = cur.parentElement) {
+      const cs = styleOf(cur, ctx);
+      const ml = Number.parseFloat(cs.marginLeft) || 0;
+      const mr = Number.parseFloat(cs.marginRight) || 0;
+      if (ml < 0) negL += -ml;
+      if (mr < 0) negR += -mr;
+    }
+    return [negL, negR];
+  };
+
+  const isInvisibleGrabStrip = (el: Element): boolean => {
+    if (isControlElement(el) || isSvg(el)) return false;
+    if (el.children.length > 0) return false;
+    if ((el.textContent ?? "").trim().length > 0) return false;
+    const cs = styleOf(el, ctx);
+    return /-resize$/i.test(cs.cursor || "") && !paintsBox(cs);
+  };
+
   if (scrollRoot.clientWidth > 0 && scrollRoot.scrollWidth > scrollRoot.clientWidth + tolerancePx && !rootAllowsX) {
     let culprit: Element | null = null;
+    let exemptOnly = false;
     let maxRight = rootInner.right + tolerancePx;
+    const visibleWrapper = !ctx.isDocRoot && !docScrollsX && styleOf(scrollRoot, ctx).overflowX === "visible";
     for (const el of elements) {
       if (el === ctx.rootEl || isHidden(el, ctx)) continue;
       if (hasHorizontalBoundaryBetween(el, ctx.rootEl, ctx)) continue;
       const r = rectOf(el, ctx);
-      if (r.right > maxRight) {
-        maxRight = r.right;
-        culprit = el;
+      if (r.right > rootInner.right + tolerancePx) {
+        if (isInvisibleGrabStrip(el)) {
+          exemptOnly = true;
+          continue;
+        }
+        if (visibleWrapper && r.right <= vw + tolerancePx) {
+          const [, negR] = negMargins(el, scrollRoot);
+          if (r.right - rootInner.right <= negR + tolerancePx) {
+            exemptOnly = true;
+            continue;
+          }
+        }
+        if (r.right > maxRight) {
+          maxRight = r.right;
+          culprit = el;
+        }
       }
     }
-    const refRoot = nodeRefOf(scrollRoot, ctx.rootEl, ctx);
-    const overflowPx = round1(scrollRoot.scrollWidth - scrollRoot.clientWidth);
-    const base: Finding = {
-      kind: "horizontal-spill",
-      severity: "error",
-      code: "root-horizontal-spill",
-      target: refRoot,
-      metrics: { overflowPx, scrollWidth: round1(scrollRoot.scrollWidth), clientWidth: round1(scrollRoot.clientWidth) },
-      message: `Root overflows horizontally by ${overflowPx} px (${refRoot.selector})`,
-    };
-    add(culprit ? { ...base, related: nodeRefOf(culprit, ctx.rootEl, ctx) } : base);
+    if (culprit || !exemptOnly || ctx.isDocRoot) {
+      const refRoot = nodeRefOf(scrollRoot, ctx.rootEl, ctx);
+      const overflowPx = round1(scrollRoot.scrollWidth - scrollRoot.clientWidth);
+      const base: Finding = {
+        kind: "horizontal-spill",
+        severity: "error",
+        code: "root-horizontal-spill",
+        target: refRoot,
+        metrics: { overflowPx, scrollWidth: round1(scrollRoot.scrollWidth), clientWidth: round1(scrollRoot.clientWidth) },
+        message: `Root overflows horizontally by ${overflowPx} px (${refRoot.selector})`,
+      };
+      add(culprit ? { ...base, related: nodeRefOf(culprit, ctx.rootEl, ctx) } : base);
+    }
   }
 
   for (const el of elements) {
@@ -454,6 +529,23 @@ function checkHorizontalSpill(
       });
     }
   }
+  const rotateOverhang = (el: Element, r: Bounds): number => {
+    if (isControlElement(el) || (el.textContent ?? "").trim().length > 0) return 0;
+    const cs = styleOf(el, ctx);
+    if (!cs.transform || cs.transform === "none") return 0;
+    const ow = (el as Element & { readonly offsetWidth?: number }).offsetWidth ?? 0;
+    return ow > 0 && r.width > ow ? (r.width - ow) / 2 : 0;
+  };
+  const spillBeyond = (el: Element, r: Bounds, bound: Element, b: Bounds): number => {
+    const rawR = r.right - b.right;
+    const rawL = r.right > b.left ? b.left - r.left : 0;
+    if (rawR <= tolerancePx && rawL <= tolerancePx) return 0;
+    const [negL, negR] = negMargins(el, bound);
+    const rot = rotateOverhang(el, r);
+    const overR = rawR > tolerancePx && r.right <= vw + tolerancePx ? Math.max(0, rawR - negR - rot) : rawR;
+    const overL = rawL > tolerancePx && r.left >= -tolerancePx ? Math.max(0, rawL - negL - rot) : rawL;
+    return Math.max(overR, overL);
+  };
 
   const spilling = new Set<Element>();
   const spillAmount = new Map<Element, { readonly box: Element; readonly overflowPx: number; readonly r: Bounds; readonly b: Bounds }>();
@@ -462,13 +554,14 @@ function checkHorizontalSpill(
     if (el === ctx.rootEl || isHidden(el, ctx)) continue;
     if (isSvg(el) && el.parentElement && isSvg(el.parentElement)) continue;
     if (styleOf(el, ctx).display === "contents") continue;
+    if (isInvisibleGrabStrip(el)) continue;
     const r = rectOf(el, ctx);
     if (r.width < 1 || r.height < 1) continue;
 
     const painted = nearestPaintedBox(el, ctx);
     if (painted && !hasHorizontalBoundaryBetween(el, painted, ctx) && styleOf(painted, ctx).overflowX === "visible") {
       const pb = rectOf(painted, ctx);
-      const over = Math.max(r.right - pb.right, r.right > pb.left ? pb.left - r.left : 0);
+      const over = spillBeyond(el, r, painted, pb);
       if (over > tolerancePx) {
         spilling.add(el);
         spillAmount.set(el, { box: painted, overflowPx: over, r, b: pb });
@@ -477,7 +570,7 @@ function checkHorizontalSpill(
     }
 
     if (!rootAllowsX && !hasHorizontalBoundaryBetween(el, ctx.rootEl, ctx)) {
-      const over = Math.max(r.right - rootInner.right, r.right > rootInner.left ? rootInner.left - r.left : 0);
+      const over = spillBeyond(el, r, ctx.rootEl, rootInner);
       if (over > tolerancePx) {
         spilling.add(el);
         spillAmount.set(el, { box: ctx.rootEl, overflowPx: over, r, b: rootInner });
@@ -615,7 +708,9 @@ function checkUnreachableClipping(
   for (const ctrl of controls) {
     const startClip = outerClipOf(ctrl, ctx);
     if (startClip?.closed) continue;
-    const inlineLink = (ctrl.localName || ctrl.tagName.toLowerCase()) === "a" && styleOf(ctrl, ctx).display === "inline";
+    const ctrlTag = ctrl.localName || ctrl.tagName.toLowerCase();
+    const ctrlRole = ctrl.getAttribute("role")?.toLowerCase();
+    const inlineLink = (ctrlTag === "a" || ctrlRole === "link") && /^inline(?:-|$)/.test(styleOf(ctrl, ctx).display);
     const result = reach(
       rectOf(ctrl, ctx),
       startClip,
@@ -721,15 +816,15 @@ function checkSmallTargets(
     const cs = styleOf(el, ctx);
     if (cs.pointerEvents === "none") continue;
     const tag = el.localName || el.tagName.toLowerCase();
-    if (tag === "a" && cs.display === "inline") continue;
+    const role = el.getAttribute("role")?.toLowerCase();
+    if ((tag === "a" || role === "link" || role === "note") && cs.display === "inline") continue;
+    if (!NATIVE_CONTROL_TAGS.has(tag) && (!role || !WIDGET_ROLES.has(role)) && cs.cursor !== "pointer") continue;
     if (tag === "input") {
       const type = ((el as HTMLInputElement).type || "").toLowerCase();
-      if (type === "checkbox" || type === "radio") {
-        const label = associatedLabel(el, ctx);
-        if (label && !isHidden(label, ctx)) {
-          const lr = rectOf(label, ctx);
-          if (lr.width >= floor && lr.height >= floor) continue;
-        }
+      const label = type === "checkbox" || type === "radio" ? associatedLabel(el, ctx) : safeClosest(el, "label");
+      if (label && !isHidden(label, ctx)) {
+        const lr = rectOf(label, ctx);
+        if (lr.width >= floor && lr.height >= floor) continue;
       }
     }
     const r = rectOf(el, ctx);

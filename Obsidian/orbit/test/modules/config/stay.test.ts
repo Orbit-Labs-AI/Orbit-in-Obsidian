@@ -11,7 +11,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "card" && of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "card" && of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -27,14 +27,14 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
     rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
 
-test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
+test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
     assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
   }
 });
 
-test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
+test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
   assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "agents", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
@@ -43,7 +43,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "document.excluded-folders"]]);
 });
 
-for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
+for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
   const from = () => { const { value, from, team } = explained(orbit.me, width as never, true); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
@@ -59,7 +59,7 @@ for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person
   assert.deepEqual(from(), [false, "team", undefined]);
 });
 
-test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", async () => {
+test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
   const { world, orbit, fills, rows } = await open(), before = fills();
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
   await world.finish(orbit.still());
@@ -72,7 +72,7 @@ test("a feature that is only started draws no page again; one that is switched o
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
 
-test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", async () => {
+test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", { tags: ["host.offline-default"] }, async () => {
   const { world, orbit } = await open(), settings = ["ui.language", "telemetry.send"], begin = async () => (await world.finish(orbit.me.call(beginStart, { settings }))).out.show;
   assert.deepEqual(here(orbit), { told: [], on: settings, shown: 1, seen: false });
   assert.equal(await begin(), true);
@@ -91,10 +91,15 @@ test("closed by the person, only what stood there counts as told, and an update 
   assert.equal((await begin("telemetry.send", "ui.language")).show, false);
 });
 
-test("a page without any setting is over too when it is closed", async () => {
-  const { world, orbit } = await open(), begin = async () => (await world.finish(orbit.me.call(beginStart, { settings: [] }))).out.show;
-  await world.finish(orbit.me.call(finishStart, { settings: [] }));
-  assert.equal(await begin(), false);
+test("a page without any setting is over too when it is closed, and agents may call beginStart and finishStart without asking", async () => {
+  assert.equal(beginStart.agent, "may");
+  assert.equal(finishStart.agent, "may");
+  const { world, orbit } = await open("ada"), agent = orbit.as({ person: "ada", agent: { id: "helper" } }, "agent");
+  const expect = () => [orbit.me.get(start, "here")!.$.revision];
+  const started = await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }));
+  assert.equal(started.out.show, true);
+  await world.finish(agent.call(finishStart, { settings: [] }, { expect: expect() }));
+  assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
 test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {

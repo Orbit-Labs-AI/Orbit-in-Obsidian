@@ -30,7 +30,7 @@
 {"old":"work/task.create-in-group","to":"task.create-in-group"}
 {"old":"work/task.cycle","to":"task.repeat","why":"The word cycle stood there and repeated nothing; words that were no repetition become a tag."}
 {"old":"work/task.db-copy","why":"Gone since dev.23; the folder holds only the records of notes."}
-{"old":"work/task.default-due","to":"task.default-due","why":"A choice in Advanced now, and none at first: a deadline that nobody chose reminds and turns red."}
+{"old":"work/task.default-due","to":"task.default-due","why":"Main setting in General now, defaulting to 7 days ahead on new tasks (0 for none); editable or clearable in one press on the new-task page."}
 {"old":"work/task.delete","to":"task.delete"}
 {"old":"work/task.description","to":"task.description"}
 {"old":"work/task.destination","to":"task.create","why":"The form still previews where work belongs and checks the target; storage no longer requires picking a file."}

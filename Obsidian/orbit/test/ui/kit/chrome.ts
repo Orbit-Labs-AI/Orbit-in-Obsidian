@@ -57,13 +57,14 @@ export async function within<T>(ms: number, what: string, work: Promise<T>): Pro
 }
 
 /** Chrome without a window. Only a call that waits keeps this program running, never the open Chrome; it ends with the program. Every call has an end after `patience`; when Chrome itself is silent or gone, all calls end at once, also those that come later. */
-export async function openChrome({ patience = 20_000 } = {}) {
+/** With `bars` a scroll bar takes room, as it does on Windows and in Obsidian's own styles. */
+export async function openChrome({ patience = 20_000, bars = false } = {}) {
   const program = places.find(place => place && existsSync(place));
   if (!program) throw new Error("Chrome not found; set CHROME_PATH");
   const root = mkdtempSync(join(tmpdir(), "ou-")), profile = join(root, "p"), scratch = join(root, "t");
   mkdirSync(profile);
   mkdirSync(scratch);
-  const chrome = spawn(program, [...flags, `--user-data-dir=${profile}`, "about:blank"], {
+  const chrome = spawn(program, [...flags.filter(flag => !bars || flag !== "--hide-scrollbars"), `--user-data-dir=${profile}`, "about:blank"], {
     detached: process.platform !== "win32",
     env: { ...process.env, TMPDIR: scratch, TEMP: scratch, TMP: scratch },
     stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],

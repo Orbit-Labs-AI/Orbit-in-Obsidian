@@ -46,13 +46,14 @@ export function createDiagramChecker(deps: CheckDeps) {
     return toEntry(rec, line, count, isFile);
   };
 
-  async function check(target: string): Promise<DiagramCheckReport> {
-    const input = String(target ?? ""), fail = (error: string): DiagramCheckReport => ({ path: input, engine: "pele", blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  async function check(target: string, overrides?: Pick<CheckDeps, "readNote" | "getVault">): Promise<DiagramCheckReport> {
+    const input = String(target ?? ""), fail = (error: string, path: string | null = input): DiagramCheckReport => ({ path, engine: "pele", blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
     if (deps.isUnloaded?.()) return fail("Diagrams was unloaded.");
-    const note = deps.readNote ? await deps.readNote(input) : null;
+    const reader = overrides?.readNote ?? deps.readNote;
+    const note = reader ? await reader(input) : null;
     if (deps.isUnloaded?.()) return fail("Diagrams was unloaded.");
     if (note === "folder") return fail("Folder, not a note.");
-    if (note === "not-found") return fail("Note not found.");
+    if (note === "not-found") return fail("Note not found.", null);
 
     const isFile = note !== null, source = isFile ? note.text : input;
     const blocks = isFile ? extractDiagramBlocks(source) : [{ line: 1, lang: /^folders(?:\s*[:：]|\s*$)/i.test(source.trimStart().split(/\r?\n/, 1)[0] ?? "") ? "orbit-folders" as const : "mermaid" as const, source, lineCount: source.split("\n").length }];
@@ -60,7 +61,7 @@ export function createDiagramChecker(deps: CheckDeps) {
     const engine = needsPele && deps.loadPele ? await deps.loadPele() : null;
     if (deps.isUnloaded?.()) return fail("Diagrams was unloaded.");
 
-    const vault = deps.getVault?.() ?? null, split = deps.getSplit?.() ?? null, labels = deps.getLabels?.() ?? DEFAULT_LABELS, results: DiagramCheckEntry[] = [];
+    const vault = (overrides?.getVault ? overrides.getVault() : deps.getVault?.()) ?? null, split = deps.getSplit?.() ?? null, labels = deps.getLabels?.() ?? DEFAULT_LABELS, results: DiagramCheckEntry[] = [];
     for (const block of blocks) {
       if (deps.isUnloaded?.()) return fail("Diagrams was unloaded.");
       if (block.lang === "heatmap" || block.lang === "mermaid") { results.push(validate(block.lang === "mermaid" ? engine : null, block.source, block.line, block.lineCount, isFile, block.lang === "mermaid")); continue; }

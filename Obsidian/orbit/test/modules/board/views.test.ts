@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, createView, deleteOwnView, deleteView, listBoard, listViews, looks, ownViews, updateLook, updateView, views, type BoardAnswer, type BoardView } from "../../../src/contracts/board.ts"
+import { boardModule, copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, looks, ownViews, updateLook, updateView, views, type BoardAnswer, type BoardView } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
@@ -57,7 +57,7 @@ test("a saved view keeps every choice, also that only the title is shown and tha
   deepStrictEqual([now.fields, now.search, "group" in now, "showArchived" in now, now.filters], [["due"], "press", false, false, { due: { ref: "today" } }])
   await world.finish(me.call(updateView, { view: key, clear: ["filters", "fields"] }))
   deepStrictEqual(["filters", "fields"].map(field => field in viewOf(me.get(views, key)!)), [false, false])
-  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes", "note checkboxes", "compact density"])
+  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes", "note checkboxes"])
   deepStrictEqual(unsupportedIn({ layout: "canvas" }).map(one => one.en), ["canvas layout"])
 })
 
@@ -96,8 +96,16 @@ test("in a team a private view stays on the device, a shared one belongs to its 
   await rejects(world.finish(bob.orbit.me.call(deleteView, { view: sprint }, { expect: [bob.orbit.me.get(views, sprint)!.$.revision] })), code("not-yours"))
   for (const one of [ada, bob]) await rejects(world.finish(one.orbit.me.call(updateView, { view: sprint, first: true })), code("maintainers-only"))
   await rejects(world.finish(ada.orbit.me.call(deleteOwnView, { view: sprint }, { expect: [ada.orbit.me.get(ownViews, secret)!.$.revision] })), code("missing"))
-  await world.finish(ada.orbit.me.call(deleteOwnView, { view: secret }, { expect: [ada.orbit.me.get(ownViews, secret)!.$.revision] }))
+  const adaAgent = ada.orbit.as({ person: ada.orbit.me.me, agent: { id: "alphaino" } }, "agent")
+  const bobAgent = bob.orbit.as({ person: bob.orbit.me.me, agent: { id: "alphaino" } }, "agent")
+  await world.finish(adaAgent.call(updateView, { view: sprint, name: "Sprint agent" }, { expect: [ada.orbit.me.get(views, sprint)!.$.revision] }))
+  strictEqual(ada.orbit.me.get(views, sprint)?.name, "Sprint agent")
+  await rejects(world.finish(bobAgent.call(deleteView, { view: sprint }, { expect: [bob.orbit.me.get(views, sprint)!.$.revision] })), code("not-yours"))
+  await world.finish(adaAgent.call(deleteView, { view: sprint }, { expect: [ada.orbit.me.get(views, sprint)!.$.revision] }))
+  strictEqual(ada.orbit.me.get(views, sprint), undefined)
+  await world.finish(adaAgent.call(deleteOwnView, { view: secret }, { expect: [ada.orbit.me.get(ownViews, secret)!.$.revision] }))
   strictEqual(ada.orbit.me.get(ownViews, secret), undefined)
+  strictEqual(copyViewLink.agent, "may")
 })
 
 test("my changes are laid over what a view has become, choice by choice and filter by filter, and only what both have changed differently clashes", () => {

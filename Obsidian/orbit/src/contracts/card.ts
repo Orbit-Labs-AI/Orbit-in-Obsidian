@@ -72,7 +72,7 @@ export const cardFailures = collection({
   place: "device", most: 500, key: { card: key("card") }, fields: failureFields,
 });
 export const cacheLimit = setting({
-  id: "card.cache-limit", feature: "card.cache", type: { ...whole(0, 1_000), step: 50, unit: { zh: "张", en: "cards" } },
+  id: "card.cache-limit", agent: "may", feature: "card.cache", type: { ...whole(0, 1_000), step: 50, unit: { zh: "张", en: "cards" } },
   normal: 300, for: "device", level: "advanced", at: "writing/card-load", order: 40,
   name: { zh: "本地缓存链接卡片限额", en: "Offline link card cache limit" }, what: { zh: "设为 0 就不保存。", en: "With 0 nothing is kept." },
   words: [{ zh: "缓存 上限 空间 离线 清理", en: "cache size limit offline storage disk" }, { zh: "离线时有些卡片打不开", en: "some cards missing offline" }],
@@ -83,7 +83,7 @@ export const cacheLimit = setting({
   },
 });
 export const fetchOnline = setting({
-  id: "card.fetch-online", feature: "card.offline", type: flag(), normal: true, for: "device", level: "main", at: "writing/everyday", order: 30,
+  id: "card.fetch-online", agent: "asks", feature: "card.offline", type: flag(), normal: true, for: "device", level: "main", at: "writing/everyday", order: 30,
   name: { zh: "联网加载链接卡片", en: "Fetch link cards online" }, what: { zh: "加载时，网站会看到这台设备的网络地址。", en: "While a card loads, the website sees the network address of this device." },
   words: [{ zh: "离线 联网 缓存 网络 网页卡片不出来", en: "offline online fetch network cache link cards not loading" }, { zh: "网页卡片一直加载不出来 离线模式", en: "link cards stuck offline mode" }],
   replaces: [{ key: "personal/orbit-tweet-card/setting/offline", read: invertOffline }, { key: "team/orbit-tweet-card/setting/offline", read: invertOffline }],
@@ -93,7 +93,7 @@ export const fetchOnline = setting({
   },
 });
 export const namedLinks = setting({
-  id: "card.named-links", feature: "card.link-rule", type: flag(), normal: false, for: "person", level: "advanced", at: "writing/card-load", order: 10,
+  id: "card.named-links", agent: "may", feature: "card.link-rule", type: flag(), normal: false, for: "person", level: "advanced", at: "writing/card-load", order: 10,
   name: { zh: "带标题链接也转卡片", en: "Turn named links into cards" }, what: { zh: "指写成 [名称](网址) 的链接。", en: "That is a link written as [name](address)." },
   words: [{ zh: "命名链接 标题链接 Markdown 链接 卡片", en: "named links markdown link label card" }, { zh: "写了标题的链接没变成卡片", en: "markdown link with title does not become card" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/namedLinks", read: (old: Json) => typeof old === "boolean" ? old : undefined }],
@@ -103,7 +103,7 @@ export const namedLinks = setting({
   },
 });
 export const refreshHours = setting({
-  id: "card.refresh-hours", feature: "card.refresh", type: { ...whole(1, 168), step: 1, unit: { zh: "小时", en: "hours" } },
+  id: "card.refresh-hours", agent: "may", feature: "card.refresh", type: { ...whole(1, 168), step: 1, unit: { zh: "小时", en: "hours" } },
   normal: 12, for: "device", level: "advanced", at: "writing/card-load", order: 30,
   name: { zh: "链接卡片缓存刷新间隔", en: "Link card refresh interval" }, what: { zh: "到时间后，下次看到卡片时才更新。", en: "A card is renewed the next time you see it after that." },
   words: [{ zh: "刷新 缓存 过期 过期时间 小时 更新慢", en: "refresh cache ttl hours stale outdated card" }, { zh: "卡片内容还是旧的没更新", en: "link card shows outdated content" }],
@@ -111,7 +111,7 @@ export const refreshHours = setting({
   says: { some: { zh: "这台设备上的链接卡片每 {<n> 小时}更新一次。", en: "On this device, link cards are renewed every {<n|hour|hours>}." } },
 });
 export const showInArchive = setting({
-  id: "card.show-in-archive", feature: "card.skip-archive", type: flag(), normal: false, for: "team", level: "advanced", at: "writing/card-load", order: 20,
+  id: "card.show-in-archive", agent: "asks", feature: "card.skip-archive", type: flag(), normal: false, for: "team", level: "advanced", at: "writing/card-load", order: 20,
   name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" }, what: { zh: "一开始关着，免得为旧笔记反复联网。", en: "Off at first, so that old notes don't go online again and again." },
   words: [{ zh: "归档 跳过 卡片不出来 旧笔记", en: "archive folder skip link cards missing old notes" }, { zh: "归档文件夹里的网页卡片不出来", en: "link cards do not show in archive folder" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/skipArchive", read: (old: Json) => typeof old === "boolean" ? !old : undefined }],
@@ -121,7 +121,7 @@ export const showInArchive = setting({
   },
 });
 export const pasteAsCard = setting({
-  id: "card.paste-as-card", feature: "card.paste", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 20,
+  id: "card.paste-as-card", agent: "may", feature: "card.paste", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 20,
   name: { zh: "粘贴网址时变成链接卡片", en: "Paste links as cards" }, what: { zh: "粘贴后旁边会列出其他写法，包括保留原来的网址。", en: "The other forms, the plain address included, are offered beside it." },
   words: [{ zh: "粘贴 网址 链接 自动转换 卡片", en: "paste url link auto convert card" }, { zh: "粘贴链接不想自动变成卡片", en: "stop pasted links turning into cards" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/pasteLinks", read: asFlag }],
@@ -131,7 +131,7 @@ export const pasteAsCard = setting({
   },
 });
 export const showIn = setting({
-  id: "card.show-in", feature: "card.show", for: "person", level: "advanced", at: "writing/card-look", order: 10, normal: "both",
+  id: "card.show-in", agent: "may", feature: "card.show", for: "person", level: "advanced", at: "writing/card-look", order: 10, normal: "both",
   type: one({
     both: { zh: "实时预览和阅读视图", en: "Live Preview and Reading view" }, reading: { zh: "仅阅读视图", en: "Reading view only" },
     preview: { zh: "仅实时预览", en: "Live Preview only" }, off: { zh: "只显示链接", en: "Plain links only" },
@@ -150,7 +150,7 @@ export const showIn = setting({
   },
 });
 export const density = setting({
-  id: "card.density", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 20, normal: "comfortable",
+  id: "card.density", agent: "may", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 20, normal: "comfortable",
   type: one({ comfortable: { zh: "宽松", en: "Comfortable" }, compact: { zh: "紧凑", en: "Compact" } }),
   name: { zh: "链接卡片的疏密", en: "Link card density" }, short: { zh: "疏密", en: "Spacing" }, what: { zh: "紧凑时一屏能看到更多卡片。", en: "Compact shows more cards at once." },
   words: [{ zh: "紧凑 舒展 宽松 大小 卡片太占地方", en: "compact comfortable density card size" }, { zh: "卡片占的篇幅太大", en: "link cards take too much vertical space" }],
@@ -161,7 +161,7 @@ export const density = setting({
   },
 });
 export const cardWidth = setting({
-  id: "card.width", feature: "card.width", type: { ...whole(320, 800), step: 10, unit: { zh: "像素", en: "px" } }, normal: 550,
+  id: "card.width", agent: "may", feature: "card.width", type: { ...whole(320, 800), step: 10, unit: { zh: "像素", en: "px" } }, normal: 550,
   for: "device", level: "advanced", at: "writing/card-look", order: 30,
   name: { zh: "链接卡片默认宽度", en: "Default link card width" }, short: { zh: "宽度", en: "Width" }, what: { zh: "单独设过宽度的卡片不受影响。", en: "Cards with a width of their own keep it." },
   words: [{ zh: "卡片宽度 尺寸 太宽 太窄 像素", en: "card width size pixels narrow wide" }, { zh: "网页卡片太窄了", en: "link cards look too narrow" }],
@@ -169,7 +169,7 @@ export const cardWidth = setting({
   says: { some: { zh: "这台设备上的链接卡片宽 {<n> 像素}。", en: "On this device, link cards are {<n> px} wide." } },
 });
 export const mediaHeight = setting({
-  id: "card.media-height", feature: "card.look", type: { ...whole(160, 900), step: 20, unit: { zh: "像素", en: "px" } }, normal: 440,
+  id: "card.media-height", agent: "may", feature: "card.look", type: { ...whole(160, 900), step: 20, unit: { zh: "像素", en: "px" } }, normal: 440,
   for: "device", level: "advanced", at: "writing/card-look", order: 40,
   name: { zh: "链接卡片图片最大高度", en: "Link card media max height" }, short: { zh: "图片和视频最高", en: "Images and videos up to" }, what: { zh: "避免长图占满屏幕。", en: "Keeps tall images from filling the screen." },
   words: [{ zh: "图片高度 视频 太大 截断 裁剪", en: "media height photo video tall image crop" }, { zh: "卡片里的图片太高了", en: "card images are too tall" }],
@@ -177,7 +177,7 @@ export const mediaHeight = setting({
   says: { some: { zh: "这台设备上，链接卡片里的图片和视频最高 {<n> 像素}。", en: "On this device, images and videos in link cards are at most {<n> px} high." } },
 });
 export const align = setting({
-  id: "card.align", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 50, normal: "left",
+  id: "card.align", agent: "may", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 50, normal: "left",
   type: one({ left: { zh: "靠左", en: "Left" }, center: { zh: "居中", en: "Centered" } }),
   name: { zh: "链接卡片对齐方式", en: "Link card alignment" }, short: { zh: "位置", en: "Position" }, what: { zh: "卡片比正文窄时才看得出区别。", en: "You see it only where a card is narrower than the text." },
   words: [{ zh: "对齐 居中 左对齐 排版", en: "align left center layout card" }, { zh: "想让卡片居中显示", en: "center link cards in notes" }],
@@ -188,7 +188,7 @@ export const align = setting({
   },
 });
 export const colorScheme = setting({
-  id: "card.color-scheme", feature: "card.look", for: "device", level: "advanced", at: "writing/card-look", order: 60, normal: "auto",
+  id: "card.color-scheme", agent: "may", feature: "card.look", for: "device", level: "advanced", at: "writing/card-look", order: 60, normal: "auto",
   type: one({ auto: { zh: "跟随当前主题", en: "Follow current theme" }, light: { zh: "始终浅色", en: "Always light" }, dark: { zh: "始终深色", en: "Always dark" } }),
   name: { zh: "链接卡片深浅外观", en: "Link card color scheme" }, short: { zh: "深浅", en: "Light or dark" }, what: { zh: "跟随时，卡片随主题在浅色和深色之间切换。", en: "When they follow, cards switch between light and dark with the theme." },
   words: [{ zh: "深色 浅色 暗黑 主题 卡片颜色", en: "dark light theme scheme card colors" }, { zh: "深色模式下卡片太刺眼", en: "link cards too bright in dark mode" }],
@@ -200,7 +200,7 @@ export const colorScheme = setting({
   },
 });
 export const dateFormat = setting({
-  id: "card.date-format", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 70, normal: "datetime",
+  id: "card.date-format", agent: "may", feature: "card.look", for: "person", level: "advanced", at: "writing/card-look", order: 70, normal: "datetime",
   type: one({ datetime: { zh: "日期与时间", en: "Date and time" }, date: { zh: "仅显示日期", en: "Date only" } }),
   name: { zh: "链接卡片日期格式", en: "Link card date format" }, short: { zh: "日期", en: "Date" }, what: { zh: "指卡片底部的发布时间。", en: "This is the time of publication at the foot of a card." },
   words: [{ zh: "日期 时间 格式 发布时间", en: "date time timestamp format card" }, { zh: "卡片不想显示具体几点", en: "hide clock time on link cards" }],
@@ -211,7 +211,7 @@ export const dateFormat = setting({
   },
 });
 export const xMedia = setting({
-  id: "card.x-media", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 10,
+  id: "card.x-media", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 10,
   name: { zh: "X 帖子的图片和视频", en: "Images and videos of X posts" }, short: { zh: "图片和视频", en: "Images and videos" }, what: { zh: "不显示时，卡片里只留文字。", en: "Without them the card holds only text." },
   words: [{ zh: "X Twitter 推文 图片 视频", en: "x twitter tweet photos videos media" }, { zh: "推文卡片里的图片不显示", en: "images in tweet cards do not appear" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/showMedia", read: asFlag }],
@@ -221,7 +221,7 @@ export const xMedia = setting({
   },
 });
 export const xPlayHere = setting({
-  id: "card.x-play-here", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 20,
+  id: "card.x-play-here", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 20,
   name: { zh: "在笔记里播放 X 视频", en: "Play X videos in the note" }, short: { zh: "视频就地播放", en: "Videos play in place" }, what: { zh: "否则点视频会打开 X。", en: "Otherwise a video opens on X." },
   words: [{ zh: "视频 播放 GIF 动图 就地", en: "video play gif inline" }, { zh: "点视频不想跳到网页", en: "play tweet video without leaving the note" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/playInline", read: asFlag }],
@@ -231,7 +231,7 @@ export const xPlayHere = setting({
   },
 });
 export const xCoverSensitive = setting({
-  id: "card.x-cover-sensitive", feature: "card.x-article", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 30,
+  id: "card.x-cover-sensitive", agent: "may", feature: "card.x-article", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 30,
   name: { zh: "先遮住敏感图片", en: "Cover sensitive images first" }, short: { zh: "先遮住敏感内容", en: "Cover what is sensitive" }, what: { zh: "点一下就能看到。", en: "One press shows them." },
   words: [{ zh: "敏感 遮挡 模糊 图片", en: "sensitive blur cover hide image" }, { zh: "推文图片被遮住了", en: "tweet picture is covered" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/blurSensitive", read: asFlag }],
@@ -241,7 +241,7 @@ export const xCoverSensitive = setting({
   },
 });
 export const xQuotes = setting({
-  id: "card.x-quotes", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 40,
+  id: "card.x-quotes", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 40,
   name: { zh: "X 帖子引用的帖子", en: "Quoted posts in X posts" }, short: { zh: "引用的帖子", en: "Quoted posts" }, what: { zh: "引用的帖子显示在下方的小框里。", en: "A quoted post stands in a small frame below." },
   words: [{ zh: "引用 转推 推文", en: "quote retweet tweet" }, { zh: "不想看到引用的推文", en: "hide quoted tweets" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/showQuotes", read: asFlag }],
@@ -251,7 +251,7 @@ export const xQuotes = setting({
   },
 });
 export const xPreviews = setting({
-  id: "card.x-previews", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 50,
+  id: "card.x-previews", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 50,
   name: { zh: "X 帖子的链接预览和文章", en: "Previews and articles of X posts" }, short: { zh: "链接预览、投票和文章", en: "Link previews, polls and articles" }, what: { zh: "也包括帖子里的投票结果。", en: "This includes the results of a poll in a post." },
   words: [{ zh: "投票 文章 长文 链接预览", en: "poll article link preview" }, { zh: "推文里的投票不显示", en: "poll in tweet card missing" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/showPreviews", read: asFlag }],
@@ -261,7 +261,7 @@ export const xPreviews = setting({
   },
 });
 export const xCommunityNotes = setting({
-  id: "card.x-community-notes", feature: "card.x-article", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 60,
+  id: "card.x-community-notes", agent: "may", feature: "card.x-article", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 60,
   name: { zh: "X 帖子的社区附注", en: "Community notes on X posts" }, short: { zh: "社区附注", en: "Community notes" }, what: { zh: "读者为帖子补充的背景。", en: "What readers added about a post." },
   words: [{ zh: "社区附注 社区笔记 背景 事实核查", en: "community notes readers context fact check" }, { zh: "推文下面的补充说明", en: "notes under a tweet card" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/showNotes", read: asFlag }],
@@ -271,7 +271,7 @@ export const xCommunityNotes = setting({
   },
 });
 export const xReplyTo = setting({
-  id: "card.x-reply-to", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 70,
+  id: "card.x-reply-to", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 70,
   name: { zh: "X 帖子回复的是谁", en: "Whom an X post answers" }, short: { zh: "回复的是谁", en: "Whom it answers" }, what: { zh: "显示在帖子正文上方。", en: "It stands above the text of the post." },
   words: [{ zh: "回复 对象 推文", en: "reply context replying to" }, { zh: "想知道推文回复的是谁", en: "who does this tweet reply to" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/showReplyTo", read: asFlag }],
@@ -281,7 +281,7 @@ export const xReplyTo = setting({
   },
 });
 export const xCounts = setting({
-  id: "card.x-counts", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 80,
+  id: "card.x-counts", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 80,
   name: { zh: "X 帖子的互动数", en: "Counts of X posts" }, short: { zh: "回复数和喜欢数", en: "Replies and likes" }, what: { zh: "是加载卡片时的数字。", en: "They are those from when the card was loaded." },
   words: [{ zh: "点赞 喜欢 回复 计数 互动", en: "likes replies counts metrics" }, { zh: "隐藏推文卡片上的点赞数", en: "hide like counts on tweet cards" }],
   replaces: [{ key: "team/orbit-tweet-card/setting/showMetrics", read: asFlag }],

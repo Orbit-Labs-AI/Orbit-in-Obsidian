@@ -1,5 +1,6 @@
 import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { Json, ViewData } from "../../kernel/index.ts";
+import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
@@ -15,7 +16,7 @@ export const givesWay = (view: View) => (view as { givesWay?: boolean }).givesWa
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const dataOf = ({ what }: Declared) => what.data as ViewData;
-export const typeOf = (declared: Declared) => `orbit-${declared.what.id}`;
+export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
 export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, line }: Around) {

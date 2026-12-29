@@ -122,7 +122,7 @@ const ReadTerms = component({
     h(SettingIntro, { text: pair(terms.disclosure) }),
     h(SettingIntro, { text: pair(limitsOf(terms)) }),
     !open && h(SettingIntro, { text: [`你已经同意。选“不再发送”后，经“${terms.accountLabel}”不会再发出任何内容，直到你重新同意。`, `You have agreed. After “Stop sending”, nothing more goes out through “${terms.accountLabel}” until you agree again.`] }),
-    open && before.value && h(Disclosure, { title: ["上次同意时读到的", "What you read last time"] }, h(SettingIntro, { text: pair(before.value) })),
+    open && before.value && h(Disclosure, { label: ["上次同意时读到的", "What you read last time"], place: "model.before", folds: [{ id: "before", says: ["上次同意时读到的", "What you read last time"], draw: () => before.value && h(SettingIntro, { text: pair(before.value) }) }] }),
     said);
   };
 });

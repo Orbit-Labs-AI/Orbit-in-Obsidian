@@ -13,6 +13,17 @@ export interface Change extends Span {
   readonly insert: string
 }
 
+export function minimalChange(before: string, after: string): Change {
+  let head = 0, tail = 0
+  while (head < before.length && head < after.length && before.charCodeAt(head) === after.charCodeAt(head)) head++
+  while (tail < before.length - head && tail < after.length - head && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail++
+  const high = (code: number) => (code & 0xfc00) === 0xd800
+  const low = (code: number) => (code & 0xfc00) === 0xdc00
+  if (head && high(before.charCodeAt(head - 1)) && (low(before.charCodeAt(head)) || low(after.charCodeAt(head)))) head--
+  if (tail && low(before.charCodeAt(before.length - tail)) && (high(before.charCodeAt(before.length - tail - 1)) || high(after.charCodeAt(after.length - tail - 1)))) tail--
+  return { from: head, to: before.length - tail, insert: after.slice(head, after.length - tail) }
+}
+
 export interface Location extends Range {
   readonly own: Range
   readonly parent: Block | null

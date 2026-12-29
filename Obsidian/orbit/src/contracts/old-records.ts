@@ -58,12 +58,13 @@ export interface OldRemark {
   readonly path?: string; readonly line?: number; readonly endLine?: number; readonly field?: string;
 }
 export type Reading<C extends AnyCollection> =
-  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly deletedAt?: string; readonly deletedRev?: number; readonly private?: boolean; readonly later?: unknown }
-  | { readonly remark: OldRemark; readonly unread?: boolean; readonly private?: boolean };
+  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly also?: readonly OldRecord<C>[]; readonly deletedAt?: string; readonly deletedRev?: number; readonly private?: boolean; readonly later?: unknown }
+  | { readonly remark: OldRemark; readonly unread?: boolean; readonly waiting?: boolean; readonly private?: boolean };
 export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
   readonly writer: OldWriter<C>;
   accepts(path: string, event?: string): boolean;
+  inspects?(path: string, event?: string): boolean;
   personalNote?(text: string): boolean;
   prepare?(source: OldSource, mention: (text: string) => void): Promise<OldKind<C>["read"]>;
   projects?(source: OldSource, texts: ReadonlySet<string>): Promise<OldSource["project"]>;
@@ -111,6 +112,10 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
       if (record.values === null) {
         if (deleted) return resultOf("already-deleted");
         if (!tx.oldSums(of, key, record.from, mine).length) return resultOf("no-predecessor");
+      }
+      if (record.previous !== undefined && record.values !== null) {
+        if (record.previous && !tx.oldSums(of, key, record.from, mine).includes(record.previous)) return resultOf("no-predecessor");
+        return resultOf(tx.takeOver(of, key, record, undefined, mine));
       }
       let review = false;
       const marks = record.marks && { ...record.marks };

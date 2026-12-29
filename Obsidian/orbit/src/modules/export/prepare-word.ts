@@ -258,7 +258,7 @@ export function describeWarnings(warnings: readonly WordExportWarning[]): readon
   });
 }
 
-export async function renderStillToWordBytes(doc: StillDocument): Promise<WordExportResult> {
+export async function renderStillToWordBytes(doc: StillDocument, availableFonts?: ReadonlySet<string>): Promise<WordExportResult> {
   const { exportWord, mergeTheme, themeForLanguage } = await import("./word/index.ts");
   const base = themeForLanguage(doc.meta.language);
   const theme = mergeTheme(base, {
@@ -268,5 +268,5 @@ export async function renderStillToWordBytes(doc: StillDocument): Promise<WordEx
       differentFirstPage: false,
     },
   });
-  return exportWord(doc, { theme });
+  return exportWord(doc, { theme, ...(availableFonts && { availableFonts }) });
 }

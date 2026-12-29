@@ -1,8 +1,9 @@
-import { identityModule, identityReads, identitySeed, listDevices, thisDevice } from "../../../src/contracts/identity.ts";
+import { identityModule, identityReads, listDevices } from "../../../src/contracts/identity.ts";
 import type { Card, DeviceRow, IdentityReads, Signed, ThisDevice } from "../../../src/contracts/identity.ts";
-import { offer, Orbit } from "../../../src/kernel/index.ts";
+import { Orbit } from "../../../src/kernel/index.ts";
 import type { Operation } from "../../../src/kernel/index.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
+import { deviceServices } from "../../../src/platform/host/kernel.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
@@ -25,6 +26,7 @@ export class Seat {
   disk = new Disk();
   local = new Disk();
   secrets = projection();
+  readonly clock = new Time();
   host!: ThisDevice;
   orbit!: Orbit;
   identity!: IdentityReads;
@@ -68,15 +70,10 @@ export class Seat {
         },
       };
     }
-    return thisDeviceOf(this.secrets, async (_id, why) => {
-      this.renewCalls.push(why);
-      if (why === "person") {
-        await this.secrets.write(new Map([["person", hexRandom(32)]]));
-      }
-    });
+    return thisDeviceOf(this.secrets, async (_id, why) => { this.renewCalls.push(why); });
   }
 
-  async open(options: { readonly settle?: boolean } = {}): Promise<void> {
+  async open(options: { readonly settle?: boolean; readonly renewOnCopy?: boolean } = {}): Promise<void> {
     this.host = await this.#makeHost();
     this.person = (await personOf(this.secrets, this.called || undefined, this.language)).id;
     const { host } = this;
@@ -85,8 +82,8 @@ export class Seat {
       {
         disk: this.disk,
         local: this.local,
-        clock: new Time(),
-        device: { id: host.id },
+        clock: this.clock,
+        device: options.renewOnCopy ? host : { id: host.id },
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),
       },
@@ -95,10 +92,7 @@ export class Seat {
         workspace: { kind: "solo", name: "Vault" },
         language: this.language,
         person: this.person,
-        services: [
-          offer(thisDevice, host),
-          offer(identitySeed, { name: this.name, form: this.form, called: this.called }),
-        ],
+        services: deviceServices(host, { name: this.name, form: this.form, called: this.called }),
       },
     );
     await this.orbit.caughtUp();

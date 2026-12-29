@@ -34,11 +34,15 @@ function bottomFeet(ground: Ground, room: { readonly top: number; readonly heigh
   });
 }
 
-/** Above the keyboard, the bars of a phone, and any visible foot line at the bottom of the window. */
+/** Above the keyboard, safe areas, the bars of a phone, and any visible foot line at the bottom of the window. */
 function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet: readonly Element[]) {
-  const win = ground.win.peek(), room = roomOf(win), keyboard = win.innerHeight - room.top - room.height;
-  const own = parseFloat(win.getComputedStyle(stack).bottom), tops = [...bars, ...feet].map(bar => bar.getBoundingClientRect()).filter(({ height }) => height > 0).map(({ top }) => top);
-  stack.style.marginBlock = `${px(room.top)} ${px(Math.max(0, keyboard, win.innerHeight - Math.min(win.innerHeight, ...tops) + STEP_PX - own))}`;
+  const win = ground.win.peek(), room = roomOf(win);
+  const below = Math.max(0, win.innerHeight - room.top - room.height);
+  const right = Math.max(0, win.innerWidth - room.left - room.width);
+  const own = parseFloat(win.getComputedStyle(stack).bottom) || 0;
+  const tops = [...bars, ...feet].map(bar => bar.getBoundingClientRect()).filter(({ height }) => height > 0).map(({ top }) => top);
+  stack.style.marginBlock = `${px(room.top)} ${px(Math.max(0, below + STEP_PX - own, win.innerHeight - Math.min(win.innerHeight, ...tops) + STEP_PX - own))}`;
+  stack.style.marginInline = `${px(room.left)} ${px(right)}`;
 }
 
 /**
@@ -47,11 +51,11 @@ function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet
  */
 export function settleIn(stack: HTMLElement, ground: Ground): { readonly fits: number; readonly fronts: readonly Element[]; readonly bars: readonly Element[]; readonly feet: readonly Element[] } {
   const win = ground.win.peek(), room = roomOf(win), feet = bottomFeet(ground, room);
-  const { elements, presses, bars } = ground.host.front(win), fronts = [...inFront(ground), ...elements], { innerHeight } = win;
+  const { elements, presses, bars } = ground.host.front(win), fronts = [...inFront(ground), ...elements], roomBottom = room.top + room.height;
   const cards = [...stack.querySelectorAll<HTMLElement>(":scope > .orbit-toast-card")].reverse(), all = presses ? `${PRESSES}, ${presses}` : PRESSES, now = CORNERS.find(corner => corner === stack.dataset.corner);
   const roomFor = (corner: string) => {
     stack.dataset.corner = corner;
-    const last = cards.findIndex((card, index) => { const { top, bottom } = card.getBoundingClientRect(); return index > 0 && (top < 0 || bottom > innerHeight) || fronts.length > 0 && covers(card, fronts, all); });
+    const last = cards.findIndex((card, index) => { const { top, bottom } = card.getBoundingClientRect(); return index > 0 && (top < room.top || bottom > roomBottom) || fronts.length > 0 && covers(card, fronts, all); });
     return last < 0 ? cards.length : last;
   };
   stack.dataset.asks = "";

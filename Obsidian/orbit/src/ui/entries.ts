@@ -38,11 +38,12 @@ export type Group = {
   readonly folded?: boolean;
   /** No new one can begin here, so no plus stands there. */
   readonly adds?: false;
+  readonly actions?: readonly ToolbarAction[];
 };
 
 /** Where a row can go: under a heading or into a column, into the cell of a column and a band, onto another row, or between two rows that stand below each other. The IDs are those of headings and rows. */
 export type Spot =
-  | { readonly at: "group"; readonly id: string }
+  | { readonly at: "group"; readonly id: string; readonly end?: true }
   | { readonly at: "cell"; readonly id: string; readonly band: string }
   | { readonly at: "onto"; readonly id: string }
   | { readonly at: "between"; readonly after: string | null; readonly before: string | null };
@@ -50,6 +51,9 @@ export type Spot =
 export type Verdict = Words | { readonly refused: Words };
 /** Moving rows, the same by pointer, finger, key and menu. Nothing is done before the person lets go or chooses, and it gets the event of that. */
 export type Moves<T> = {
+  readonly stamp?: (row: T) => unknown;
+  readonly onMenu?: (row: T, event: Event) => unknown;
+  readonly beginOrder?: () => boolean;
   readonly means: (row: T, to: Spot) => Verdict;
   readonly onMove: (row: T, to: Spot, event: Event) => unknown;
 };

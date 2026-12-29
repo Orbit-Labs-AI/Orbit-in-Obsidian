@@ -240,8 +240,8 @@ export function scopeWords(setting: Setting, workspace: Workspace): Words {
 function formatDay(at: number, language: Language): string {
   const d = new Date(at);
   if (Number.isNaN(d.getTime())) return "";
-  const month = d.getUTCMonth() + 1;
-  const day = d.getUTCDate();
+  const month = d.getMonth() + 1;
+  const day = d.getDate();
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   return language === "zh" ? `${month} 月 ${day} 日` : `${day} ${months[month - 1]}`;
 }
@@ -272,10 +272,13 @@ export function teamSuggestionWords(setting: Setting, explain: SettingExplain, m
   return [`团队建议：${suggested[0]}`, `The team suggests: ${suggested[1]}`];
 }
 
-export function foreignEditWords(setting: Setting, explain: SettingExplain, mod = "⌘"): Words {
+export function foreignEditWords(setting: Setting, explain: SettingExplain, mod = "⌘", me?: string): Words {
+  const val = shortValueOf(setting, explain.value, mod);
+  if (me && explain.wrote?.by.id === me) {
+    return [`你在别处刚改成了：${val[0]}`, `You just changed this elsewhere to: ${val[1]}`];
+  }
   const raw = explain.wrote?.by.name;
   const who = raw && !isOpaqueId(raw, [explain.wrote.by.id, explain.wrote.device]) ? raw : undefined;
-  const val = shortValueOf(setting, explain.value, mod);
   if (who) return [`${who}刚改成了：${val[0]}`, `${who} just changed this to: ${val[1]}`];
   return [`另一台设备刚改成了：${val[0]}`, `Another device just changed this to: ${val[1]}`];
 }

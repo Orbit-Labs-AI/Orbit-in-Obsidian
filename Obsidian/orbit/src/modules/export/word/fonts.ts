@@ -1,5 +1,4 @@
 import type { StillFontPair, StillFonts, StillTheme } from "../../../shared/still-theme.ts";
-import { fontChoices } from "../pdf/layout.ts";
 import { escapeXml } from "./sanitize.ts";
 
 export const songti = { primary: "Songti SC", fallback: "SimSun" };
@@ -20,7 +19,7 @@ const alternatives = [
 
 export function eastAsianFonts(
   fonts: StillFonts,
-  available: ReadonlySet<string> = new Set(fontChoices(true).map(([quoted]) => quoted.slice(1, -1))),
+  available: ReadonlySet<string> = new Set(),
 ) {
   const choose = (pair: StillFontPair): StillFontPair => {
     const { primary, fallback } = pair;

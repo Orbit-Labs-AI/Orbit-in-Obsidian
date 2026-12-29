@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { inspect, type Finding, type InspectOptions } from "./inspect.ts";
+import { orbitFullTextOf } from "./orbit.ts";
 import { reach, type Box, type Clip } from "./reach.ts";
 
 interface FakeRect {
@@ -38,6 +39,9 @@ interface FakeStyleInit {
   borderRightStyle?: string;
   borderBottomStyle?: string;
   borderLeftStyle?: string;
+  marginLeft?: string;
+  marginRight?: string;
+  cursor?: string;
 }
 
 interface FakeElementInit {
@@ -180,6 +184,9 @@ class FakeElement {
       borderRightStyle: init.style?.borderRightStyle ?? "none",
       borderBottomStyle: init.style?.borderBottomStyle ?? "none",
       borderLeftStyle: init.style?.borderLeftStyle ?? "none",
+      marginLeft: init.style?.marginLeft ?? "0px",
+      marginRight: init.style?.marginRight ?? "0px",
+      cursor: init.style?.cursor ?? "auto",
     };
     if (init.text !== undefined) {
       this.appendText(init.text, init.textRects);
@@ -467,7 +474,7 @@ function runInspect(root: FakeElement | FakeDocument, options?: InspectOptions):
 
 test("pure DOM visual probe files have no Node, Obsidian or bare global dependencies", () => {
   const dir = import.meta.dirname;
-  for (const file of ["inspect.ts", "dom.ts", "reach.ts", "clips.ts", "cases.ts"]) {
+  for (const file of ["inspect.ts", "dom.ts", "reach.ts", "clips.ts", "cases.ts", "orbit.ts"]) {
     const src = readFileSync(resolve(dir, file), "utf8");
     assert.doesNotMatch(src, /from\s+["'](?:node:|obsidian\b)/);
     assert.doesNotMatch(src, /(?<!\.)\b(?:window|document|getComputedStyle|matchMedia|NodeFilter|HTMLElement|SVGElement)\b(?!\s*:)/);
@@ -1582,4 +1589,306 @@ test("zero-height section root holding a fixed dialog taller than the viewport s
   assert.deepEqual(findings.map(f => f.code), ["element-clipped"]);
   assert.ok(findings[0]!.target.selector.includes("orbit-bottom-save"));
   assert.equal(findings[0]!.related, undefined);
+});
+
+test("sweep false-alarm refinements: clip-path inset, negative optical margin, resize handles, wrapped inputs, and inline links", () => {
+  const doc = new FakeDocument(420, 640, true);
+  const root = doc.el({ rect: { left: 20, top: 0, width: 380, height: 400 }, clientWidth: 380, clientHeight: 400, scrollWidth: 384, scrollHeight: 400 });
+
+  const hiddenLabel = doc.el({
+    tag: "span",
+    classes: ["orbit-unfolding-action-words"],
+    text: "Archive",
+    textRects: [{ left: 30, top: 10, width: 60, height: 18 }],
+    rect: { left: 30, top: 10, width: 60, height: 28 },
+    style: { clipPath: "inset(0px 100% 0px 0px)" },
+  });
+  const neighbourText = doc.el({
+    tag: "span",
+    text: "Next label",
+    textRects: [{ left: 30, top: 10, width: 70, height: 18 }],
+    rect: { left: 30, top: 10, width: 70, height: 28 },
+  });
+
+  const toolbarGroup = doc.el({
+    classes: ["orbit-toolbar-group"],
+    rect: { left: 20, top: 50, width: 120, height: 44 },
+    style: { clipPath: "inset(0px calc(100% - 28px) 0px 0px)" },
+  });
+  const foldedBtn = doc.el({
+    tag: "button",
+    classes: ["orbit-unfolding-action"],
+    rect: { left: 20, top: 50, width: 120, height: 44 },
+  });
+  toolbarGroup.append(foldedBtn);
+  const besideBtn = doc.el({
+    tag: "button",
+    classes: ["orbit-beside-btn"],
+    rect: { left: 60, top: 50, width: 60, height: 44 },
+  });
+
+  const hangingBtn = doc.el({
+    tag: "button",
+    classes: ["orbit-button"],
+    rect: { left: 10, top: 110, width: 80, height: 44 },
+    style: { marginLeft: "-10px" },
+  });
+
+  const resizeEdge = doc.el({
+    tag: "i",
+    classes: ["orbit-dialog-edge"],
+    rect: { left: 396, top: 8, width: 8, height: 300 },
+    style: { position: "absolute", cursor: "ew-resize" },
+  });
+
+  const searchLabel = doc.el({
+    tag: "label",
+    classes: ["orbit-setting-find-field"],
+    rect: { left: 24, top: 170, width: 260, height: 44 },
+  });
+  const searchInput = doc.el({
+    tag: "input",
+    classes: ["orbit-setting-find-input"],
+    attrs: { type: "search" },
+    rect: { left: 48, top: 180, width: 220, height: 24 },
+  });
+  searchLabel.append(searchInput);
+
+  const cell = doc.el({
+    classes: ["orbit-table-cell"],
+    rect: { left: 24, top: 230, width: 100, height: 44 },
+    clientWidth: 100,
+    clientHeight: 44,
+    style: { overflowX: "hidden", textOverflow: "ellipsis" },
+  });
+  const itemLink = doc.el({
+    tag: "span",
+    classes: ["orbit-item-link"],
+    attrs: { role: "link", tabindex: "0" },
+    text: "Long task link title inside table cell",
+    textRects: [{ left: 24, top: 240, width: 220, height: 18 }],
+    rect: { left: 24, top: 230, width: 220, height: 44 },
+    style: { display: "inline-flex" },
+  });
+  cell.append(itemLink);
+
+  root.append(hiddenLabel, neighbourText, toolbarGroup, besideBtn, hangingBtn, resizeEdge, searchLabel, cell);
+  doc.body.append(root);
+
+  const withReveal = runInspect(root, {
+    mode: "touch",
+    fullTextOf: el => el.closest(".orbit-table-cell")?.textContent ?? null,
+  });
+  assert.deepEqual(withReveal, []);
+
+  const withoutReveal = runInspect(root, { mode: "touch", checks: ["unreachable-clipping"] });
+  assert.deepEqual(withoutReveal.map(f => f.code), ["truncated-without-reveal"]);
+});
+
+test("same-background borderless boxes and optical negative right margins inside non-scrolling wrappers stay silent", () => {
+  const doc = new FakeDocument(420, 640, true);
+  const dialog = doc.el({
+    classes: ["orbit-dialog"],
+    rect: { left: 20, top: 20, width: 360, height: 400 },
+    clientWidth: 360,
+    clientHeight: 400,
+    scrollWidth: 370,
+    scrollHeight: 400,
+    style: { backgroundColor: "rgb(255, 255, 255)" },
+  });
+  const sameBgRow = doc.el({
+    classes: ["orbit-list-line"],
+    rect: { left: 40, top: 60, width: 320, height: 44 },
+    style: { backgroundColor: "rgb(255, 255, 255)" },
+  });
+  const stemBtn = doc.el({
+    tag: "button",
+    classes: ["orbit-stem-btn"],
+    rect: { left: 32, top: 60, width: 32, height: 32 },
+  });
+  sameBgRow.append(stemBtn);
+
+  const rightHang = doc.el({
+    classes: ["orbit-toolbar"],
+    rect: { left: 290, top: 120, width: 100, height: 32 },
+    style: { marginRight: "-10px" },
+  });
+  dialog.append(sameBgRow, rightHang);
+  doc.body.append(dialog);
+
+  assert.deepEqual(runInspect(dialog, { checks: ["horizontal-spill"] }), []);
+
+  const borderedCard = doc.el({
+    classes: ["orbit-card"],
+    rect: { left: 40, top: 180, width: 320, height: 44 },
+    style: { backgroundColor: "rgb(255, 255, 255)", borderLeftWidth: "1px", borderLeftStyle: "solid" },
+  });
+  const realSpill = doc.el({
+    tag: "button",
+    classes: ["orbit-spill-btn"],
+    rect: { left: 26, top: 184, width: 40, height: 32 },
+  });
+  borderedCard.append(realSpill);
+  dialog.append(borderedCard);
+
+  const spillFindings = runInspect(dialog, { checks: ["horizontal-spill"] });
+  assert.deepEqual(spillFindings.map(f => f.code), ["element-horizontal-spill"]);
+  assert.ok(spillFindings[0]!.target.selector.includes("orbit-spill-btn"));
+});
+
+test("read-only keyboard-focusable non-pointer rows and rotated decorative swatches stay silent", () => {
+  const doc = new FakeDocument(390, 640, true);
+  const root = doc.el({
+    rect: { left: 20, top: 0, width: 350, height: 400 },
+    clientWidth: 350,
+    clientHeight: 400,
+    scrollWidth: 350,
+    scrollHeight: 400,
+  });
+  const readOnlyRow = doc.el({
+    classes: ["orbit-bar-chart-row"],
+    attrs: { tabindex: "0" },
+    rect: { left: 20, top: 10, width: 350, height: 40 },
+    style: { cursor: "auto" },
+  });
+  const sparkImg = doc.el({
+    tag: "span",
+    classes: ["orbit-trend-chart-spark-plot"],
+    attrs: { role: "img", tabindex: "0" },
+    rect: { left: 20, top: 60, width: 96, height: 26 },
+    style: { cursor: "auto" },
+  });
+  const clickableWord = doc.el({
+    tag: "span",
+    classes: ["orbit-columns-full-word"],
+    attrs: { tabindex: "0" },
+    rect: { left: 20, top: 100, width: 28, height: 44 },
+    style: { cursor: "pointer" },
+  });
+  const diamond = doc.el({
+    tag: "i",
+    classes: ["orbit-trend-chart-swatch"],
+    rect: { left: 18.3, top: 160, width: 11.4, height: 11.4 },
+    style: { transform: "matrix(0.707, 0.707, -0.707, 0.707, 0, 0)" },
+  });
+  Object.defineProperty(diamond, "offsetWidth", { value: 8 });
+  root.append(readOnlyRow, sparkImg, clickableWord, diamond);
+  doc.body.append(root);
+
+  const findings = runInspect(root, { mode: "touch", checks: ["horizontal-spill", "small-target"] });
+  assert.deepEqual(findings.map(f => [f.code, f.target.selector]), [
+    ["target-too-small", "div>span.orbit-columns-full-word"],
+  ]);
+});
+
+test("inline role=link follows text line-height on desktop while inline-block role=link stays enforced, and dependency-graph whole reveals clamped card names", () => {
+  const doc = new FakeDocument(1100, 800, false);
+  const root = doc.el({
+    rect: { left: 0, top: 0, width: 1000, height: 600 },
+    clientWidth: 1000,
+    clientHeight: 600,
+    scrollWidth: 1000,
+    scrollHeight: 600,
+  });
+  const inlineLink = doc.el({
+    tag: "span",
+    classes: ["orbit-step-rows-open"],
+    attrs: { role: "link", tabindex: "0" },
+    rect: { left: 20, top: 20, width: 320, height: 18 },
+    style: { display: "inline", cursor: "pointer" },
+  });
+  const blockLink = doc.el({
+    tag: "span",
+    classes: ["orbit-step-rows-open"],
+    attrs: { role: "link", tabindex: "0" },
+    rect: { left: 20, top: 60, width: 320, height: 18 },
+    style: { display: "inline-block", cursor: "pointer" },
+  });
+  const cellWithWhole = doc.el({
+    classes: ["orbit-dependency-graph-cell"],
+    rect: { left: 20, top: 100, width: 200, height: 120 },
+  });
+  const nameWithWhole = doc.el({
+    tag: "span",
+    classes: ["orbit-dependency-graph-name"],
+    text: "Full task name revealed via whole toggle",
+    rect: { left: 20, top: 100, width: 180, height: 80 },
+    textRects: [{ left: 20, top: 100, width: 180, height: 120 }],
+    style: { display: "-webkit-box", overflowX: "hidden", overflowY: "hidden", webkitLineClamp: "5" },
+  });
+  const wholeToggle = doc.el({
+    tag: "span",
+    classes: ["orbit-dependency-graph-whole"],
+    attrs: { role: "button", tabindex: "0" },
+    rect: { left: 20, top: 190, width: 48, height: 24 },
+  });
+  cellWithWhole.append(nameWithWhole, wholeToggle);
+
+  const cellWithoutWhole = doc.el({
+    classes: ["orbit-dependency-graph-cell"],
+    rect: { left: 260, top: 100, width: 200, height: 120 },
+  });
+  const nameWithoutWhole = doc.el({
+    tag: "span",
+    classes: ["orbit-dependency-graph-name"],
+    text: "Clamped card name without any reveal control",
+    rect: { left: 260, top: 100, width: 180, height: 80 },
+    textRects: [{ left: 260, top: 100, width: 180, height: 120 }],
+    style: { display: "-webkit-box", overflowX: "hidden", overflowY: "hidden", webkitLineClamp: "5" },
+  });
+  cellWithoutWhole.append(nameWithoutWhole);
+
+  root.append(inlineLink, blockLink, cellWithWhole, cellWithoutWhole);
+  doc.body.append(root);
+
+  const targetFindings = runInspect(root, { mode: "desktop", checks: ["small-target"] });
+  assert.deepEqual(targetFindings.map(f => [f.code, f.target.selector]), [
+    ["target-too-small", "div>span.orbit-step-rows-open"],
+  ]);
+  assert.equal(orbitFullTextOf(nameWithWhole as unknown as Element), "Full task name revealed via whole toggle");
+  assert.equal(orbitFullTextOf(nameWithoutWhole as unknown as Element), null);
+
+  const clipFindings = runInspect(root, {
+    mode: "desktop",
+    checks: ["unreachable-clipping"],
+    fullTextOf: orbitFullTextOf,
+  });
+  assert.deepEqual(clipFindings.map(f => [f.code, f.target.selector]), [
+    ["truncated-without-reveal", "div>div.orbit-dependency-graph-cell>span.orbit-dependency-graph-name"],
+  ]);
+});
+
+test("control partially scrolled below a scrollport edge does not report occlusion from its peeking top padding", () => {
+  const doc = new FakeDocument(390, 844, true);
+  const scroller = doc.el({
+    classes: ["orbit-page-body"],
+    rect: { left: 0, top: 0, width: 390, height: 724 },
+    clientWidth: 390,
+    clientHeight: 724,
+    scrollWidth: 390,
+    scrollHeight: 1400,
+    style: { overflowY: "auto" },
+  });
+  const titleWords = doc.el({
+    tag: "span",
+    classes: ["orbit-list-words"],
+    text: "Check route 10",
+    rect: { left: 20, top: 700, width: 120, height: 22 },
+    style: { position: "relative" },
+  });
+  const peekingWord = doc.el({
+    tag: "span",
+    classes: ["orbit-editable-word"],
+    attrs: { role: "button", tabindex: "0" },
+    text: "Todo",
+    rect: { left: 20, top: 709, width: 48, height: 45 },
+    style: { display: "inline", cursor: "pointer" },
+  });
+  scroller.append(titleWords, peekingWord);
+  doc.body.append(scroller);
+
+  doc.hitTest = (_x, y) => (y <= 722 ? titleWords : peekingWord);
+
+  const findings = runInspect(scroller, { mode: "touch", checks: ["overlap"] });
+  assert.equal(findings.some(f => f.code === "control-occluded"), false);
 });

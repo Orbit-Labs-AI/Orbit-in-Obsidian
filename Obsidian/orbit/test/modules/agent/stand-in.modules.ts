@@ -10,6 +10,7 @@ import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { exportModule } from "../../../src/contracts/export.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule } from "../../../src/contracts/mention.ts";
 import { modelModule } from "../../../src/contracts/model.ts";
@@ -23,17 +24,18 @@ export interface StandIn {
   account: string;
   say(whole: string): void;
   finish(): void;
+  fail(why: Why): void;
 }
 const standIn = contract({ id: "standin", gives: [
   give(drivers, { id: "standin.driver", feature: "agent.request", data: { agent: BUILT_IN } }),
-  give(parts, { id: "standin.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 91, as: "own" } }),
+  give(parts, { id: "standin.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 91, as: "own" } }),
 ] });
 
 /** The program that would answer: the words come from the walk, by `window.standIn`, and the real answer writer puts them in their place. */
 const driver = implement(standIn, context => {
   let writer: Promise<Answering> | undefined, now: { draft: Draft; end(why: Promise<Why | null>): void } | undefined;
   context.items(answering, ([item]) => { writer = item?.load(); });
-  const page: StandIn = { asked: [], account: "nobody", say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
+  const page: StandIn = { asked: [], account: "nobody", say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()), fail: why => now?.end(Promise.resolve(why)) };
   Object.assign(globalThis, { standIn: page });
   let view: Draw | undefined;
   context.items(requestsView, ([item]) => { view = item?.code?.draw; });
@@ -78,6 +80,7 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: exportModule, load: () => import("../../../src/modules/export/index.ts") },
+  { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
   { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
   { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
   { of: modelModule, load: () => import("../../../src/modules/model/index.ts") },

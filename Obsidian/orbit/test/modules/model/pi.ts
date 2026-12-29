@@ -18,5 +18,5 @@ export const routes: Facts["routes"] = [
 ];
 
 export const facts = (more: Partial<Facts> = {}): Facts => ({
-  catalogue, routes, accounts: [work, own], choice: opus, payers: [{ provider: "anthropic", account: work.account, label: work.label }], longest: 0, ...more,
+  form: "computer", catalogue, routes, accounts: [work, own], choice: opus, payers: [{ provider: "anthropic", account: work.account, label: work.label }], longest: 0, ...more,
 });

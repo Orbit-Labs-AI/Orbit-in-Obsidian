@@ -10,9 +10,10 @@ export const appParts = ["desk", "door", "phone"] as const;
 const [scenario = appParts[0], shots, only = ""] = process.argv.slice(2), META = 4, WORDS = "The dam holds back 120 million tonnes.";
 const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
 const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\n\nThe end 🙂.\r\n";
-const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut"].map(name => [`Kept ${name}.md`, KEPT]));
+const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut", "Own"].map(name => [`Kept ${name}.md`, KEPT]));
+const DIARY = "# Diary\n\nThe doctor comes on Friday.\n";
 const long = KEPT + Array.from({ length: 300 }, (_, i) => `\nParagraph ${i} of a long note.\n`).join("");
-const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
+const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Private/Diary.md": DIARY, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8"), rest = (ms = 700) => new Promise(done => setTimeout(done, ms));
 
@@ -289,6 +290,20 @@ const door: typeof steps = [
     const made = await keeper.create("ao", "New folder/Made.md", "# Made\n", "made");
     assert.deepEqual([made.out?.already, await file("New folder/Made.md")], [false, "# Made\n"], made.says);
     assert.equal((await keeper.create("ao", "New folder/Made.md", "# Made\n", "made")).out?.already, true);
+  }],
+  ["what an agent has read in the person's own chat goes into no note that others read, and for an answer that others read the private note isn't there", async () => {
+    const diary = "Private/Diary.md", shared = "Kept Own.md", secret = "The doctor comes on Friday.", insert = (text: string) => [{ do: "insert" as const, text }];
+    const [hidden, absent] = [await keeper.read("ao", diary), await keeper.read("ao", "Private/Nothing.md")];
+    assert.deepEqual([hidden.refused, hidden.says], ["no-note", absent.says]);
+    const before = await keeper.patch("own", { file: shared, edits: insert("Before it has read.") });
+    assert.ok(before.out, before.says);
+    const read = await keeper.read("own", diary);
+    assert.ok(read.out?.blocks.some(({ text }) => text === secret), read.says);
+    for (const told of [await keeper.patch("own", { file: shared, edits: insert(secret) }), await keeper.write("own", { file: shared, now: secret }), await keeper.create("own", "Told.md", secret + "\n", "told")]) assert.equal(told.refused, "private", told.says);
+    await assert.rejects(keeper.begin("own", { file: shared, at: "", where: "end", key: "told" }));
+    assert.deepEqual([await file(shared), await stat(join(session.vault, "Told.md")).catch(() => "none")], [KEPT + "\nBefore it has read.\n", "none"]);
+    assert.equal((await keeper.patch("own", { file: diary, edits: insert(secret) })).refused, "forbidden", "the guard keeps Orbit out of private folders, whoever asks");
+    assert.equal(await file(diary), DIARY);
   }],
   ["two agents write into one note and into another at once while a person types: every word is there once, and the same calls again write nothing", async () => {
     const [first, second] = ["Kept Both.md", "Kept Pair.md"] as const, bo = (file: string) => ({ file, edits: [{ do: "insert" as const, text: "By Bo." }], key: "at once" });

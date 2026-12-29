@@ -341,7 +341,11 @@
     text-decoration-style: dashed;
     text-decoration-color: var(--text-warning);
   }
-  .orbit-note-mark[data-orbit-tone="resolved"],
+  .orbit-note-mark[data-orbit-tone="resolved"] {
+    background: var(--background-modifier-hover);
+    text-decoration-style: solid;
+    text-decoration-color: var(--text-faint);
+  }
   .orbit-note-mark[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
     text-decoration-style: dotted;
@@ -369,6 +373,32 @@
   }
   .orbit-note-mark-line[data-orbit-tone="active"] {
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+  }
+  .orbit-note-mark-widget {
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+    outline-offset: -1px;
+    cursor: pointer;
+  }
+  .orbit-note-mark-widget[data-orbit-tone="warn"] {
+    background: color-mix(in srgb, var(--text-warning) 10%, transparent);
+    outline-style: dashed;
+    outline-color: var(--text-warning);
+  }
+  .orbit-note-mark-widget[data-orbit-tone="resolved"] {
+    background: var(--background-modifier-hover);
+    outline-style: solid;
+    outline-color: var(--text-faint);
+  }
+  .orbit-note-mark-widget[data-orbit-tone="muted"] {
+    background: var(--background-modifier-hover);
+    outline-style: dotted;
+    outline-color: var(--text-faint);
+  }
+  .orbit-note-mark-widget[data-orbit-tone="active"] {
+    background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+    outline-color: var(--interactive-accent);
   }
   .orbit-note-mark-badge {
     position: relative;

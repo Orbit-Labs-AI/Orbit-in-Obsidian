@@ -1,5 +1,5 @@
 import { key, one, point, shape, text, whole, type Key, type Look, type Of } from "../kernel/index.ts";
-import type { Terms } from "./model.ts";
+import type { Blocked, Terms } from "./model.ts";
 
 export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
 export const accountFacts = shape({
@@ -14,6 +14,7 @@ export interface SupplyRole {
   readonly used?: true;
 }
 export interface Supply {
+  readonly accountsBlocked?: Blocked | null;
   accounts?(look: Look): readonly AccountFacts[];
   used?(look: Look): number;
 }

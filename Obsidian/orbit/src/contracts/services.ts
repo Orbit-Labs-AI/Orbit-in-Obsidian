@@ -127,6 +127,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
 }, "named", ["start"]);
 
 export interface Surroundings {
+  readonly form: "computer" | "tablet" | "phone";
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
@@ -237,4 +238,19 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
+}, "named");
+
+/** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
+export interface PrivateFiles {
+  /** How far private records go from here. */
+  readonly reach: "this-device" | "my-devices";
+  /** Gives a name made from the bytes: the same bytes twice are one file. */
+  put(bytes: Uint8Array): Promise<string>;
+  /** Nothing for a file that is not on this device, or not yet. */
+  get(name: string): Promise<Uint8Array | undefined>;
+}
+
+export const privateFiles: Service<PrivateFiles> = service<PrivateFiles>("privateFiles", {
+  en: "This device can’t keep private files yet.",
+  zh: "这台设备暂时不能保存私密文件。",
 }, "named");

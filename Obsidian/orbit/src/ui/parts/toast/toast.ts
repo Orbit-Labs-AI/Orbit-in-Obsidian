@@ -3,12 +3,13 @@ import { createElement, createRef } from "preact";
 import { component, state, type Ground } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, isCovered, openLayer, roomOf, type Layer } from "../../layers.ts";
+import { claimKeys, isCovered, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
 import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
@@ -61,9 +62,9 @@ export const Toast = component({
   /** What goes from under a pointer hears nothing of its leaving. */
   life.own(() => { for (const why of ["pointer", "focus", "dialog"] as const) shelf.hold(why, false); });
   if (corner) {
-    const win = ground.win.peek(), { visualViewport } = win;
-    for (const type of ["resize", "scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
-    if (visualViewport) for (const type of ["resize", "scroll"]) life.on(visualViewport as EventTarget, type, soon);
+    const win = ground.win.peek();
+    watchRoom(win, life, soon);
+    for (const type of ["scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
   }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };
@@ -106,7 +107,9 @@ export const Toast = component({
     const { spec: { action }, times, busy, id } = note, { text, tone } = saying(note), name = ui.id(`text-${id}`);
     return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
       tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
-      createElement("p", { ...ui.at("text"), id: name }, ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
+      createElement("p", { ...ui.at("text"), id: name },
+        note.spec.detail && !note.failed.value ? createElement(Tooltip, { says: note.spec.detail }, createElement("span", null, ui.say(text))) : ui.say(text),
+        times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));

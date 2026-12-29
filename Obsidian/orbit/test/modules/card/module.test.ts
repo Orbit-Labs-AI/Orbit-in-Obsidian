@@ -427,6 +427,7 @@ test("card requests follow live Orbit language changes via surroundingsChanged a
 
   const snap = (language: "zh" | "en"): Surroundings => ({
     language,
+    form: "computer",
     dark: false,
     fontSize: 16,
     timeZone: "UTC",

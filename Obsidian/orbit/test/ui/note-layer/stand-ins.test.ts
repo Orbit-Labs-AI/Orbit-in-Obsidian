@@ -141,6 +141,17 @@ function makeEditor(doc: string, registry: StandInRegistry, opts: { live?: boole
   };
 }
 
+test("a callout belongs to the Markdown renderer, ordinary quoted links remain editor widgets", { tags: ["card.show"] }, () => {
+  const registry = new StandInRegistry();
+  registry.register({
+    where: "line",
+    of: link => ({ key: link.to, draw: () => () => createElement("div", null, link.to) }),
+  });
+  const editor = makeEditor('> [!note]\n> [Inside](https://example.org "card")\n\n> [Outside](https://example.org "card")', registry);
+  assert.deepEqual(standInsIn(editor.view.state).map(entry => entry.line), [4]);
+  editor.destroy();
+});
+
 test("a note without links parses and draws nothing", { tags: ["card.show", "card.link-rule"] }, () => {
   const registry = new StandInRegistry();
   registry.register({

@@ -185,7 +185,8 @@ export const desk = point<Record<never, never>, { readonly session: string }>({
 });
 
 /** Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. `end`: what the place itself offers in the same line. */
-export interface RequestsShown { readonly on: Key; readonly done?: true; readonly end?: { readonly name: Words; run(): void } }
+export interface RequestAct { readonly name: Words; run(event: Event): void; readonly ready?: () => boolean }
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly end?: { readonly name: Words; run(): void }; readonly again?: RequestAct }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
@@ -209,7 +210,7 @@ export const agentModule = contract({
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
-    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],
@@ -254,8 +255,7 @@ const isOwn = (error: unknown): error is Refusal & { readonly detail: { readonly
 const ownSays = (error: unknown): Words | undefined => isOwn(error) && error.says !== refusals[error.detail.cannot as keyof typeof refusals] ? error.says : undefined;
 const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => isOwn(error) ? error.detail.cannot : error instanceof Refusal ? ofKernel[error.code] ?? null : null;
 
-export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: () => Gesture | undefined): Requests {
-  stay.live(requests, {}, () => undefined);
+export function requestsBy(stay: Speaker & Pick<Watch, "get">, press: () => Gesture | undefined): Requests {
   const rowOf = (request: RequestKey): RequestRow | null | undefined => {
     try { return stay.get(requests, request) ?? null; } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
   };

@@ -286,3 +286,43 @@ test("unchanged occurrences keep distinct identities at shifted positions withou
   assert.equal(next.locate(b).line, 8)
   assert.throws(() => next.locate(items[1]!), RangeError)
 })
+
+test("comment and math block openers reject extra delimiters on the first line and match Obsidian 1.16.2 on mid-paragraph openers", () => {
+  const htmlMid = parse("Hello <!--\n- [ ] hidden\n-->\n- [ ] visible")
+  assert.deepEqual(
+    find(htmlMid, "item").map((item) => htmlMid.plainText(item)),
+    ["hidden\n-->", "visible"],
+  )
+  const pctMid = parse("Hello %%\n- [ ] hidden\n%%\n- [ ] visible")
+  assert.deepEqual(
+    find(pctMid, "item").map((item) => pctMid.plainText(item)),
+    ["hidden"],
+  )
+  assert.equal(pctMid.roots.at(-1)?.kind, "comment")
+  assert.equal(pctMid.issues[0]?.kind, "unclosed-comment")
+
+  const pctExtra = parse("%% 50%\n- [ ] a\n%%\n- [ ] b")
+  assert.deepEqual(
+    find(pctExtra, "item").map((item) => pctExtra.plainText(item)),
+    ["a"],
+  )
+  const pctTriple = parse("%%%\n- [ ] a\n%%\n- [ ] b")
+  assert.deepEqual(
+    find(pctTriple, "item").map((item) => pctTriple.plainText(item)),
+    ["a"],
+  )
+
+  const mathExtra = parse("$$ 5$\n- [ ] a\n$$\n- [ ] b")
+  assert.deepEqual(
+    find(mathExtra, "item").map((item) => mathExtra.plainText(item)),
+    ["a\n$$", "b"],
+  )
+  const mathShortClose = parse("$$$\n- [ ] a\n$$\n- [ ] b")
+  assert.deepEqual(find(mathShortClose, "item"), [])
+  assert.equal(mathShortClose.issues[0]?.kind, "unclosed-formula")
+  const mathExactClose = parse("$$$\n- [ ] a\n$$$\n- [ ] b")
+  assert.deepEqual(
+    find(mathExactClose, "item").map((item) => mathExactClose.plainText(item)),
+    ["b"],
+  )
+})

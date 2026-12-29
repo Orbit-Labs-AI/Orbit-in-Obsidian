@@ -1,7 +1,9 @@
 import {
   collection,
+  command,
   contract,
   day,
+  flag,
   list,
   long,
   maybe,
@@ -425,6 +427,7 @@ export interface NotePanelHost {
   readonly note: string;
   readonly pane: NotePaneId;
   readonly mode: NoteViewMode;
+  readonly text?: () => string;
   set(panels: readonly NotePanelSpec[]): void;
 }
 
@@ -489,6 +492,7 @@ export interface EditorMountedHost {
   syncTriggers(): void;
   syncNoteMarks?(): void;
   syncNotePanels?(): void;
+  focusPanel?(): boolean;
   flush(): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
@@ -740,6 +744,26 @@ export const editorStatus = operation({
   },
 });
 
+export const focusPanel = operation({
+  id: "editor.focus-panel",
+  feature: "editor.submit-keys",
+  does: "reach",
+  agent: "never",
+  name: { zh: "聚焦笔记面板", en: "Focus note panel" },
+  what: {
+    zh: "将键盘焦点移到当前笔记段落下方打开的面板（如停止或撤销按钮），按 Escape 返回光标原处。",
+    en: "Move keyboard focus into the open panel below the current note paragraph (such as Stop or Undo); Escape returns to the cursor.",
+  },
+  input: shape({}),
+  output: shape({
+    focused: flag({ zh: "是否已聚焦到面板", en: "Whether a note panel received focus" }),
+  }),
+  says: (_input, language) => (language === "zh" ? "聚焦笔记面板" : "Focus note panel"),
+  example: {
+    input: {},
+  },
+});
+
 export const editorModule = contract({
   id: "editor",
   fixed: true,
@@ -750,12 +774,14 @@ export const editorModule = contract({
   operations: {
     ageDrafts,
     deleteDraft,
+    focusPanel,
     listDrafts,
     setDraft,
     editorStatus,
   },
   signals: [draftChanged],
   points: [noteMarks, notePanels, triggers],
+  gives: [command(focusPanel, { needs: "note" })],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },

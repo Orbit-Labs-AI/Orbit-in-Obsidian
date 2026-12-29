@@ -1,4 +1,5 @@
 import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
+import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
 import { minEnforcedOutputTokens } from "./capabilities.ts";
@@ -10,6 +11,7 @@ export interface Choice { readonly model: string; readonly name: string; readonl
 export interface Payer { readonly provider: string; readonly account: AccountFacts["account"] | null; readonly label: string }
 export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
+  readonly form: Surroundings["form"];
   readonly catalogue: CatalogueSnapshot;
   readonly routes: readonly SupportedWorkerRoute[];
   readonly accounts: readonly AccountFacts[] | Blocked | null;
@@ -89,14 +91,14 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
   };
 }
 
-export function selection({ catalogue, routes, accounts, choice, payers, longest }: Facts) {
+export function selection({ form, catalogue, routes, accounts, choice, payers, longest }: Facts) {
   const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
   const usable = "why" in verified ? [] : verified;
   const inputs = usable.map(({ account, provider, label, method, state, revision }): AccountInput => ({
     accountId: account, providerId: provider, label, method, revision, status: state === "ready" ? "ready" : "unavailable",
   }));
   const adapter = createModelCapabilityAdapter({
-    form: "computer", secretStorage: "keychain", catalogue,
+    form: form === "tablet" ? "phone" : form, secretStorage: "keychain", catalogue,
     accounts: { listAccounts: provider => inputs.filter(one => provider === undefined || one.providerId === provider), getAccount: id => inputs.find(one => one.accountId === id) },
   });
   const offered = adapter.listModels({ type: "chat" }), names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));

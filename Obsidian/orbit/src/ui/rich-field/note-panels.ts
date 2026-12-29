@@ -9,8 +9,10 @@ import type {
   NoteViewMode,
 } from "../../contracts/editor.ts";
 import { seatOf } from "../note-layer/index.ts";
+import { isComposingKey } from "./core.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
+import { Platform } from "./internals.ts";
 import { noteInfoOf, paneIdOf, paragraphAt } from "./paragraph.ts";
 import { picksOf } from "./picks.ts";
 import { fieldLife } from "./ports.ts";
@@ -19,6 +21,8 @@ import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 export interface NotePanelsPaneHandle {
   sync(): void;
   clear(): void;
+  focusPanel(): boolean;
+  hasFocus(): boolean;
 }
 
 export interface NotePanelsRuntime {
@@ -30,6 +34,7 @@ export interface NotePanelsRuntime {
 
 interface PanelOwner {
   readonly id: string;
+  readonly active: boolean;
   readonly calls: EditorCalls;
   readonly effects: NoteEffects;
 }
@@ -53,12 +58,85 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
+const FOCUSABLE_SELECTOR = "button, a, input, select, textarea, [tabindex]";
+
+function isFocusableControl(el: HTMLElement): boolean {
+  if (el.getAttribute("disabled") !== null || el.getAttribute("aria-disabled") === "true") return false;
+  if ((el as { disabled?: boolean }).disabled) return false;
+  const tabAttr = el.getAttribute("tabindex");
+  if (tabAttr === "-1" || (tabAttr === null && el.tabIndex < 0)) return false;
+  if (el.tagName === "A" && el.getAttribute("href") === null && tabAttr === null) return false;
+  return true;
+}
+
+function focusInsidePanel(panel: HTMLElement): boolean {
+  for (const candidate of panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) {
+    if (isFocusableControl(candidate)) {
+      candidate.focus();
+      return true;
+    }
+  }
+  panel.tabIndex = -1;
+  panel.focus();
+  return true;
+}
+
+function focusPanelInView(view: EditorView, step: 1 | -1 = 1): boolean {
+  const panels = [...view.dom.querySelectorAll<HTMLElement>(".orbit-note-panel")];
+  if (!panels.length) return false;
+  const active = view.dom.ownerDocument.activeElement;
+  const currentIndex = active ? panels.findIndex(panel => panel.contains(active)) : -1;
+  if (currentIndex >= 0) {
+    if (panels.length > 1) {
+      const nextIndex = (currentIndex + step + panels.length) % panels.length;
+      return focusInsidePanel(panels[nextIndex]!);
+    }
+    view.focus();
+    return true;
+  }
+  const byOwner = view.state.field(notePanelsField, false)?.byOwner;
+  let target: HTMLElement | undefined;
+  if (byOwner?.size) {
+    const head = view.state.selection.main.head;
+    const cursorParagraph = paragraphAt(view.state.doc, head);
+    const activePicks = picksOf(view.state);
+    let bestSame: { ownerId: string; id: string; dist: number } | undefined;
+    let bestAny: { ownerId: string; id: string; dist: number } | undefined;
+    for (const [ownerId, list] of byOwner) {
+      for (const tracked of list) {
+        let anchorPos = clamp(tracked.at, view.state.doc.length);
+        if (tracked.spec.pickId) {
+          const pick = activePicks.find(item => item.id === tracked.spec.pickId);
+          if (pick) anchorPos = clamp(pick.to, view.state.doc.length);
+        }
+        const para = paragraphAt(view.state.doc, anchorPos);
+        const dist = Math.abs(anchorPos - head);
+        if (para.from === cursorParagraph.from && para.to === cursorParagraph.to) {
+          if (!bestSame || dist < bestSame.dist) bestSame = { ownerId, id: tracked.spec.id, dist };
+        }
+        if (!bestAny || dist < bestAny.dist) bestAny = { ownerId, id: tracked.spec.id, dist };
+      }
+    }
+    const chosen = bestSame ?? bestAny;
+    if (chosen) {
+      target = panels.find(
+        el =>
+          el.getAttribute("data-orbit-panel-owner") === chosen.ownerId
+          && el.getAttribute("data-orbit-panel-id") === chosen.id,
+      );
+    }
+  }
+  return focusInsidePanel(target ?? panels[0]!);
+}
+
 class NotePanelWidget extends WidgetType {
   readonly #owner: PanelOwner;
   readonly #spec: NotePanelSpec;
   readonly #note: string;
   readonly #paragraph: NoteParagraph;
   #endLife: (() => void) | undefined;
+  #host: HTMLElement | undefined;
+  #view: EditorView | undefined;
 
   constructor(owner: PanelOwner, spec: NotePanelSpec, note: string, paragraph: NoteParagraph) {
     super();
@@ -93,6 +171,22 @@ class NotePanelWidget extends WidgetType {
     }
     const { calls, id: ownerId, effects } = this.#owner;
     const life = fieldLife(host, undefined, error => calls.fault(ownerId, "cleanup", error));
+    this.#host = host;
+    this.#view = view;
+    life.on(host, "keydown", event => {
+      if (event.defaultPrevented || isComposingKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        view.focus();
+        return;
+      }
+      if (!Platform.isMobile && event.key === "F6") {
+        event.preventDefault();
+        event.stopPropagation();
+        focusPanelInView(view, event.shiftKey ? -1 : 1);
+      }
+    });
     this.#endLife = () => life.end();
     const drawn = calls.run(ownerId, "render", () => {
       const cleanup = this.#spec.render(body, {
@@ -120,8 +214,19 @@ class NotePanelWidget extends WidgetType {
   }
 
   override destroy(): void {
+    const host = this.#host;
+    const view = this.#view;
+    const active = host?.ownerDocument.activeElement;
+    const hadFocus = Boolean(host && active && host.contains(active));
+    this.#host = undefined;
+    this.#view = undefined;
     this.#endLife?.();
     this.#endLife = undefined;
+    if (hadFocus && view && host) void Promise.resolve().then(() => {
+      if (!this.#owner.active) return;
+      const { activeElement, body } = host.ownerDocument;
+      if (!activeElement || activeElement === active || activeElement === body) view.focus();
+    });
   }
 }
 
@@ -226,6 +331,12 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
         this.#unregister = runtime.registerPane({
           sync: () => this.#reconcile(),
           clear: () => this.#teardownAll(),
+          focusPanel: () => focusPanelInView(this.#view, 1),
+          hasFocus: () => {
+            if (this.#view.hasFocus) return true;
+            const active = this.#view.dom.ownerDocument.activeElement;
+            return Boolean(active && this.#view.dom.contains(active));
+          },
         });
       }
 
@@ -274,7 +385,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
         for (const [ownerId, contributor] of wanted) {
           if (this.#watchers.has(ownerId)) continue;
           const token = { stop: () => {}, active: true };
-          const owner = { id: ownerId, calls: runtime.calls, effects: this.#effects };
+          const owner = { id: ownerId, calls: runtime.calls, effects: this.#effects, get active() { return token.active; } };
           const host: NotePanelHost = {
             get note() {
               return noteInfoOf(view.state)?.note ?? "";
@@ -283,6 +394,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
             get mode() {
               return noteInfoOf(view.state)?.mode ?? "live";
             },
+            text: () => view.state.doc.toString(),
             set: panels => {
               if (!token.active || !this.#alive) return;
               this.#effects.send(setPanelsEffect.of({ owner, panels }), ownerId);
@@ -321,5 +433,23 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
     },
   );
 
-  return [notePanelsField, plugin];
+  const domHandlers = EditorView.domEventHandlers({
+    keydown(event, view) {
+      if (
+        Platform.isMobile
+        || event.defaultPrevented
+        || isComposingKey(event)
+        || event.key !== "F6"
+        || event.altKey
+        || event.ctrlKey
+        || event.metaKey
+      ) return false;
+      if (!focusPanelInView(view, event.shiftKey ? -1 : 1)) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    },
+  });
+
+  return [notePanelsField, plugin, domHandlers];
 }

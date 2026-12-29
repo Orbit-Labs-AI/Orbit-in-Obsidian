@@ -9,18 +9,20 @@ Reads a note as blocks and is the only module that writes into notes. Whoever wa
 Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 
 - `getOutline` (`docmodel.get-outline`): the headings of a note with the size of each section.
-- `getBlocks` (`docmodel.get`): blocks with their places, page by page from one version. Text that is not saved yet counts.
+- `getBlocks` (`docmodel.get`): blocks with their places, page by page from one version. Text that is not saved yet counts. If `cut` is present, use `words` for text you saw or read that block alone with a larger `budget`. To replace or remove a whole section, read it by its outline place and pass the returned `section` as `at`. An outline alone or a single page of a longer section does not suffice.
 - `patchNote` (`docmodel.patch`): `replace`, `remove`, `words`, `insert` and `move`, all edits or none, one step of undo. It returns the new version and the edits that take the change back.
 - `growingAnswers` (`docmodel.growing`): an answer that is shown beside its block while it grows and enters the text once, with `push`, `finish` and `drop`.
 - `managedNotes` (`docmodel.managed`): for modules that work out by themselves what to write. A module gives a function and is handed notes of its own through it: `read` gives the text of the moment, `write` takes changes with offsets in it, `create` makes a whole new note where none is. Such a module has `needs: [docmodelModule]`.
 - `noteMoments` (`docmodel.moments`): says at once what a note is at this moment, as something to compare. Whoever has read a note can tell without waiting whether it still reads the same.
 - `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
-- `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key.
+- `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key. A run whose answer others read never sees them. The same key in a private and in a shared answer of one agent is two pieces of work, for writes and for drafts.
 
 Notes are reached only through `Pages` of the host. Without it the operations answer that notes cannot be read or written here.
 
 ## Behaviour
 
+- Whoever may not know a note is answered as if it weren't there: with the same `no-note` in the same words, whether he asks by key, path or name, for a place, a preview or an undo. This is asked before the note is read and again before anything of it is told, also for `managedNotes` and for how a growing answer stands. An agent whose answer others may read knows only the notes that are certainly shared. The person knows all of them, and so does his agent in a conversation that only he reads.
+- What a run has read in private stays private. After that it writes only into notes that the same person alone reads, whichever way it takes, and is refused with `private` everywhere else. The kernel is asked at every write, because a note can leave the private folder, and a run can read something private, while an answer grows. After such a refusal the answer still stands beside its block, and its `text` can be placed elsewhere.
 - What looks alike may be shown, it is never written. A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
 - Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts and proves nothing, however alike the note looks: from there on only an `^id` that stands once leads to a block. The same holds for changes of other plugins that don't say what a person did. In a closed note nothing is seen.
 - A block is what is left of its words. One edit that replaces or deletes all of them makes a new block, whatever it writes there, also the same words; bullets, numbers, `#`, fences and an `^id` don't count as words. After it only the `^id` leads to the block. Words typed into it and a part that is replaced leave it what it is.
@@ -48,6 +50,7 @@ An answer ends with its caller until `finish` is called. From then on it is writ
 
 ## Limits
 
+- In Obsidian the guard still refuses every write into a private folder with `forbidden`, also one that the person or his own agent asks for.
 - The box is drawn in the editor, not in Reading view.
 - `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
 - Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`, whose phone is the one that Obsidian emulates; a real phone has not been checked.
