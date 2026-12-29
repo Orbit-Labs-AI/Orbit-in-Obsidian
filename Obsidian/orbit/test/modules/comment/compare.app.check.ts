@@ -9,11 +9,23 @@ const BODY = [
 ].join("\n\n") + "\n";
 const { session, hand, size, note, command, until, shows, row, comment, same, mobile } = await sideWalk("comment-compare", { [FEES]: BODY });
 
+const sourceMode = async (source: boolean) => {
+  await hand.run(async source => {
+    const leaf = (window as any).app.workspace.getLeavesOfType("markdown")[0], state = leaf.getViewState();
+    await leaf.setViewState({ ...state, state: { ...state.state, mode: "source", source } }, { focus: true });
+  }, source);
+  await until(source ? "the Markdown table row is editable" : "the table is back in Live Preview", source => {
+    const leaf = (window as any).app.workspace.getLeavesOfType("markdown")[0], note = leaf.view.contentEl as HTMLElement;
+    return Boolean(leaf.getViewState().state.source) === source && [...note.querySelectorAll<HTMLElement>(source ? ".cm-line" : "table")]
+      .some(one => one.getClientRects().length && one.innerText.includes(source ? "| Berta | 55 |" : "Berta"));
+  }, source);
+};
 const select = (words: string) => hand.run(words => {
   const { editor } = (window as any).app.workspace.getLeavesOfType("markdown")[0].view, text = editor.getValue(), at = text.indexOf(words);
   if (at < 0) throw new Error("not in the note: " + words);
   editor.focus();
   editor.setSelection(editor.offsetToPos(at), editor.offsetToPos(at + words.length));
+  if (editor.getSelection() !== words) throw new Error("not selected: " + words);
   return text as string;
 }, words);
 const change = async (old: string, now: string) => {
@@ -78,9 +90,10 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await back();
   }],
   ["a table, a formula, words from right to left and code are compared as they are written", async () => {
+    await sourceMode(true);
     for (const [thread, old, now, says, before, after, picture] of [
-      ["Too much for Berta", "| Berta | 55 |", "| Berta | not 55 |", "Passage changed", [], ["not"], "3-table"],
-      ["Which b?", "$a^2 + b^2$", "$a^2 - b^2$", "Same words, but the paragraph around them changed", ["+"], ["-"], "4-formula"],
+      ["Too much for Berta", "55", "not 55", "Passage changed", [], ["not"], "3-table"],
+      ["Which b?", "+", "-", "Same words, but the paragraph around them changed", ["+"], ["-"], "4-formula"],
       ["Forty of them?", "ليست ", "", "Same words, but the paragraph around them changed", ["ليست"], [], "5-right-to-left"],
       ["Twelve what?", "!== 12", "=== 12", "Passage changed", ["!"], ["="], "6-code"],
     ] as const) {
@@ -91,7 +104,9 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     }
   }],
   ["a passage that was cut keeps its thread and says that there is no history, and comes back with its words", async () => {
+    await sourceMode(false);
     await row("Why the last?");
+    await until("the last passage is selected", () => (window as any).app.workspace.getLeavesOfType("markdown")[0].view.editor.getSelection() === "last paragraph");
     await change("The last paragraph stays.\n\n", "");
     await shows("it is lost", "Not found again so far", "last paragraph");
     await pressed("why", "Not found again so far");
