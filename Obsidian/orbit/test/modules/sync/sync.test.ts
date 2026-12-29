@@ -1,8 +1,9 @@
 import { deepStrictEqual, doesNotMatch, ok, rejects, strictEqual } from "node:assert/strict";
+import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  heldReasons, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+  followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -28,6 +29,16 @@ class Road implements Transport {
     this.files.delete(path);
     return true;
   }
+  async keepBranch(head: string) {
+    if (this.state.ownCommits?.head !== head) return false;
+    this.state = { ...this.state, ownCommits: { ...this.state.ownCommits, kept: true } };
+    return true;
+  }
+  async followAgain(head: string) {
+    if (this.state.ownCommits?.head !== head) return false;
+    this.state = settled;
+    return true;
+  }
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
   use() {}
   nudge() {}
@@ -38,7 +49,7 @@ async function open(t: TestContext, { phone = false, carrier = null as Surroundi
   const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard"].includes(of.id)), "me");
   device.setup = () => ({
     person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
-    services: [offer(surroundings, { form: phone ? "phone" : "computer", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
+    services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
   });
   const orbit = await device.open();
   t.after(() => device.close());
@@ -48,7 +59,7 @@ async function open(t: TestContext, { phone = false, carrier = null as Surroundi
   const call = async <I, O>(operation: Operation<I, O>, input: NoInfer<I>) => (await world.finish(orbit.me.call(operation, input))).out;
   return { world, road, device, orbit, call };
 }
-const now = (more: Partial<Status>): Status => ({ by: ["git"], phase: "settled", waiting: 0, says: null, since: null, cause: null, file: null, held: 0, asks: 0, ...more });
+const now = (more: Partial<Status>): Status => ({ by: ["git"], phase: "settled", waiting: 0, says: null, since: null, cause: null, file: null, ownCommits: null, held: 0, asks: 0, ...more });
 
 test("whoever knows nothing of Git reads what to do at every stop", { tags: ["sync.panel"] }, () => {
   for (const cause of stopCauses) {
@@ -91,6 +102,21 @@ test("the state names the carrier, the cause and how many things wait for a pers
   deepStrictEqual([status.by, status.phase, status.cause, status.held, status.asks], [["git", "obsidian-sync"], "stopped", "second", 5, 3], "one batch of deletions is one decision");
   deepStrictEqual(status.file, { at: "held-back", says: heldReasons.private });
   await rejects(call(syncStatus, { file: "nowhere.md" }), (error: Refusal) => error.code === "missing");
+});
+
+test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {
+  const { road, call } = await open(t), head = "a".repeat(40);
+  road.state = { ...settled, ownCommits: { head, reason: "private", kept: false } };
+  const initial = await call(syncStatus, {});
+  deepStrictEqual(initial.ownCommits, road.state.ownCommits);
+  strictEqual(initial.asks, 1);
+  deepStrictEqual(await call(followAgain, { head: "b".repeat(40) }), { accepted: false });
+  deepStrictEqual(await call(keepBranch, { head }), { accepted: true });
+  const kept = await call(syncStatus, {});
+  strictEqual(kept.asks, 0);
+  strictEqual(kept.ownCommits?.kept, true);
+  deepStrictEqual(await call(followAgain, { head }), { accepted: true });
+  strictEqual((await call(syncStatus, {})).ownCommits, null);
 });
 
 test("held files come with what a person can choose first, a hundred at a time, and a choice reaches only what was shown", { tags: ["sync.skipped-files"] }, async t => {

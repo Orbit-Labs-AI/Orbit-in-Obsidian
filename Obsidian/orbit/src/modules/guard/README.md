@@ -25,7 +25,7 @@ Only a person in the window can call `guard.deletions` with the reviewed `batch`
 
 ## Notes Orbit leaves alone
 
-In “Files”, add vault-relative paths to “Excluded folders” (`document.excluded-folders`). For example, `Work/Drafts` covers its subfolders but not `Work/Drafts 2`. The initial folders are `Templates`, `Attachments`, `Tools`, `Memory`, `Guides` and `Collaboration`. Hidden folders, private folders, the archive, folders named `Archive`, `Archives`, `Archived` or `归档`, and notes Obsidian ignores are also protected. Orbit does not create or edit notes there. You can still read, type and comment. This rule does not stop incoming changes from another device.
+In “Files”, add vault-relative paths to “Excluded folders” (`document.excluded-folders`). For example, `Work/Drafts` covers its subfolders but not `Work/Drafts 2`. The initial folders are `Templates`, `Attachments`, `Tools`, `Memory`, `Guides` and `Collaboration`. Hidden folders, private folders, the archive, folders named `Archive`, `Archives`, `Archived` or `归档`, and notes Obsidian ignores are also protected. Orbit skips automatic edits in these folders. You can still type, tick a task, or ask your own agent in a private run to change a note. Shared runs cannot read or edit a private note. A move you requested can enter or leave the archive. Hidden folders stay closed to Orbit. Excluding a folder does not turn off incoming sync.
 
 ## Get a file back
 
