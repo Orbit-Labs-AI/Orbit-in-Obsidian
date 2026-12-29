@@ -913,7 +913,7 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
       lease,
       build,
       deadlineAt,
-      guide: options.guide,
+      guide: options.guide === true,
       log: options.log ?? (() => {}),
     });
   } catch (error) {
