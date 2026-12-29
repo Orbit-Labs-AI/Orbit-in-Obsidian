@@ -7,7 +7,7 @@ import type { Socket } from "node:net";
 import { Screen } from "./screen.ts";
 
 const places = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"];
-const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--disable-popup-blocking", "--use-mock-keychain", "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2"];
+const flags = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--disable-popup-blocking", "--use-mock-keychain", "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2"];
 const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const STARTUP_MS = 20_000;
 type Owned = { kill(): void; waitSync(): void; clean(): void };
