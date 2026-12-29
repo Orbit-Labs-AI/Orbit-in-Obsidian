@@ -29,16 +29,8 @@ export function scopedItemLook(eye: Look, gate: PrivateGate): ItemLook {
         if (!row.$.private || gate.check()) yield row;
       }
     },
-    fate: (of, key) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return "unknown";
-      return eye.fate(of, key);
-    },
-    wrote: (of, key, field, member) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return null;
-      return eye.wrote(of, key, field, member);
-    },
+    fate: (of, key) => eye.fate(of, key),
+    wrote: (of, key, field, member) => eye.wrote(of, key, field, member),
   };
 }
 

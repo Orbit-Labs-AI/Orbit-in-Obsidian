@@ -1,7 +1,7 @@
 import type { MayChange } from "../../contracts/access.ts";
 import { barrierOf, isItem, itemScope, type Discussions } from "./items.ts";
-import { commentRefusals, comments, readThread, threads, type Thread } from "../../contracts/comment.ts";
-import type { By, Context, May } from "../../kernel/index.ts";
+import { commentRefusals, comments, itemRefusals, readThread, threads, type Thread } from "../../contracts/comment.ts";
+import type { By, Context, Look, May } from "../../kernel/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "./privacy.ts";
 import { canRestoreComment, checkAuthorRight, checkDeleteRight, checkDeleteThreadRight, unsettled, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
 
@@ -9,10 +9,11 @@ const yes = { yes: true } as const;
 const no = (code: DeleteRefusal | "private"): May => ({ yes: false, code, says: commentRefusals[code] });
 
 export function commentRules(context: Context, creditOf: (by: By) => AuthorCredit, items: Discussions, current?: CurrentPrivacy) {
-  const permission = (row: Thread, by: By, change: DiscussionChange = "content"): May => {
+  const permission = (row: Thread, visible: Look | undefined, change: DiscussionChange = "content"): May => {
     if (!row.on || unsettled(row, ["on"])) return no("private");
     if (!isItem(row.on)) return current && matchesScope(current(row.on, change, context), row, change) ? yes : no("private");
-    const talk = items.current(row.on, { ...context, by });
+    if (!visible) return { yes: false, code: "missing", says: itemRefusals.missing };
+    const talk = items.current(row.on, visible);
     if (talk.is !== "open") return { yes: false, code: talk.is, says: barrierOf(talk)! };
     return matchesScope(itemScope(talk), row, change) ? yes : no("private");
   };
@@ -24,7 +25,7 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
       const parent = row.thread && change.other(threads, row.thread, "restoring");
       const kind: DiscussionChange = change.is === "change" ? "content" : "visibility";
       if (!parent || parent === "new" || parent.before.$.private !== row.$.private) return no("private");
-      const may = permission(parent.before, by, kind);
+      const may = permission(parent.before, change.visible, kind);
       if (!may.yes) return may;
     }
     if (change.is === "restore") return canRestoreComment(row, by, credit) ? yes : no("not-yours");
@@ -43,12 +44,12 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
     const row = change.before;
     const kind: DiscussionChange = change.is === "change" && (change.field === "covered" || change.field === "last") ? "visibility" : "content";
     if (by.restores) {
-      const may = permission(row, by, kind);
+      const may = permission(row, change.visible, kind);
       if (!may.yes) return may;
     }
     if (change.is === "restore") return yes;
     if (change.is === "change") {
-      if (change.field === "on") return permission({ ...row, on: change.new }, by);
+      if (change.field === "on") return permission({ ...row, on: change.new }, change.visible);
       if (change.field !== "covered" || !Object.keys(change.new).length) return yes;
     }
     const problem = checkDeleteThreadRight(row, readThread(context, row.thread).visible, by, creditOf(by));
