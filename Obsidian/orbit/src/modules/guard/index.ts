@@ -1,8 +1,8 @@
 import {
   decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, oldFolder, pathPrivacy, policyChanged, privateFolder,
-  setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
+  setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
-import { deviceSettings, digest, implement, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
+import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 
 type Direction = "going" | "coming";
 type Decision = Of<typeof decideDeletions.input>["action"];
@@ -16,8 +16,24 @@ interface Review {
 const log = /^Orbit\/log\//i;
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
+async function preserved(context: Context, { removed, kept }: LogPieces, signal: AbortSignal) {
+  const covered = new Set<string>(), acts = new Set<string>();
+  for (const files of [kept, removed]) for (const [path, raw] of files) {
+    signal.throwIfAborted();
+    if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
+    const content = await context.inspectLog(path.slice(6), raw);
+    if (content.warning || !content.acts.length) continue;
+    const device = path.split("/")[2]!;
+    const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
+    if (files === kept) for (const key of keys) acts.add(key);
+    else if (keys.every(key => acts.has(key))) covered.add(path);
+  }
+  return covered;
+}
+
 function policy(context: Context) {
-  const team = context.workspace.kind === "team", personal = context.personalSettings("guard").map(id => context.get(settings, id));
+  const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
+  const solo = team && context.keptSoloSettings && context.get(settings, "guard@me");
   const base = context.get(settings, "guard"), folders = new Set<string>();
   let known = !team || base?.values[privateFolder.id] != null, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
@@ -28,7 +44,7 @@ function policy(context: Context) {
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  for (const row of [base, ...personal, context.get(deviceSettings, "guard")]) {
+  for (const row of [base, solo, me && context.get(settings, me), context.get(deviceSettings, "guard")]) {
     if (!row) continue;
     for (const [key, value] of Object.entries(row.values)) add(key, value);
     for (const rival of row.$.open) {
@@ -77,7 +93,7 @@ export default implement(guardModule, context => {
       held.set(path, item.why);
       if (prior?.why !== why) added.push(item);
     };
-    const covered = logs && await context.logCoverage(logs.removed, logs.kept, signal);
+    const covered = logs && await preserved(context, logs, signal);
     let unexpected = false, overlapping = false, same = !!old;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {

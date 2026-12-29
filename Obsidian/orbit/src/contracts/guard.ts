@@ -3,21 +3,11 @@ import {
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
 
-export interface Moving {
-  readonly path: string;
-  readonly gone: boolean;
-  readonly ignored: boolean | null;
-  readonly tracked: boolean;
-  readonly version?: string;
-  readonly device?: string | null;
-  readonly byOrbit?: true;
-}
-
-export interface PrivacyRules {
-  readonly folder: string | null;
-  readonly additional?: readonly string[];
-  readonly ignored: boolean | null;
-}
+export type Moving = Readonly<{
+  path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
+  version?: string; device?: string | null; byOrbit?: true;
+}>;
+export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
 export const validFolder = (name: unknown): name is string => typeof name === "string" && name.length <= 200
   && name.trim() === name && !name.startsWith(".") && !name.endsWith(".") && !/[\\/:*?"<>|\u0000-\u001f]/.test(name);
@@ -93,10 +83,7 @@ export const guardReasons = {
 } as const satisfies Record<string, Name>;
 
 export type GuardReason = keyof typeof guardReasons;
-export interface LogPieces {
-  readonly removed: ReadonlyMap<string, string>;
-  readonly kept: ReadonlyMap<string, string>;
-}
+export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
@@ -173,6 +160,6 @@ export const guardModule = contract({
   id: "guard", name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
   operations: { decideDeletions, guardStatus },
-  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, policyChanged, filesHeld], points: [transferGuard],
+  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, filesHeld, policyChanged], points: [transferGuard],
   gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
 });
