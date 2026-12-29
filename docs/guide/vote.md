@@ -43,6 +43,8 @@ While **Voting**, the owner can open **Change the question or options** inside *
 
 ## Know who may change it
 
+A maintainer can manage or archive a decision under their own name. This does not let them cast another person’s ballot or act for the designated tie-breaker. A standalone vote block that you own can be inserted into a restricted note without changing its other text. This exception does not apply to locked notes or protected paths.
+
 The owner manages the decision, starts or ends the vote, reopens it, corrects wording, and carries out the outcome. Each voter alone writes their own ballot and their own **Objections**. After an outcome exists, members can press **Raise an objection** or **Change my objection**, and leaving the text empty or pressing **Take it back** removes it; changing the outcome leaves earlier objections in history.
 
 Only a person can vote, end a vote, decide, correct wording, ask anew, reopen, raise an objection, or carry out an outcome. Undo and choosing between two versions follow the same rules: a ballot is only ever appended, and a decided result returns only when its owner decides again. While people vote, an agent may only add points, background, priority, and relations.

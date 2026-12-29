@@ -16,6 +16,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - Migrating the remaining earlier functions into `Obsidian/orbit/` (as of 2026-12-29 at commit `aba504d3e`, 645 of 1,270 earlier functions are declared in the package, 577 are named by tests, 261 were tried in real Obsidian, 35 are proposed for removal, and 590 remain open).
+- Enforcing edit rules across open notes, task moves, conflict choices and publication. Git holds restricted changes on this device and keeps a local copy before replacing them. Imported names need confirmation before they grant access.
 - Finishing automatic import of earlier tasks, comments, and records into the unified store.
 - Completing settings and history pages for Git sync and real-time Git backup, team collaboration features, Markdown export, link cards, note history, and the split-pane file explorer.
 - Testing AlphainO against real provider APIs, improving billing and key error messages, and fixing a high-severity privacy defect before any new preview package ships.
