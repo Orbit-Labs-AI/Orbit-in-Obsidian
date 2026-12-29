@@ -253,6 +253,29 @@ test("where the device can keep nothing more, the person is told as he leaves, u
   ok(await world.finish(desk.create(blank(), undefined)));
 });
 
+test("a kind that stays after Create replaces the blank in the same dialog; the message can undo creation", { tags: ["detail.new"] }, async () => {
+  const sample = { ...taskItem, creates: { ...taskItem.creates!, stays: true as const } };
+  const withSample = modules.map(module => module.of.id !== "task" ? module : {
+    ...module, of: { ...module.of, gives: module.of.gives!.map(gift => gift.id === "task.item" ? { ...gift, data: sample } : gift) },
+  });
+  const { world, desk, blank, shown, me, told, calls } = await begin(new Device(new World(31), withSample, "ada"));
+  await world.finish(desk.openNew(createTask.id, { title: "Print" }));
+  const initial = blank();
+  const key = await world.finish(desk.create(initial, "click")) as TaskKey;
+  strictEqual(initial.busy.peek(), false, "the reused dialog is no longer inert");
+  strictEqual(shown.at(-1)?.how, "instead");
+  strictEqual(desk.top?.key, key);
+  strictEqual(desk.top?.title, "Print");
+  ok(![...me.all(blanks)].length);
+  const note = told.at(-1)!;
+  await world.finish(desk.closed(desk.top!));
+  strictEqual(me.get(tasks, key)?.title, "Print");
+  ok(note.undo);
+  await world.finish(note.undo("click"));
+  ok(calls.some(([id, pressed]) => id === "ops.undo" && pressed));
+  ok(!me.get(tasks, key));
+});
+
 test("a new task without a title is not sent and says so; one that is refused keeps everything, and what is empty is left out", async () => {
   const { world, desk, blank, me, errors } = await alone();
   await world.finish(desk.openNew("task.create", {}));
@@ -500,6 +523,10 @@ test("what two devices wrote without knowing of each other stands there in both 
   const seen = Object.fromEntries(page.rivals.peek().map(one => [one.field, one])), both = (one: { readonly value: unknown; readonly text?: string }, two: typeof one, how: (version: typeof one) => unknown) => [how(one), how(two)].toSorted();
   deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
   const { title, description } = seen as Record<string, Rival>;
+  const unknown = { ...title!, path: "unfamiliar", field: "unfamiliar" };
+  for (const value of [{ key: "task:hidden" }, "task:hidden"]) {
+    strictEqual(view.version(unknown, { value, wrote: null })[1], "This value cannot be shown.");
+  }
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
   deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
