@@ -1,6 +1,6 @@
 import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
-import { implement, Refusal, type Draw, type Of } from "../../kernel/index.ts";
+import { implement, Refusal, type Draw, type Key, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
 import { NoteInbox } from "./inbox.ts";
 import { drawConversion } from "./convert/dialog.ts";
@@ -17,7 +17,7 @@ import { resend } from "./resend.ts";
 import type { Team } from "./team.ts";
 import { skills, type SourceBook } from "./sources.ts";
 import { Asking, type Around, type Review } from "./ask.ts";
-import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
+import { gone, keptBy, sendingOf, sourceOf, standing } from "./sendings.ts";
 import { unclearLintCode } from "./unclear.ts";
 
 const refuse = (code: keyof typeof refusals): never => { throw new Refusal(code, refusals[code]); };
@@ -68,7 +68,28 @@ export const createMentionModule = (
   const fieldOps = mentionFieldOps(context, asAsker(front), around);
   return {
     gives: {
-      "mention.convert-dialog": drawConversion(context), "mention.on-task": mentionPart,
+      "mention.convert-dialog": drawConversion(context),
+      "mention.on-message": {
+        rows(item, stay, show) {
+          const update = () => {
+            show([...stay.all(sendings)].filter(row => sourceOf(sendingOf(row)) === item).map(row => ({ key: row.key, title: "" })));
+          };
+          const stop = stay.live(sendings, {}, update);
+          update();
+          return stop;
+        },
+        draw(screen, stay) {
+          if (!screen.el || !box) return;
+          const { item } = screen.input as { readonly item: Key };
+          const stop = box.under(item, screen.el);
+          let ended = false;
+          const end = () => { if (ended) return; ended = true; stop(); };
+          if (screen.signal.aborted || stay.signal.aborted) { end(); return; }
+          screen.signal.addEventListener("abort", end, { once: true });
+          stay.signal.addEventListener("abort", end, { once: true });
+        },
+      },
+      "mention.on-task": mentionPart,
       "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels,
       "mention.reader": reads,
       "mention.inbox": inbox, "mention.buttons": buttons(names, reads.open, front?.everyone),

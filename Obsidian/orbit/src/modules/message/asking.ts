@@ -2,7 +2,7 @@ import { requests, stopRequest, type RequestRow } from "../../contracts/agent.ts
 import { messages, messageWithdrawn, type MessageKey } from "../../contracts/message.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 
-const workingOn = (row: RequestRow, message: MessageKey) => row.state === "working" && row.on.includes(message);
+const workingOn = (row: RequestRow, message: MessageKey) => (row.state === "waiting" || row.state === "working") && row.on.includes(message);
 
 export function activeRequestsFor(rows: Iterable<RequestRow>, message: MessageKey): readonly RequestRow[] {
   const out: RequestRow[] = [];

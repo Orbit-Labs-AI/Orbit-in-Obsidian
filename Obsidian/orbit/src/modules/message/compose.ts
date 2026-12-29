@@ -1,11 +1,16 @@
-import { draftChanged, fields, type ComposerHandle, type PickedItem } from "../../contracts/editor.ts";
+import { draftChanged, fields, type ComposerHandle, type ComposerOptions, type PickedItem } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  createMessage, draftOf, drafts, limits, messageRefusals, messages, setDraft,
+  addressKey, asking, recipients as mentionRecipients,
+  type AgentRef, type Asker, type AskingField, type Recipient as MentionRecipient, type Wish,
+} from "../../contracts/mention.ts";
+import {
+  createMessage, draftOf, drafts, limits, messageOf, messageRefusals, messages, setDraft,
   type Message, type Recipient,
 } from "../../contracts/message.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context, type Draw, type Json, type Name } from "../../kernel/index.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import {
   ActionRow, Advanced, Button, fill, h, mount, Native, Picker, screens, sentence, state, TextField, toast,
   type Life, type Words,
@@ -14,7 +19,7 @@ import {
   dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey,
   type RecipientChoice,
 } from "./recipients.ts";
-import { nameOfWords, pair, words, type NamingContext } from "./words.ts";
+import { nameOfWords, pair, recipientWords, words, type NamingContext } from "./words.ts";
 
 export interface ComposeDeps {
   readonly context: Context;
@@ -105,10 +110,34 @@ function isMacWindow(win: Window | null | undefined): boolean {
 
 function normalizeSoloRecipient(one: Recipient, me: string): Recipient {
   if (one.to === "agent") return { to: "agent", person: me, agent: one.agent };
-  if (one.to === "agents-of") return { to: "agents-of", person: me };
   if (one.to === "person") return { to: "person", person: me };
   return one;
 }
+
+function expandInitialRecipient(one: Recipient, idReads: IdentityReads | undefined, me: string, alone: boolean): readonly Recipient[] {
+  if (one.to !== "agents-of") return [alone ? normalizeSoloRecipient(one, me) : one];
+  const mineIds = idReads ? new Set(idReads.mine()) : undefined;
+  const isMine = alone || one.person === me || Boolean(mineIds?.has(one.person));
+  const out: Recipient[] = [];
+  if (isMine) {
+    for (const local of idReads?.localAgents() ?? []) {
+      const id = local.id.trim();
+      if (id) out.push({ to: "agent", person: alone ? me : one.person, agent: id });
+    }
+    for (const remote of idReads?.places() ?? []) {
+      const id = remote.agent.trim();
+      if (remote.mine && id) out.push({ to: "agent", person: alone ? me : remote.person, agent: id });
+    }
+  } else {
+    for (const remote of idReads?.places() ?? []) {
+      const id = remote.agent.trim();
+      if (remote.person === one.person && id) out.push({ to: "agent", person: remote.person, agent: id });
+    }
+  }
+  return dedupeRecipients(out, alone);
+}
+
+const STUB_STAMP = { act: "", n: 0, device: null, at: "" } as const;
 
 export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDeps): Draw => {
   let draftQueue = Promise.resolve(true);
@@ -128,12 +157,19 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
 
       const identityNow = state<IdentityReads | undefined>(fallbackIdentity());
       const identityTick = state(0);
+      const askerNow = state<Asker | undefined>(undefined);
       if (typeof stay.items === "function") {
         life.own(stay.items(identityReads, items => {
           const item = items[0];
           if (!item) { identityNow.value = fallbackIdentity(); return; }
           if (item.code) { identityNow.value = item.code; return; }
           void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
+        }));
+        life.own(stay.items(asking, items => {
+          const item = items[0];
+          if (!item) { askerNow.value = undefined; return; }
+          if (item.code) { askerNow.value = item.code; return; }
+          void item.load().then(code => { if (!life.ended) askerNow.value = code; }, () => {});
         }));
       }
       if (typeof stay.on === "function") {
@@ -145,14 +181,16 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       const savedById = new Map<string, Recipient>();
       const rememberRecipients = (list: readonly Recipient[]) => {
         for (const one of list) {
-          const normalized = alone ? normalizeSoloRecipient(one, stay.me) : one;
-          savedById.set(recipientKey(normalized, alone), normalized);
+          for (const expanded of expandInitialRecipient(one, identityNow.peek(), stay.me, alone)) {
+            savedById.set(recipientKey(expanded, alone), expanded);
+          }
         }
       };
 
       const initialSeed = savedDraft ? savedDraft.to : (inputTo ?? []);
       rememberRecipients(initialSeed);
 
+      let latestChoices: readonly RecipientChoice[] = [];
       const computeChoices = (idReads: IdentityReads | undefined, rows: readonly Message[]): readonly RecipientChoice[] => {
         const discover = alone ? discoverSoloRecipients : discoverTeamRecipients;
         const choices = discover({
@@ -162,22 +200,29 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           nameOf: key => stay.nameOf(key),
           language: ground.host.language.peek(),
         });
+        latestChoices = choices;
         for (const one of choices) savedById.set(one.id, one.recipient);
         return choices;
       };
 
       const startChoices = computeChoices(identityNow.peek(), liveMessages.peek());
-      const normalizeForSpace = (r: Recipient) => alone ? normalizeSoloRecipient(r, stay.me) : r;
+      const expandAll = (list: readonly Recipient[]) => dedupeRecipients(
+        list.flatMap(one => expandInitialRecipient(one, identityNow.peek(), stay.me, alone)),
+        alone,
+      );
       const startTo = savedDraft
-        ? dedupeRecipients(savedDraft.to.map(normalizeForSpace), alone)
+        ? expandAll(savedDraft.to)
         : inputTo?.length
-          ? dedupeRecipients(inputTo.map(normalizeForSpace), alone)
+          ? expandAll(inputTo)
           : defaultRecipients(startChoices);
 
       const selectedIds = state<string[]>(startTo.map(r => recipientKey(r, alone)));
       const title = state(savedDraft?.title ?? "");
       const titleOpen = state(Boolean(savedDraft?.title));
       const daysText = state(savedDraft?.days != null ? String(savedDraft.days) : String(limits.usualDays));
+      const textPicks = state<readonly PickedItem[]>([]);
+      const excludedWake = state<ReadonlySet<string>>(new Set());
+      const recipientWishes = state<ReadonlyMap<string, Wish>>(new Map());
 
       let touched = savedDraft !== undefined || Boolean(inputTo?.length);
       let sent = false;
@@ -186,6 +231,37 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         const one = savedById.get(id);
         return one ? [one] : [];
       }), alone);
+
+      const textCalledAgents = (): readonly MentionRecipient[] => {
+        const picks = textPicks.peek();
+        const body = composer?.field.text ?? "";
+        if (!picks.length || !body) return [];
+        return mentionRecipients(picks, parse(body), null, []).to;
+      };
+
+      const callableRecipientAgents = (): readonly MentionRecipient[] => {
+        const idReads = identityNow.peek();
+        const textKeys = new Set(textCalledAgents().map(({ agent }) => addressKey({ to: "agent", ...agent })));
+        const excluded = excludedWake.peek();
+        const wishes = recipientWishes.peek();
+        const out: MentionRecipient[] = [];
+        for (const rec of currentRecipients()) {
+          if (rec.to !== "agent") continue;
+          const key = addressKey({ to: "agent", person: rec.person, agent: rec.agent });
+          if (excluded.has(key) || textKeys.has(key)) continue;
+          const isLocal = (alone || rec.person === stay.me || Boolean(idReads?.mine().includes(rec.person)))
+            && Boolean(idReads?.localAgents().some(a => a.id === rec.agent));
+          const choicePlace = latestChoices.find(c => c.id === recipientKey(rec, alone))?.place
+            ?? idReads?.places().find(p => (alone ? p.mine : p.person === rec.person) && p.agent === rec.agent);
+          if (!isLocal && !choicePlace) continue;
+          const saved = wishes.get(key);
+          const wish: Wish = isLocal
+            ? { model: saved?.model ?? null, thinking: saved?.thinking ?? null }
+            : { model: saved?.model ?? null, thinking: saved?.thinking ?? null, at: { device: choicePlace!.device, key: choicePlace!.key } };
+          out.push({ agent: { person: rec.person, agent: rec.agent }, wish });
+        }
+        return out;
+      };
 
       const choicesNow = () => {
         const raw = daysText.peek();
@@ -220,9 +296,17 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         void enqueueDraft(values);
       };
       life.effect(() => {
-        void selectedIds.value;
+        const ids = selectedIds.value;
         void title.value;
         void daysText.value;
+        const present = new Set(ids.flatMap(id => {
+          const rec = savedById.get(id);
+          return rec?.to === "agent" ? [addressKey({ to: "agent", person: rec.person, agent: rec.agent })] : [];
+        }));
+        const prev = excludedWake.peek();
+        if (prev.size > 0 && [...prev].some(k => !present.has(k))) {
+          excludedWake.value = new Set([...prev].filter(k => present.has(k)));
+        }
         syncDraft();
       });
       stay.on(draftChanged, change => {
@@ -246,29 +330,156 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       };
 
       let noteEl: HTMLParagraphElement | null = null;
-      const updateReadOnlyNote = () => {
-        if (!noteEl) return;
-        const lang = ground.host.language.peek();
-        noteEl.textContent = lang === "zh" ? words.composeReadOnly[0] : words.composeReadOnly[1];
+      let askSlotEl: HTMLDivElement | null = null;
+      let stopAskLines: (() => void) | undefined;
+      let lastAskSig = "";
+      let lastAsker: Asker | undefined;
+
+      const onChangeWish = (agent: AgentRef, wish: Wish) => {
+        const next = new Map(recipientWishes.peek());
+        next.set(addressKey({ to: "agent", ...agent }), wish);
+        recipientWishes.value = next;
       };
+      const onLeaveOut = (agent: AgentRef) => {
+        const next = new Set(excludedWake.peek());
+        next.add(addressKey({ to: "agent", ...agent }));
+        excludedWake.value = next;
+      };
+
+      const updatePreSend = () => {
+        const lang = ground.host.language.peek();
+        const idReads = identityNow.peek();
+        const textCalled = textCalledAgents();
+        const recipientCalled = callableRecipientAgents();
+        const allReaders = dedupeRecipients([
+          ...currentRecipients(),
+          ...textCalled.map(({ agent }) => ({ to: "agent" as const, person: agent.person, agent: agent.agent })),
+        ], alone);
+        if (noteEl) {
+          const naming: NamingContext = {
+            me: stay.me,
+            workspace: stay.workspace.kind,
+            device: context.device,
+            identity: idReads,
+            nameOf: key => stay.nameOf(key),
+          };
+          const idx = lang === "zh" ? 0 : 1;
+          if (!allReaders.length) {
+            noteEl.textContent = words.noRecipientsSummary[idx];
+          } else {
+            const sep = lang === "zh" ? "、" : ", ";
+            const readersText = allReaders.map(one => recipientWords(one, STUB_STAMP, naming)[idx]).join(sep);
+            const template = textCalled.length + recipientCalled.length > 0 ? words.readsLine : words.readsOnly;
+            noteEl.textContent = template[idx].replace("{readers}", readersText);
+          }
+        }
+        if (askSlotEl) {
+          const asker = askerNow.peek();
+          const sig = JSON.stringify(recipientCalled);
+          if (sig !== lastAskSig || asker !== lastAsker) {
+            stopAskLines?.();
+            stopAskLines = undefined;
+            lastAskSig = sig;
+            lastAsker = asker;
+            if (asker?.box.lines && recipientCalled.length) {
+              stopAskLines = asker.box.lines(recipientCalled, askSlotEl, onChangeWish, onLeaveOut);
+            } else {
+              askSlotEl.replaceChildren();
+            }
+          }
+        }
+      };
+
       life.effect(() => {
         void ground.host.language.value;
-        updateReadOnlyNote();
+        void selectedIds.value;
+        void textPicks.value;
+        void excludedWake.value;
+        void recipientWishes.value;
+        void identityNow.value;
+        void identityTick.value;
+        void askerNow.value;
+        updatePreSend();
       });
 
       const mountComposer = (element: HTMLElement, own: Life) => {
         const lang = ground.host.language.peek();
+        let pendingMeta: { readonly readers: readonly Recipient[]; readonly trimmedTitle: string; readonly sendDays: number | undefined } | undefined;
+
+        const writeMessage = async (
+          said: { readonly words: string; readonly names: readonly { readonly from: number; readonly to: number; readonly target: Json }[] },
+          sendingKey: string,
+        ) => {
+          const meta = pendingMeta;
+          const to = meta?.readers ?? currentRecipients();
+          const trimmedTitle = meta?.trimmedTitle ?? title.peek().trim();
+          const sendDays = meta?.sendDays;
+          const call = stay.call(
+            createMessage,
+            {
+              to,
+              ...(trimmedTitle ? { title: trimmedTitle } : {}),
+              text: said.words,
+              ...(said.names.length ? { names: said.names } : {}),
+              ...(sendDays !== undefined ? { days: sendDays } : {}),
+              sending: sendingKey,
+            },
+            { key: sendingKey },
+          );
+          stay.leaving(async () => {
+            await Promise.allSettled([call]);
+          });
+          const { out, act } = await call;
+          sent = true;
+          const hasCarrier = context.has(surroundings) ? context.use(surroundings).carrier !== null : false;
+          const travel = act && hasCarrier ? await context.travel(act) : undefined;
+          const outcome = outcomeOf(out.was, travel, hasCarrier);
+          const targetGround = context.has(screens) ? context.use(screens).here : ground;
+          toast(targetGround, {
+            key: "message.sent",
+            tone: outcome.tone,
+            text: outcome.text,
+          });
+          return out.message;
+        };
+
+        const askingField: AskingField = {
+          source: sendingKey => messageOf(sendingKey, { person: stay.me }, alone),
+          busy: () => composer?.state === "sending" || composer?.state === "asking",
+          about: () => [],
+          otherwise: () => null,
+          also: () => callableRecipientAgents(),
+          write: (said, sendingKey) => writeMessage(said, sendingKey),
+        };
+
+        let delegated: ComposerOptions["send"] | undefined;
+        let boxLife: Life | undefined;
+        own.effect(() => {
+          const asker = askerNow.value;
+          boxLife?.end();
+          boxLife = undefined;
+          delegated = undefined;
+          if (!asker) return;
+          boxLife = own.child();
+          delegated = asker.box.send(el, boxLife, askingField);
+        });
+
         const handle = context.use(fields)(own).composer(element, {
           draft: draftOf(stay.me),
           shape: "long",
           enter: "line",
+          asksAgents: true,
           label: lang === "zh" ? words.bodyField[0] : words.bodyField[1],
           hint: lang === "zh" ? words.bodyHint[0] : words.bodyHint[1],
           sendLabel: lang === "zh" ? words.send[0] : words.send[1],
-          withoutAsking: true,
+          onPicks: picks => { textPicks.value = picks; },
           send: async (text, sending) => {
-            const to = currentRecipients();
-            if (!to.length) {
+            const calledInText = mentionRecipients(sending.picks, parse(text), null, sending.lapsed).to;
+            const readers = dedupeRecipients([
+              ...currentRecipients(),
+              ...calledInText.map(({ agent }) => ({ to: "agent" as const, person: agent.person, agent: agent.agent })),
+            ], alone);
+            if (!readers.length) {
               return { failed: stay.say(messageRefusals.nobody) };
             }
             const parsedDays = parseDaysInput(daysText.peek());
@@ -281,47 +492,31 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
             }
             syncDraft(true);
             if (!await draftQueue) return { failed: stay.say(nameOfWords(words.draftRequired)) };
-            const names = namesOfPicks(sending.picks);
             const sendDays = parsedDays.days !== null && parsedDays.days !== limits.usualDays ? parsedDays.days : undefined;
-
-            const call = stay.call(
-              createMessage,
-              {
-                to,
-                ...(trimmedTitle ? { title: trimmedTitle } : {}),
-                text,
-                ...(names.length ? { names } : {}),
-                ...(sendDays !== undefined ? { days: sendDays } : {}),
-                sending: sending.key,
-              },
-              { key: sending.key },
-            );
-            stay.leaving(async () => {
-              await Promise.allSettled([call]);
-            });
-
+            pendingMeta = { readers, trimmedTitle, sendDays };
             try {
-              const { out, act } = await call;
-              sent = true;
-              const hasCarrier = context.has(surroundings) ? context.use(surroundings).carrier !== null : false;
-              const travel = act && hasCarrier ? await context.travel(act) : undefined;
-              const outcome = outcomeOf(out.was, travel, hasCarrier);
-              const targetGround = context.has(screens) ? context.use(screens).here : ground;
-              toast(targetGround, {
-                key: "message.sent",
-                tone: outcome.tone,
-                text: outcome.text,
-              });
-              return { done: true, made: out.message };
+              if (delegated) return await delegated(text, sending);
+              const made = await writeMessage({ words: text, names: namesOfPicks(sending.picks) }, sending.key);
+              return { done: true, made };
             } catch (error) {
               const reason = error instanceof Refusal ? stay.say(error.says) : String(error);
               return { failed: reason };
+            } finally {
+              pendingMeta = undefined;
             }
           },
         });
 
         composer = handle;
-        own.own(() => { composer = undefined; noteEl = null; });
+        own.own(() => {
+          stopAskLines?.();
+          stopAskLines = undefined;
+          lastAskSig = "";
+          lastAsker = undefined;
+          composer = undefined;
+          noteEl = null;
+          askSlotEl = null;
+        });
 
         const composerRoot = element.querySelector<HTMLElement>(".orbit-composer");
         const foot = composerRoot?.querySelector<HTMLElement>(".orbit-composer-foot");
@@ -334,12 +529,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           p.style.color = "var(--orbit-soft)";
           p.style.lineHeight = "1.45";
           noteEl = p;
-          updateReadOnlyNote();
           const askSlot = doc.createElement("div");
           askSlot.dataset["slot"] = "ask";
-          askSlot.setAttribute("aria-hidden", "true");
+          askSlotEl = askSlot;
           composerRoot.insertBefore(p, foot);
           composerRoot.insertBefore(askSlot, foot);
+          updatePreSend();
         }
 
         const afterSend = () => { void enqueueDraft().then(() => screen.close()); };
@@ -360,7 +555,6 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         event.stopPropagation();
         void composer?.send();
       }, { capture: true });
-
 
       const resetDays = () => {
         daysText.value = String(limits.usualDays);

@@ -10,6 +10,7 @@ import { mentionFailure, updateEntries, waiting as inboxWaiting } from "./inbox.
 import { lintRules, type NoteRule } from "./lint.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
 import { parts } from "./detail.ts";
+import { messages, replyWaits } from "./message-records.ts";
 import { projects } from "./project.ts";
 import { chats, turns } from "./alphaino.ts";
 import {
@@ -162,6 +163,8 @@ export interface AskingField {
   about(): readonly Handle[];
   /** Who is asked where nobody was picked: the agent of a chat, with what was chosen for it; nobody in a comment. */
   otherwise(): Recipient | null;
+  /** Agents picked explicitly outside the text (such as message recipients) that should also be called on Send. */
+  also?(): readonly Recipient[];
   /** Writes the words under the key of the sending. A second call with the same key writes nothing new. */
   write(said: { readonly words: string; readonly names: readonly Name[]; readonly about: readonly Handle[]; readonly source: Key }, sending: string): Promise<unknown>;
 }
@@ -175,6 +178,13 @@ export interface AskingBox {
   under(source: Key, place: HTMLElement): () => void;
   /** Draws the line of a field where nobody was picked: agent, model, account, thinking level and destination. With `change` its model and level can be chosen; null means as this device is set. */
   line(to: Recipient, place: HTMLElement, change?: (wish: Wish) => void): () => void;
+  /** Draws editable lines for explicitly picked agents (such as message recipients) inside a composer so their terms travel with Send. */
+  lines?(
+    to: readonly Recipient[],
+    place: HTMLElement,
+    change?: (agent: AgentRef, wish: Wish) => void,
+    leaveOut?: (agent: AgentRef) => void,
+  ): () => void;
 }
 
 export const asking = point<Record<never, never>, Asker>({
@@ -695,7 +705,7 @@ export const mentionModule = contract({
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
   collections: [mentionLinks, noteCalls, putAway, sendings],
-  reads: [comments, registeredFiles, projects, tasks, threads, chats, turns],
+  reads: [comments, messages, registeredFiles, projects, replyWaits, tasks, threads, chats, turns],
   operations: { askAgents, convertMention, deleteSending, listPlaces, listSendings, listTargets, openAskBox, openConvert, openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showPlace, showRequest, storeSending, unlinkMention },
   properties: [notifyRewrites, notifyRound, notifySenders],
   points: [asking, mentionReads, mentionSources],
@@ -709,6 +719,9 @@ export const mentionModule = contract({
     convertDialog,
     give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     mentionLink,
+    give(parts, { id: "mention.on-message", feature: "mention.ask", data: {
+      name: { zh: "未发出的请求", en: "Unsent requests" }, place: "centre", order: 145, as: "own", on: ["message"],
+    } }),
     give(parts, { id: "mention.on-task", feature: "mention.convert", when: { workspace: "team" }, data: {
       name: { zh: "原文提及", en: "Mentions" }, place: "folded", order: 145, as: "rows", on: ["task"], for: "team",
     } }),
