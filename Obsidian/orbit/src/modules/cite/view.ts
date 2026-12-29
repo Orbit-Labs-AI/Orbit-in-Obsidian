@@ -17,6 +17,7 @@ const factLabel:Record<keyof typeof c.referenceFacts,Words>={
   url:["网址","Web address"],language:["语言","Language"],seen:["访问日期","Read on"],abstract:["摘要","Abstract"],more:["其他字段","Other fields"],
 };
 const empty:Words=["没有匹配的文献","No matching references"];
+const none:Words=["还没有文献","No references yet"], noneMore:Words=["添加的文献会列在这里，可以在任何笔记中引用。","References you add are listed here, ready to cite in any note."];
 const authorText=(people:readonly c.Author[]|undefined)=>people?.map(a=>a.whole || [a.family,a.given].filter(Boolean).join(", ")).join("; ")??"";
 const names=(s:string)=>s.split(/[;；]/).map(s=>s.trim()).filter(Boolean).map(s=>{
   const [family,given]=s.split(/[,，]\s*/,2);
@@ -85,7 +86,8 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
           results.length?list<c.Candidate>({label:pair(c.listCandidates.name!),place:"cite.found",rows:results,id:r=>r.id,name:r=>r.title,empty,
             facts:[{id:"source",name:["来源","Source"],width:120,draw:r=>r.register},{id:"author",name:["作者","Authors"],width:160,draw:r=>r.authors}],
             onOpen:async r=>choose(r.kept??(await stay.call(c.createReference,{id:r.id,...cite&&path?{note:path}:{}})).out.reference)}):null,
-          local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
+          !rows.length && !cite && !query.value.trim() && !bib?h(EmptyState,{reason:none,detail:noneMore})
+            :local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
         ];
         if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual})},
           h(PlainField,{label:findLabel,placeholder:search,value:query,kind:"words",icon:"search",clearable:true,first:true}),

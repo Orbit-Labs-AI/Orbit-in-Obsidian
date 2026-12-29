@@ -96,6 +96,16 @@ const BoardPage = component({
   life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
   life.effect(() => { layout.value = board.layout.value })
   life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value) })
+  let toldLayout: string | undefined
+  life.effect(() => {
+    const now = board.layout.value
+    if (now === toldLayout) return
+    const before = toldLayout
+    toldLayout = now
+    if (before === "graph") around.noticeSurface?.("layout", "graph", false)
+    if (now === "graph") around.noticeSurface?.("layout", "graph", true)
+  })
+  life.own(() => { if (toldLayout === "graph") around.noticeSurface?.("layout", "graph", false) })
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
   life.effect(() => { if (typed.value.trim() !== (board.view.peek().search ?? "").trim()) board.search(typed.value) })
 

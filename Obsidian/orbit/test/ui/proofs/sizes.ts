@@ -4,34 +4,6 @@ import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 
 declare const orbit: Bench & { wear(theme: string, size: string): void };
-interface KnownGeometry {
-  readonly finding: string;
-  readonly code: Finding["code"];
-  readonly target: string;
-  readonly widths?: readonly number[];
-  readonly group?: "lists" | "the rest";
-  readonly language?: "zh" | "en";
-  readonly size?: "16" | "20";
-}
-const KNOWN_GEOMETRY: readonly KnownGeometry[] = [
-  { finding: "ui-133", code: "target-too-small", target: "span.orbit-columns-full-word", widths: [360], group: "lists" },
-  { finding: "ui-133", code: "element-clipped", target: "div.orbit-table-empty>button.orbit-button", widths: [760, 1100, 1440], group: "lists" },
-];
-function isKnownGeometry(
-  finding: { readonly code: Finding["code"]; readonly target: string },
-  width: number,
-  group: "lists" | "the rest",
-  language: "zh" | "en",
-  size: "16" | "20",
-): boolean {
-  return KNOWN_GEOMETRY.some(rule =>
-    rule.code === finding.code
-    && (rule.target === "div" ? finding.target === "div" : finding.target.endsWith(rule.target))
-    && (!rule.widths || rule.widths.includes(width))
-    && (!rule.group || rule.group === group)
-    && (!rule.language || rule.language === language)
-    && (!rule.size || rule.size === size));
-}
 /** The sessions of the layers and of the data views bring their own parts here. */
 const LATER = ["text-field", "dialog", "tree-table"];
 /** What scrolls sideways on purpose and shows a cut cell in full; its own proofs say how far. */
@@ -113,7 +85,6 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
       geomChecks += 1;
       geomMs += stage.geomMs;
       for (const hit of stage.geom) {
-        if (isKnownGeometry(hit, width, group as "lists" | "the rest", language, size)) continue;
         wrong.add(`${theme} ${language} ${size}: geometry ${hit.code}${hit.from ? ` [${hit.from}]` : ""}: ${hit.message}`);
       }
     }

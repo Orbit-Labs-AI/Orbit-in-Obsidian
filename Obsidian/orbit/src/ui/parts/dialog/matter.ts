@@ -53,6 +53,7 @@ export type DialogSpec<V extends Values> = {
   /** What the member knows a field by, where no control with a label writes into it: a conflict has to say which one it is about. */
   readonly names?: { readonly [K in keyof V]?: Words };
   readonly width?: "small" | "medium" | "large" | "wide" | "full";
+  readonly surface?: string;
   readonly onClose?: (reason: Reason) => void;
   /** Asked before a person leaves it, also by the way back: true keeps it open, and `go` leaves it later. */
   readonly holds?: (go: () => void) => boolean;
@@ -331,7 +332,7 @@ class DialogWindow {
   constructor(ground: Ground, owner: Life, spec: DialogSpec<Values>, partner?: Layer) {
     this.#ground = ground;
     this.#owner = owner;
-    const place = spec.key.split(":")[0]!, { width } = spec, enter = this.#take(spec);
+    const place = spec.key.split(":")[0]!, { width, surface } = spec, enter = this.#take(spec);
     this.layer = openLayer(ground, owner, {
       kind: "dialog", partner,
       draw: layer => {
@@ -345,9 +346,10 @@ class DialogWindow {
         });
       },
       holds: go => this.#pages.peek().some(page => page.holds(go)),
-      onClose: reason => { for (const matter of [...this.#pages.peek()].reverse()) matter.left(reason); },
+      onClose: reason => { if (surface) ground.host.dialogSurface?.({ id: surface, open: false }); for (const matter of [...this.#pages.peek()].reverse()) matter.left(reason); },
     });
     const layer = this.layer;
+    if (layer?.open && surface) ground.host.dialogSurface?.({ id: surface, open: true });
     layer?.life.on(layer.element, "keydown", event => {
       if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || composing(event)) return;
       event.preventDefault();

@@ -20,10 +20,12 @@ function kindOf({ found }: Row, kinds: Kinds): Kind {
   return kinds[found.kind] ?? FILES[found.kind] ?? { name: asWritten(found.kind), icon: "file-text" };
 }
 
-function factOf(row: Row, kinds: Kinds): Words {
-  const { found, place } = row, at = place?.at;
+/** What the sign before the name doesn't say already. */
+function factOf({ found, place }: Row): Words | null {
+  const at = place?.at;
   const page = at && found.file && /\.pdf$/i.test(found.file) && /^page=[1-9]\d{0,6}$/.test(at) ? Number(at.slice(5)) : null;
-  return said([kindOf(row, kinds).name, ...page === null ? [] : [fill(["第 {page} 页", "Page {page}"], { page })], ...found.matches === 0 ? [byMeaning] : []]);
+  const parts = [...page === null ? [] : [fill(["第 {page} 页", "Page {page}"], { page })], ...found.matches === 0 ? [byMeaning] : []];
+  return parts.length ? said(parts) : null;
 }
 
 export function findRows(found: readonly Found[]): Row[] {
@@ -82,7 +84,7 @@ export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, 
     name, title: row => row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row)),
     after: ({ found }) => found.state && pair(found.state),
     sign: row => { const kind = kindOf(row, kinds); return h(Chip, { icon: kind.icon, label: kind.name, words: "hidden" }); },
-    facts: [{ id: "search.kind", name: ["类型", "Kind"], width: 196, end: true, draw: row => factOf(row, kinds) }],
+    facts: [{ id: "search.place", name: ["位置", "Place"], width: 144, end: true, draw: factOf }],
     belongs: ({ place, found }) => {
       const where = [found.where, ...place?.under ?? []].filter(Boolean).join(" › ");
       return where ? asWritten(where) : null;

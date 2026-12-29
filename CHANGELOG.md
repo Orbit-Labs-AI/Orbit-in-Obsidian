@@ -25,6 +25,7 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 
 ### Added
 
+- Each of the 14 module surfaces now offers a short first-entry walkthrough with a non-blocking card that points at its main controls, including dialogs, Settings and the dependency graph. Replay or reset any module guide from the guide, or turn automatic guides off with **Guide on first entry** under **General → Advanced**.
 - **Single unified plugin**: One `orbit` plugin (`Obsidian/orbit/`) replaces the 10 legacy `orbit-collab` plugins and 8 legacy `orbit-personal` plugins, serving both solo and team vaults from one package. Solo vaults hide colleague controls.
 - **Built-in AlphainO agent**: Written anew on `@earendil-works/pi-durable` and `@earendil-works/pi-ai`. Supports API keys for 10 cloud providers (Anthropic, OpenAI, Google, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq, and Mistral) stored in your device keychain and never synced, plus local or self-hosted OpenAI-compatible model servers (with or without a key). Adds sending-and-cost confirmation (default 20 USD monthly estimate limit), a daily remote request limit (default 20 requests), streaming `@AlphainO` replies in notes, comments, tasks, and the chat view with stop, replace or append in notes, and undo.
 - **Shared team chats, remote delivery, memory, logs, and tools**: **New team chat** shares new questions and complete answers under each member's name (repeated sends appear once; only the owner resolves conflicts; existing private chats, instructions, drafts, and attachments stay private; provider keys and OAuth tokens are filtered out of prompts and shared replies). Adds cross-device remote agent delivery in shared comments, a Memory page (current entries, timeline, sources, private save, correction/undo, and review before sharing), agent logs and state views, and built-in tools and skills.
@@ -45,6 +46,7 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 
 ### Changed
 
+- Board, calendar, dependency graph and statistics are set on one grid. Cards in Columns keep project and parent on one line; subtasks show as a sign with 4/8; the calendar puts its views at the left and the period at the right, with weeks of even height; the dependency graph names what is ready now and the goal; the statistics page says a Git problem once.
 - **Minimum Obsidian version**: Requires Obsidian `1.15.0` or later (`minAppVersion: "1.15.0"`), removing the Obsidian `1.14` fallback.
 - **Unified data root (`Orbit-Ob/`)**: Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both `Orbit-Ob/private/` and `Orbit/private/`.
 - **Single language setting**: All features share Orbit's single global language setting (English or Simplified Chinese).
