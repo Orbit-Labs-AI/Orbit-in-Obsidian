@@ -325,6 +325,93 @@ describe("judge of the one door into notes", () => {
     });
   }
 
+  for (const late of [false, true]) {
+    it(`a closed replacement accepts its own turn after a ${late ? "late" : "mid-turn"} deletion`, async () => {
+      const { kit, world } = open("base\n");
+      kit.openPane(path).type("A", 0);
+      let next: Promise<boolean | null> | undefined;
+      const replace = () => {
+        kit.seed(path, "new\n");
+        next = kit.service.turn(path, orbit, put("new", "finished"), never());
+      };
+      kit.beforeProcess = async () => {
+        kit.beforeProcess = null;
+        if (late) kit.files.delete(path);
+        else {
+          kit.delete(path);
+          replace();
+          await world.run(world.now + 1);
+        }
+      };
+      assert.equal(await kit.service.turn(path, orbit, put("A", "X"), never()), null);
+      if (late) {
+        kit.delete(path);
+        await kit.engine.settled();
+        await world.run(world.now + 500);
+        replace();
+      }
+      assert.equal(await next, true);
+      assert.equal(kit.readRaw(path), "finished\n");
+      assert.deepEqual(records(kit).map(row => row.ours), ["Abase\n"]);
+      assert.deepEqual(kit.outlived, [path]);
+      kit.dispose();
+    });
+  }
+
+  it("a transient missing file does not prevent later saves from its still-open pane", async () => {
+    const { kit } = open("base\n");
+    const pane = kit.openPane(path);
+    pane.type("mine-", 0);
+    kit.beforeProcess = target => { kit.beforeProcess = null; kit.files.delete(target); };
+    assert.equal(await kit.service.turn(path, orbit, put("mine-", "orbit"), never()), null);
+    kit.seed(path, "base\n");
+    pane.type(" more", pane.text.length);
+    assert.equal(await kit.save(path), true);
+    assert.equal(kit.readRaw(path), "mine-base\n more");
+    await kit.closePane(pane);
+    assert.equal(kit.readRaw(path), "mine-base\n more");
+    kit.dispose();
+  });
+
+  for (const remove of [true, false]) {
+    it(`an untouched closing section is not reversed when the turn ${remove ? "loses the file" : "is cancelled"}`, async () => {
+      const { kit } = open("base\n"), stop = new AbortController();
+      kit.openPane(path).type("A", 0);
+      let closing: Promise<boolean> | undefined;
+      kit.beforeProcess = () => {
+        kit.beforeProcess = null;
+        closing = kit.engine.onPaneClosing(path, "Abase\n", "base\n");
+        if (remove) kit.delete(path);
+        else stop.abort();
+      };
+      assert.equal(await kit.service.turn(path, orbit, put("A", "X"), stop.signal), null);
+      await closing;
+      await kit.engine.settled();
+      if (remove) {
+        assert.deepEqual(records(kit).map(row => row.ours), ["Abase\n"]);
+        assert.deepEqual(kit.outlived, [path]);
+      } else assert.equal(kit.readRaw(path), "Abase\n");
+      kit.dispose();
+    });
+  }
+
+  it("deleting during a two-pane turn keeps the later typing once, without the earlier pane snapshot", async () => {
+    const { kit } = open("base\n");
+    const pane = kit.openPane(path);
+    pane.type("A", 0);
+    kit.openPane(path, "other");
+    kit.beforeProcess = () => {
+      kit.beforeProcess = null;
+      pane.type("!", pane.text.indexOf("\n"));
+      kit.delete(path);
+    };
+    assert.equal(await kit.service.turn(path, orbit, put("A", "X"), never()), null);
+    await kit.engine.settled();
+    assert.deepEqual(records(kit).map(row => row.ours), ["Abase!\n"]);
+    assert.deepEqual(kit.outlived, [path]);
+    kit.dispose();
+  });
+
   it("a recreated note waits for the deleted note's turn without giving it the new draft", async () => {
     const { kit, world } = open("base\n");
     kit.openPane(path).type("A", 0);

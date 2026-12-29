@@ -405,7 +405,7 @@ export class MemoryPages {
     if (remaining.length) this.#open.set(clean, remaining);
     else this.#open.delete(clean);
     try {
-      return await this.engine.onPaneClosing(clean, text, pane.lastSavedData);
+      return await this.engine.onPaneClosing(clean, text, pane.lastSavedData, pane);
     } finally {
       this.engine.onPaneClosed(clean);
     }
