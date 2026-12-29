@@ -283,7 +283,7 @@ export default class OrbitPlugin extends Plugin {
     const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands, async () => {
       const orbit = this.running?.orbit;
       return orbit ? (await orbit.me.call(listDevices, {})).out : null;
-    });
+    }, this.running && this.shell ? { stay: this.running.orbit.me, pressed: this.shell.pressed } : undefined);
     let statusWords: Name | undefined;
     this.register(language.subscribe(now => { if (statusWords) line?.setText(statusWords[now]); }));
     const status = (words: Name) => {

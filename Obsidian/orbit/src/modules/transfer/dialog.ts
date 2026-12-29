@@ -1,8 +1,8 @@
-import { Refusal } from "../../kernel/index.ts";
-import { devicePlaces, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
+import { Refusal, type Gesture, type Of, type Stay } from "../../kernel/index.ts";
+import { devicePlaces, listRemarks, start, stop, transferStatus, updateRemark, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
 import {
-  ActionRow, AlertBar, Button, Disclosure, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
-  type Host, type Property, type Words,
+  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
+  type From, type Host, type Property, type Words,
 } from "../../ui/index.ts";
 import { translateHotkeys } from "./commands.ts";
 import { Switch } from "./engine.ts";
@@ -111,6 +111,7 @@ export function openSwitch(
   details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>,
   declaredCommands?: () => readonly string[],
   versions?: () => Promise<DeviceSummary | null>,
+  session?: { readonly stay: Stay; pressed(event: unknown): Gesture | undefined } | undefined,
 ) {
   const d = gate.device;
   const initialLive = d.live();
@@ -143,6 +144,80 @@ export function openSwitch(
     ];
   };
 
+  const history = state<Of<typeof transferStatus.output> | null>(null);
+  const reviewed = state<Of<typeof listRemarks.output> | null>(null);
+  const result = state<Of<typeof start.output> | null>(null);
+  const importing = state(false);
+  const check = async (after?: NonNullable<Of<typeof listRemarks.output>["next"]>) => {
+    if (!session) return;
+    const { out } = await session.stay.call(listRemarks, { ...(after && { after }), most: 20 });
+    reviewed.value = out;
+  };
+  const loadHistory = async () => {
+    if (!session || sleeping || !session.stay.may(transferStatus, {}).yes) return;
+    const { out } = await session.stay.call(transferStatus, {});
+    history.value = out;
+    if (out.looks) await check();
+    else reviewed.value = null;
+  };
+  const invoke = (work: (from: From) => Promise<void>) => async (from: From) => {
+    actionError.value = null;
+    try { await work(from); }
+    catch (error) { actionError.value = wordsOf(error); }
+  };
+  const bring = (trial: boolean) => invoke(async ({ event }) => {
+    if (!session || importing.peek()) return;
+    const press = session.pressed(event);
+    if (!press) throw new Refusal("person-only", { zh: "请在本窗口确认。", en: "Confirm in this window." });
+    importing.value = true;
+    try {
+      const { out } = await session.stay.call(start, { trial }, { press });
+      result.value = out;
+    } finally {
+      importing.value = false;
+      await loadHistory();
+    }
+  });
+  const historyRows = () => {
+    const status = history.value, report = result.value;
+    if (!status?.store || !session) return null;
+    const notes = reviewed.value;
+    const counts = report?.counts ?? status.later[0]?.counts ?? status.first?.counts ?? [];
+    const working = importing.value || status.is === "running";
+    const text: Words = report
+      ? fill(["已检查 {n} 条记录，新增 {added} 条，{issues} 条需要核对。", "Checked {n} records, added {added}. {issues} need review."], {
+          n: counts.reduce((n, one) => n + one.seen, 0), added: counts.reduce((n, one) => n + one.added, 0), issues: report.looks,
+        })
+      : ["检查旧记录，再决定是否导入。旧文件保持原样，重复导入不会新增相同记录。", "Check the old records before importing. The original files stay untouched, and importing again does not duplicate records."];
+    return [
+      h(SettingIntro, { text }),
+      status.waits && h(AlertBar, { tone: "warn", text: [status.waits.zh, status.waits.en] }),
+      !status.waits && h(ActionRow, { label: ["导入旧记录", "Import previous records"] },
+        working ? h(Button, { label: ["停止导入", "Stop import"], onPress: invoke(async () => {
+          await session.stay.call(stop, {});
+          await loadHistory();
+        }) }) : [
+          h(Button, { label: ["只检查", "Check only"], onPress: bring(true) }),
+          report && !report.run && h(Button, { label: ["导入旧记录", "Import records"], tone: "main", onPress: bring(false) }),
+        ]),
+      notes && notes.remarks.length > 0 && h(Disclosure, { label: ["需要核对", "Needs review"], place: "transfer.review", folds: [{
+        id: "issues", says: fill(["需要核对（{n}）", "Needs review ({n})"], { n: status.looks }),
+        draw: () => [
+          ...notes.remarks.map(one => [
+            h(AlertBar, { key: one.remark, text: [one.says.zh, one.says.en] }),
+            one.path && h(SettingIntro, { text: asWritten(one.path + (one.line ? ":" + one.line : "")) }),
+            one.words && h(SettingIntro, { text: asWritten(one.words) }),
+            one.cut && h(SettingIntro, { text: ["仅显示开头，完整原文在旧文件中。", "Only the beginning is shown. The complete text remains in the old file."] }),
+            h(Button, { label: ["已核对，保留原样", "Reviewed, leave unchanged"], onPress: invoke(async () => {
+              await session.stay.call(updateRemark, { remark: one.remark });
+              await loadHistory();
+            }) }),
+          ]),
+          notes.next && h(Button, { label: ["下一页", "Next page"], onPress: invoke(() => check(notes.next!)) }),
+        ],
+      }] }),
+    ];
+  };
   const refresh = async () => {
     if (busy.peek()) return;
     await gate.prepare();
@@ -197,6 +272,7 @@ export function openSwitch(
       rows.push({ id: "conflict-" + rows.length, name: [one.targetId, one.targetId], draw: [one.message.zh, one.message.en] });
     }
     info.value = rows;
+    await loadHistory();
     if (!sleeping && versions) {
       const summary = await versions();
       devices.value = summary ? versionRows(summary) : [];
@@ -262,6 +338,7 @@ export function openSwitch(
         },
         h(SettingIntro, { text: intro.value }),
         shownProblem && h(AlertBar, { tone: "warn", text: shownProblem }),
+        historyRows(),
         h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
           id: "plugins", says: [installedCount.value + " 个旧插件", installedCount.value + " legacy plugins"],
           draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
