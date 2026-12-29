@@ -4,11 +4,12 @@ import type { BoardIssue } from "./rows.ts"
 import { rankKey } from "../../../shared/rank.ts"
 
 const hiddenStates: readonly HiddenState[] = ["archived", "canceled", "done"]
-const guards = new WeakMap<object, (item: unknown, resolved: ResolvedFilter) => boolean>()
+const GUARD = Symbol("board.field.guard")
+
+type Guarded<T> = Field<T> & { readonly [GUARD]?: (item: T, resolved: ResolvedFilter) => boolean }
 
 export function guardField<T>(field: Field<T>, test: (item: T, resolved: ResolvedFilter) => boolean): Field<T> {
-  guards.set(field, (item, resolved) => test(item as T, resolved))
-  return field
+  return Object.defineProperty(field, GUARD, { value: test })
 }
 
 export function filterTest<T>(
@@ -25,7 +26,7 @@ export function filterTest<T>(
   if (!field) return () => false
   if (Array.isArray(resolved) && resolved.length === 0) return () => false
   const accepts = compileFilter(filter, context)
-  const may = guards.get(field)
+  const may = (field as Guarded<T>)[GUARD]
   return may ? (item: T) => may(item, resolved) && accepts(field.read(item)) : (item: T) => accepts(field.read(item))
 }
 

@@ -28,8 +28,9 @@ const WORDS = {
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
-export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly language: () => Language; readonly getSplit?: () => SplitViewLike | null; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
-export interface ObsidianDiagramRuntime { readonly host: DiagramHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; dispose(): void }
+export interface DiagramDiagnosticHost extends DiagramHost { watchDiagnostics(listener: (entry: DiagramDiagnostic) => void): () => void }
+export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly language: () => Language; readonly getSplit?: () => SplitViewLike | null; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly now?: () => number; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
+export interface ObsidianDiagramRuntime { readonly host: DiagramDiagnosticHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; dispose(): void }
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
 const distFromView = (r: DOMRectReadOnly | undefined, h: number) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
@@ -72,7 +73,7 @@ function makeCanvasMeasurer(doc: Document) {
 
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
   const { app, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>);
-  const readLanguage = options.language;
+  const readLanguage = options.language, now = options.now ?? (() => performance.now());
   let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = readLanguage();
   let folderSections: DiagramFolderSections | null = null;
   let fullViewHandler: ((svg: SVGSVGElement) => void) | null = null;
@@ -85,6 +86,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const measurers = new WeakMap<Document, ReturnType<typeof makeCanvasMeasurer>>(), fontsWatched = new WeakSet<Document>(), handles = new WeakMap<HTMLElement, ManagedHandle>(), pressable = new WeakSet<HTMLElement>();
   const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>(), lazyObservers = new Map<Window, IntersectionObserver>(), domObservers = new Map<Document, MutationObserver>();
   const heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>(), eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
+  const listeners = new Set<(entry: DiagramDiagnostic) => void>();
 
   const words = () => WORDS[shownLang];
   const diag = (level: "warn" | "perf", event: string, ms?: number, data?: Record<string, unknown>) => {
@@ -92,8 +94,9 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     onDiagnostic?.(entry);
     const sink = (app as unknown as { orbitDiagnostics?: { version?: number; push?: (e: unknown) => void } }).orbitDiagnostics;
     if (sink && Number(sink.version) >= 1 && typeof sink.push === "function") { try { sink.push({ plugin: "orbit", ...entry }); } catch {} }
+    for (const listener of [...listeners]) { try { listener(entry); } catch {} }
   };
-  const perf = (ev: string, t0: number, data?: Record<string, unknown>) => { const ms = performance.now() - t0; if (ms >= 100) diag("perf", ev, ms, data); };
+  const perf = (ev: string, t0: number, data?: Record<string, unknown>) => { const ms = now() - t0; if (ms >= 100) diag("perf", ev, ms, data); };
   const documents = (): Document[] => {
     const docs = new Set<Document>(typeof document !== "undefined" ? [document] : []);
     app.workspace?.iterateAllLeaves?.(leaf => { const d = (leaf.view as { containerEl?: HTMLElement } | undefined)?.containerEl?.ownerDocument; if (d) docs.add(d); });
@@ -298,7 +301,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     }
     draw(): void {
       if (this.#dead) return;
-      const width = roomWidth(this.el) || 640, doc = this.el.ownerDocument, t0 = performance.now(), { palette, key } = paletteFor(this.el);
+      const width = roomWidth(this.el) || 640, doc = this.el.ownerDocument, t0 = now(), { palette, key } = paletteFor(this.el);
       const cacheKey = hashDiagramKey(`hm\0${fontEpoch}\0${key}\0${Math.max(200, Math.round(width))}\0${this.source}\0${Number(this.#reqHead)}`);
       const finish = (svg: SVGSVGElement, w: number, h: number) => {
         svg.style.maxWidth = "100%"; svg.style.height = "auto"; this.el.replaceChildren(svg); decorate(this.el);
@@ -349,7 +352,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       this.el = el; this.#given = opts; this.#opts = this.#wrap(opts);
       handles.get(el)?.destroy();
       pruneDisconnected(el.ownerDocument);
-      if (deferrable(el)) { this.#pending = text; defer(this); } else { this.#begin(text); if (el.isConnected) { mountedHandles.add(this); watchDocument(el.ownerDocument); } }
+      if (deferrable(el)) { this.#pending = text; defer(this); } else { try { this.#begin(text); } catch (err) { diag("warn", "mount-error"); throw err; } if (el.isConnected) { mountedHandles.add(this); watchDocument(el.ownerDocument); } }
       handles.set(el, this);
     }
     #wrap(opts: Record<string, unknown>): Record<string, unknown> {
@@ -359,7 +362,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     #begin(text: string): void {
       if (!peleOriginal) return;
       if (unloaded) { this.#hm = false; this.#inner = peleOriginal.mount(this.el, text, this.#given); this.#pending = undefined; return; }
-      const t0 = performance.now(), hm = Boolean(detectHeatmapSource(text));
+      const t0 = now(), hm = Boolean(detectHeatmapSource(text));
       if (hm) this.#inner = new LiveHeatmap(this.el, text, true, this.#opts["onRender"] as ((r: PeleRenderResult) => void) | undefined);
       else {
         const opts = mountOptions(this.#opts), { onRender, ...drawing } = opts, key = opts["zoom"] === false ? peleCacheKey(settings.orbitTheme, text, drawing) : null;
@@ -403,7 +406,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (this.#inner instanceof LiveHeatmap) this.#inner.update(text); else { this.#inner.update(text, unloaded ? this.#given : mountOptions(this.#opts)); this.#told(text); }
     }
     /** Pele writes its own message into the place; ours says it in the words of the person. */
-    #told(text: string): void { if (!unloaded && this.#inner?.error) tellWrong(this.el, this.#inner.error, text); }
+    #told(text: string): void { if (!unloaded && this.#inner?.error) { diag("warn", "render-refused"); tellWrong(this.el, this.#inner.error, text); } }
     restyle(): void {
       if (this.#dead || unloaded) return;
       if (!this.el.isConnected) { this.destroy(); return; }
@@ -445,7 +448,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     changed(): void { if (this.#dead || unloaded) return; if (!this.el.isConnected) { this.destroy(); return; } void this.draw(); }
     async draw(): Promise<void> {
       if (this.#dead || unloaded) return;
-      const t0 = performance.now(), vault = vaultLookup(), split = splitApi(), opts = parseFolderMap(this.source), text = folderMapMermaid(vault, opts, split, mapLabels());
+      const t0 = now(), vault = vaultLookup(), split = splitApi(), opts = parseFolderMap(this.source), text = folderMapMermaid(vault, opts, split, mapLabels());
       if (text === this.#text) return;
       const ver = ++this.#ver, existing = this.el.querySelector(".mermaid") as HTMLElement | null, handle = existing ? handles.get(existing) : undefined;
       if (this.#drawn && handle) { try { handle.update(text); if (!handle.error) { this.#text = text; perf("folder-map", t0); return; } } catch {} }
@@ -459,8 +462,8 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
         } catch { comp.unload(); }
       }
       const svg = parseSvgNode(this.el.ownerDocument, renderFolderMapSvg(vault, opts, { theme: this.el.ownerDocument.body?.classList?.contains("theme-dark") ? "dark" : "light", split }).svg);
-      if (svg) { const frame = this.el.ownerDocument.createElement("div"); frame.className = "orbit-diagrams-frame"; frame.appendChild(svg); this.#text = text; this.el.replaceChildren(frame); syncTools(frame, true); }
-      else if (!this.#drawn) tellWrong(this.el, words().mapError);
+      if (svg) { const frame = this.el.ownerDocument.createElement("div"); frame.className = "orbit-diagrams-frame"; frame.appendChild(svg); this.#text = text; this.el.replaceChildren(frame); syncTools(frame, true); perf("folder-map", t0); }
+      else if (!this.#drawn) { diag("warn", "folder-map-error"); tellWrong(this.el, words().mapError); }
     }
     destroy(): void {
       if (this.#dead) return;
@@ -472,6 +475,15 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     }
   }
 
+  const renderPele = (candidate: PeleEngine, text: string, opts?: Record<string, unknown>): PeleRenderResult => {
+    if (unloaded) return candidate.render(text, opts);
+    const t0 = now();
+    try {
+      const res = candidate.render(text, opts);
+      perf("render", t0, { lines: text.split("\n").length });
+      return res;
+    } catch (err) { diag("warn", "render-error"); throw err; }
+  };
   const attachPele = (candidate: unknown) => {
     if (unloaded || peleOriginal || !isPeleEngine(candidate)) return;
     peleOriginal = candidate;
@@ -479,10 +491,10 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       mount: (el, text, opts) => (unloaded ? candidate.mount(el, text, opts) : new ManagedHandle(el as HTMLElement, text, opts)),
       render(text, opts) {
         const key = unloaded ? null : peleCacheKey(settings.orbitTheme, text, opts);
-        if (!key) return candidate.render(text, opts);
+        if (!key) return renderPele(candidate, text, opts);
         const hit = svgLru.get(key);
         if (hit?.svg) return { ...hit, svg: isolateSvgIds(hit.svg) };
-        const res = candidate.render(text, opts);
+        const res = renderPele(candidate, text, opts);
         if (typeof res?.svg === "string" && res.svg) svgLru.put(key, { ...res }, res.svg.length);
         return res;
       },
@@ -520,7 +532,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const redrawFolderMaps = debounce(() => { for (const map of [...folderMaps]) map.changed(); }, 400, true);
   const probe = probePele(globalObj, options.cssText);
 
-  const host: DiagramHost = {
+  const host: DiagramDiagnosticHost = {
     applySettings(next) {
       const themeChanged = next.orbitTheme !== settings.orbitTheme, fullChanged = next.fullSizeButton !== settings.fullSizeButton;
       settings = { ...next };
@@ -545,6 +557,11 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     },
     setCopyFeedback(handler) {
       copyFeedback = handler;
+    },
+    watchDiagnostics(listener) {
+      if (unloaded) return () => {};
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
     },
     copySvg(svg) {
       return copyDiagram(svg, false);
@@ -611,7 +628,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     for (const obs of domObservers.values()) obs.disconnect();
     lazyObservers.clear(); domObservers.clear(); deferred.clear();
     for (const item of [...heatmaps, ...folderMaps, ...mountedHandles]) item.destroy();
-    mountedHandles.clear(); svgLru.clear(); checker.clearCache();
+    mountedHandles.clear(); svgLru.clear(); checker.clearCache(); listeners.clear();
     for (const doc of documents()) for (const cls of BODY_CLASSES) doc.body?.classList?.remove(cls);
   }
 
