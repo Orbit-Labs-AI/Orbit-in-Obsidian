@@ -572,6 +572,116 @@ export const charts: readonly Proof[] = [
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind='dialog']")), null);
     await screen.run(() => { delete (window as unknown as { diagCopied?: unknown; liveDiagSvg?: unknown }).diagCopied; delete (window as unknown as { liveDiagSvg?: unknown }).liveDiagSvg; });
   } },
+  { name: "diagram is frameless with one quiet sign at rest, reveals toolbar on focus, opens menu on touch, and fits Mermaid labels at 16 and 20 px in light and dark", async run({ screen }) {
+    await screen.run(() => {
+      const example = orbit.stock.find(one => one.declaration.id === "diagram")!.examples[0]!;
+      const Show = orbit.component({ id: "diag-show", name: ["", ""], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, ui => () => example.draw(ui.ground, ui.life));
+      orbit.stand("diag-centre", () => orbit.createElement(Show, {}), "width:760px");
+    });
+    await screen.rest(80);
+
+    const rest = await screen.run(() => {
+      const fig = document.querySelector("#diag-centre figure.orbit-diagram")!;
+      const bar = document.querySelector("#diag-centre .orbit-diagram-bar")!;
+      const cue = document.querySelector("#diag-centre .orbit-diagram-cue")!;
+      return {
+        border: getComputedStyle(fig).borderTopWidth,
+        bg: getComputedStyle(fig).backgroundColor,
+        barOpacity: getComputedStyle(bar).opacity,
+        cueOpacity: getComputedStyle(cue).opacity,
+      };
+    });
+    assert.equal(rest.border, "0px");
+    assert.equal(rest.bg, "rgba(0, 0, 0, 0)");
+    assert.equal(rest.barOpacity, "0");
+    assert.equal(rest.cueOpacity, "1");
+
+    await screen.run(() => { document.querySelector<HTMLButtonElement>("#diag-centre .orbit-diagram-bar button")!.focus(); });
+    await screen.rest(220);
+    const focused = await screen.run(() => ({
+      barOpacity: getComputedStyle(document.querySelector("#diag-centre .orbit-diagram-bar")!).opacity,
+      cueOpacity: getComputedStyle(document.querySelector("#diag-centre .orbit-diagram-cue")!).opacity,
+    }));
+    assert.equal(focused.barOpacity, "1");
+    assert.equal(focused.cueOpacity, "0");
+
+    await screen.key("ArrowRight");
+    await screen.key("ArrowRight");
+    await screen.key("ArrowRight");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.ok(await screen.run(() => document.querySelector("#diag-centre pre.orbit-diagram-source") !== null));
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelector("#diag-centre pre.orbit-diagram-source")), null);
+
+    const measureClip = (sel: string) => screen.run((sel: string) => {
+      const svg = document.querySelector(sel + " .orbit-diagram-svg");
+      if (!svg) return { total: 0, issues: ["missing svg"] };
+      const issues: string[] = [];
+      let total = 0;
+      for (const fo of svg.querySelectorAll("foreignObject")) {
+        const text = fo.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        if (!text) continue;
+        total += 1;
+        const foR = fo.getBoundingClientRect();
+        const p = (fo.querySelector("p") ?? fo.firstElementChild ?? fo) as HTMLElement;
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const textR = range.getBoundingClientRect();
+        if (textR.right - foR.right > 1 || foR.left - textR.left > 1 || textR.bottom - foR.bottom > 1 || foR.top - textR.top > 1) {
+          issues.push(`${text}: [${Math.round(foR.left - textR.left)}, ${Math.round(textR.right - foR.right)}, ${Math.round(foR.top - textR.top)}, ${Math.round(textR.bottom - foR.bottom)}]`);
+        }
+      }
+      return { total, issues };
+    }, sel);
+
+    for (const [theme, sz] of [["orbit-light", "16"], ["orbit-light", "20"], ["orbit-dark", "16"], ["orbit-dark", "20"]] as const) {
+      await screen.run((t: string, z: string) => { orbit.wear(t, z); }, theme, sz);
+      await screen.rest(60);
+      const inline = await measureClip("#diag-centre");
+      assert.equal(inline.total, 4);
+      assert.deepEqual(inline.issues, [], `inline ${theme} ${sz}: ${JSON.stringify(inline.issues)}`);
+      const fullIdx = await screen.run(() => [...document.querySelectorAll<HTMLButtonElement>("#diag-centre button")].findIndex(b => (b.textContent ?? "").includes("全屏")));
+      await screen.click(await screen.at("#diag-centre button", fullIdx));
+      await screen.rest(80);
+      const full = await measureClip(".orbit-diagram-full-canvas");
+      assert.equal(full.total, 4);
+      assert.deepEqual(full.issues, [], `full ${theme} ${sz}: ${JSON.stringify(full.issues)}`);
+      await screen.key("Escape");
+      await screen.rest(40);
+    }
+    await screen.run(() => { orbit.wear("orbit-light", "16"); });
+
+    await screen.size(360, 800, true);
+    await screen.rest(80);
+    await screen.run(() => {
+      const example = orbit.stock.find(one => one.declaration.id === "diagram")!.examples[0]!;
+      const Show = orbit.component({ id: "diag-show-t", name: ["", ""], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, ui => () => example.draw(ui.ground, ui.life));
+      orbit.stand("diag-touch", () => orbit.createElement(Show, {}), "width:320px");
+    });
+    await screen.rest(80);
+    assert.equal(await screen.run(() => document.querySelectorAll("#diag-touch .orbit-diagram-tools button").length), 1);
+    const btnAt = await screen.at("#diag-touch .orbit-diagram-tools button");
+    await screen.touch("touchStart", btnAt);
+    await screen.rest(30);
+    await screen.touch("touchEnd");
+    await screen.rest(120);
+    const menuItems = await screen.run(() => [...document.querySelectorAll(".orbit-layer[data-kind='menu'] [role='menuitem']")].map(e => e.textContent!.trim()));
+    assert.ok(menuItems.some(t => t.includes("全屏")), JSON.stringify(menuItems));
+    assert.ok(menuItems.some(t => t.includes("复制图片")), JSON.stringify(menuItems));
+    assert.ok(menuItems.some(t => t.includes("放大")), JSON.stringify(menuItems));
+    assert.ok(menuItems.some(t => t.includes("查看源码")), JSON.stringify(menuItems));
+    assert.ok(menuItems.some(t => t.includes("编辑源码")), JSON.stringify(menuItems));
+    const srcIdx = menuItems.findIndex(t => t.includes("查看源码"));
+    const srcAt = await screen.at(".orbit-layer[data-kind='menu'] [role='menuitem']", srcIdx);
+    await screen.touch("touchStart", srcAt);
+    await screen.rest(20);
+    await screen.touch("touchEnd");
+    await screen.rest(80);
+    assert.ok(await screen.run(() => document.querySelector("#diag-touch pre.orbit-diagram-source") !== null));
+    await screen.size(1100, 900, false);
+  } },
   { name: "the number of a metric opens what it counts", async run({ screen }) {
     await screen.run(() => {
       const opened: string[] = [];

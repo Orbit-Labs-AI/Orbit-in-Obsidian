@@ -11,14 +11,18 @@ import {
 } from "../../charts.ts";
 import { component, derived, state, type Ground, type Live } from "../../component.ts";
 import { drag } from "../../drag.ts";
+import { Icon } from "../../icon.ts";
 import { composing, openLayer, type Layer } from "../../layers.ts";
 import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Dialog } from "../dialog/dialog.ts";
 import { FailedState } from "../failed-state/failed-state.ts";
+import type { Line } from "../menu/lines.ts";
+import { menu } from "../menu/menu.ts";
 import { toast } from "../toast/toast.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
+import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export type DiagramError = {
   readonly line?: number;
@@ -224,7 +228,7 @@ function mountSafeSvg(holder: HTMLElement, svgText: string, tag: string): Mounte
   }
 
   const adopted = view.adoptNode(root) as unknown as SVGSVGElement;
-  adopted.classList.add("orbit", "orbit-diagram-svg");
+  adopted.classList.add("orbit-diagram-svg");
   const size = parseIntrinsicSize(adopted);
   holder.replaceChildren(adopted);
   return { svg: adopted, ...size };
@@ -412,6 +416,7 @@ export const Diagram = component({
   const viewport = createRef<HTMLElement>();
   const zoom = state(1), showSource = state(false), parseFailed = state(false);
   const viewWidth = state(560);
+  const isTouch = state(Boolean(ui.ground.win.peek().matchMedia?.("(hover: none)").matches));
   const liveTitle = derived(() => ui.props.value.title);
   const liveSvg = derived(() => ui.props.value.svg);
   const liveCopy = derived(() => ui.props.value.onCopy);
@@ -419,6 +424,8 @@ export const Diagram = component({
   let intrinsic: { width: number; height: number; minFont: number } | null = null;
   let watchedViewport: Element | null = null;
   let stopSize: (() => void) | null = null;
+  let watchedMedia: MediaQueryList | null = null;
+  let stopMedia: (() => void) | null = null;
 
   const applyInlineSize = () => {
     const svgEl = holder.current?.querySelector("svg");
@@ -431,9 +438,17 @@ export const Diagram = component({
     svgEl.style.inlineSize = px(displayW);
     svgEl.style.blockSize = px(displayH);
     svgEl.style.maxInlineSize = "none";
+    svgEl.style.maxWidth = "none";
   };
 
   ui.drawn(() => {
+    const mq = ui.ground.win.peek().matchMedia?.("(hover: none)") ?? null;
+    if (mq && mq !== watchedMedia) {
+      stopMedia?.();
+      watchedMedia = mq;
+      isTouch.value = mq.matches;
+      stopMedia = ui.life.on(mq, "change", () => { isTouch.value = mq.matches; });
+    }
     const vp = viewport.current;
     if (vp && vp !== watchedViewport) {
       stopSize?.();
@@ -490,36 +505,80 @@ export const Diagram = component({
     await runCopy(ui.ground, ui.id("copy"), svgEl, ui.props.peek().onCopy);
   };
 
-  return ({ title, svg, source, error, loading, height, frozen, onEdit }) => {
-    const hasSvg = Boolean(svg && svg.trim());
-    const hasSource = Boolean(source && source.trim());
-    const unreadable = hasSvg && !loading && !error && (parseFailed.value || !/<svg\b/i.test(svg!));
-    const inError = Boolean(error) || unreadable;
-    const actions: ToolbarAction[] = [];
-    if (hasSvg && !inError && !loading && !showSource.value) {
-      actions.push(
+  const buildActions = (opts: {
+    readonly hasSvg: boolean;
+    readonly hasSource: boolean;
+    readonly inError: boolean;
+    readonly loading: boolean;
+    readonly showingSource: boolean;
+    readonly currentZoom: number;
+    readonly onEdit?: (() => unknown) | undefined;
+  }): ToolbarAction[] => {
+    const list: ToolbarAction[] = [];
+    if (opts.hasSvg && !opts.inError && !opts.loading && !opts.showingSource) {
+      list.push(
         { id: "full", icon: "external-link", label: WORDS.fullView, onPress: openFull },
         { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
         { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 1.25, MIN_ZOOM, MAX_ZOOM)); } },
       );
-      if (zoom.value !== 1) {
-        actions.push(
+      if (opts.currentZoom !== 1) {
+        list.push(
           { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 0.8, MIN_ZOOM, MAX_ZOOM)); } },
           { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: () => { zoom.value = 1; } },
         );
       }
     }
-    if (hasSource && !loading) {
-      actions.push({
+    if (opts.hasSource && !opts.loading) {
+      list.push({
         id: "source",
         icon: "file-text",
-        label: showSource.value ? WORDS.hideSource : WORDS.viewSource,
-        onPress: () => { showSource.value = !showSource.value; },
+        label: opts.showingSource ? WORDS.hideSource : WORDS.viewSource,
+        onPress: () => { showSource.value = !showSource.peek(); },
       });
     }
-    if (onEdit) {
-      actions.push({ id: "edit", icon: "pencil", label: WORDS.editSource, onPress: () => onEdit() });
+    if (opts.onEdit) {
+      list.push({ id: "edit", icon: "pencil", label: WORDS.editSource, onPress: () => opts.onEdit!() });
     }
+    return list;
+  };
+
+  const actionsMenu = menu((): readonly Line[] => {
+    const { svg, source, error, loading, onEdit } = ui.props.peek();
+    const hasSvg = Boolean(svg && svg.trim());
+    const hasSource = Boolean(source && source.trim());
+    const unreadable = hasSvg && !loading && !error && (parseFailed.peek() || !/<svg\b/i.test(svg!));
+    return buildActions({
+      hasSvg,
+      hasSource,
+      inError: Boolean(error) || unreadable,
+      loading,
+      showingSource: showSource.peek(),
+      currentZoom: zoom.peek(),
+      onEdit,
+    }).map((action, index) => ({
+      id: `diagram.${action.id}`,
+      label: action.label,
+      icon: action.icon,
+      order: index,
+      onPress: action.onPress,
+    }));
+  });
+
+  return ({ title, svg, source, error, loading, height, frozen, onEdit }) => {
+    const hasSvg = Boolean(svg && svg.trim());
+    const hasSource = Boolean(source && source.trim());
+    const unreadable = hasSvg && !loading && !error && (parseFailed.value || !/<svg\b/i.test(svg!));
+    const inError = Boolean(error) || unreadable;
+    const actions = buildActions({
+      hasSvg,
+      hasSource,
+      inError,
+      loading,
+      showingSource: showSource.value,
+      currentZoom: zoom.value,
+      onEdit,
+    });
+    const singleTool = actions.length === 1 || isTouch.value;
 
     const errorCause: Words = error
       ? error.line
@@ -534,11 +593,32 @@ export const Diagram = component({
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
-      !frozen && createElement("figcaption", ui.at("head"),
-        createElement("span", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-        actions.length > 0 && createElement("div", ui.at("tools"),
-          createElement(Toolbar, { label: WORDS.controls, actions }))),
-      frozen && createElement("figcaption", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
+      createElement("figcaption", ui.at("head"),
+        createElement("div", ui.at("titles"),
+          createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title))),
+        !frozen && actions.length > 0 && createElement("div", ui.at("tools", { single: singleTool }),
+          actions.length === 1
+            ? createElement(UnfoldingAction, {
+                icon: actions[0]!.icon,
+                label: actions[0]!.label,
+                toward: "start",
+                words: isTouch.value ? "icon" : "unfold",
+                onPress: actions[0]!.onPress,
+              })
+            : isTouch.value
+              ? createElement(UnfoldingAction, {
+                  icon: "ellipsis",
+                  label: WORDS.controls,
+                  toward: "start",
+                  words: "icon",
+                  onPress: actionsMenu,
+                })
+              : [
+                  createElement("div", ui.at("bar"),
+                    createElement(Toolbar, { label: WORDS.controls, actions })),
+                  createElement("span", { ...ui.at("cue"), "aria-hidden": "true" },
+                    createElement(Icon, { name: "ellipsis" })),
+                ])),
       loading
         ? createElement("div", {
             ...ui.at("loading"),
@@ -567,6 +647,7 @@ export const Diagram = component({
                   ...ui.at("viewport", { zoomed: zoom.value !== 1 }),
                   ref: viewport,
                   role: "img",
+                  tabIndex: frozen ? undefined : 0,
                   "aria-labelledby": ui.id("title"),
                   style: zoom.value !== 1 ? { maxBlockSize: px(Math.max(220, Math.min(420, baseHeight + 32))) } : undefined,
                 },
