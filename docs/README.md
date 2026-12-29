@@ -68,8 +68,10 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Ask an agent from a note](guide/ask-agent.md) | How do I let an agent do something where I am writing? |
 | [Talk with AlphainO](guide/chat.md) | How do I talk something through with my agent, with my notes at hand? |
 | [Review what an agent wrote](guide/agent-notes.md) | An agent has finished a note: how do I approve it or send it back? |
+| [Exchange messages with your agents](guide/messages.md) | How do I leave my agents a message, and where do I read their reports? |
 | [Choose models and limit the cost](guide/models.md) | Which model works for me, what does it cost, and what is sent to it? |
 | [Decide what agents may do](guide/agents.md) | Which agents work here, with which tools, and what may they do without asking me? |
+| [See what agents remember](guide/memory.md) | What does Orbit remember about me and my projects, and how do I correct it? |
 
 ## Find and look back
 

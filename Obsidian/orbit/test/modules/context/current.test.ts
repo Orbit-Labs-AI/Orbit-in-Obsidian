@@ -1,14 +1,14 @@
-import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
+import { doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN } from "../../../src/contracts/agent.ts";
 import { createComment, deleteComment, deleteThread, comments, replyTo, threads } from "../../../src/contracts/comment.ts";
-import { packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier } from "../../../src/contracts/context.ts";
+import { packer, type ContextPacket, type Packer } from "../../../src/contracts/context.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createProject, projects, updateProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { collection, contract, give, implement, key, operation, shape, text, writes, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
-import { about, harbour, here, NOTE, type Harbour } from "../alphaino/harbour.ts";
+import { collection, contract, implement, key, operation, shape, text, writes, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
+import { about, harbour, here, NOTE, NOW, type Harbour } from "../alphaino/harbour.ts";
 
 const REST = "The rest is typed later.";
 const packerOf = (lab: Harbour): Promise<Packer> => new Promise(done => { lab.orbit.me.items(packer, ([one]) => { if (one) void one.load().then(done); }); });
@@ -17,7 +17,7 @@ const addRule = operation({
   id: "access.add", feature: "access.rules", does: "write", agent: "asks", name: { zh: "加规则", en: "Add a rule" }, what: { zh: "不再让 Agent 看到一条记录。", en: "Hides a record from the agent." },
   input: shape({ hides: text(400) }), writes: [writes(rows, { create: true })], says: () => "rule",
 });
-const rules = contract({ id: "access", guards: true, collections: [rows], operations: { addRule } });
+const rules = contract({ id: "test-access", guards: true, collections: [rows], operations: { addRule } });
 const access: Module = { of: rules, load: async () => ({ default: implement(rules, context => ({
   guard: { may: () => ({ yes: true }), sees: (by, _, id) => !by.agent || ![...context.all(rows)].some(({ hides }) => hides === id) }, operations: { addRule(tx: Tx, rule) { tx.create(rows, rule); } },
 })) }) };
@@ -97,14 +97,15 @@ test("what changes while a packet is composed is read again, so that all of it s
 });
 
 test("the very first packet after the start holds the note, and asks first whether it is private", { tags: ["context.privacy", "context.pack"] }, async () => {
-  const asked: string[] = [], judge: PrivacyClassifier = { classify: (key, path) => { asked.push(path ?? key); return "private"; } };
-  const of = contract({ id: "judge", gives: [give(privacy, { id: "judge.privacy", feature: "context.privacy", data: {} })] });
-  const lab = await harbour([{ of, load: async () => ({ default: implement(of, () => ({ gives: { "judge.privacy": judge } })) }) }]), { file } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: NOTE }))).out;
+  const lab = await harbour();
+  lab.notes.files.set("Private/Harbour.md", NOW);
+  const { file } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: "Private/Harbour.md" }))).out;
   const start = lab.device.host.bind(lab.device);
   lab.device.host = () => { const host = start(); return { ...host, clock: { ...host.clock, frame: () => lab.world.pause(100) } }; };
   await lab.again();
   const { ask } = lab.request({ about: [here({ to: "file", file })] });
   const packet = await lab.soon(packerOf(lab).then(code => code.pack(lab.orbit.me, ask, 60_000)));
   match(textOf(packet), /typed later/);
-  deepStrictEqual([packet.hasPrivate, asked.includes(NOTE)], [true, true]);
+  strictEqual(packet.hasPrivate, true);
+  strictEqual(packet.sources.some(source => source.private), true);
 });

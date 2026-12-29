@@ -32,15 +32,15 @@ export class Desk extends Device {
   }
   /** As the host tells it after every save. */
   pageChanged(change: PageChange) { this.#bridge.emit(pageChanged, change) }
-  async fileChanged(path: string) { await this.#tell({ files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] }) }
+  async fileChanged(path: string) { await this.tell({ files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] }) }
   /** Somebody moves a note, and the host tells it. */
   async move(from: string, to: string) {
     const { files } = this.pages
     files.set(to, files.get(from)!)
     files.delete(from)
-    await this.#tell({ files: [], moved: [{ from, to, folder: false, origin: { is: "typed" } }] })
+    await this.tell({ files: [], moved: [{ from, to, folder: false, origin: { is: "typed" } }] })
   }
-  async #tell(change: FileChange) {
+  async tell(change: FileChange) {
     await this.world.finish(this.orbit.part(this.#bridge.module.of.id).start())
     this.#bridge.emit(filesChanged, change)
     await this.world.run()
