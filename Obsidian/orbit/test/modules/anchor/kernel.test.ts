@@ -2146,11 +2146,20 @@ test("after an editor splits a paragraph, equal words from the last followed par
     const disk = text.replace("# Harbour fees\n", "# Harbour fees\n\nA first paragraph from another device.\n").replace("Pay 40", "Pay just 40").replace("every boat", "each boat");
     ann.services.files.put(NOTE_PATH, disk);
     await world.run();
-    assert.equal(last?.target, null);
-    assert.equal(last?.standing.is, "unsure");
-    if (last?.standing.is === "unsure") {
-      assert.deepEqual(last.standing.among.map(s => s.words?.from), [disk.indexOf("40 now"), disk.indexOf("40 later")]);
-    }
+    const doubtful = () => {
+      assert.equal(last?.target, null);
+      assert.equal(last?.standing.is, "unsure");
+      if (last?.standing.is === "unsure") {
+        assert.deepEqual(last.standing.among.map(s => s.words?.from), [disk.indexOf("40 now"), disk.indexOf("40 later")]);
+      }
+    };
+    doubtful();
+    ann.anchors.see(file, text);
+    ann.anchors.see(file, disk, [Edits.of([minimalChange(text, disk)])]);
+    await world.run();
+    doubtful();
+    assert.equal(ann.seen(anchor)?.is, "unsure");
+    assert.equal(ann.get(anchor)?.step, null);
     stop();
   } finally {
     await ann.close();

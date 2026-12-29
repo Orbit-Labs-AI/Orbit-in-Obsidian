@@ -109,7 +109,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   const versionOrder = new Map<string, { readonly file: FileKey; readonly version: Version }>();
   const fileChars = new Map<FileKey, number>();
   const currentSnapshots = new Map<FileKey, NoteSnapshot>();
-  const lastDiskText = new Map<FileKey, string>();
+  const diskStates = new Map<FileKey, { readonly text: string; awaitingEditor: boolean }>();
   const liveSnapshots = new Map<FileKey, LiveEntry>();
   const lastSeen = new Map<FileKey, NoteSnapshot>();
   const followedSteps = new Map<AnchorKey, { readonly step: EngineStep; readonly tag: string; readonly chars: number }>();
@@ -249,7 +249,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     }
     let cost = 0;
     for (const tree of trees) cost += tree.text.length;
-    const diskText = lastDiskText.get(canon);
+    const diskText = diskStates.get(canon)?.text;
     if (diskText !== undefined && !texts.has(diskText)) {
       texts.add(diskText);
       cost += diskText.length;
@@ -282,7 +282,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       snapshots.delete(canon);
     }
     currentSnapshots.delete(canon);
-    lastDiskText.delete(canon);
+    diskStates.delete(canon);
     liveSnapshots.delete(canon);
     lastSeen.delete(canon);
     resolvedCaches.delete(canon);
@@ -335,7 +335,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     liveSnapshots.delete(canon);
     lastSeen.delete(canon);
     resolvedCaches.delete(canon);
-    lastDiskText.delete(canon);
+    diskStates.delete(canon);
     setFileCost(canon, false);
   };
 
@@ -476,17 +476,17 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     if (!stillHere()) return { is: "unknown" };
 
     const live = liveSnapshots.get(canon);
-    const diskText = normalizeText(raw), prevDiskText = lastDiskText.get(canon);
+    const diskText = normalizeText(raw), prevDiskText = diskStates.get(canon)?.text;
     if (live) {
       if (diskText === live.snapshot.text) {
-        lastDiskText.set(canon, diskText);
+        diskStates.set(canon, { text: diskText, awaitingEditor: false });
         liveSnapshots.delete(canon);
         currentSnapshots.set(canon, live.snapshot);
         touchFile(canon);
         return { is: "here", snapshot: live.snapshot };
       }
       if (live.diskTextAtSee === undefined && live.diskStampAtSee !== undefined && live.diskStampAtSee === diskStampOf(info)) {
-        lastDiskText.set(canon, diskText);
+        diskStates.set(canon, { text: diskText, awaitingEditor: false });
         live.diskTextAtSee = diskText;
         currentSnapshots.set(canon, live.snapshot);
         touchFile(canon);
@@ -503,7 +503,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
           live.pendingSaves.delete(seenKey);
           if (seenKey === diskKey) break;
         }
-        lastDiskText.set(canon, diskText);
+        diskStates.set(canon, { text: diskText, awaitingEditor: false });
         live.diskTextAtSee = diskText;
         live.diskStampAtSee = diskStampOf(info);
         currentSnapshots.set(canon, live.snapshot);
@@ -513,7 +513,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       liveSnapshots.delete(canon);
     }
 
-    lastDiskText.set(canon, diskText);
+    if (diskText !== prevDiskText) diskStates.set(canon, { text: diskText, awaitingEditor: true });
     const prev = currentSnapshots.get(canon);
     if (prev && prev.text === diskText && prevDiskText === diskText) {
       touchFile(canon);
@@ -554,7 +554,10 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   const see = (file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string } => {
     const canon = canonical(file), seenBefore = lastSeen.get(canon);
     const next = parseSnapshot(canon, rawText, seenBefore);
-    const moves = edits && edits.length > 0 && seenBefore ? new Moves(toPlaceSteps(edits, seenBefore.text, next.text)) : null;
+    const disk = diskStates.get(canon);
+    const fromDisk = disk?.awaitingEditor && disk.text === next.text;
+    if (fromDisk) disk.awaitingEditor = false;
+    const moves = !fromDisk && edits?.length && seenBefore ? new Moves(toPlaceSteps(edits, seenBefore.text, next.text)) : null;
     lastSeen.set(canon, next);
 
     if (moves && seenBefore && seenBefore.version !== next.version) {
@@ -589,7 +592,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       liveSnapshots.set(canon, {
         snapshot: next,
         diskStampAtSee: diskStampOf(info),
-        diskTextAtSee: lastDiskText.get(canon),
+        diskTextAtSee: diskStates.get(canon)?.text,
         pendingSaves: new Set([nextDigest]),
       });
     }
@@ -635,7 +638,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       totalFileChars = 0;
       totalFollowedChars = 0;
       currentSnapshots.clear();
-      lastDiskText.clear();
+      diskStates.clear();
       liveSnapshots.clear();
       lastSeen.clear();
       followedSteps.clear();
