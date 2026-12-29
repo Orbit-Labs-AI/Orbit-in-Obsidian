@@ -15,7 +15,7 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import { derived, modOf, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
+import { derived, modOf, state, type Host, type Language, type Line } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import { featureRows, switchable, switchOn } from "./switches.ts";
@@ -67,13 +67,6 @@ function envOf(stay: SettingsStay, modules: readonly ModuleState[]): SettingEnv 
     carrier: stay.carrier,
     activeModules: new Set(modules.filter(m => m.state !== "off").map(m => m.id)),
   };
-}
-
-function advancedIntro(page: Page): Words {
-  return [
-    `“${page.name.zh}”里少数人会改的设置。不确定时保持原样即可。`,
-    `What few people change in “${page.name.en}”. When in doubt, leave it as it is.`,
-  ];
 }
 
 function changedSummary(count: number, language: Language): string {
@@ -293,9 +286,8 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     const what = lineOf(page.what, here);
 
     const groups: TabGroup[] = [
-      {
+      ...page.id === "general" ? [] : [{
         id: `${page.id}.intro`,
-        plain: true,
         rows: [
           {
             id: `${page.id}.what`,
@@ -307,7 +299,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             draw: drawn.draw(`${page.id}.what`, [what.zh], () => drawIntroRow(options.host, toWords(what))),
           },
         ],
-      },
+      }],
       ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts }] : []),
       ...mainGroups,
     ];
@@ -329,22 +321,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
         },
         warns: () => false,
         shown: () => true,
-        groups: [
-          {
-            id: `${page.id}.advanced.intro`,
-            plain: true,
-            rows: [{
-              id: `${page.id}.advanced.what`,
-              name: "",
-              desc: "",
-              aliases: [],
-              searchable: false,
-              shown: () => true,
-              draw: drawn.draw(`${page.id}.advanced.what`, [], () => drawIntroRow(options.host, advancedIntro(page))),
-            }],
-          },
-          ...advancedGroups,
-        ],
+        groups: advancedGroups,
       };
       groups.push({
         id: `${page.id}.advanced-entry`,

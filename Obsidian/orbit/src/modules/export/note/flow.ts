@@ -1,3 +1,4 @@
+import { noteTitle } from "../../../shared/path.ts";
 import type { Block, MarkdownTree, Span } from "../../../shared/markdown/tree.ts";
 import {
   isStillCellObject,
@@ -139,11 +140,7 @@ export function normalizeAnchorKey(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-export function stripVaultPath(target: string): string {
-  const clean = target.replace(/\.md$/i, "").trim();
-  const slash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
-  return slash >= 0 ? clean.slice(slash + 1) : clean;
-}
+export const stripVaultPath = (target: string) => noteTitle(target.trim());
 
 export function pictureName(target: string): string {
   return stripVaultPath(target).replace(IMAGE_EXT_RE, "");

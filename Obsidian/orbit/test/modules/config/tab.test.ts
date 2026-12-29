@@ -33,11 +33,13 @@ import {
 } from "../../../src/modules/config/sentence.ts";
 import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
 import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
+import { fakeFrame } from "../../ui/fakes.ts";
 import { state, type Host } from "../../../src/ui/index.ts";
 import { createStandinStay, loadRegisterSettings } from "./standin.ts";
 
 function fakeHost(lang: "zh" | "en" = "zh"): Host {
   return {
+    ...fakeFrame(),
     home: {} as any,
     life: {} as any,
     language: state(lang),
@@ -185,6 +187,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing", "agents"]);
 
   const generalSolo = soloPages.find(p => p.id === "general")!;
+  assert.equal(generalSolo.groups.some(group => group.id === "general.intro"), false);
   assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
   assert.equal(generalSolo.groups.some(g => g.id === "general.advanced-entry"), false);
 
@@ -193,6 +196,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   assert.ok(advGroup);
   const advPage = advGroup.rows[0] as TabPage;
   assert.equal(advPage.id, "writing.advanced");
+  assert.equal(advPage.groups.some(group => group.id?.endsWith(".intro")), false);
   assert.equal(advPage.name, "高级");
   assert.equal(advPage.value(), "");
 
