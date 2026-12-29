@@ -9,6 +9,7 @@ import { openAndPlaceCursor, pollUntil } from "../../../../orbit-collab-core/e2e
 import { guideOffSettings, seedGuideOffProfile } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
+import { COMMENT_BOX, composerFocused, SURFACE } from "../../kit/comment-surface.ts";
 import { agentsPage } from "../../kit/model-account.ts";
 import { OrbitAdapter, resolvePendingIdentity } from "../../kit/two-host/app.ts";
 import { machineTag } from "../../kit/two-host/machine.ts";
@@ -266,21 +267,41 @@ async function setupIdentityAndPair(): Promise<{ myKey: string; myPerson: string
   return { myKey: mine.key, myPerson: mine.person, myDevice: mine.device, otherKey, otherPerson };
 }
 
+const hasSurfaceText = (surface: string, ...needles: string[]): boolean => {
+  const txt = [...document.querySelectorAll<HTMLElement>(surface)]
+    .filter(el => el.getClientRects().length)
+    .map(el => el.innerText)
+    .join("\n");
+  return needles.every(needle => txt.includes(needle));
+};
+
+async function clickComposer(): Promise<void> {
+  await hand.until("composer ready", (sel: string) => Boolean(document.querySelector(sel)), COMMENT_BOX);
+  await hand.reach("composer", (sel: string) => document.querySelector<HTMLElement>(sel), COMMENT_BOX);
+}
+
 async function readDialogEntries(): Promise<{ id: string; text: string }[]> {
-  return hand.run(() =>
-    [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].map(el => ({
+  return hand.run((surface: string) =>
+    [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].map(el => ({
       id: el.dataset.entry ?? "",
       text: el.innerText.trim(),
     })),
+    SURFACE,
   );
 }
 
 async function readDialogText(): Promise<string> {
-  return hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "");
+  return hand.run((surface: string) =>
+    [...document.querySelectorAll<HTMLElement>(surface)]
+      .filter(el => el.getClientRects().length)
+      .map(el => el.innerText)
+      .join("\n"),
+    SURFACE,
+  );
 }
 
 async function mentionRemoteAgent(targetAgentName: string, targetDeviceName: string, words: string): Promise<void> {
-  await hand.until("composer has focus", () => document.activeElement === document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
+  await hand.until("composer has focus", composerFocused, SURFACE);
   await hand.type("@");
   await hand.until("picker open", () => !!document.querySelector(".suggestion-container .suggestion-item"));
   for (const ch of targetAgentName.slice(0, 2)) await hand.type(ch);
@@ -308,13 +329,13 @@ async function mentionRemoteAgent(targetAgentName: string, targetDeviceName: str
 }
 
 async function pressDialogButton(label: string, text: string): Promise<void> {
-  await hand.until(`${label} button "${text}"`, target => {
-    const btn = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, .modal button')]
+  await hand.until(`${label} button "${text}"`, (surface: string, target: string) => {
+    const btn = [...document.querySelectorAll<HTMLElement>(`${surface} button, .modal button`)]
       .filter(el => el.getClientRects().length && el.innerText.trim() === target)
       .at(-1);
     btn?.scrollIntoView({ block: "center" });
     return Boolean(btn);
-  }, text);
+  }, SURFACE, text);
   await hand.press(label, text);
 }
 
@@ -343,17 +364,26 @@ async function listThreadsForNote(): Promise<{ thread: string; on: string; at: s
 
 async function openThreadDialog(thread: string): Promise<void> {
   await mustOp("comment.open", { thread });
-  await hand.until("thread dialog open", () => Boolean(document.querySelector('[role="dialog"] [data-entry]')));
+  await hand.until("thread surface open", (surface: string) => Boolean(document.querySelector(`${surface} [data-entry]`)), SURFACE);
 }
 
 async function closeDialogs(): Promise<void> {
+  const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, .orbit-margin-card[data-open]";
   await hand.run(() => {
-    for (const btn of document.querySelectorAll<HTMLElement>('[role="dialog"] .modal-close-button, .modal-container .modal-close-button')) {
+    for (const btn of document.querySelectorAll<HTMLElement>(".orbit-dialog .modal-close-button, .modal-container .modal-close-button")) {
       btn.click();
     }
   });
-  await hand.key("Escape", "Escape", 27);
-  await sleep(150);
+  for (let turn = 0; turn < 6 && await hand.run((open: string) => Boolean(document.querySelector(open)), OPEN); turn += 1) {
+    await hand.run((forceFocus: boolean) => {
+      if (!document.querySelector(".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal")) {
+        const card = document.querySelector<HTMLElement>(".orbit-margin-card[data-open]");
+        if (card && (forceFocus || !card.contains(document.activeElement))) card.focus({ preventScroll: true });
+      }
+    }, turn > 0);
+    await hand.key("Escape", "Escape", 27);
+    await sleep(250);
+  }
 }
 
 async function trace(label: string) {
@@ -374,11 +404,11 @@ const traces: unknown[] = [];
 const issues: string[] = [];
 
 async function sendReply(question: string): Promise<void> {
-  await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+  await clickComposer();
   await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
-  await hand.until("remote terms", name => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(name), otherDeviceName);
+  await hand.until("remote terms", hasSurfaceText, SURFACE, otherDeviceName);
   await pressDialogButton(question, "Reply");
-  await hand.until("reply posted", words => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].some(el => el.innerText.includes(words)), question);
+  await hand.until("reply posted", (surface: string, words: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(el => el.innerText.includes(words)), SURFACE, question);
   await syncSettled();
 }
 
@@ -525,10 +555,10 @@ async function whileWorking() {
   const edit = "Shared note edited during this question.";
   const answer = "The discussion is still open.";
   const write = async (words: string) => {
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await hand.type(words);
     await pressDialogButton("plain reply", "Reply");
-    await hand.until("person posted", words => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].some(row => row.innerText.includes(words)), words);
+    await hand.until("person posted", (surface: string, text: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(row => row.innerText.includes(text)), SURFACE, words);
   };
   const together = async () => {
     await see("both replies and changed page", async () => {
@@ -605,8 +635,8 @@ async function onTask() {
   let item: string;
   const atTask = async (comment?: string) => {
     await mustOp("detail.open", { item, at: comment ? "comments/" + comment : "comments" });
-    await hand.until("task composer", () => !!document.querySelector(".orbit-dialog .orbit-composer .cm-content"));
-    await hand.run(() => document.querySelector(".orbit-dialog .orbit-composer .cm-content")!.scrollIntoView({ block: "center" }));
+    await hand.until("task composer", (sel: string) => !!document.querySelector(sel), COMMENT_BOX);
+    await hand.run((sel: string) => document.querySelector(sel)!.scrollIntoView({ block: "center" }), COMMENT_BOX);
   };
   const reply = async (question: string, answer: string) => {
     const asking = await waitAsking();
@@ -620,12 +650,12 @@ async function onTask() {
     const created = await mustOp<{ tasks: string[] }>("task.create", { title }, true);
     item = created.tasks[0]!;
     await atTask();
-    await hand.clickOn(".orbit-dialog .orbit-composer .cm-content");
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
-    await hand.until("task terms", name => document.body.innerText.includes(name), otherDeviceName);
+    await hand.until("task terms", hasSurfaceText, SURFACE, otherDeviceName);
     await capture("s2-1-bob-task");
     await pressDialogButton("send in task", "Comment");
-    await hand.until("task comment", text => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(el => el.innerText.includes(text)), question);
+    await hand.until("task comment", (surface: string, text: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(el => el.innerText.includes(text)), SURFACE, question);
     const message = (await readDialogEntries()).find(entry => entry.text.includes(question));
     if (!message) throw new Error("No posted question in the task");
     await syncSettled();
@@ -736,13 +766,9 @@ async function runStory1() {
       await new Promise(r => setTimeout(r, 250));
       app.commands.executeCommandById("orbit:comment.open-new");
     }, NOTE);
-    await hand.until("composer ready", () => Boolean(document.querySelector('[role="dialog"] .orbit-composer .cm-content')));
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please check both paragraphs.");
-    await hand.until("terms strip shows Alice Mac", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Alice Mac") && txt.includes("shared discussion");
-    });
+    await hand.until("terms strip shows Alice Mac", hasSurfaceText, SURFACE, "Alice Mac", "shared discussion");
     await capture("s1-1-bob-before-send");
 
     const beforeRefs = await remoteRefsDigest();
@@ -752,7 +778,7 @@ async function runStory1() {
     log("s1a: pressing Send request");
     await hand.press("confirm send", "Send request");
     log("s1a: waiting for bob comment posted");
-    await hand.until("bob comment posted", () => document.querySelectorAll('[role="dialog"] [data-entry]').length >= 1);
+    await hand.until("bob comment posted", (surface: string) => document.querySelectorAll(`${surface} [data-entry]`).length >= 1, SURFACE);
     log("s1a: bob comment posted; waiting remote change");
     const push1 = await waitAnyRemoteChange(beforeRefs, 8_000);
     log(`s1a: remote changed in ${push1.ms}ms (auto=${push1.auto}); settling sync`);
@@ -785,9 +811,9 @@ async function runStory1() {
     details.s1aEntries = await readDialogEntries();
     details.s1aDialog = await readDialogText();
 
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, "Second check please.");
-    await hand.until("terms strip second", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Alice Mac"));
+    await hand.until("terms strip second", hasSurfaceText, SURFACE, "Alice Mac");
     const beforeRefs2 = await remoteRefsDigest();
     await pressDialogButton("bob reply", "Reply");
     await sleep(400);
@@ -816,10 +842,7 @@ async function runStory1() {
       return list.some(t => t.thread === reverseThread) ? true : null;
     }, { tries: 20, waitMs: 400 });
     await openThreadDialog(reverseThread);
-    await hand.until("bob approval needed", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Your approval is needed") && txt.includes("Always allow this device");
-    });
+    await hand.until("bob approval needed", hasSurfaceText, SURFACE, "Your approval is needed", "Always allow this device");
     await capture("s1-6-bob-approval");
 
     const askingP = waitAsking(20_000);
@@ -827,10 +850,7 @@ async function runStory1() {
     const asking = await askingP;
     asking.say("Bob’s helper checked the schedule: all clear.");
     asking.end();
-    await hand.until("bob reverse answered", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Bob’s helper checked the schedule: all clear.");
-    });
+    await hand.until("bob reverse answered", hasSurfaceText, SURFACE, "Bob’s helper checked the schedule: all clear.");
     await trace("reverse on Bob");
     await capture("s1-7-bob-answered");
     details.s1cEntries = await readDialogEntries();
@@ -841,9 +861,9 @@ async function runStory1() {
     await closeDialogs();
     await openThreadDialog(threadId);
     for (let trial = 1; trial <= 3; trial += 1) {
-      await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+      await clickComposer();
       await mentionRemoteAgent(otherAgentName, otherDeviceName, `Timing check #${trial}.`);
-      await hand.until("terms strip timing", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Alice Mac"));
+      await hand.until("terms strip timing", hasSurfaceText, SURFACE, "Alice Mac");
       const prevRefs = await remoteRefsDigest();
       const t0 = Date.now();
       await pressDialogButton(`timing ${trial} reply`, "Reply");
@@ -899,10 +919,7 @@ async function runStory1() {
       return list.some(t => t.thread === threadId) ? true : null;
     }, { tries: 25, waitMs: 400 });
     await openThreadDialog(threadId);
-    await hand.until("alice approval needed", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Your approval is needed") && txt.includes("Always allow this device");
-    });
+    await hand.until("alice approval needed", hasSurfaceText, SURFACE, "Your approval is needed", "Always allow this device");
     await capture("s1-2-alice-approval");
 
     const beforeWorkRefs = await remoteRefsDigest();
@@ -910,7 +927,7 @@ async function runStory1() {
     await pressDialogButton("alice always allow", "Always allow this device");
     const asking1 = await asking1P;
     asking1.say("Alice’s helper checked both paragraphs: ");
-    await hand.until("alice working visible", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Working"));
+    await hand.until("alice working visible", hasSurfaceText, SURFACE, "Working");
     await capture("s1-3-alice-working");
     await waitAnyRemoteChange(beforeWorkRefs, 8_000);
     await syncSettled(6);
@@ -919,10 +936,7 @@ async function runStory1() {
     await hear("s1a-bob-saw-working");
     asking1.say("they match.");
     asking1.end();
-    await hand.until("alice answered", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Alice’s helper checked both paragraphs: they match.");
-    });
+    await hand.until("alice answered", hasSurfaceText, SURFACE, "Alice’s helper checked both paragraphs: they match.");
     await observeAnswer("first on Alice", "Please check both paragraphs.");
     await capture("s1-4-alice-answered");
     details.s1aEntries = await readDialogEntries();
@@ -942,10 +956,7 @@ async function runStory1() {
     const asking2 = await asking2P;
     asking2.say("Second check from Alice’s helper: confirmed without asking again.");
     asking2.end();
-    await hand.until("alice second answered", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Second check from Alice’s helper: confirmed without asking again.");
-    });
+    await hand.until("alice second answered", hasSurfaceText, SURFACE, "Second check from Alice’s helper: confirmed without asking again.");
     await syncSettled(6);
     await observeAnswer("second on Alice", "Second check please.");
     await capture("s1-5-alice-second");
@@ -960,15 +971,14 @@ async function runStory1() {
       await new Promise(r => setTimeout(r, 250));
       app.commands.executeCommandById("orbit:comment.open-new");
     }, NOTE);
-    await hand.until("alice composer ready", () => Boolean(document.querySelector('[role="dialog"] .orbit-composer .cm-content')));
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please confirm the schedule.");
-    await hand.until("terms strip shows Bob Mac", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Bob Mac"));
+    await hand.until("terms strip shows Bob Mac", hasSurfaceText, SURFACE, "Bob Mac");
     await capture("s1-6-alice-before-send");
     await pressDialogButton("alice comment", "Comment");
     await hand.until("alice first-use confirm", () => document.body.innerText.includes("Send request"));
     await hand.press("alice confirm send", "Send request");
-    await hand.until("alice comment posted", () => document.querySelectorAll('[role="dialog"] [data-entry]').length >= 1);
+    await hand.until("alice comment posted", (surface: string) => document.querySelectorAll(`${surface} [data-entry]`).length >= 1, SURFACE);
     await syncSettled(10);
     const allThreads = await listThreadsForNote();
     const reverseThread = allThreads.find(t => t.thread !== threadId)?.thread;
@@ -1001,11 +1011,11 @@ async function runStory1() {
       const beforeWork = await remoteRefsDigest();
       const asking = await askingP;
       asking.say(`Timing answer #${trial} `);
-      await hand.until("alice timing working", (question: string) => {
-        const text = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      await hand.until("alice timing working", (surface: string, question: string) => {
+        const text = [...document.querySelectorAll<HTMLElement>(surface)].filter(el => el.getClientRects().length).map(el => el.innerText).join("\n");
         const start = text.lastIndexOf(question);
         return start >= 0 && text.slice(start).includes("Working");
-      }, `Timing check #${trial}.`);
+      }, SURFACE, `Timing check #${trial}.`);
       const push2Res = await waitAnyRemoteChange(beforeWork, 8_000);
       await syncSettled(4);
       say(`timing-${trial}-working`, { pull1Ms, push2Ms: push2Res.ms });
@@ -1015,10 +1025,7 @@ async function runStory1() {
       asking.say("from Alice’s helper.");
       asking.end();
       const expectedAns = `Timing answer #${trial} from Alice’s helper.`;
-      await hand.until("alice timing answered", (words: string) => {
-        const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-        return txt.includes(words);
-      }, expectedAns);
+      await hand.until("alice timing answered", hasSurfaceText, SURFACE, expectedAns);
       const push3Res = await waitAnyRemoteChange(beforeAns, 8_000);
       await syncSettled(4);
       say(`timing-${trial}-answered`, { push3Ms: push3Res.ms });
