@@ -6,7 +6,7 @@ import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
-import { converted, settings } from "./settings.ts";
+import { converted, hooksConfigured, settings } from "./settings.ts";
 import { GitSigning } from "./signing.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
@@ -244,6 +244,13 @@ class Repository extends Recorder {
     }
     const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
     await this.#git.read(["update-ref", "--no-deref", ref, oid(value, this.objectFormat), old], { signal });
+  }
+
+  hooksConfigured(signal: AbortSignal) { return hooksConfigured(this.#git, this.#gitDir, signal); }
+
+  async strayFiles(signal: AbortSignal) {
+    const output = await this.#git.read(["-c", "core.excludesFile=", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { signal });
+    return output.toString().split("\0").filter(Boolean);
   }
 
   async ignored(paths: readonly string[], options?: Parameters<typeof ignored>[2], rules?: ReadonlyMap<string, string>) {

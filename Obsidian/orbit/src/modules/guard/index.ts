@@ -8,6 +8,7 @@ import { deviceSettings, digest, implement, personSettings, Refusal, settings, t
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
+import { privateSorting } from "./private-sort.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
 
 type Direction = "going" | "coming";
@@ -312,6 +313,7 @@ export default implement(guardModule, (context, caller) => {
     operations: {
       handOverMaintainers: (tx, input) => maintainersPart.handOver(tx, input),
       ...signing.operations,
+      sortPrivateNow: privateSorting(context, maintainersPart.maintainers, signing.remember),
       ...guardOldTakeHandlers,
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
       showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),

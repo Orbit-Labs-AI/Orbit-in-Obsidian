@@ -8,7 +8,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, guardOldOperations, guardReasons, handOverMaintainers, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamSigners, type GuardReason,
-  privateMoves, rememberGit, signersChanged, signerStatusOp, pinSignersOp,
+  privateMoves, rememberGit, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
 export { guardReasons, type GuardReason };
@@ -211,7 +211,7 @@ export const guardModule = contract({
   operations: {
     decideDeletions,
     handOverMaintainers,
-    rememberGit, signerStatusOp, pinSignersOp,
+    rememberGit, signerStatusOp, pinSignersOp, sortPrivateNow,
     ...guardOldOperations,
     listKept,
     restoreKept,
@@ -219,7 +219,7 @@ export const guardModule = contract({
     guardStatus,
   },
   reads: [settings, deviceSettings, maintainerRoster, protectedRules],
-  settings: [deletionLimit, privateFolder],
+  settings: [deletionLimit, privateFolder, autoSortPrivate],
   signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged, signersChanged],
   points: [maintainers, transferGuard],
   gives: [

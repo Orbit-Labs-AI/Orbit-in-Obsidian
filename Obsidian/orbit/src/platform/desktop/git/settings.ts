@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { pathOf } from "./format.ts";
+import { managedHook } from "./hooks.ts";
 import { GitError, type GitProcess } from "./process.ts";
 
 export interface Settings {
@@ -46,7 +47,11 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [] as string[];
     throw new GitError("failed");
   });
-  for (const name of refusing) if (present.includes(name)) hooks.push({ name, file: join(folder, name) });
+  for (const name of refusing) if (present.includes(name)) {
+    const file = join(folder, name);
+    if (name === "pre-commit" && path === undefined && await managedHook(file)) continue;
+    hooks.push({ name, file });
+  }
   const branch = head || null;
   const name = branch && values.get("branch." + branch + ".remote"), target = branch && values.get("branch." + branch + ".merge");
   const fetch = name && values.get("remote." + name + ".url");
@@ -60,6 +65,12 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
     remote: name && fetch && target?.startsWith("refs/heads/")
       ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null,
   };
+}
+
+export async function hooksConfigured(git: GitProcess, dir: string, signal: AbortSignal) {
+  const keys = /^(core\.hookspath|hook\..+\.command)$/;
+  const [user, local] = await Promise.all([config(git, keys, signal), config(git, keys, signal, dir)]);
+  return user.length + local.length > 0;
 }
 
 export async function trustedDirectories(git: GitProcess, signal?: AbortSignal) {

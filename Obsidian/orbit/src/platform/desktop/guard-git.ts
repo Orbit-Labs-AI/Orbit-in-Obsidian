@@ -1,6 +1,9 @@
 import type { Clock } from "../../kernel/index.ts";
-import type { GitSignerStatus, GitTeamFileVerdict, TeamChecks, TrustedTeam } from "../../contracts/guard-team.ts";
+import type { GitSignerStatus, GitTeamFileVerdict, GuardGit, TeamChecks, TrustedTeam } from "../../contracts/guard-team.ts";
 import { GitError, openGit, type GitRepository, type Settings } from "./git/index.ts";
+import { sortIgnored } from "./git/private-sort.ts";
+import { syncHook } from "./git/hooks.ts";
+import { Folder } from "./git-carrier/folder.ts";
 
 type SignedDraft = (draft: string, env: NodeJS.ProcessEnv) => Promise<string | null>;
 
@@ -33,14 +36,19 @@ export class SigningDelay {
   }
 }
 
-export class DesktopGuard {
+export class DesktopGuard implements GuardGit {
   readonly root: string;
   readonly #repository: () => GitRepository | undefined;
   readonly #delay: SigningDelay;
   #source: TeamChecks | undefined;
   #last: { head: string; revision: number; team: TrustedTeam } | undefined;
 
-  constructor(root: string, clock: Pick<Clock, "now">, current: () => GitRepository | undefined) {
+  readonly #open: () => readonly string[];
+  #pass: ((signal: AbortSignal) => Promise<void>) | undefined;
+  #sorting = false;
+
+  constructor(root: string, clock: Pick<Clock, "now">, current: () => GitRepository | undefined, open: () => readonly string[] = () => []) {
+    this.#open = open;
     this.root = root;
     this.#repository = current;
     this.#delay = new SigningDelay(() => clock.now());
@@ -98,6 +106,46 @@ export class DesktopGuard {
       const trusted = valid && current, unverifiable = permitted === null || !current;
       return { path, trusted, unverifiable, reason: trusted ? "ok" : unverifiable ? "unverified" : "untrusted", author: version.email, headBlob: version.blob };
     });
+  }
+
+  onPass(run: (signal: AbortSignal) => Promise<void>, signal: AbortSignal) {
+    this.#pass = run;
+    signal.addEventListener("abort", () => { if (this.#pass === run) this.#pass = undefined; }, { once: true });
+  }
+
+  async beforePass(signal: AbortSignal) {
+    await this.#pass?.(signal);
+  }
+
+  syncPreCommitHook(script: string | null, signal: AbortSignal): ReturnType<GuardGit["syncPreCommitHook"]> {
+    return this.withGit(signal, async repo => {
+      if (await repo.hooksConfigured(signal)) return { status: "skipped", reason: {
+        en: "Your Git hooks are configured separately. Nothing was changed.",
+        zh: "你的 Git 钩子已单独配置，未作改动。",
+      } };
+      return syncHook(repo.common, script, signal);
+    });
+  }
+
+  checkBinaryAttributes(paths: readonly string[], signal: AbortSignal) {
+    return this.withGit(signal, async repo => {
+      const endings = new Set<string>();
+      const unsafe = await repo.converted(paths, signal, undefined, endings);
+      const files = new Folder(this.root, repo.objectFormat, repo.folder, repo.common);
+      if (endings.size) await files.look(endings, signal);
+      for (const name of endings) {
+        const bytes = await files.frozen(name);
+        if (files.blocked.has(name) || bytes && await repo.normalizes(name, bytes, signal)) unsafe.add(name);
+      }
+      return paths.filter(path => unsafe.has(path));
+    });
+  }
+
+  async sortPrivate(folder: string, options: Parameters<GuardGit["sortPrivate"]>[1], signal: AbortSignal) {
+    if (this.#sorting) throw new GitError("locked");
+    this.#sorting = true;
+    try { return await this.withGit(signal, repo => sortIgnored(repo, this.root, folder, options, this.#open, signal)); }
+    finally { this.#sorting = false; }
   }
 
   async prepare(repo: GitRepository, config: Pick<Settings, "signs" | "sshKey">, paths: readonly string[], signal: AbortSignal) {

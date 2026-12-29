@@ -1,6 +1,7 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { transport } from "../../contracts/sync.ts";
+import { guardGit } from "../../contracts/guard-team.ts";
 import { anonymous, offer as provide, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
 import { clock } from "./clock.ts";
@@ -247,10 +248,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    const method = options.carrier ?? setup.environment?.carrier;
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
-      environment: { ...setup.environment, device: host.form },
-      services: [...setup.services ?? [], ...services, ...git ? [provide(transport, git)] : []],
+      environment: { ...setup.environment, device: host.form, ...(method && { carrier: method }) },
+      services: [...setup.services ?? [], ...services, ...git ? [provide(transport, git)] : [],
+        ...git && method === "git" && space.kind === "team" ? [provide(guardGit, git.team)] : []],
     });
     attachRole(orbit, AbortSignal.any([signal, lifetime.signal]));
     await orbit.settled;

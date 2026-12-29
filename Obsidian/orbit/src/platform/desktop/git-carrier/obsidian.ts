@@ -68,6 +68,14 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
   }
   const carrier = new GitCarrier({
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
+    openPaths: () => {
+      const paths: string[] = [];
+      workspace.iterateAllLeaves(({ view }) => {
+        const path = (view as { file?: { path?: string } }).file?.path;
+        if (path) paths.push(path);
+      });
+      return paths;
+    },
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,

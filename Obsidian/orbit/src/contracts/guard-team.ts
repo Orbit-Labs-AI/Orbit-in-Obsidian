@@ -296,7 +296,7 @@ const teamComputerGit = { workspace: "team", device: "computer", carrier: "git" 
 /* Trusted maintainer keys come from the team's own signed records (guard.signers + guard.signer-pin), never pasted by hand (#8496). */
 
 export const autoSortPrivate = setting({
-  id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced",
+  id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced", agent: "may",
   at: "sync/method", order: 40, when: teamComputerGit,
   type: flag(), normal: true,
   name: { zh: "自动将忽略文件移入私有文件夹", en: "Move Git-ignored files into the private folder" },
@@ -415,6 +415,7 @@ export function gitLogin(mail: string): string {
 
 export interface GuardGit {
   bind?(checks: TeamChecks, signal: AbortSignal): void;
+  onPass?(run: (signal: AbortSignal) => Promise<void>, signal: AbortSignal): void;
   /**
    * Replays historical maintainer authority in Git (used once at switch for legacy sync.json and for verifying Git-tracked
    * .obsidian/*, .gitattributes and allowed_signers commits; never watches legacy sync.json or protection.json after switch).
@@ -757,13 +758,11 @@ export const guardOldOperations = {
 
 export const guardTeamToBuild = {
   collections: [heldConfig],
-  settings: [autoSortPrivate],
   signals: [heldConfigChanged],
   points: [],
   operations: {
     teamGuardStatus,
     updateProtectedPaths,
-    sortPrivateNow,
     approvePluginBuild,
     runInstallPreflight,
   },

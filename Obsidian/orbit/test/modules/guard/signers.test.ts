@@ -11,18 +11,17 @@ import { DesktopGuard, SigningDelay } from "../../../src/platform/desktop/guard-
 import { GitError } from "../../../src/platform/desktop/git/index.ts";
 import { signerStatusOp, pinSignersOp, type SignerLedger } from "../../../src/contracts/guard-team.ts";
 
-const tags = ["guard.maintainer-signatures", "guard.maintainer-chain"];
 const signal = new AbortController().signal;
 const email = "101+alice@users.noreply.github.com";
 const signers = "Tools/obsidian/allowed_signers";
 
-test("a member can inspect signing status, but granting trust is a personal action", { tags }, () => {
+test("a member can inspect signing status, but granting trust is a personal action", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, () => {
   const operations = Object.values(guardModule.operations).map(op => [op.id, op.agent]);
   assert.deepEqual(operations.filter(([id]) => id === signerStatusOp.id || id === pinSignersOp.id).sort(),
     [["guard.pin-signers", "never"], ["guard.signer-status", "may"]]);
 });
 
-test("Git reports one real SSH signature, not the unsigned parent, and binds the principal to the author", { tags }, async t => {
+test("Git reports one real SSH signature, not the unsigned parent, and binds the principal to the author", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async t => {
   const { root, home, git, write, env, at } = await lab(t);
   const key = join(home, "test-key");
   await promisify(execFile)("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key], { env, timeout: 10_000 });
@@ -85,7 +84,7 @@ function history(steps: [string, string[], string][], signed: readonly string[] 
   };
 }
 
-test("unrelated roots wait for a choice; only a descendant signed with the pinned set advances it", { tags }, async () => {
+test("unrelated roots wait for a choice; only a descendant signed with the pinned set advances it", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
   const fork = history([[first, [], key1], [second, [], key2]]);
   const uncertain = await inspectTeam(fork, people);
   assert.equal(uncertain.status.state, "ambiguous");
@@ -106,7 +105,7 @@ test("unrelated roots wait for a choice; only a descendant signed with the pinne
   assert.equal((await inspectTeam(fork, { ...people, pin: { ...pinned.pin!, commit: null, fingerprints: ["SHA256:other"] } })).status.state, "unmatched");
 });
 
-test("an unsigned join cannot add a key, a signed join can, and losing Git history cannot turn off a pin", { tags }, async () => {
+test("an unsigned join cannot add a key, a signed join can, and losing Git history cannot turn off a pin", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
   const graph: [string, string[], string][] = [[first, [], key1], [second, [first], key2], [last, [first, second], key1 + key2]];
   const pending = await inspectTeam(history(graph), people);
   assert.equal(pending.status.required, null);
@@ -119,7 +118,7 @@ test("an unsigned join cannot add a key, a signed join can, and losing Git histo
   assert.equal(missing.allows(first), null);
 });
 
-test("a slow key waits ten times its delay, bounded to one through five minutes; an unrelated Git error is never a key problem", { tags }, async () => {
+test("a slow key waits ten times its delay, bounded to one through five minutes; an unrelated Git error is never a key problem", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
   for (const elapsed of [1, 12_000, 400_000]) {
     let now = 100;
     const delay = new SigningDelay(() => now);

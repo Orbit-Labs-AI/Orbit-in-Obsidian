@@ -17,6 +17,7 @@ export type { Step } from "./exchange.ts";
 export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
+  readonly openPaths?: () => readonly string[];
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -60,7 +61,7 @@ export class GitCarrier implements Carrier, Transport {
   readonly team: DesktopGuard;
 
   constructor(options: GitCarrierOptions) {
-    this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo);
+    this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo, options.openPaths);
     this.#is = options;
     this.#state = this.#says(new Trouble("off"));
   }
@@ -233,6 +234,7 @@ export class GitCarrier implements Carrier, Transport {
       const { repo, exchange } = this.#opened ??= await this.#open(signal);
       unlock = await takeLock(repo.folder, clock, signal);
       if (!unlock) throw new Trouble("locked");
+      if (all || ask) await this.team.beforePass(signal);
       before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       this.#failures = 0;
