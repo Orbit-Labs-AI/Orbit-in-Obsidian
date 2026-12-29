@@ -5,6 +5,7 @@ import type { Clock } from "../../../kernel/index.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { fileIssue } from "./folder.ts";
+import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
@@ -27,7 +28,11 @@ async function deviceDir(): Promise<string> {
 const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
   seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
 
-export function incomingNotes(pages: Pick<PagesRuntime, "note"> | undefined, blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
+export function importGitTimers(root: string, configDir: string, signal: AbortSignal) {
+  return bringTimers({ root, configDir, deviceDir }, signal);
+}
+
+export function incomingNotes(pages: Place["pages"], blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
   return {
     waits: path => !pages && isNote(path) ? "later" : blocked(path) ? "open" : null,
     async note(path, seen, bytes, install, guard) {
@@ -66,8 +71,22 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
     });
     return found;
   }
+  const plugins = (app as App & {
+    plugins?: {
+      plugins?: Record<string, import("../git-backup/automation.ts").RunningGit>;
+      disablePlugin?(id: string): Promise<void>;
+      enablePlugin?(id: string): Promise<void>;
+    };
+  }).plugins;
   const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
+    runningGit: () => plugins?.plugins?.["obsidian-git"] ?? null,
+    ...((plugins?.disablePlugin && plugins.enablePlugin) && {
+      async reloadGit() {
+        await plugins.disablePlugin!("obsidian-git");
+        await plugins.enablePlugin!("obsidian-git");
+      },
+    }),
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,

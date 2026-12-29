@@ -1,7 +1,8 @@
+import { normalizeVaultPath } from "../../shared/path.ts";
 import type { Protection } from "../host/protection.ts";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
-import { assertVaultPath, isProtectedVaultPath, nameKey, normalizeVaultPath, physicalVaultCheck } from "../host/names.ts";
+import { assertVaultPath, isProtectedVaultPath, nameKey, physicalVaultCheck } from "../host/names.ts";
 
 export { normalizeVaultPath };
 
@@ -273,7 +274,7 @@ export function fileAccess(
           }
         },
       };
-      const effect = (operation: string): Writer => module === "lifecycle" && localOperation === operation
+      const effect = (operation: string): Writer => module === "lifecycle" && (localOperation === operation || localOperation === "lifecycle.retry")
         ? { ...writer, origin: { ...writer.origin, via: "window" } } : writer;
       const change = <T>(paths: string[], work: () => Promise<T>) => locks.run(paths, () => {
         writer.check();

@@ -3,7 +3,7 @@ import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
 import { assertVaultPath, normalizeVaultPath } from "../host/names.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
-import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
+import { isRenameTurn, type Origin, type PageChange, type PageNow, type Pages, type PageWork, type Pane } from "./contract.ts";
 import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
@@ -447,7 +447,7 @@ export class PagesEngine {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         if (panes.some(item => item.isComposing())) continue;
-        if (this.#adapter.protection?.excluded(page.path, origin)) {
+        if (this.#adapter.protection?.excluded(page.path, origin) && !isRenameTurn(page.path, origin)) {
           const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
           const step = work({ raw, panes: [] });
           if (step.write !== null) this.#adapter.protection.check(page.path, origin);

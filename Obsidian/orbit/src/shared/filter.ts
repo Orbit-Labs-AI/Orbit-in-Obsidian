@@ -12,15 +12,6 @@ type Range =
 export type ResolvedFilter = Choices<Value> | Range
 export type FilterIssue = { readonly kind: "unresolved-filter"; readonly ref: NamedValue["ref"] | DayFilter["ref"] }
 
-export interface FieldInfo {
-  readonly id: string
-  readonly also?: readonly string[]
-  readonly en: string
-  readonly zh: string
-  readonly type: "text" | "number" | "day" | "boolean" | "choice" | "person" | "file"
-  readonly forms: readonly ("in" | "not" | "range")[]
-}
-
 function choices(v: unknown) {
   return Array.isArray(v) && v.every(item => item === null || typeof item === "string"
     || typeof item === "boolean" || Number.isFinite(item)
