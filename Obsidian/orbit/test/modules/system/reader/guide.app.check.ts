@@ -106,7 +106,7 @@ step("search finds tasks, opens page with inline theme-aware SVG and macOS short
     && document.querySelector(".orbit-view svg.orbit-guide-svg") !== null);
 
   const pageInfo = await hand.run(() => {
-    const view = document.querySelector<HTMLElement>(".orbit-view")!;
+    const view = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-view") ?? document.querySelector<HTMLElement>(".orbit-view")!;
     const title = view.querySelector(".orbit-page-title")?.textContent?.trim() ?? "";
     const text = view.querySelector(".orbit-guide-markdown")?.textContent ?? "";
     const hasBack = Boolean(view.querySelector(".orbit-page-bar > button"));
@@ -194,17 +194,22 @@ step("How this works appears beside Export in Settings and opens export#page", a
       .some(btn => btn.textContent?.trim() === "How this works"));
 
   const helpButtons = await hand.run(() =>
-    [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")].map(btn => ({
-      text: btn.textContent?.trim() ?? "",
-      group: btn.closest(".setting-group")?.querySelector(".setting-item-heading .setting-item-name")?.textContent?.trim() ?? "",
-    })));
+    [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")].map(btn => {
+      const group = btn.closest(".setting-group");
+      const title = group?.querySelector(".orbit-settings-heading-title") ?? group?.querySelector(".setting-item-heading .setting-item-name");
+      return { text: btn.textContent?.trim() ?? "", group: title?.textContent?.trim() ?? "" };
+    }));
   assert.ok(helpButtons.some(b => b.group === "Export"), `Export heading shows How this works: ${JSON.stringify(helpButtons)}`);
   assert.ok(helpButtons.some(b => b.group === "Comments"), `Comments heading shows How this works: ${JSON.stringify(helpButtons)}`);
   assert.equal(helpButtons.some(b => b.group === "Reviews"), false, "Reviews (unowned advanced feature) hides How this works");
 
   await hand.run(() => {
     const btn = [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")]
-      .find(b => b.closest(".setting-group")?.querySelector(".setting-item-heading .setting-item-name")?.textContent?.trim() === "Export");
+      .find(b => {
+        const group = b.closest(".setting-group");
+        const title = group?.querySelector(".orbit-settings-heading-title") ?? group?.querySelector(".setting-item-heading .setting-item-name");
+        return title?.textContent?.trim() === "Export";
+      });
     btn?.click();
   });
 
