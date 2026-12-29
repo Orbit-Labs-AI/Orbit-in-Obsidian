@@ -6,6 +6,7 @@ import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
+import { originalBytes } from "../../shared/markdown/text.ts";
 import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
 import { Written, type Edited } from "./withdraw.ts";
 
@@ -556,7 +557,12 @@ export class PagesEngine {
         text = plan.text;
         open = [...clashKeys(plan.clashes)].filter(([key]) => !kept.has(key));
         if (open.length || !this.#settle(page, disk, panes, plan, this.#outside(page.path))) return null;
-        return Object.assign(settled, { plan, raw: patchRaw(disk, plan.text) }).raw;
+        let restored: string | null = null;
+        for (const { pane } of panes) {
+          restored = originalBytes(pane.state.doc, disk, plan.text);
+          if (restored !== null) break;
+        }
+        return Object.assign(settled, { plan, raw: restored ?? patchRaw(disk, plan.text) }).raw;
       });
       if (page.gone) return true;
       if (!isThere) return await this.#outlive(page, page.closing);
