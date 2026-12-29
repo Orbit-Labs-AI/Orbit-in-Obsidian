@@ -1,9 +1,11 @@
+import { oldPassages } from "./old.ts";
+import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
   anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, setSeen, setStep, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
   type PassageRow, type Place, type Selection, type Shown, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
-import { implement, Refusal, type Context, type Eye, type Moment, type Stop } from "../../kernel/index.ts";
+import { implement, Refusal, type Context, type Eye, type Look, type Moment, type Stop } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
@@ -60,8 +62,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
         const state = await notes.current(entry.file);
         if (!entry.active || entry.token !== token || context.signal.aborted) return;
         const map = new Map<AnchorKey, Shown>();
-        for (const row of context.all(passages)) {
-          if (!row.file || !notes.same(row.file, entry.file)) continue;
+        for (const row of notes.passagesOf(entry.file)) {
           const choices = choicesOf(row, context.wrote(passages, row.key, "chosen"));
           const was = projectWas(row);
           if (state.is !== "here") {
@@ -146,9 +147,9 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       await notes.ready;
       const fileStates = new Map<FileKey, NoteState>();
       const readState = async (file: FileKey): Promise<NoteState> => {
-        const canon = notes.canonical(file), existing = fileStates.get(canon);
+        const canon = notes.canonical(file, eye), existing = fileStates.get(canon);
         if (existing) return existing;
-        const state = await notes.current(canon);
+        const state = await notes.current(canon, eye);
         fileStates.set(canon, state);
         return state;
       };
@@ -201,7 +202,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           return given.map((entry, idx) => {
             if (entry.is !== "versions") return entry;
             const want = wanted[idx]!, file = want.file;
-            const currentState = fileStates.get(notes.canonical(file));
+            const currentState = fileStates.get(notes.canonical(file, eye));
             const currentSnap = currentState?.is === "here" ? currentState.snapshot : null;
             const texts = entry.texts.map(item => {
               const normalized = normalizeText(item.text), cacheKey = `${file}|${item.version}`, existing = versionMeta.get(cacheKey);
@@ -229,7 +230,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           if (result.is === "here") {
             const { snapshot } = item.state;
             const trailStep = stepOf(snapshot.tree, snapshot.file, snapshot.version, { ...basis, around: basis.around ?? null, span: basis.span ?? null }, result.at, false);
-            const resolved = shownOf({ file: snapshot.file, version: snapshot.version, tree: snapshot.tree }, item.row, trailStep, (a, b) => notes.same(a, b));
+            const resolved = shownOf({ file: snapshot.file, version: snapshot.version, tree: snapshot.tree }, item.row, trailStep, (a, b) => notes.same(a, b, eye));
             item.standing = resolved.standing.is === "here" ? { ...resolved.standing, proven: false } : resolved.standing;
             item.target = null;
           } else if (result.is === "ended") {
@@ -259,22 +260,23 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       });
     };
 
-    const requireShared = (file: FileKey | null | undefined, refusal: (typeof createAnchor.refuses)["private"]) => {
-      if (!file || notes.privacy(file) !== "shared") throw new Refusal("private", refusal);
+    const requireShared = (file: FileKey | null | undefined, refusal: (typeof createAnchor.refuses)["private"], eye: Look) => {
+      if (!file || notes.privacy(file, eye) !== "shared") throw new Refusal("private", refusal);
       return file;
     };
 
     return {
       operations: {
+        importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
         createAnchor(tx, { file, read, anchor }) {
-          requireShared(file, createAnchor.refuses.private);
+          requireShared(file, createAnchor.refuses.private, tx.visible);
           const placeFile = fileOfPlace(read.place);
-          if (!placeFile || !placeFile.startsWith("file:") || !notes.same(placeFile, file)) {
+          if (!placeFile || !placeFile.startsWith("file:") || !notes.same(placeFile, file, tx.visible)) {
             throw new Refusal("other-note", createAnchor.refuses["other-note"]);
           }
           if (read.around) {
             const aroundFile = fileOfPlace(read.around);
-            if (!aroundFile || !aroundFile.startsWith("file:") || !notes.same(aroundFile, file)) {
+            if (!aroundFile || !aroundFile.startsWith("file:") || !notes.same(aroundFile, file, tx.visible)) {
               throw new Refusal("other-note", createAnchor.refuses["other-note"]);
             }
           }
@@ -287,7 +289,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           if (anchor !== undefined) {
             const existing = tx.get(passages, anchor);
             if (existing) {
-              if (existing.file && notes.same(existing.file, file) && sameEvidence(existing.read, read)) return { anchor };
+              if (existing.file && notes.same(existing.file, file, tx.visible) && sameEvidence(existing.read, read)) return { anchor };
               throw new Refusal("taken", createAnchor.refuses.taken);
             }
             if (tx.fate(passages, anchor) !== "unknown") throw new Refusal("taken", createAnchor.refuses.taken);
@@ -302,13 +304,13 @@ export function createAnchorModule(options: AnchorOptions = {}) {
             const row = eye.get(passages, anchor);
             if (!row) return { kind: "missing" };
             await notes.ready;
-            const rowFile = requireShared(row.file, moveAnchor.refuses.private);
+            const rowFile = requireShared(row.file, moveAnchor.refuses.private, eye);
             if (!to) return { kind: "original", file: rowFile };
             const toFile = fileOfPlace(to.at);
             if (!toFile || !toFile.startsWith("file:")) throw new Refusal("unproven", notSelected.unproven);
-            if (!notes.same(toFile, rowFile)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
-            requireShared(toFile, moveAnchor.refuses.private);
-            const snapshot = await notes.snapshotAt(toFile, to.since);
+            if (!notes.same(toFile, rowFile, eye)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
+            requireShared(toFile, moveAnchor.refuses.private, eye);
+            const snapshot = await notes.snapshotAt(toFile, to.since, eye);
             if (!snapshot) throw new Refusal("stale", notSelected.stale);
             const picked = pick(snapshot.tree, to);
             if (!picked) throw new Refusal("unproven", notSelected.unproven);
@@ -316,15 +318,15 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
           do(tx, { anchor }, plan: MovePlan) {
             const live = tx.need(passages, anchor);
-            const liveFile = requireShared(live.file, moveAnchor.refuses.private);
+            const liveFile = requireShared(live.file, moveAnchor.refuses.private, tx.visible);
             if (plan.kind === "original") {
-              if (!notes.same(plan.file, liveFile)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
+              if (!notes.same(plan.file, liveFile, tx.visible)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
               tx.change(passages, anchor, { chosen: null });
               return;
             }
             if (plan.kind === "chosen") {
-              if (!notes.same(plan.file, liveFile)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
-              requireShared(plan.file, moveAnchor.refuses.private);
+              if (!notes.same(plan.file, liveFile, tx.visible)) throw new Refusal("other-note", moveAnchor.refuses["other-note"]);
+              requireShared(plan.file, moveAnchor.refuses.private, tx.visible);
               tx.change(passages, anchor, { chosen: plan.evidence });
             }
           },
@@ -345,12 +347,12 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           async look({ anchor }, eye) {
             await notes.ready;
             const row = eye.get(passages, anchor);
-            if (row) requireShared(row.file, setStep.refuses.private);
+            if (row) requireShared(row.file, setStep.refuses.private, eye);
             return notes.followedStepOf(anchor);
           },
           do(tx, { anchor }, local) {
             const row = tx.need(passages, anchor);
-            requireShared(row.file, setStep.refuses.private);
+            requireShared(row.file, setStep.refuses.private, tx.visible);
             if (tx.by.agent || !local || !local.sure) throw new Refusal("not-seen", setStep.refuses["not-seen"]);
             const basis = row.chosen ?? row.read;
             if (!basis || local.of !== nameOf({ ...basis, around: basis.around ?? null, span: basis.span ?? null })) {
@@ -362,7 +364,10 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
         },
       },
-      gives: { "anchor.anchors": anchorsApi },
+      gives: {
+        "anchor.old-passages": oldPassages(context),
+        "anchor.anchors": anchorsApi,
+      },
     };
   });
 }

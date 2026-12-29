@@ -44,7 +44,7 @@ const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; re
   "metrics.share-writing": { category: "sends-data", reason: "Shares daily writing word counts with the team." },
   "guard.private-folder": { category: "protection", reason: "Controls which additional folders stay excluded from team sync." },
   "guard.deletion-limit": { category: "protection", reason: "Controls the mass-deletion threshold before confirmation is required." },
-  "guard.trusted-key": { category: "protection", reason: "Sets the trusted maintainer signing key fingerprint." },
+  "document.excluded-folders": { category: "protection", reason: "Removing a folder allows Orbit to create and change notes there." },
   "access.enforce-rules": { category: "protection", reason: "Toggles enforcement of folder edit rules and read-only protection." },
   "review.enough": { category: "protection", reason: "Controls whether one approval or every reviewer is required." },
   "review.free-properties": { category: "protection", reason: "Controls which properties may change after approval without re-review." },

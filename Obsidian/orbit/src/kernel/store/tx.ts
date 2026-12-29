@@ -66,6 +66,7 @@ export class Tx {
     this.#read = read;
   }
 
+  readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {
     this.#check();
     if (!this.#visible) throw new Refusal("failed", "a caller is required");

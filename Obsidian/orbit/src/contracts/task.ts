@@ -79,7 +79,7 @@ export const tasks = collection({
     home: maybe(home),
 
     start: maybe(day({ zh: "从哪天起可以做", en: "The day from which it can be done" })),
-    due: maybe(day({ zh: "最晚哪天完成；程序从不代填", en: "The day by which it should be done; never set by the program" })),
+    due: maybe(day({ zh: "最晚哪天完成", en: "The day by which it should be done" })),
     estimate: maybe(number(0, 1_000, { zh: "预计几个工作日", en: "Working days that it will take" })),
 
     repeat: maybe(storedRepeat),
@@ -214,14 +214,14 @@ const other: Record<string, Name> = {
 };
 const label = (name: string): Name => (taskFields as Record<string, Name>)[name] ?? other[name] ?? { zh: name, en: name };
 
-const { title, status: _status, description: _description, names, priority, tags, project, prerequisites, related, files, start, due, estimate, editing, editors } = tasks.fields;
+const { title, status: _status, description: _description, names, priority, tags, project, prerequisites, related, files, start, estimate, editing, editors } = tasks.fields;
 const assignees = list(assignee, limits.members, tasks.fields.assignees.says);
 const draft = {
   title, description: maybe(text(limits.description, _description.says)), names: maybe(names),
   private: maybe(flag({ zh: "仅自己可见，之后不能改", en: "Only for me, for good" })),
   status: maybe(one(["todo", "backlog", "in-progress", "done"], { zh: "不写就是待处理；直接写已完成的只能是人", en: "Without one it is Todo; only a person makes one that is done" })),
   priority: maybe(priority), tags: maybe(tags), project, prerequisites: maybe(prerequisites), related: maybe(related), files: maybe(files),
-  start, due, estimate, repeat: maybe(repeat), assignees: maybe(assignees),
+  start, due: maybe(orNull(day({ zh: "最晚哪天完成；留空按默认天数设置，null 表示不设截止日期", en: "The day by which it should be done; omitted uses the default, null sets none" }))), estimate, repeat: maybe(repeat), assignees: maybe(assignees),
   editing: maybe(one(["team", "participants", "asker"], editing.says)), editors: maybe(editors),
 };
 export const newTask = shape(draft);
@@ -237,6 +237,7 @@ const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" 
 const untitled: Name = { zh: "请写标题", en: "It needs a title" };
 const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的一部分或前置", en: "A task that only you can see can't be part or prerequisite of one that the team sees" };
 
+const createdOutput = shape({ ...written.fields, due: orNull(day({ zh: "新任务的截止日期；没有就是 null", en: "Due date of the new task, or null when none" })) });
 export const createTask = operation({
   ...authority("create"), feature: "task.create", does: "write",
 
@@ -247,7 +248,7 @@ export const createTask = operation({
 
     subtasks: maybe(list(newTask, limits.members, { zh: "权限不写就同这个任务", en: "Without a permission of their own they have that of this task" })),
   }),
-  output: written,
+  output: createdOutput,
   writes: [writes(tasks, { create: true })],
   refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson },
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
@@ -566,6 +567,7 @@ export class TieSources {
     let stops: Stop[] = [];
     const bind = () => {
       for (const stop of stops) stop();
+      if (stay.signal.aborted) { this.#changes.delete(bind); return; }
       stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
       refresh();
     };
@@ -612,9 +614,9 @@ export function stepBetween(from: Status, to: Status): TaskStep | null {
 }
 
 export const defaultDue = setting({
-  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 0, for: "person", level: "advanced", agent: "may", at: "general/work", order: 10,
+  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", agent: "may", at: "general/basics", order: 50,
   name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
-  what: { zh: "只填在新建任务的页面上，新建前可以改掉或清空；Agent 和其他入口新建的任务不会带上。", en: "It is only filled in on the page of a new task, where it can be changed or cleared before you create it; tasks made by agents or anywhere else don't get it." },
+  what: { zh: "新建任务未填写截止日期时默认设为几天后，创建时可改或清空；设为 0 则不默认设置，子任务不会自动带上。", en: "Days ahead used as the default due date when creating a task without one, editable or clearable before creating; 0 sets none, and subtasks get none by themselves." },
   words: [
     { zh: "默认 截止 日期 到期 一周后", en: "default due date deadline in a week" },
     { zh: "新建任务时自动带上日期", en: "give every new task a date" },
@@ -637,8 +639,8 @@ export const taskItem = on.item({
     due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
     finished: on.field(maybe(day()), { name: { zh: "完成日期", en: "Finished" }, in: "sentence" }),
     canceled: on.field(maybe(day()), { name: { zh: "取消日期", en: "Canceled" }, in: "sentence" }),
-    repeat: on.field(repeat, { name: taskFields.repeat, in: "facts", write: ({ key, revision }, value) => act(repeatTask, { tasks: [key], repeat: value }, [revision]) }),
-    priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
+    repeat: on.field(repeat, { name: taskFields.repeat, in: "facts", says: { zh: "{value}重复", en: "repeats {value}" }, write: ({ key, revision }, value) => act(repeatTask, { tasks: [key], repeat: value }, [revision]) }),
+    priority: on.field(f.priority, { name: taskFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
     tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
     estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
@@ -668,9 +670,9 @@ export const taskItem = on.item({
     { words: { zh: "{state}，{due}。", en: "{state}, {due}." } },
   ],
   parts: {
-    description: on.part({ name: taskFields.description, place: "main", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
+    description: on.part({ name: taskFields.description, place: "centre", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
     subtasks: on.part({
-      name: other["subtasks"]!, place: "main", order: 200, as: "rows",
+      name: other["subtasks"]!, place: "folded", order: 100, as: "rows", waits: true, says: { one: { zh: "1 个子任务", en: "1 subtask" }, many: { zh: "{n} 个子任务", en: "{n} subtasks" } },
       add: {
         name: { zh: "添加子任务", en: "Add a subtask" }, typed: ({ key }, title, rank) => act(createTask, { title, parent: key, rank }, []),
         chosen: ({ key }, all, rank) => act(moveTask, { tasks: all.map(one => one.key), parent: key, rank }, all.map(one => one.revision)),
@@ -678,13 +680,13 @@ export const taskItem = on.item({
       move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
     }),
     prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
-      name: { zh: "它在等", en: "It waits for" }, place: "beside", order: 100, as: "rows",
+      name: { zh: "它在等", en: "It waits for" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "在等 1 项", en: "waits for 1" }, many: { zh: "在等 {n} 项", en: "waits for {n}" } },
       add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { prerequisites: { add: all.map(one => one.key) } } }, []) },
       move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
     }),
-    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "beside", order: 110, as: "rows" }),
+    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "folded", order: 210, as: "rows", says: { one: { zh: "1 项在等它", en: "1 waits for it" }, many: { zh: "{n} 项在等它", en: "{n} wait for it" } } }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: taskFields.related, place: "beside", order: 120, as: "rows",
+      name: taskFields.related, place: "folded", order: 220, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
       add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { related: { add: all.map(one => one.key) } } }, []) },
     }),
   },
@@ -704,15 +706,11 @@ const metrics: readonly Metric[] = [
   { id: "task.overdue", name: { zh: "逾期的任务", en: "Overdue tasks" }, unit: units.tasks, now: true, how: { zh: "截止日期早于今天而仍未完成的任务。", en: "Open tasks whose due date is before today." } },
 ];
 
-// A declaration without its handler does not compile, so what is still to build stands apart. The piece moves it into the module and removes this.
-
-export const toBuild = { "detail-parts": { settings: [defaultDue] } } as const;
-
 export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  needs: [detailModule], collections: [tasks], reads: [projects],
+  needs: [detailModule], collections: [tasks], reads: [projects], settings: [defaultDue],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
