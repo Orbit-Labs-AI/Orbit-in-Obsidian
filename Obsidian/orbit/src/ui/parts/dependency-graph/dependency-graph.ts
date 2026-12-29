@@ -8,7 +8,7 @@ import { drawCell, entryProps, lastWord, type Row } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { Icon } from "../../icon.ts";
 import { long } from "../../long.ts";
-import type { Opens } from "../../press.ts";
+import { byKeys, type Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { attachTies } from "../../ties.ts";
@@ -322,15 +322,15 @@ export const DependencyGraph = component({
     const what = given ? telling.value : null, { back, goals, loose } = props.value, over = ended.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
     return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small.value }), ref: root, role: "group", "aria-labelledby": given ? label : undefined, style: { blockSize: small.value || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
       !given ? createElement("div", at("empty"), drawCell(say, empty)) : [
-        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0 || small.value && wrongs.value.length > 0, narrow: small.value, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", ...over && { ended: over.words, endedOpen: over.open }, doing: heading }),
+        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0 || small.value && wrongs.value.length > 0, narrow: small.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", ...over && { ended: over.words, endedOpen: over.open }, doing: heading }),
         small.value ? createElement("div", { ...at("rows"), key: "rows" }, narrow()) : createElement("div", {
           ...at("map"), key: "map", "data-map": "", role: "grid", "aria-labelledby": label, "aria-colcount": last.value + 1, onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut, onClick,
           onContextMenu: (event: MouseEvent) => { const at = targetItem(event); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); openMenu(at.dataset.id!, at, event); } },
           onAuxClick: (event: MouseEvent) => { const id = targetItem(event)?.dataset.id; if (event.button === 1 && id !== undefined && !several(id)) openIt(id, true); },
         },
-          wide.value > 0 && createElement("div", { ...at("ends"), "aria-hidden": "true", style: { gridTemplateColumns: tracks.value.css } },
-            createElement("span", null, given.goal.now > 0 && say(WORDS.now)),
-            createElement("span", { style: { gridColumn: `${2 * sheet.value.tracks.length - 1}` } }, say(WORDS.end))),
+          wide.value > 0 && createElement("div", { ...at("ends"), style: { gridTemplateColumns: tracks.value.css } },
+            given.goal.now > 0 && createElement("span", { ...at("now", { active: markNow.value }), role: "button", tabIndex: 0, "aria-pressed": markNow.value, onClick: heading.now, onKeyDown: byKeys(heading.now) }, say(WORDS.now)),
+            createElement("span", { style: { gridColumn: `${2 * sheet.value.tracks.length - 1}` }, "aria-hidden": "true" }, say(WORDS.end))),
           createElement("div", { ...at("scroller"), ref: scroller }, guard(steps.before), plane(), guard(steps.after))),
         what && createElement(Told, { key: "told", what, of: props, doing: tells }),
       ]);

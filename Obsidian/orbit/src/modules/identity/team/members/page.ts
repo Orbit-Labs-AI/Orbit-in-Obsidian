@@ -2,12 +2,11 @@ import { openSettings } from "../../../../contracts/config.ts";
 import { createMember, deleteMember, openCard, people, rosterNote, updateMember, type Member } from "../../../../contracts/identity.ts";
 import { resolveConflict, type Screen, type Stay } from "../../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, fill, h, list, Page, PersonMark, PlainField, popover, SettingIntro, state,
+  ActionRow, AlertBar, asWritten, Button, fill, h, list, Page, PersonMark, PlainField, popover, SettingIntro, state,
   type From, type Surface, type ToolbarAction, type Words,
 } from "../../../../ui/index.ts";
 import { acted, naming } from "../acting.ts";
-import { W as groupWords } from "../groups/words.ts";
-import { W as joinWords } from "../join/words.ts";
+import type { Head } from "../head.ts";
 import type { Directory } from "./list.ts";
 import { usernameOf } from "./naming.ts";
 import { W } from "./words.ts";
@@ -20,8 +19,6 @@ export interface MemberWays {
   /** The one act of the page; nothing before I have joined myself. */
   invite(): { readonly label: Words; readonly icon?: string; readonly tone?: "main" | "quiet" | "danger"; readonly onPress: (from: From) => unknown } | undefined;
   renameMe(me: Member): void;
-  groups(): void;
-  back(): void;
 }
 
 export function memberPage(surface: Surface<Screen, Stay>, members: Directory, ways: MemberWays) {
@@ -98,18 +95,13 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
   const toNote = () => stay.call(openSettings, { setting: rosterNote.id });
 
   return {
-    draw() {
+    draw(head: Head) {
       const note = members.note();
-      const lines = [
-        { id: "identity.add-member", icon: "user-plus", label: W.add, order: 1, onPress: adding },
-        { id: "identity.groups", icon: "users", label: groupWords.title, note: counted(members.groups().length, "个", "group", "groups"), order: 2, onPress: ways.groups },
-        { id: "identity.roster-note", icon: "file-text", label: W.fromNote, note: note ? asWritten(note.path) : W.noNote, order: 3, onPress: toNote },
-      ];
       const act = ways.invite();
       return h(Page, {
-        title: W.title,
-        tools: [{ id: "identity.members.back", icon: "arrow-left", label: joinWords.back, onPress: ways.back }],
-        more: lines,
+        ...head,
+        tools: [{ id: "identity.add-member", icon: "user-plus", label: W.add, onPress: adding }],
+        more: [{ id: "identity.roster-note", icon: "file-text", label: W.fromNote, note: note ? asWritten(note.path) : W.noNote, onPress: toNote }],
         ...act && { act },
       }, [
         note?.trouble && h(AlertBar, { key: "note", tone: "warn", text: fill(note.trouble === "missing" ? W.missing : W.noNames, { path: note.path }), exits: [{ label: W.choose, onPress: toNote }] }),

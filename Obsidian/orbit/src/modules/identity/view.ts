@@ -26,7 +26,6 @@ import {
   component,
   confirm,
   menu,
-  counted,
   Disclosure,
   FailedState,
   fill,
@@ -59,6 +58,8 @@ import { available, colleague } from "./team/devices/devices.ts";
 import type { Waiting } from "./team/folders/keep.ts";
 import { folderSays, W as folderWords } from "./team/folders/words.ts";
 import { groupPage } from "./team/groups/page.ts";
+import type { Head } from "./team/head.ts";
+import { W as groupWords } from "./team/groups/words.ts";
 import type { Directory } from "./team/members/list.ts";
 import { memberPage } from "./team/members/page.ts";
 import { W as memberWords } from "./team/members/words.ts";
@@ -122,16 +123,22 @@ const IdentityPage = component(
     const focusSource = sourceOf(screen.input);
     const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
     const invited = team && focusSource && asked.invitedBy !== undefined ? focusSource : undefined;
-    const mode = state<"home" | "join" | "devices" | "invite" | "members" | "groups">(invited ? "invite" : team && (asked.show === "members" || asked.show === "groups") ? asked.show : "home");
+    const mode = state<string>(invited ? "invite" : team && (asked.show === "members" || asked.show === "groups") ? asked.show : "home");
     const back = () => { mode.value = "home"; };
     const naming = team && joining(surface, team.members, team.suggestion, back);
     const comparing = team && comparison(surface, team.members, back);
     const myself = () => team?.members.list().find(member => member.me);
     const listing = team && memberPage(surface, team.members, {
-      back, maintains: team.maintains, role: team.role, invite: () => myself() ? comparing!.copy() : undefined,
-      renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
+      maintains: team.maintains, role: team.role, invite: () => myself() ? comparing!.copy() : undefined,
+      renameMe: me => { naming!.begin(me); mode.value = "join"; },
     });
-    const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });
+    const grouping = team && groupPage(surface, team.members);
+    /** In a team the people stand beside my own things, each one press away. */
+    const head = (): Head => ({ title: W.title, ...team && { views: { label: W.views, value: mode, options: [
+      { id: "home", label: W.mine },
+      { id: "members", label: memberWords.title, count: team.members.list().filter(member => !member.left).length || undefined },
+      { id: "groups", label: groupWords.title, count: team.members.groups().length || undefined },
+    ] } } });
 
     const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
@@ -385,21 +392,21 @@ const IdentityPage = component(
       const { info, rows, places } = read.value, page = pageSays(info, rows, places);
       const mine = myself();
       if (mode.value === "join" && naming) return naming.draw(mine);
-      if (mode.value === "members" && listing) return listing.draw();
-      if (mode.value === "groups" && grouping) return grouping.draw();
+      if (mode.value === "members" && listing) return listing.draw(head());
+      if (mode.value === "groups" && grouping) return grouping.draw(head());
       if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
-      return h(Page, { title: W.title }, [
-        h(SettingIntro, { key: "lead", text: page.lead }),
+      const unchecked = comparing && info.key ? rows.filter(available).length : 0;
+      return h(Page, { ...head(), ...unchecked > 0 && { tools: [comparing!.tool(unchecked, () => { mode.value = "devices"; })] } }, [
+        page.leads !== null && h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
         folderBar(),
-        !!naming && !!comparing && !!info.key && h(SettingItemRow, { key: "name", name: mine ? asWritten(mine.name) : joinWords.name },
-          h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
-          rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
-        !!team && h(SettingItemRow, { key: "members", name: memberWords.title, beside: counted(team.members.list().filter(member => !member.left).length, "人", "person", "people") },
-          h(Button, { label: memberWords.show, onPress: () => { mode.value = "members"; } })),
+        !!naming && !!info.key && h(SettingItemRow, { key: "name", icon: "user-round", name: joinWords.name, ...mine && { beside: asWritten(mine.name) } },
+          h(ActionRow, { label: joinWords.name }, mine
+            ? h(UnfoldingAction, { icon: "pencil", label: joinWords.change, toward: "start", onPress: () => { naming.begin(mine); mode.value = "join"; } })
+            : h(Button, { label: joinWords.join, tone: "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }))),
         !team && h(
           SettingItemRow,
           { key: "me", id: "me", icon: "user-round", name: W.myName, beside: info.called ? asWritten(info.called) : W.myNameEmpty },
@@ -408,7 +415,7 @@ const IdentityPage = component(
         h(SettingGroup, { key: "devices", name: W.myDevices },
           [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
           page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
-          rows.length === 1 && h(SettingIntro, { text: info.key ? W.oneDeviceHint : W.notYetHint })),
+          rows.length === 1 && h(SettingItemRow, { key: "another", icon: "plus", name: W.anotherDevice, beside: info.key ? W.oneDeviceHint : W.notYetHint })),
         h(SettingGroup, { key: "agents", name: W.localAgentsHead }, page.agents.map(({ id, name, beside, turn }) => h(
           SettingItemRow,
           { key: id, icon: "orbit", name: asWritten(name), ...beside && { beside } },
