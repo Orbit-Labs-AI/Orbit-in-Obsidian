@@ -7,18 +7,26 @@ English | [简体中文](README.zh-CN.md)
 
 ## What stays here
 
-Git sync and Git backup must ask the [guard](../../contracts/guard.ts) before sending files. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. Git exclusions apply even to tracked files. If a file was shared before, ask a maintainer to remove the remote copy and check its history. Holding new edits does not remove old copies.
+Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
 
-A maintainer sets **Additional private folder** with `config.update`: `{"for":"team","set":{"guard.private-folder":""}}`. Use one folder name instead of the empty string to protect it at every depth. The empty string confirms there is no extra name. Until the team explicitly sets a value, Orbit can receive changes but sends nothing. Conflicting names both stay private. Importers must leave an unreadable setting unset.
+In **Sync and backup**, a maintainer can choose **No additional private folders** or enter one name in **Additional private folder**. Matching folders stay private at every depth. **Use default** returns to **not decided** and pauses uploads. A new member can receive changes while waiting. Git automatically checks again when the team’s choice arrives.
 
-Obsidian Sync does not ask Orbit. Exclude the private folders in Obsidian Sync itself, even if Git also backs up the vault.
+To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to add a folder or `null` to reset. A trailing slash from dev.23 is accepted. Leave an unreadable import unset. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
+
+Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
 
 ## Review deletions
 
-More than 100 missing files, or one unexplained deletion from the shared store, pauses deletions in that direction. Other edits continue. Set **Deletion limit** (`guard.deletion-limit`) between 0 and 100. A personal value can lower the team limit but cannot raise it.
+More than 100 missing files in ten minutes, even in smaller batches, pauses deletions in that direction. One unexplained loss of a shared record also pauses deletions. Other edits continue. Set **Deletion limit** (`guard.deletion-limit`) between 0 and 100. The lowest applicable limit wins.
 
-Read `guard.status` to see the setup action and pending batches. Each batch lists the direction, first detection time, reason and up to 100 files, with the source device if known. Increase `offset` by 100 for each further page. In the window, a person can call `guard.deletions` with the reviewed `batch` and `action` set to `confirm` or `restore`. Restore asks Git to copy the surviving version back. The decision applies on the next check only, to those versions only. An agent cannot approve a batch. After a restart the carrier must check again.
+Orbit announces new holds once. Read `guard.status` for `setup`, the list of `held` files and the `waiting` deletion reviews. Each hold gives the path, direction, first detection time, reason, who can act and what to do. A deletion names its source device only when known. Increase `offset` by 100 for each further page per direction.
+
+Only a person in the window can call `guard.deletions` with the reviewed `batch` and `action` set to `confirm` or `restore`. Restore asks Git to copy the surviving version back. A decision covers exact retries until delivery. It expires if the paths, versions, source devices, direction or policy change, or the session ends. An agent cannot approve a batch.
 
 ## Carrier contract
 
-Use the guard module’s `transferGuard` contribution. Call `going` and `coming` with the entire proposed change in each direction, even if empty. Check Git ignores without consulting the index. Supply the surviving version for deletions and mark a record `byOrbit` only for the exact version that Orbit removed. Leave each returned path alone; `restore` reverses the transfer for that path. Check again on `deletionDecided`. No guard means no transfer.
+Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contribution. No guard means no transfer. Ask `privacy(path)` before exposing a path or its contents in a shared record, message or clash. Only `shared` is permission. This query does not change a review.
+
+Call `going` and `coming` with the entire proposed change in each direction, even if empty. Check Git ignores without consulting the index. Pass `ignored: null` on a refused check, a warning on stderr or unreadable rules, including nested `.gitignore` files and `.git/info/exclude`. Install the current lookup with `ignoresChanged`; replace it when rules change and detach it when Git stops. Check again on `policyChanged` and `deletionDecided`. Discard a transfer plan if `generation` changes.
+
+Supply the surviving version for each deletion and the source device when known. For `Orbit/log/`, pass `LogPieces` with the exact removed blobs and the surviving blobs already on the destination, keyed by full path. The store checks each act against intact pieces from that device. A `byOrbit` flag is not proof of compaction. Leave held paths alone; `restore` reverses their transfer. Call `delivered(direction)` only after all approved changes arrive.
