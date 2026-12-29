@@ -7,17 +7,29 @@ import { classifyTarget } from "../../shared/privacy.ts";
 
 export const titleOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "");
 
+export function writingPolicy(context: Context) {
+  const guard = watchPoint(context, transferGuard);
+  return {
+    guard,
+    get sharing() {
+      return context.workspace.kind !== "team" || (guard.now?.privacyReady === true && context.setting(shareWriting));
+    },
+  };
+}
+
+export type WritingPolicy = ReturnType<typeof writingPolicy>;
+
 export class Scope {
   readonly #context: Context;
   readonly #register;
-  readonly #guard;
+  readonly #policy: WritingPolicy;
   readonly #scope;
   revision = 0;
 
-  constructor(context: Context, changed: () => void) {
+  constructor(context: Context, policy: WritingPolicy, changed: () => void) {
     this.#context = context;
     this.#register = watchPoint(context, fileRegister);
-    this.#guard = watchPoint(context, transferGuard);
+    this.#policy = policy;
     let stop: (() => void) | undefined;
     this.#scope = watchPoint(context, noteScope, scope => {
       stop?.();
@@ -27,11 +39,11 @@ export class Scope {
   }
 
   get ready() {
-    return Promise.all([this.#register.ready, this.#guard.ready, this.#scope.ready]);
+    return Promise.all([this.#register.ready, this.#policy.guard.ready, this.#scope.ready]);
   }
 
   get sharing() {
-    return this.#context.workspace.kind !== "team" || this.#context.setting(shareWriting);
+    return this.#policy.sharing;
   }
 
   kind(path: string, bytes = 0) {
@@ -44,7 +56,7 @@ export class Scope {
   apart(path: string, eye: Look = this.#context) {
     if (!this.sharing) return true;
     const workspace = this.#context.workspace;
-    if (pagePrivacy(workspace, path, this.#guard.now) !== "shared") return true;
+    if (pagePrivacy(workspace, path, this.#policy.guard.now) !== "shared") return true;
     const register = this.#register.now, key = register?.keyOf(path, eye);
     return !!key && classifyTarget(workspace, register, key, undefined, eye) !== "shared";
   }

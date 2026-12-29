@@ -347,6 +347,7 @@ export default implement(guardModule, (context, caller) => {
       ...guardOldKindGifts,
       "guard.check": {
       get audit() { return going?.audit; },
+      get privacyReady() { return !context.signal.aborted && current().folder !== null; },
       get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
       mayCreate(path, by) {
         if (privacy(path) === "unknown") return undefined;
