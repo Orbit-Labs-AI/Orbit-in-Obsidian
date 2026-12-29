@@ -62,7 +62,7 @@ export const EditableWord = component({
     changed: ["刚被别人改过", "Somebody else has just changed it"],
     wrong: ["有误，并说明怎样写", "Wrong, with what would be right"],
     long: ["很长的值随句子换行", "A long value wraps with its sentence"],
-    slip: ["浮卡带说明、生效范围与恢复默认", "Slip with explanation, where it counts, and Use default"],
+    slip: ["浮卡带说明、生效范围与恢复默认", "Popover with explanation, where it applies, and Use default"],
   },
 }, ui => {
   const word = createRef<HTMLElement>();

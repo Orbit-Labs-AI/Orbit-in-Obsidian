@@ -4,13 +4,14 @@ import {
 import type { Handoff, Why } from "./agent.ts";
 import type { ContextPacket } from "./context.ts";
 import { noteEdit } from "./docmodel.ts";
-import type { RequestKey } from "./mention.ts";
+import type { RequestKey } from "./ask.ts";
 
 export const ANSWER_LIMIT = 1_000_000;
 const item = text<Key>(400);
 const passage = text(ANSWER_LIMIT);
 
 export const placement = either(
+  shape({ how: one(["turn"]), turn: key("turn") }),
   shape({ how: one(["reply"]), thread: key("thread"), after: orNull(key("comment")) }),
   shape({ how: one(["comment"]), on: either(shape({ item }), shape({ at: text(4_000), since: text(80) })) }),
   shape({
@@ -31,7 +32,7 @@ export const keptWhys = {
   unsafe: { zh: "无法安全地补全这段文字。请复制回答后手动编辑。", en: "Orbit can’t safely complete this text. Copy the answer and edit it by hand." },
   asks: { zh: "由你决定是否用它替换原文", en: "You decide whether it replaces the passage" },
   changed: { zh: "提问之后这段原文已有修改，回答没有写入", en: "The passage has changed since the question, so the answer was not written" },
-  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is not certain any more which passage the question was about, so the answer was not written" },
+  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is no longer certain which passage the question was about, so the answer was not written" },
   gone: { zh: "找不到提问时的那段原文，回答没有写入", en: "The passage of the question can’t be found, so the answer was not written" },
   private: { zh: "回答用到了私密内容，这里别人可能看到，所以没有自动写入；是否写入由你决定", en: "It draws on something private, and others may be able to read this place, so it was not written by itself; you decide" },
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
@@ -105,7 +106,7 @@ export const viewAnswer = operation({
     whole: flag(),
     why: orNull(one(keptWhys)),
     says: orNull(says),
-    how: orNull(one(["reply", "comment", "below", "instead"])),
+    how: orNull(one(["reply", "comment", "below", "instead", "turn"])),
     was: orNull(passage),
     now: orNull(passage),
     over: orNull(passage),

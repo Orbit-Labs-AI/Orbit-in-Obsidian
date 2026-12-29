@@ -4,6 +4,8 @@ import { Icon } from "./icon.ts";
 import type { Line } from "./outline.ts";
 import type { Row } from "./entries.ts";
 
+export const DEEPEST = { wide: 5, slim: 3 } as const;
+
 type Fold = (line: Line<Row>) => void;
 /** The sign to collapse what a line holds. */
 export const foldSign = (line: Line<Row>, fold: Fold): Child => line.open !== null && createElement("span", { class: "orbit orbit-stem-fold", key: "fold", onClick: () => fold(line) }, createElement(Icon, { name: "chevron-right" }));
@@ -18,4 +20,7 @@ export function stem(line: Line<Row>, { fold, picks, chosen, sign }: { readonly 
 /** A part that also carries a style of the stem. */
 export const stemming = <A extends { readonly class: string }>(attributes: A, name: "orbit-stem" | "orbit-stems"): A => ({ ...attributes, class: `${attributes.class} ${name}` });
 /** Which of these have a place in this list. */
-export const stems = ({ folds, picks, signs, slim }: { readonly folds: boolean; readonly picks: boolean; readonly signs: boolean; readonly slim: boolean }) => ({ "data-folds": folds ? "" : undefined, "data-picks": picks ? "" : undefined, "data-signs": signs ? "" : undefined, "data-slim": slim ? "" : undefined });
+export const stems = ({ folds, picks, signs, slim }: { readonly folds: boolean; readonly picks: boolean; readonly signs: boolean; readonly slim: boolean }, style: Record<string, string>) => ({
+  "data-folds": folds ? "" : undefined, "data-picks": picks ? "" : undefined, "data-signs": signs ? "" : undefined, "data-slim": slim ? "" : undefined,
+  style: { ...style, "--orbit-deepest": slim ? DEEPEST.slim : DEEPEST.wide },
+});

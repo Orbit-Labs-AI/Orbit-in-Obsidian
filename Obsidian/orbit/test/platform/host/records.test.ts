@@ -35,7 +35,7 @@ test("the store cannot open itself on timeout, and checking again observes the r
 });
 
 test("the default filter, paused Sync, excluded records and missing status at rest need no prompt", { tags: ["obsidian-sync.first-start-wait"] }, async () => {
-  for (const options of [{ allowTypes: [] }, { pause: true }, { ignoreFolders: ["Orbit"] }, { error: true }, {}]) {
+  for (const options of [{ allowTypes: [] }, { pause: true }, { ignoreFolders: ["Orbit-Ob"] }, { error: true }, {}]) {
     const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ...options });
     if (!Object.keys(options).length) delete f.instance.getStatus;
     const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app: f.app, clock });
@@ -90,7 +90,7 @@ test("the same open host checks the current carrier before counting a held or ar
   f.instance.vaultId = "first";
   f.instance.server = { isConnected: () => true, perFileMax: 100 };
   f.instance.syncStatus = "Fully synced";
-  f.pushServerFile("Orbit/" + piece.path, "{}\n");
+  f.pushServerFile("Orbit-Ob/" + piece.path, "{}\n");
   assert.equal(records.kind, "obsidian-sync");
   assert.equal(records.carries(piece.path, 3).yes, false);
   f.instance.setSyncType("unsupported", true);
@@ -109,9 +109,9 @@ test("only the host translates a log name to the vault path used in Sync", { tag
   const records = forRecords({ ...sync, kind: "obsidian-sync", most: 100, nudge() {} });
   const sum = sha256Hex("{}\n").slice(0, 20);
   const piece = { path: "log/dev1/abc123456789-1-1." + sum + ".jsonl", bytes: 3, sum };
-  f.pushServerFile("Orbit/" + piece.path, "{}\n", { folder: false });
+  f.pushServerFile("Orbit-Ob/" + piece.path, "{}\n", { folder: false });
   assert.equal(records.arrived(piece), "yes");
-  f.instance.filter.ignoreFolders = ["Orbit/log"];
+  f.instance.filter.ignoreFolders = ["Orbit-Ob/log"];
   assert.equal(records.carries(piece.path, 3).yes, false);
   assert.notEqual(records.arrived(piece), "yes");
   sync.dispose();

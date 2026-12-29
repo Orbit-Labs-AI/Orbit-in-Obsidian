@@ -140,12 +140,12 @@ async function readOrbitTree(session: OrbitAppSession): Promise<Map<string, stri
       if (!(await adapter.exists(dir))) return;
       const listed = await adapter.list(dir);
       for (const file of listed.files) {
-        const rel = file.startsWith("Orbit/") ? file.slice("Orbit/".length) : file;
+        const rel = file.startsWith("Orbit-Ob/") ? file.slice("Orbit-Ob/".length) : file;
         out.push([rel, await adapter.read(file)]);
       }
       for (const sub of listed.folders) await walk(sub);
     };
-    await walk("Orbit");
+    await walk("Orbit-Ob");
     return out;
   });
   return new Map(pairs);
@@ -155,7 +155,7 @@ async function injectOrbitFiles(session: OrbitAppSession, files: readonly (reado
   await session.host.eval(async (entries: readonly (readonly [string, string])[]) => {
     const { vault } = (globalThis as any).app;
     for (const [rel, body] of entries) {
-      const full = "Orbit/" + rel;
+      const full = "Orbit-Ob/" + rel;
       const parts = full.split("/");
       for (let i = 1; i < parts.length; i += 1) {
         const dir = parts.slice(0, i).join("/");

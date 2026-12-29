@@ -1,3 +1,4 @@
+import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import {
   excludedFolders,
   watchedFolders,
@@ -202,7 +203,7 @@ export function judgeScope(
     return { reads: false, why: "excluded", setting: excludedFolders.id };
   }
 
-  if (root === "orbit") {
+  if (isOrbitRoot(root)) {
     return { reads: false, why: "excluded", setting: null };
   }
 

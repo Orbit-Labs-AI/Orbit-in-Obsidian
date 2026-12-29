@@ -11,19 +11,21 @@ export const TextField = component({
     value: s.bound(s.text()),
     problem: s.optional(s.words()),
     placeholder: s.optional(s.words()),
+    /** As large as the title it becomes: the name of a new thing. Its label stands in the line until something is typed. */
+    size: s.preset(s.choice("text", "title"), "text"),
     /** The first thing the member will want to write into. */
     first: s.preset(s.flag(), false),
   },
   words: {},
   role: "textbox",
   keys: [],
-  states: { rest: ["平时", "At rest"], wrong: ["内容有误，写明原因", "Wrong, with the reason"] },
-}, ui => ({ label, value, problem, placeholder, first }) =>
-  createElement("div", ui.at(undefined, { wrong: Boolean(problem) }),
-    createElement("label", { ...ui.at("label"), for: ui.id("input") }, ui.say(label)),
+  states: { rest: ["平时", "At rest"], title: ["给新的一项起名，和标题一样大", "Names a new thing, as large as a title"], wrong: ["内容有误，写明原因", "Wrong, with the reason"] },
+}, ui => ({ label, value, problem, placeholder, size, first }) =>
+  createElement("div", ui.at(undefined, { size, wrong: Boolean(problem) }),
+    createElement("label", { ...ui.at("label"), for: ui.id("input"), "data-unseen": size === "title" ? "" : undefined }, ui.say(label)),
     createElement("input", {
       ...ui.at("input"), id: ui.id("input"), type: "text", autocomplete: "off", value: value.value,
-      placeholder: placeholder && ui.say(placeholder), "data-first": first ? "" : undefined,
+      placeholder: ui.say(placeholder ?? (size === "title" ? label : ["", ""])) || undefined, "data-first": first ? "" : undefined,
       "aria-invalid": problem ? true : undefined, "aria-describedby": ui.id("problem"),
       onInput: event => { value.value = event.currentTarget.value; },
     }),
