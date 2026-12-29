@@ -211,7 +211,7 @@ export const start = operation({
 });
 
 export const stop = operation({
-  id: "transfer.stop", feature: "transfer.import-records", does: "reach", agent: "asks", uses: [oldVersion],
+  id: "transfer.stop", feature: "transfer.import-records", does: "reach", agent: "may", uses: [oldVersion],
   name: { zh: "停止接管", en: "Stop bringing things over" },
   what: { zh: "结束正在进行的接管，以后也不再自动接管旧版里新写的内容。已经接管的都保留。", en: "Ends the run and no longer brings over by itself what the old version still writes. What has come over stays." },
   input: shape({}), output: shape({}),
@@ -227,7 +227,7 @@ export const listRemarks = operation({
 });
 
 export const updateRemark = operation({
-  id: "transfer.update-remark", feature: "transfer.quarantine-unreadable-note", does: "write", silent: true, agent: "asks",
+  id: "transfer.update-remark", feature: "transfer.quarantine-unreadable-note", does: "write", silent: true, agent: "may",
   name: { zh: "标记为已处理", en: "Leave it as it is" },
   what: { zh: "看过了，不需要再提醒；旧文件不变。", en: "It has been looked at and is not shown again. The old file stays as it is." },
   input: shape({ remark }), writes: [writes(remarks, { fields: ["settled"] })],

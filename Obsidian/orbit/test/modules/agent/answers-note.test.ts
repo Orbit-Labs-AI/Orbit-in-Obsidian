@@ -271,6 +271,51 @@ test("one press takes the answer back out of the note and leaves what was typed 
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
 
+const FEES = "Twelve boats lie in the harbour, and nine of them pay.";
+const feesNote = "# Harbour fees\n\n" + FEES + "\n";
+
+test("Undo after a heading edit leaves the heading and the passage, and a second press does nothing", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.notes.files.set(NOTE, feesNote);
+  const sent = await desk.askNote("below", FEES), { request } = sent.ask;
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(request, desk.orbit.me));
+  assert.ok(undo);
+  desk.notes.outside(NOTE, desk.text.replace("fees", "fees of May"));
+  await desk.soon(undo(desk.orbit.press()));
+  assert.equal(desk.became(sent)?.state, "undone");
+  await assert.rejects(desk.soon(undo(desk.orbit.press())), refused("no-answer"));
+  assert.equal(desk.text, feesNote.replace("fees", "fees of May"));
+  assert.equal(await desk.soon(desk.answering.undoing(request, desk.orbit.me)), null);
+});
+
+const changesAtEnd: readonly (readonly [string, (text: string) => string, string?])[] = [
+  ["the passage was too short to keep the same place", text => text, LINE],
+  ["the answer was edited", text => text.replace(TEXT, "Nine boats.")],
+  ["the answer disappeared", text => text.replace(TEXT, "")],
+  ["the answer was copied", text => text + "\n" + TEXT + "\n"],
+  ["a matching passage and answer follow a person's edit", text => text.replace(TEXT, "Nine boats.") + "\n" + FEES + "\n\n" + TEXT + "\n"],
+  ["the original passage was removed", text => text.replace(FEES + "\n\n", "")],
+  ["a heading was removed", text => text.slice(text.indexOf(FEES))],
+  ["a paragraph was added before the passage", text => text.replace(FEES, "A new paragraph.\n\n" + FEES)],
+];
+for (const [what, change, passage = FEES] of changesAtEnd) test(`Undo leaves the note and the placed record alone when a heading changed and ${what}`, { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.notes.files.set(NOTE, feesNote.replace(FEES, passage));
+  const sent = await desk.askNote("below", passage), { request } = sent.ask;
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(request, desk.orbit.me)), revision = desk.became(sent)!.$.revision;
+  assert.ok(undo);
+  const now = change(desk.text.replace("fees", "fees of May"));
+  desk.notes.outside(NOTE, now);
+  desk.notes.meanwhile = moment => assert.notEqual(moment, "decided");
+  await assert.rejects(desk.soon(undo(desk.orbit.press())), /can no longer identify the exact answer/);
+  assert.equal(desk.text, now);
+  assert.equal(desk.became(sent)?.state, "placed");
+  assert.equal(desk.became(sent)!.$.revision, revision);
+  assert.equal(await desk.soon(desk.answering.undoing(request, desk.orbit.me)), null);
+});
+
 for (const tracked of [true, false]) test(`Undo at the end of a changed note requires continuity (tracked: ${tracked})`, { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open(), before = "# Delta\n\nTwelve boats.\n\n" + LINE;
   desk.notes.files.set(NOTE, before);
