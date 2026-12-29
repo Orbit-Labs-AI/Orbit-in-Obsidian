@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { choose, deleteConsent, exchanges, updateServer } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, deleteConsent, exchanges, updateServer } from "../../../src/contracts/model.ts";
 import { rankers, vectorMakers, type Asking, type Ranker, type VectorMaker } from "../../../src/contracts/search.ts";
 import type { NetAnswer, NetResponse } from "../../../src/contracts/services.ts";
 import { alike, meaningOf } from "../../kit/model-server.ts";
@@ -29,6 +29,51 @@ async function opened(t: TestContext, { model = EMBEDS, ranks = "bge-reranker-v2
   return { ...it, asking, bodies, maker: got.maker!, me, ranker: got.ranker!, ranking, server, stand: it.server, twist, vectors };
 }
 const near = (a: Int8Array, b: readonly number[]) => alike([...a], b) / Math.hypot(...a);
+
+test("Google search needs its own consent and payer, never sends a stale passage and accounts for batch input", { tags: ["model.search-models", "model.disclosure", "model.usage"] }, async t => {
+  const it = await openOwn(t), { me } = it.here.orbit;
+  const asks: string[] = [];
+  const say = (value: object) => ({ status: 200, headers: { "content-type": "application/json" }, body: new TextEncoder().encode(JSON.stringify(value)) });
+  it.web.setHandler(async ({ url, headers, body }) => {
+    const { origin, pathname } = new URL(url);
+    strictEqual(origin, "https://generativelanguage.googleapis.com");
+    strictEqual(headers?.["x-goog-api-key"], "synthetic-google-account");
+    if (pathname === "/v1beta/models") return say({ models: [{ name: "models/gemini-embedding-2" }] });
+    asks.push(pathname);
+    const sent = JSON.parse(String(body));
+    if (pathname === "/v1beta/models/gemini-embedding-2:batchEmbedContents") {
+      deepStrictEqual(sent.requests.map((row: { content: { parts: unknown[] } }) => row.content.parts), [[{ text: "title: none | text: train" }], [{ text: "title: none | text: lake" }]]);
+      return say({ embeddings: [{ values: [1, 0] }, { values: [0, 1] }], usageMetadata: { promptTokenCount: 44 } });
+    }
+    strictEqual(pathname, "/v1beta/decisions");
+    strictEqual(sent.model, "gemini-decision-1");
+    deepStrictEqual(JSON.parse(sent.input), { search: "trip", finds: { find0: "train", find1: "lake" } });
+    strictEqual(sent.questions.find0.type, "noul");
+    strictEqual(sent.questions.find0.criteria, undefined);
+    return say({ answers: { find1: { noul: 0.1 }, find0: { noul: 0.95 } }, usage: { total_tokens: 120 } });
+  });
+  const { account } = await it.world.finish(it.got.entry!.connect({ provider: "google", label: "Trial", key: "synthetic-google-account" }, { caller: me, press: it.here.orbit.press() }));
+  await it.press(chooseAccount, { account });
+  const got: { maker?: VectorMaker; ranker?: Ranker } = {};
+  me.items(vectorMakers, ([one]) => { if (one) void one.load().then(value => { got.maker = value; }); });
+  me.items(rankers, ([one]) => { if (one) void one.load().then(value => { got.ranker = value; }); });
+  await it.until(() => !!got.maker && !!got.ranker, "search services");
+  const asking = (seal: string, allow = true) => ({ seal, leaves: () => allow, signal: new AbortController().signal });
+  const vectors = await it.use("google/gemini-embedding-2", "vectors");
+  strictEqual(vectors.here, false);
+  ok(vectors.disclosure.en.includes("search"));
+  await it.press(choose, { work: "ranking", model: "google/gemini-decision-1" });
+  strictEqual((await it.ask({ work: "ranking" })).blocked?.why, "consent");
+  const ranking = await it.agree("ranking");
+  await rejects(it.world.finish(got.maker!.make(["private"], "passages", asking(vectors.seal, false))));
+  strictEqual(asks.length, 0);
+  const made = await it.world.finish(got.maker!.make(["train", "lake"], "passages", asking(vectors.seal)));
+  deepStrictEqual(made.map(v => [...v]), [[127, 0], [0, 127]]);
+  const scores = await it.world.finish(got.ranker!.rank("trip", ["train", "lake"], asking(ranking.seal)));
+  deepStrictEqual(scores, [0.95, 0.1]);
+  await it.settle();
+  deepStrictEqual(it.rows().filter(row => row.read > 0).map(row => [row.read, row.cost, row.counted]).sort((a, b) => Number(a[0]) - Number(b[0])), [[44, 9, true], [120, 12, true]]);
+});
 
 test("each text gets its own vector whatever the order of the answer, and the request counts with its tokens and no price", { tags: ["model.search-models", "model.own-server", "model.usage"] }, async t => {
   const it = await opened(t), texts = ["Whales rest.", "A storm.", "望远镜可以借用。"], before = it.rows().length;

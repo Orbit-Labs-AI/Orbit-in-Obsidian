@@ -51,7 +51,7 @@ export type WorkerModelApi =
   | "mistral-conversations";
 
 /** What search asks a model: one question and one answer in JSON, without a worker in between. */
-export type SearchModelApi = "openai-embeddings" | "rerank" | "typesafe-system-one";
+export type SearchModelApi = "openai-embeddings" | "rerank" | "typesafe-system-one" | "google-embeddings" | "google-decisions";
 export type ModelApi = WorkerModelApi | SearchModelApi;
 
 export type WorkerModelMethod = "api-key" | "plan" | "none";

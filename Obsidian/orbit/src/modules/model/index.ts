@@ -102,7 +102,7 @@ export default implement(modelModule, async context => {
     return { all, catalogue };
   };
   const listed = async ({ work }: { readonly work?: Work | null | undefined }) => {
-    const [all, catalogue] = await Promise.all([sources(), work === "vectors" ? unlisted : catalogueOr()]);
+    const [all, catalogue] = await Promise.all([sources(), work && work !== "answers" ? unlisted : catalogueOr()]);
     return { all, catalogue: "why" in catalogue ? unlisted : catalogue, unread: "why" in catalogue ? catalogue : null };
   };
   const refuse = (code: string, says: Words): never => { throw new Refusal(code, says); };

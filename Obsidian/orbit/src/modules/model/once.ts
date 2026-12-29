@@ -2,7 +2,7 @@ import type { Asking } from "../../contracts/search.ts";
 import type { SearchModelApi } from "../../contracts/door.ts";
 import { Refusal } from "../../kernel/index.ts";
 import type { OwnDoor } from "./door.ts";
-import type { SearchWork } from "./search-models.ts";
+import { searchTerms, type SearchWork } from "./search-models.ts";
 
 const utf8 = new TextEncoder();
 export const unusable = () => new Refusal("broken", { zh: "模型给出的回应无法使用。", en: "What the model answered can't be used." });
@@ -10,8 +10,8 @@ export const unusable = () => new Refusal("broken", { zh: "模型给出的回应
 /** One question to a model that answers in one piece, through the same door, consent and count as every answer of AlphainO. */
 export async function askOnce<T>(
   door: OwnDoor, work: SearchWork, { seal, signal, leaves }: Asking,
-  ask: (model: string) => { readonly api: SearchModelApi; readonly body: object },
-  read: (said: unknown, model: string) => { readonly value: T; readonly tokens: number | null },
+  ask: (model: string, api: SearchModelApi) => object,
+  read: (said: unknown, model: string, api: SearchModelApi) => { readonly value: T; readonly tokens: number | null },
 ): Promise<T> {
   const exchangeId = crypto.randomUUID(), end = Promise.withResolvers<void>(), decoder = new TextDecoder();
   let text = "";
@@ -27,14 +27,14 @@ export async function askOnce<T>(
     },
   });
   try {
-    const { handle, model } = answer.route, name = model.slice(model.indexOf("/") + 1), { api, body: asked } = ask(name), body = JSON.stringify(asked);
+    const { handle, model } = answer.route, { name, api, input } = searchTerms(work, model), body = JSON.stringify(ask(name, api));
     answer.take({ kind: "send", callId: exchangeId, exchangeId, handle, model, api, headers: {}, body, bytes: utf8.encode(body).byteLength }, async () => () => leaves() ? body : null);
     await end.promise;
     let said: unknown;
     try { said = JSON.parse(text + decoder.decode()); } catch { throw unusable(); }
-    const { value, tokens } = read(said, name);
+    const { value, tokens } = read(said, name, api);
     if (tokens) answer.take({
-      kind: "used", callId: exchangeId, exchangeId, usage: { status: "known", read: tokens, reread: 0, cacheWrite: 0, written: 0, thinking: 0, costMicrodollars: null },
+      kind: "used", callId: exchangeId, exchangeId, usage: { status: "known", read: tokens, reread: 0, cacheWrite: 0, written: 0, thinking: 0, costMicrodollars: input ? Math.ceil(input * tokens) : null },
       evidence: { streamComplete: true, producedText: false, producedThinking: false, producedToolCall: false, stopReason: "stop" },
     });
     return value;
@@ -45,5 +45,5 @@ export async function askOnce<T>(
 export function tokensIn(usage: unknown): number | null {
   if (typeof usage !== "object" || usage === null) return null;
   const all = usage as Readonly<Record<string, unknown>>;
-  return [all.total_tokens, all.input_tokens, all.prompt_tokens].find((one): one is number => typeof one === "number" && Number.isSafeInteger(one) && one > 0) ?? null;
+  return [all.total_tokens, all.input_tokens, all.prompt_tokens, all.promptTokenCount].find((one): one is number => typeof one === "number" && Number.isSafeInteger(one) && one > 0) ?? null;
 }

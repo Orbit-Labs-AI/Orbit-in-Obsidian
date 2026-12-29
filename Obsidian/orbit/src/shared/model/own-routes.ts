@@ -34,4 +34,4 @@ export const searchRoutes = {
   rerank: asking("rerank", "/rerank", body => only(body, ["model", "query", "documents"]) && isText(body.query) && someTexts(body.documents)),
   "typesafe-system-one": asking("typesafe-system-one", "/systemone", body => only(body, ["model", "state", "questions"])
     && only(body.state, ["search", "finds"]) && isText(body.state.search) && someTexts(body.state.finds) && isPart(body.questions)),
-} as const satisfies Readonly<Record<SearchModelApi, (address: string) => ProviderRoute<SearchModelApi>>>;
+} as const;

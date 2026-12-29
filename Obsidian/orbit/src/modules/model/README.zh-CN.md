@@ -44,7 +44,9 @@ await answer.close();
 
 在电脑上，本人可以添加自己的模型服务（`model.servers`、`model.create-server`、`model.update-server`、`model.delete-server`、`model.check-server`），如 Ollama、LM Studio、vLLM 或 llama.cpp。本机或私有网络地址可以使用 `http`，互联网地址必须使用 `https`（[address.ts](address.ts)）。不需要密钥的服务使用自己的无密钥账号（`method: "none"`）；需要密钥的服务在 `auth` 中将密钥绑定到该服务地址。自己的模型服务通过 `auth.other-ways` 进入 `auth.list-ways`。由于 Orbit 不知道它们的价格，每月费用上限不覆盖它们，同意说明也会写明这一点。
 
-搜索模型（`work: "vectors"` 和 `work: "ranking"`）只从本人的模型服务中选择（[search-models.ts](search-models.ts)），在选定并按账号、模型和用途同意前保持关闭，并经由同一发送入口和用量记账发送（[once.ts](once.ts)）。`model.vectors`（[vectors.ts](vectors.ts)）提供 `search.vectors`（`/embeddings`，量化为 `int8`，并按模型说明加上查询与段落前缀），`model.ranker`（[rank.ts](rank.ts)）提供 `search.rankers`（`/rerank` 以及面向 Jev 等决策模型的 `/systemone`）。两者都在文字发出前最后一刻再次核对同意和调用方的 `leaves()` 检查。
+搜索模型分为两类：[向量模型](vectors.ts)负责按语义查找，[排序模型](rank.ts)负责调整结果顺序。两者分别选择，按账号和用途单独授权。选择并同意之前不会发送内容。电脑上可以使用自己的模型服务（`/embeddings`、`/rerank` 或 `/systemone`）。连接 Google API 账号后，也可以分别选用 Gemini Embedding 2 和 Gemini Decision 1。向量模型接收允许检索的段落和查询内容，排序模型接收查询和最多 20 条候选摘要。使用免费额度时，Google 可能使用输入内容改进产品。远程检索不发送私密或排除在外的段落。
+
+两种方式都经过[模型服务](once.ts)，在发送前再次核对授权和调用方的 `leaves()` 条件。使用 Google 时，Orbit 先从每月限额中预留预计输入费用，再按返回的用量和[标准文本价格](https://ai.google.dev/gemini-api/docs/pricing)估算开销。价格核对日期为 2026 年 12 月 29 日，实际费用以服务商账单为准。
 
 ## “Agent”设置页
 

@@ -11,8 +11,10 @@ interface Habit {
 }
 const plain: Habit = { question: text => text, passage: text => text };
 /** What the makers of these models say about how they want to be asked (library/survey/search.md, opened on 29 December 2026). All others get the plain words. */
+const gemini: Habit = { question: text => `task: search result | query: ${text}`, passage: text => `title: none | text: ${text}` };
 const habits: readonly (readonly [RegExp, Habit])[] = [
-  [/embeddinggemma/i, { question: text => `task: search result | query: ${text}`, passage: text => `title: none | text: ${text}`, short: 256 }],
+  [/gemini-embedding-2$/i, gemini],
+  [/embeddinggemma/i, { ...gemini, short: 256 }],
   [/qwen3-embedding/i, { question: text => `Instruct: Find the passages in my notes that answer the question\nQuery: ${text}`, passage: text => text, short: 256 }],
   [/(?:^|[/_-])e5-/i, { question: text => `query: ${text}`, passage: text => `passage: ${text}` }],
 ];
@@ -43,8 +45,19 @@ export const vectorMaker = (door: () => OwnDoor): VectorMaker => ({
     const { question, passage, short = 0 } = habitOf(model);
     return digest(JSON.stringify([1, destination, model, question(""), passage(""), short]));
   },
-  make: (texts, of, asking) => askOnce(door(), "vectors", asking, model => {
-    const habit = habitOf(model);
-    return { api: "openai-embeddings", body: { model, input: texts.map(of === "question" ? habit.question : habit.passage), encoding_format: "float" } };
-  }, (said, model) => ({ value: vectorsIn(said, texts.length, habitOf(model).short), tokens: tokensIn((said as { readonly usage?: unknown } | null)?.usage) })),
+  make: (texts, of, asking) => askOnce(door(), "vectors", asking, (model, api) => {
+    const habit = habitOf(model), input = texts.map(of === "question" ? habit.question : habit.passage);
+    if (api === "google-embeddings") {
+      return { requests: input.map(text => ({ model: "models/" + model, content: { parts: [{ text }] }, outputDimensionality: 768 })) };
+    }
+    return { model, input, encoding_format: "float" };
+  }, (said, model, api) => {
+    if (api === "google-embeddings") {
+      const batch = said as { embeddings?: { values?: unknown }[]; usageMetadata?: unknown } | null;
+      if (!Array.isArray(batch?.embeddings)) throw unusable();
+      const data = batch.embeddings.map((one, index) => ({ index, embedding: one?.values }));
+      return { value: vectorsIn({ data }, texts.length, undefined), tokens: tokensIn(batch.usageMetadata) };
+    }
+    return { value: vectorsIn(said, texts.length, habitOf(model).short), tokens: tokensIn((said as { readonly usage?: unknown } | null)?.usage) };
+  }),
 });

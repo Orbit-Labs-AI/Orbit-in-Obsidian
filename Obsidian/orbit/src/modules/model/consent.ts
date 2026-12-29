@@ -1,7 +1,7 @@
 import type { Blocked, consents, Terms } from "../../contracts/model.ts";
 import { digest, type Of, type Words } from "../../kernel/index.ts";
 import { isOwn } from "../../shared/model/server.ts";
-import { ownNotice, staysHere } from "./notice.ts";
+import { disclosureFor, ownNotice, staysHere } from "./notice.ts";
 import { blockedBy, dearestOf, idOf, type Plan } from "./selection.ts";
 
 type Read = NonNullable<Of<typeof consents.fields.read>>;
@@ -21,7 +21,7 @@ const cares: Readonly<Record<string, Words>> = {
   google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
 };
 
-function disclosureOf({ model: { name, provider }, payer: { label }, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
+function disclosureOf({ work, model: { name, provider }, payer: { label }, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
   const place = destination.replace("https://", ""), care = cares[provider];
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
@@ -30,6 +30,13 @@ function disclosureOf({ model: { name, provider }, payer: { label }, providerNam
   const en = known
     ? `Each token is a small piece of text. A million tokens cost about $${price.read} to read and $${price.written} to write${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
     : "Orbit knows no price for it, so the limit for a month doesn't cover it.";
+  if (work !== "answers") {
+    const { what, then } = disclosureFor[work](false);
+    return {
+      zh: `${what.zh}会发送到 ${providerName} 的 ${name}（${place}）。${then.zh}由“${label}”付费，每 100 万个输入 Token 约 ${price.read} 美元。${care?.zh ?? ""}`,
+      en: `${what.en} go to ${providerName} for ${name} (${place}).${then.en} “${label}” pays about $${price.read} per million input tokens.${care?.en ?? ""}`,
+    };
+  }
   return {
     zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费。${zh}${care?.zh ?? ""}`,
     en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays. ${en}${care?.en ?? ""}`,

@@ -53,7 +53,7 @@ export const providers: readonly Provider[] = [
     plan: plan("ChatGPT 订阅", "ChatGPT subscription", "not-registered", notRegistered("OpenAI")),
   },
   {
-    id: "google", name: "Google", address: "https://generativelanguage.googleapis.com", begins: ["AIza"],
+    id: "google", name: "Google", address: "https://generativelanguage.googleapis.com", begins: ["AIza", "AQ."],
     list: { path: "/v1beta/models?pageSize=1", holds: "models" },
     signIn: key => ({ "x-goog-api-key": key }), refuses: (status, body) => status === 401 || status === 400 && body.includes("API_KEY_INVALID"),
     plan: plan("Google AI Ultra 订阅", "Google AI Ultra subscription", "not-registered", notRegistered("Google")),
