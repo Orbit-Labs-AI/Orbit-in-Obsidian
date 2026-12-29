@@ -1,9 +1,9 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type State } from "../../component.ts";
 import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
-import { drawCell, entryProps, isNothing, type Entries, type Row } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, type Entries, type Fact, type Row } from "../../entries.ts";
 import { hint, isCut } from "../../hint.ts";
-import { needing, TEXT_PX } from "../../needs.ts";
+import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
 import { standing } from "../../outline.ts";
 import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
@@ -131,4 +131,4 @@ export const List = component({
 
 export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
-export const list = <T>(props: ListProps<T>): Child => createElement(List, props as unknown as ListProps<Row>);
+export const list = <T, const F extends readonly Fact<T>[] = readonly Fact<T>[]>(props: Omit<ListProps<T>, "facts"> & { readonly facts: F & CheckedFacts<T, F> }): Child => createElement(List, props as unknown as ListProps<Row>);

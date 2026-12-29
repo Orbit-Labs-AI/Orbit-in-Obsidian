@@ -154,6 +154,7 @@ export const Dialog = component({
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
+    if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current.offsetHeight > box.peek().height + 24) stand();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
   let short = false, carried: number | null = null, reason = 0, about = "";

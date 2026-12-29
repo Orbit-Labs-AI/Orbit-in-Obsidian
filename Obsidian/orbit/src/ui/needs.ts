@@ -1,8 +1,9 @@
 import type { RefObject } from "preact";
 import { state, type Live } from "./component.ts";
-import type { Fact, Row } from "./entries.ts";
+import { assertFacts, type Fact, type Row } from "./entries.ts";
 import type { Host } from "./host.ts";
 import type { Life } from "./life.ts";
+import type { NonEmptyWords } from "./words.ts";
 
 /** The letters of a page where nobody has changed the size of the text: what is given in pixels is meant for them. */
 export const TEXT_PX = 14;
@@ -13,8 +14,14 @@ export type Needs = {
   measure(): void;
 };
 
+/** The facts as their owner wrote them, each with words that are not blank in either language. */
+export type CheckedFacts<T, F extends readonly Fact<T>[]> = {
+  readonly [I in keyof F]: F[I] extends Fact<T> ? Omit<F[I], "name"> & { readonly name: NonEmptyWords<F[I]["name"]> } : F[I];
+};
+
 /** Columns take no more than their entries need, so the name gets the rest. They only grow while one scrolls, and begin anew in another language. */
 export function needing({ life, host }: { readonly life: Life; readonly host: Host }, root: RefObject<HTMLElement | null>, em: Live<number>, facts: () => readonly Fact<Row>[], more = 0): Needs {
+  assertFacts(facts(), "needs.facts");
   const needs = state<Readonly<Record<string, number>>>({});
   life.effect(() => { host.language.value; needs.value = {}; });
   return {
