@@ -168,17 +168,17 @@ test("measured-time shares keep every discovered case exactly once for five to t
   for (let count = 5; count <= 13; count += 1) {
     const shares = planShares(cases, count);
     assert.equal(shares.length, count);
-    assert.deepEqual(keys(shares.flatMap(share => share.cases)), all);
-    assert.ok(shares.every(share => share.cases.length > 0));
+    assert.deepEqual(keys(shares.flatMap((share: { cases: readonly { file: string; part: string | null }[] }) => share.cases)), all);
+    assert.ok(shares.every((share: { cases: readonly unknown[] }) => share.cases.length > 0));
   }
   assert.deepEqual(shareCounts, { linux: 13, windows: 4 });
   const allShares = planShares(cases, shareCounts.linux);
   for (const share of allShares) assert.ok(stepMinutes(share.seconds) <= 5, "share " + share.index + " exceeds 5 min");
-  const rehearsal = cases.filter(one => timingOf(one).rehearsal);
+  const rehearsal = cases.filter((one: { file: string; part: string | null }) => timingOf(one).rehearsal);
   assert.equal(rehearsal.length, 11);
   const chosen = new Set(keys(allShares[rehearsalShare - 1]!.cases));
   for (const one of rehearsal) assert.ok(chosen.has(key(one)), key(one));
-  const person = cases.find(one => one.file === "test/e2e/person.app.check.ts");
+  const person = cases.find((one: { file: string; part: string | null }) => one.file === "test/e2e/person.app.check.ts");
   assert.ok(person && timingOf(person).seconds === 125.3);
   const marked = windowsCases(cases);
   assert.ok(marked.length >= 45 && marked.length <= 60, String(marked.length));
@@ -198,7 +198,7 @@ test("measured-time shares keep every discovered case exactly once for five to t
     "test/ui/shell/obsidian.app.check.ts#restart",
   ]) assert.ok(keys(marked).includes(wanted), wanted);
   const subset = planShares(marked, shareCounts.windows);
-  assert.deepEqual(keys(subset.flatMap(share => share.cases)), keys(marked));
+  assert.deepEqual(keys(subset.flatMap((share: { cases: readonly { file: string; part: string | null }[] }) => share.cases)), keys(marked));
   for (const share of subset) assert.ok(stepMinutes(share.seconds) <= 5, "windows share " + share.index);
   const windowsChosen = new Set(keys(subset[shareCounts.windows - 1]!.cases));
   for (const one of rehearsal) assert.ok(windowsChosen.has(key(one)), key(one));
@@ -228,14 +228,14 @@ test("workflow settings choose shares and limits for try, package and package-al
   assert.equal(trying.app_step_timeout, 5);
   assert.equal(3 + trying.installer_os.length * 4 * 2 + trying.app_job_timeout + trying.app_job_timeout * 2, 32);
   const pkg = workflowSettings("ci/package");
-  assert.equal(pkg.app_jobs.filter(job => job.os === "ubuntu-latest").length, 13);
-  assert.equal(pkg.app_jobs.filter(job => job.os === "windows-latest").length, 4);
+  assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 13);
+  assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, 4);
   assert.deepEqual(pkg.installer_os, ["windows-latest", "ubuntu-latest"]);
   assert.equal(pkg.app_job_timeout, 10);
   assert.equal(pkg.app_step_timeout, 8);
   const all = workflowSettings("ci/package-all");
-  assert.equal(all.app_jobs.filter(job => job.os === "ubuntu-latest").length, 13);
-  assert.equal(all.app_jobs.filter(job => job.os === "windows-latest").length, 13);
+  assert.equal(all.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 13);
+  assert.equal(all.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, 13);
   assert.throws(() => parseShard("0/10"), /--shard/);
   assert.throws(() => parseShard("11/10"), /--shard/);
 });
