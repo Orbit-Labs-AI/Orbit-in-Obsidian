@@ -77,9 +77,9 @@ export default implement(docmodelModule, context => {
   /** For whoever writes. `mayWrite` is asked in every turn: between two of them a note can change its readers, and a run can read something private. */
   async function writable(file: string, from: Caller, eye: Look = context.look(from), isNew = false) {
     await loadGuards()
-    const note = await noteAt(file, eye, isNew), { confine } = context.look(from)
+    const note = await noteAt(file, eye, isNew), { confine, requested } = context.look(from)
     const mayWrite = (path = note.path) => { const key = note.check(path); confine(note.readersOf(path)); return key }
-    return { ...note, mayWrite }
+    return { ...note, mayWrite: Object.assign(mayWrite, { requested }) }
   }
   /** Once an answer is finished, the end of its caller doesn't take it away: from then on docmodel looks for itself, and no further than he could. */
   function lasting(from: Caller): Look {

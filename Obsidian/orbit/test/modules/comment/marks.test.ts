@@ -44,13 +44,16 @@ class Pane implements NoteMarkHost {
   onViewport() { return () => {}; }
   onChange(listener: Parameters<NoteMarkHost["onChange"]>[0]) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   edit(...changes: readonly { readonly from: number; readonly to?: number; readonly insert?: string }[]) {
+    this.change("editor", ...changes);
+  }
+  change(origin: "editor" | "disk", ...changes: readonly { readonly from: number; readonly to?: number; readonly insert?: string }[]) {
     const step = ChangeSet.of(changes, this.length);
     this.#doc = step.apply(this.#doc);
     this.version = Symbol();
     this.marks = this.#steps ? this.marks.map(mark => ({ ...mark, from: step.mapPos(mark.from, 1), to: step.mapPos(mark.to, -1) })).filter(mark => mark.from < mark.to) : [];
     const changed: { from: number; to: number }[] = [];
     step.iterChangedRanges((_a, _b, from, to) => changed.push({ from, to }));
-    for (const listener of this.listeners) listener(changed, (this.#steps ? step.desc : undefined) as NoteEditStep);
+    for (const listener of this.listeners) listener(changed, (this.#steps ? { origin, mapPos: (at: number, side?: number) => step.mapPos(at, side), invertedDesc: step.invertedDesc } : undefined) as NoteEditStep);
   }
   /** Key by key, before these words. */
   type(before: string, words: string) { let at = this.text.indexOf(before); for (const insert of words) this.edit({ from: at++, insert }); }
@@ -226,6 +229,20 @@ test("of equal words the chosen one is certain while its surroundings stand or t
   const either = await elsewhere(pane.text.replace("every boat", "each boat"));
   assert.deepEqual([either.seen, either.marks[0]!.title], [["muted: 40", "muted: 40"], passage.alike.zh.replace("{n}", "2")], "where it could be either, both are shown and none is certain");
 
+});
+
+test("a small update from disk never makes a matching number certain, even while the next edit is local", { tags: ["comment.marks", "anchor.follow-typing"] }, async t => {
+  const body = "# Fees\n\nFees: 40 rent, paid every May by the skipper.\n\n" + BODY;
+  const h = await start(t, body), pane = await h.pane();
+  await h.comment(pane.text, "40");
+  await h.comment(pane.text, "cargo");
+  const from = pane.text.indexOf(" rent");
+  pane.change("disk", { from, insert: " food, 40" });
+  await h.save(pane);
+  pane.type("Skippers", "Watch: ");
+  await h.rests();
+  assert.equal(pane.seen.filter(word => word === "muted: 40").length, 2);
+  assert.ok(pane.seen.includes("accent: cargo"));
 });
 
 test("a change from the disk replaces the whole text in one step: the passages are looked up afresh, without waiting for a pause in the typing", { tags: ["comment.marks"] }, async t => {
