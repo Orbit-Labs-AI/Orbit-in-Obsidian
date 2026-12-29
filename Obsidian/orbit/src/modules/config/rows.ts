@@ -19,15 +19,18 @@ import {
   SettingIntro,
   SettingItemRow,
   SettingListEditor,
+  SettingPart,
   SettingFold,
   SettingHead,
   SettingRow,
   SettingSelect,
   SettingState,
+  SettingSwitches,
   SettingTodoRow,
   Switch,
   Toolbar,
   UnfoldingAction,
+  asWritten,
   component,
   fitBeside,
   h,
@@ -212,6 +215,9 @@ export const SettingRowView = component({
     else if (!equalValue(latest.value, prev.value)) foreign.value = latest;
   }));
 
+  const there = state<readonly { readonly id: string; readonly name: Name }[]>([]), stopThere = initialProps.stay.among?.(initialProps.setting, all => { there.value = all; });
+  if (stopThere) ui.life.own(stopThere);
+
   /** What was typed is said to be refused by its field, which still has it. */
   const commit = async (next: Json, isReset = false, isTyped = false): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
@@ -302,6 +308,13 @@ export const SettingRowView = component({
     if (setting.optionWhat) {
       return h(SettingRow, { name: label, what: toWords(setting.what), wide: true, ...back && { back }, notes },
         h(Segmented, { label, along: "column", value: chosen, options: locked ? options.map(one => one.id === chosen.value ? one : { ...one, blocked: locked }) : options, onPick: pick }));
+    }
+    if (setting.among && there.value.length) {
+      const off = setting.among.listed === "off", now = entries(), meant = (one: { readonly id: string; readonly name: Name }) => (entry: string) => [one.id, one.name.zh, one.name.en].some(name => name.trim().toLowerCase() === entry.trim().toLowerCase());
+      return h(SettingRow, { name: label, what: toWords(setting.what), wide: true, ...back && { back }, notes }, h(SettingSwitches, {
+        items: there.value.map(one => ({ id: one.id, name: toWords(one.name), on: now.some(meant(one)) !== off })), ...locked && { locked },
+        onTurn: (id, on) => { const one = there.peek().find(one => one.id === id)!, rest = entries().filter(entry => !meant(one)(entry)); return commit(on !== off ? [...rest, one.name[ui.host.language.peek()]] : rest); },
+      }));
     }
     const control: Child =
       kind === "flag" ? h(Switch, { label, on: checked, ...locked && { locked }, onChange: next => { void commit(next); } })
@@ -522,6 +535,14 @@ export const PartRowView = component({
 export function drawHeadRow(host: Host, title: Words, lead: Words): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () => h(SettingHead, { title, lead }));
+    return () => mounted.end();
+  };
+}
+
+/** The heading of one of several parts inside a box. */
+export function drawPartHead(host: Host, title: string, says: string | undefined, scope: string | undefined): (into: unknown) => () => void {
+  return into => {
+    const mounted = mount(host, into as Element, () => h(SettingPart, { title: asWritten(title), ...says && { says: asWritten(says) }, ...scope && { scope: asWritten(scope) } }));
     return () => mounted.end();
   };
 }

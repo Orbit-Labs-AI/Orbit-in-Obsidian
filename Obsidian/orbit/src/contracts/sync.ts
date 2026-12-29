@@ -94,7 +94,7 @@ export const gitCarries = setting({
   id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", agent: "asks", when: { device: "computer" },
   at: "sync/method", order: 10,
   name: { zh: "同步方式", en: "Sync method" },
-  what: { zh: "选择这台电脑与其他设备同步笔记和 Orbit 记录的方式。此项只对这台电脑生效，其他设备需要分别设置。", en: "Choose how this computer keeps notes and Orbit records in sync with your other devices. The choice applies to this computer only; set the others up separately." },
+  what: { zh: "选择这台设备与其他设备同步笔记和 Orbit 记录的方式。此项只对这台设备生效，其他设备需要分别设置。", en: "Choose how this device keeps notes and Orbit records in sync with your other devices. The choice applies to this device only; set the others up separately." },
   optionName: { off: { zh: "Obsidian Sync", en: "Obsidian Sync" }, on: { zh: "Git", en: "Git" } },
   optionWhat: {
     off: { zh: "通过 Obsidian 的官方同步服务，在电脑与手机之间同步笔记和 Orbit 记录。需要在 Obsidian 的同步设置中启用“同步所有其他文件类型”。", en: "Syncs notes and Orbit records between computers and phones through Obsidian's own service. Requires “Sync all other types” in Obsidian's Sync settings." },
@@ -105,8 +105,8 @@ export const gitCarries = setting({
     { zh: "另一台电脑看不到我的修改", en: "my other computer doesn't show my changes" },
   ],
   says: {
-    on: { zh: "这台电脑{通过 Git} 收发修改。", en: "This computer sends and receives changes {through Git}." },
-    off: { zh: "这台电脑{不用 Git} 收发修改。", en: "This computer {doesn't use Git} to send or receive changes." },
+    on: { zh: "这台设备{通过 Git} 收发修改。", en: "This computer sends and receives changes {through Git}." },
+    off: { zh: "这台设备{不用 Git} 收发修改。", en: "This computer {doesn't use Git} to send or receive changes." },
   },
 });
 

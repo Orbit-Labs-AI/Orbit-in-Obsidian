@@ -119,8 +119,14 @@
     text-align: start;
   }
 
-  /* The advanced part is shown by the state of the line before it, so that Obsidian's own search finds what stands there. */
-  .orbit-settings:has(.orbit-setting-fold[aria-expanded="false"]) ~ .orbit-settings-advanced:not(:has(.is-flashing)) {
+  /* What is advanced is shown by the state of its first line alone, so that Obsidian's own search finds what stands there. */
+  .orbit-settings-advanced:has(.orbit-setting-fold[aria-expanded="false"]) > .setting-items > .orbit-settings-row:not(:first-child, .is-flashing) {
+    display: none !important;
+  }
+
+  /* A part that has nothing to say now takes no room. */
+  .orbit-settings-row:has(> .setting-item-control > .orbit-root:empty),
+  .orbit-settings:not(.orbit-settings-plain, :has(.orbit-root > *, .mod-navigable)) {
     display: none !important;
   }
 
@@ -163,9 +169,8 @@
   }
 
   .orbit-setting-head-lead {
-    max-inline-size: 46em;
     color: var(--orbit-soft);
-    text-wrap: balance;
+    text-wrap: pretty;
   }
 
   .orbit-setting-row {
@@ -509,11 +514,7 @@
     align-items: center;
     gap: 12px;
     inline-size: 100%;
-    margin-block-start: 24px;
     padding: 12px 16px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 10px;
-    background: var(--background-primary);
     text-align: start;
     cursor: pointer;
   }
@@ -542,6 +543,59 @@
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
     line-height: 1.52;
+  }
+
+  .orbit-setting-part {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding: 16px 16px 0;
+  }
+
+  .orbit-setting-part-title {
+    flex: 1;
+    font-weight: 600;
+  }
+
+  .orbit-setting-part-scope,
+  .orbit-setting-part-says {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.52;
+  }
+
+  .orbit-setting-part-says {
+    flex: 0 0 100%;
+  }
+
+  .orbit-settings:not(.orbit-settings-plain) .orbit-settings-row:has(.orbit-setting-part) + .orbit-settings-row {
+    border-block-start: 0 !important;
+  }
+
+  .orbit-setting-row-control > .orbit-setting-switches {
+    margin: 0 -16px -16px;
+    border-block-start: 1px solid var(--background-modifier-border);
+  }
+
+  .orbit-setting-switches > .orbit-switch {
+    display: grid !important;
+    align-items: center;
+    padding: 8px 16px;
+  }
+
+  .orbit-setting-switches > .orbit-switch + .orbit-switch {
+    border-block-start: 1px solid var(--background-modifier-border);
+  }
+
+  .orbit-setting-switches .orbit-switch-head {
+    display: flex !important;
+    min-block-size: 24px;
+  }
+
+  .orbit-setting-switches .orbit-switch-label {
+    font-weight: 400;
+    line-height: 20px;
   }
 
   /* The pages of the settings. */
@@ -591,9 +645,6 @@
       justify-content: stretch;
     }
 
-    .orbit-setting-head-lead {
-      text-wrap: pretty;
-    }
   }
 
   .orbit-setting-intro,

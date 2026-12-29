@@ -1,8 +1,9 @@
 import { createElement } from "preact";
-import { component } from "../component.ts";
+import { component, state } from "../component.ts";
 import { Icon } from "../icon.ts";
 import { menu } from "../parts/menu/menu.ts";
 import type { Option } from "../parts/segmented/segmented.ts";
+import { Switch } from "../parts/switch/switch.ts";
 import { pressing } from "../press.ts";
 import { s } from "../schema.ts";
 import type { Words } from "../words.ts";
@@ -61,6 +62,56 @@ export const SettingHead = component({
 }, ui => ({ title, lead }) => createElement("div", ui.at(),
   createElement("h2", ui.at("title"), ui.say(title)),
   lead && createElement("p", ui.at("lead"), ui.say(lead))));
+
+/** The heading of one of several parts inside a box. */
+export const SettingPart = component({
+  id: "setting-part",
+  name: ["框内的小标题", "Heading inside a box"],
+  purpose: ["一个框里有几部分时，每部分上方的标题，右边写明对谁生效。", "Where a box has several parts, the heading of each, with whom it counts for at the right."],
+  props: { title: s.words(), says: s.optional(s.words()), scope: s.optional(s.words()) },
+  words: {},
+  role: "heading",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ title, says, scope }) => createElement("div", ui.at(),
+  createElement("h3", ui.at("title"), ui.say(title)),
+  scope && createElement("span", ui.at("scope"), ui.say(scope)),
+  says && createElement("p", ui.at("says"), ui.say(says))));
+
+/** One line of such a list. What is stored decides about its switch, also when it changes elsewhere. */
+const SettingSwitch = component({
+  id: "setting-switch",
+  name: ["一项开关", "Switch for one thing"],
+  purpose: ["列表里的一项：左边名称，右边开关。", "One thing of a list: its name at the left, its switch at the right."],
+  props: { name: s.words(), on: s.flag(), locked: s.optional(s.words()), onTurn: s.own<(on: boolean) => unknown>() },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const side = state(ui.props.peek().on);
+  return ({ name, on, locked, onTurn }) => {
+    if (side.peek() !== on) side.value = on;
+    return createElement(Switch, { label: name, on: side, ...locked && { locked }, onChange: onTurn });
+  };
+});
+
+/** A list of what exists, each with its switch: nobody has to know a name to write it down. */
+export const SettingSwitches = component({
+  id: "setting-switches",
+  name: ["逐项开关", "Switches for what exists"],
+  purpose: ["列出已有的每一项，各带一个开关，不用自己填写名称。", "Lists each thing that exists with a switch of its own, so that nobody has to type a name."],
+  props: {
+    items: s.own<readonly { readonly id: string; readonly name: Words; readonly on: boolean }[]>(),
+    locked: s.optional(s.words()),
+    onTurn: s.own<(id: string, on: boolean) => unknown>(),
+  },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"], locked: ["由别人定下，不能改", "Set by somebody else"] },
+}, ui => ({ items, locked, onTurn }) => createElement("div", ui.at(),
+  items.map(({ id, name, on }) => createElement(SettingSwitch, { key: id, name, on, ...locked && { locked }, onTurn: next => onTurn(id, next) }))));
 
 /** What is rarely needed stands at the end of the page behind one line. The groups after it are shown by its state alone, so that Obsidian's own search still finds what stands there. */
 export const SettingFold = component({

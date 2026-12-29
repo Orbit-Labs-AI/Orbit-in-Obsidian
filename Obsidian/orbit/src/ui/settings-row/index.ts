@@ -1,2 +1,2 @@
 export { SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, SettingListEditor, SettingRow, SettingSheet, SettingTodoRow } from "./settings-row.ts";
-export { fitBeside, SettingFold, SettingHead, SettingSelect, SettingState } from "./controls.ts";
+export { fitBeside, SettingFold, SettingHead, SettingPart, SettingSelect, SettingState, SettingSwitches } from "./controls.ts";
