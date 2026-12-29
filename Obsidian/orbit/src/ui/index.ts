@@ -2,13 +2,14 @@
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
-export { modOf, screens, viewType, type Host, type ModKey, type Screens } from "./host.ts";
+export { modOf, screens, viewType, type Host, type MarginOwner, type ModKey, type NoteMargin, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
 export { linkAddress, readLink } from "./shell/links.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export { Contribution } from "./contribution.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
+export type { MarginCard, MarginContent } from "./parts/margin/margin.ts";
 export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
@@ -63,6 +64,8 @@ export { SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, 
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { stepRows, type StepRowsProps } from "./parts/step-rows/step-rows.ts";
 export type { Beside, Ties } from "./causes.ts";
+export { attachTies, type AttachTiesOptions } from "./ties.ts";
+export { clampZoom, fitTransform, Plane, plane, PLANE_CARD_HEIGHT, PLANE_CARD_WIDTH, PLANE_GRID_STEP, PLANE_ZOOM_MAX, PLANE_ZOOM_MIN, snapToGrid, TIDY_CONFIRM_MS, visibleCardIds, type PlaneLine, type PlanePoint, type PlaneProps } from "./parts/plane/plane.ts";
 export { table, type Sort, type TableProps } from "./parts/table/table.ts";
 export { Switch } from "./parts/switch/switch.ts";
 export { TextField } from "./parts/text-field/text-field.ts";
@@ -80,4 +83,5 @@ export { WindowSketch, type SketchPanel, type SketchSide } from "./parts/window-
 export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
+export { insteadOn, worksOn, type Elsewhere } from "./frame.ts";
 export { asWritten, counted, fill, pair, type Language, type Words } from "./words.ts";

@@ -1,14 +1,17 @@
-import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { blocksChanged, docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
+import { pageChanged } from "../../contracts/services.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
 import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
 import { limitOf, placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
+import { notification } from "./changes.ts"
 import { Draft } from "./draft.ts"
+import { excerptOf } from "./excerpt.ts"
 import { answered, doorFor, mustBeAllowed } from "./door.ts"
 import type { House } from "./door.ts"
 import { Notes } from "./notes.ts"
@@ -53,7 +56,7 @@ export default implement(docmodelModule, context => {
     intents: {
       get(key) {
         const row = context.own.get(intents, key)
-        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], state: row.state }
+        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], ...(row.rawBack && { rawBack: row.rawBack }), state: row.state }
       },
       /** By the module itself: whoever asked for the write may have ended before it is known what became of it. */
       async set(key, intent) { await context.work.run({ lane: "now", from: context.own }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
@@ -68,6 +71,10 @@ export default implement(docmodelModule, context => {
     arrived.add(pane)
     context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own)
   }, () => notes.released()))
+  context.hear(pageChanged, (change, from) => {
+    notes?.rested(change.path)
+    if (change.before !== change.after) context.emit(blocksChanged, notification(change), from)
+  })
   context.hear(filesChanged, async ({ files: changed, moved }) => {
     for (const { from, to } of moved) notes?.renamed(from, to)
     for (const { path } of changed) await notes?.saved(path)
@@ -106,7 +113,7 @@ export default implement(docmodelModule, context => {
       if (wrong) throw wrong
       const { text = "", find = "", where = "after" } = edit, at = isWhole(edit.at) ? WHOLE_NOTE : placeIn(note, edit.at!, i)
       switch (edit.do) {
-        case "replace": return { do: edit.do, at, text }
+        case "pin": case "unpin": case "replace": return { do: edit.do, at, text }
         case "remove": return { do: edit.do, at }
         case "words": return { do: edit.do, at, find, text }
         case "insert": return { do: edit.do, at, where: isWhole(edit.at) && where === "after" ? "end" : where, text }
@@ -168,6 +175,11 @@ export default implement(docmodelModule, context => {
         const { tree, version } = reading(note, await notes!.now(path, eye.by, note.check))
         return { path, version, characters: tree.text.length, headings: outlineOf(tree) }
       },
+      async getExcerpt({ file, line, endLine, budget }, eye) {
+        const note = await noteAt(file, eye)
+        const { tree, version } = reading(note, await notes!.now(note.path, eye.by, note.check))
+        return { path: note.path, version, passage: excerptOf(tree, line, endLine, budget) }
+      },
       async getBlocks({ file, at, since, words, budget, after }, eye) {
         const note = await noteAt(file, eye), { path } = note
         const now = reading(note, await notes!.now(path, eye.by, note.check)), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
@@ -198,7 +210,7 @@ export default implement(docmodelModule, context => {
         },
       },
       keepIntent(tx, { key, ...intent }) {
-        const row = { ...intent, file: intent.file ?? undefined }
+        const row = { ...intent, file: intent.file ?? null, rawBack: intent.rawBack ?? null }
         if (tx.get(intents, key)) tx.change(intents, key, row)
         else tx.create(intents, row, { key })
       },

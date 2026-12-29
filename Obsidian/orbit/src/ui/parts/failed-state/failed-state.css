@@ -62,14 +62,12 @@
     margin-inline-start: -4px;
     padding-inline: 4px 8px;
     border-radius: var(--orbit-round);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+    color: var(--orbit-here);
     cursor: pointer;
   }
 
   .orbit-failed-state-toggle:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
+    background: var(--orbit-touched);
   }
 
   .orbit-failed-state-chevron {

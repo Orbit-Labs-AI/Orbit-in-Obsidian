@@ -304,8 +304,8 @@ describe("mobile native PDF port and printing service border", () => {
   it("refuses multi-note PDF on mobile with a clear explanation while allowing single-note run and hiding unsupported options", { tags: ["export.pdf-batch", "export.pdf-header"] }, async () => {
     assert.deepEqual(Object.keys(MOBILE_PAPER_CHOICES), ["A4", "A3", "A5", "Letter", "Legal", "Tabloid"]);
     const mobileGroups = moreFor(true);
-    assert.equal(mobileGroups.some(g => g.id === "hf"), false);
-    assert.equal(mobileGroups.some(g => g.lines.some(l => l.key === "outline")), false);
+    assert.equal(mobileGroups.some(g => g.id === "header"), false);
+    assert.equal(mobileGroups.some(g => g.lines.some(l => l.key === "outline" || l.key === "openAfterExport")), false);
 
     const sent: NativePdfRequest[] = [];
     const counters = { openSurfaces: 0, totalSurfaces: 0 };

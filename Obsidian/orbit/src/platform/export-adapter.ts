@@ -18,6 +18,7 @@ import {
   type Plugin,
 } from "obsidian";
 
+import { resolveLinkPath } from "./services/links.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
 import { createMobilePdfBackend, type MobilePdfBackend } from "./mobile-pdf.ts";
 
@@ -487,8 +488,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     },
 
     resolveLink(linkpath, sourcePath) {
-      const target = app.metadataCache.getFirstLinkpathDest(linkpath, sourcePath);
-      return target ? target.path : null;
+      return resolveLinkPath(linkpath, sourcePath, app);
     },
 
     getPropertyType(key, value) {

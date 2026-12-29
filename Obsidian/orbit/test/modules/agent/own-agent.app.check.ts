@@ -74,6 +74,7 @@ const begin: Steps = [
     });
     await pressBelow("connect", "Connect an account");
     await pressBelow("the provider", "Google");
+    await hand.until("the provider is selected", () => document.querySelector('.orbit-dialog [role=radio][aria-checked=true]')?.textContent?.trim() === "Google");
     await into('.orbit-dialog input[type="text"]', "My key");
     await into('.orbit-dialog input[type="password"]', sampleKeys.google);
     await pressBelow("save", "Connect");
@@ -354,6 +355,10 @@ const ready = async () => {
   if (!await hand.run(() => (window as any).app.isMobile)) {
     await session.host.cdp!.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${routeWebToStandIn})(${server.port}, ${JSON.stringify(Object.values(hosts))})` });
     await phone.emulate("phone");
+  }
+  if (await hand.run(shows, "Keep as copy")) {
+    await hand.press("the seeded vault is a copy", "Keep as copy");
+    await hand.until("the move notice has closed", () => !document.body.innerText.includes("Keep as copy"));
   }
   assert.deepEqual(await hand.run(() => {
     const { services } = (window as any).app.plugins.plugins.orbit;
