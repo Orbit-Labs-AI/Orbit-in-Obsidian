@@ -1,7 +1,7 @@
 import { watchItems } from "../../shared/points.ts";
 import {
   clock, kinds, limits, progress, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
-  type Kind, type Listed, type listWaiting, type SettledEntry, type Waiting, type WaitingSource,
+  type Kind, type Listed, type listWaiting, type Markable, type SettledEntry, type Waiting, type WaitingSource,
 } from "../../contracts/inbox.ts";
 import { leaving, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
@@ -187,13 +187,29 @@ export class Entries {
     const wanted = new Map(input.entries.map(one => [one.entry, one]));
     const matched = new Set<string>();
     let personal: boolean | undefined;
+    const accept = (one: Markable) => {
+      if (wanted.get(one.entry)?.round !== one.round) return;
+      const isPrivate = privateEntry(one);
+      if (personal !== undefined && personal !== isPrivate) throw new Refusal("private", updateEntries.refuses.private);
+      personal = isPrivate;
+      matched.add(one.entry);
+    };
     for (const [, , { entries }] of found) {
-      for (const one of entries) {
-        if (wanted.get(one.entry)?.round !== one.round) continue;
-        const isPrivate = privateEntry(one);
-        if (personal !== undefined && personal !== isPrivate) throw new Refusal("private", updateEntries.refuses.private);
-        personal = isPrivate;
-        matched.add(one.entry);
+      for (const one of entries) accept(one);
+    }
+    if (matched.size < wanted.size) {
+      const remaining = [...wanted.values()].filter(one => !matched.has(one.entry));
+      const extra = await Promise.all([...this.#sources.now, ...this.#progressSources.now].map(async source => {
+        try {
+          const code = source.code ?? await source.load();
+          return code.resolve ? await code.resolve(look, remaining) : [];
+        } catch {
+          look.signal.throwIfAborted();
+          return [];
+        }
+      }));
+      for (const entries of extra) {
+        for (const one of entries) accept(one);
       }
     }
     if (personal === undefined || (matched.size !== wanted.size && (input.ifUnmarked || !("read" in input.set)))) {

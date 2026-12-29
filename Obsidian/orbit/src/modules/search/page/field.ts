@@ -1,6 +1,6 @@
 import { question, type Question } from "../../../contracts/search.ts";
 import type { Screen } from "../../../kernel/index.ts";
-import type { Life, Words } from "../../../ui/index.ts";
+import { find, type Life, type Words } from "../../../ui/index.ts";
 
 export const title: Words = ["搜索", "Search"];
 
@@ -28,7 +28,10 @@ export function keys({ el }: Screen, life: Life, first: (beside: boolean) => voi
       if (!row) return;
       row.focus();
     } else if (event.target === input && event.key === "Enter") first(event.metaKey || event.ctrlKey);
-    else if (event.key === "Escape" && (event.target as Element).closest(".orbit-list")) input.focus();
+    else if (event.key === "Escape" && (event.target as Element).closest(".orbit-list")) {
+      find(el);
+      if (el.ownerDocument.activeElement !== input) input.focus();
+    }
     else return;
     event.preventDefault();
     event.stopPropagation();
