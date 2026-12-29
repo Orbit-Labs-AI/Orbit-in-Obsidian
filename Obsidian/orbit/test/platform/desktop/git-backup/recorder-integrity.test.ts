@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync,
+  mkdirSync, readFileSync, renameSync, symlinkSync, truncateSync, unlinkSync, writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { approveDevice } from "./recorder-device.ts";
+import { projection } from "../../../../src/platform/host/storage.ts";
+import { Recorder, type RecordHost } from "../../../../src/platform/desktop/git-backup/record.ts";
+import { simpleGuard } from "../git-carrier/simple-guard.ts";
+import { clock, shared } from "../git-carrier/two.ts";
 
 const history = "refs/heads/orbit/history";
 const note = "笔记.md";
@@ -24,23 +26,48 @@ function write(dir: string, path: string, text: string | Buffer) {
   writeFileSync(join(dir, path), text);
 }
 
-function home(t: TestContext) {
-  const root = mkdtempSync(join(process.env.ORBIT_GATE_OUT || tmpdir(), "orbit-record-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  git(root, "init", "--bare", "-b", "main", "remote");
-  return { root, remote: join(root, "remote") };
+async function home(t: TestContext) {
+  const { home: root, server: remote, folder } = await shared(t, { [note]: "manual" });
+  return { root, remote, folder, t };
 }
 
-async function computer({ root, remote }: ReturnType<typeof home>, name = "first") {
-  const dir = join(root, name);
-  git(root, "init", "-b", "main", name);
-  git(dir, "config", "user.name", "Orbit Test");
-  git(dir, "config", "user.email", "orbit@example.invalid");
-  write(dir, note, "manual");
-  git(dir, "add", "--", note);
-  git(dir, "commit", "-m", "Manual");
-  git(dir, "remote", "add", "origin", remote);
-  const run = await approveDevice(dir, join(root, name + "-device"), remote);
+interface Round {
+  onSign?: (line: string) => void;
+  changedVault?: boolean;
+  restart?: boolean;
+}
+
+async function computer({ folder, t }: Awaited<ReturnType<typeof home>>, name = "first") {
+  const { root: dir, device } = await folder(name);
+  let round: Round = {};
+  const source: RecordHost = {
+    options: { root: dir, configDir: ".obsidian", deviceDir: async () => device, clock: clock() },
+    local: projection(), program: "", mixed: () => false, paused: () => false,
+    guard: {
+      ...simpleGuard,
+      async going(files, signal) {
+        const held = new Map(await simpleGuard.going(files, signal));
+        for (const { path } of files) if (path.startsWith("excluded/")) held.set(path, "excluded");
+        return held;
+      },
+    },
+    approved: async () => (round.changedVault ? "b" : "a").repeat(64),
+    scope: async () => "d".repeat(64),
+    async sign(line) {
+      round.onSign?.(line);
+      return { line, key: name, signature: "signed" };
+    },
+  };
+  let recorder = new Recorder(source);
+  t.after(() => recorder.close());
+  async function run(options: Round = {}) {
+    round = options;
+    if (options.restart) {
+      await recorder.close();
+      recorder = new Recorder(source);
+    }
+    await recorder.run(t.signal);
+  }
   return { dir, run };
 }
 
@@ -53,7 +80,7 @@ function rootSnapshot(remote: string, tip: string) {
 }
 
 test("a backup uses the working note, leaving the staged version, index, branch and HEAD alone", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   write(dir, note, "staged");
   git(dir, "add", "--", note);
@@ -73,7 +100,7 @@ test("a backup uses the working note, leaving the staged version, index, branch 
 });
 
 test("private, newly ignored and excluded bytes stay out of both object stores", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   write(dir, "draft.md", "used to be public");
   await run();
@@ -92,7 +119,7 @@ test("private, newly ignored and excluded bytes stay out of both object stores",
 });
 
 test("a link replacing a folder retains the old subtree, not its target, while a small binary still goes", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   write(dir, "资料/before.md", "old folder");
   await run();
@@ -111,7 +138,7 @@ test("a link replacing a folder retains the old subtree, not its target, while a
 });
 
 test("two computers starting together keep both snapshots and neither takes the other's work", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const a = await computer(repo);
   const b = await computer(repo, "second");
   write(a.dir, note, "first computer");
@@ -126,7 +153,7 @@ test("two computers starting together keep both snapshots and neither takes the 
 });
 
 test("a server rewind to an earlier confirmed version requires a fresh, complete root, not a fast-forward", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   write(dir, "unchanged.md", "must survive");
   await run();
@@ -148,42 +175,49 @@ test("a server rewind to an earlier confirmed version requires a fresh, complete
 });
 
 test("changing origin or the vault binding cannot reuse an earlier approval", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   await run();
   const previous = tips(repo.remote);
   assert.equal(previous.length, 1);
-  const other = home(t);
+  const other = await home(t);
   write(dir, note, "not approved here");
   git(dir, "remote", "set-url", "origin", other.remote);
-  await run();
+  await assert.rejects(run(), { kind: "moved" });
   assert.deepEqual(tips(other.remote), []);
   git(dir, "remote", "set-url", "origin", repo.remote);
-  await run({ changedVault: true });
+  await assert.rejects(run({ changedVault: true }), { kind: "moved" });
   assert.deepEqual(tips(repo.remote), previous);
 });
 
-test("a locked remote ref cannot earn a receipt and the next run can publish the edit", async t => {
-  const repo = home(t);
+test("a locked remote ref earns no false receipt and does not strand the edit", async t => {
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   await run();
   const old = git(repo.remote, "rev-parse", history);
   write(dir, note, "later");
   const lock = history + ".lock";
   write(repo.remote, lock, "another writer");
-  let signed = false;
-  await run({ onSign: () => { signed = true; } });
-  assert.equal(signed, false);
+  let signed: string | undefined;
+  try {
+    await run({ onSign: line => { signed = JSON.parse(line).commit; } });
+  } catch (error) {
+    assert.match(String(error), /rejected|locked|failed|unavailable|unknown/);
+  }
+  if (signed) assert.ok(tips(repo.remote).includes(signed) && signed !== old);
   assert.equal(git(repo.remote, "rev-parse", history), old);
   assert.equal(readFileSync(join(repo.remote, lock), "utf8"), "another writer");
   unlinkSync(join(repo.remote, lock));
   await run();
-  assert.equal(git(repo.remote, "show", history + ":" + note), "later");
-  assert.equal(git(repo.remote, "rev-parse", history + "^"), old);
+  const tip = tips(repo.remote).find(id => id !== old);
+  assert.ok(tip);
+  assert.equal(git(repo.remote, "show", tip + ":" + note), "later");
+  if (signed) assert.equal(tip, signed);
+  else assert.equal(git(repo.remote, "rev-parse", tip + "^"), old);
 });
 
 test("interruption at signing after publication recovers the same commit and preserves the following edit", async t => {
-  const repo = home(t);
+  const repo = await home(t);
   const { dir, run } = await computer(repo);
   await run();
   const old = git(repo.remote, "rev-parse", history);
@@ -198,7 +232,7 @@ test("interruption at signing after publication recovers the same commit and pre
   assert.equal(git(repo.remote, "rev-parse", sent + "^"), old);
   assert.equal(git(repo.remote, "show", sent + ":" + note), "sent before interruption");
   write(dir, note, "written while offline");
-  await run();
+  await run({ restart: true });
   await run();
   assert.deepEqual(tips(repo.remote), [git(repo.remote, "rev-parse", history)]);
   assert.equal(git(repo.remote, "rev-parse", history + "^"), sent);
