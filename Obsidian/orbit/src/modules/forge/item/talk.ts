@@ -7,7 +7,7 @@ import { Refusal, type Context, type Of, type Stay } from "../../../kernel/index
 import {
   ActionRow, AlertBar, Button, FilterChip, Native, PlainField, StateMark, Thread,
   UnfoldingAction, asWritten, h, menu, pair, popover, screens, sentence, state,
-  type Child, type From, type Life, type State, type ThreadEntry, type ThreadEntryAction, type Words,
+  WritingField, type Child, type From, type Life, type State, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { commentAct, createComposerSender, reviewAct } from "../acts/words.ts";
 import { copyItemLink, openWeb, urlOf, type CopyTarget } from "../display.ts";
@@ -268,7 +268,7 @@ export function createTalkPart(
                 },
               })
               : [
-                h(PlainField, { label: words.comment, placeholder: words.placeholder, value: draftText, kind: "words" }),
+                h(WritingField, { label: words.comment, placeholder: words.placeholder, value: draftText }),
                 h(ActionRow, { label: words.comment },
                   h(Button, { label: words.comment, tone: draftText.value.trim() ? "main" : "quiet", icon: "send", onPress: sendWith("comment"), ...(!draftText.value.trim() ? { blocked: words.placeholder } : {}) }),
                   canReview && h(Button, { label: words.approve, icon: "check", onPress: sendWith("approve"), ...(reviewDrift.value ? { blocked: reviewDrift.value } : {}) }),

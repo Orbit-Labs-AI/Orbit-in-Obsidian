@@ -1,5 +1,5 @@
 import { createElement, createRef } from "preact";
-import { component, state } from "../../component.ts";
+import { component, state, type Child, type Live } from "../../component.ts";
 import { isDraftField, type Keep } from "../../draft.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { modOf } from "../../host.ts";
@@ -20,6 +20,16 @@ const DECIDES = ".orbit-field-frame-reset, .orbit-field-frame-changed-acts, .orb
 const QUOTED = 60;
 
 export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
+
+/** What an editor in the place of the input shows, and how it says what is typed. The field keeps the draft, the checks and the way to be stored. */
+export interface Typing {
+  /** The textbox takes this id, so the label, the notes and the focus find it. */
+  readonly control: string;
+  readonly shown: Live<{ readonly text: string; readonly locked: boolean; readonly described: string | undefined; readonly wrong: boolean }>;
+  type(next: string, event: Event, composing: boolean): void;
+  /** Stores it; false where the field stores nothing itself. */
+  store(event: Event): boolean;
+}
 
 const decimalsOf = (step: number) => {
   const parts = String(step).split(".");
@@ -82,6 +92,8 @@ export const PlainField = component({
     /** What was taken goes elsewhere, such as into a list, and the field is empty again. */
     clears: s.preset(s.flag(), false),
     first: s.preset(s.flag(), false),
+    /** Draws another editor in the place of the input; for `WritingField`. */
+    editor: s.optional(s.own<(typing: Typing) => Child>()),
   },
   words: {
     clear: ["清除", "Clear"],
@@ -141,8 +153,8 @@ export const PlainField = component({
   const wrapBox = createRef<HTMLDivElement>();
   const revealed = state(false);
   const wrapped = state(true);
-  /** A field of a draft is stored with its dialog; every other value has its writer. */
-  const isDrafted = () => { const { onCommit, value } = ui.props.peek(); return !onCommit && isDraftField(value); };
+  /** A field of a draft is stored with its dialog, and sentences in a form are the form's own; every other value has its writer. */
+  const isDrafted = () => { const { onCommit, value, editor, keep } = ui.props.peek(); return !onCommit && (isDraftField(value) || editor !== undefined && !keep); };
 
   const localCheck = (raw: string, { kind, min, max, validate } = ui.props.peek()): Words | undefined => {
     if (validate) return validate(raw);
@@ -207,8 +219,21 @@ export const PlainField = component({
     if (composing) composes ??= "now"; else composes = null;
     if (writer) writer.type(next, debounceMs, composing ? own : undefined, event); else value.value = next;
   };
+  const shownText = state<Typing["shown"]["value"]>({ text: currentText(), locked: Boolean(ui.props.peek().locked), described: undefined, wrong: false });
+  let drawnText = shownText.peek();
+  const typing: Typing = {
+    control: ids.control, shown: shownText, type,
+    store(event) {
+      if (!ui.props.peek().onCommit) return false;
+      did = event;
+      composes = null;
+      writer?.ask(true, event);
+      return true;
+    },
+  };
   const revertToStored = (): boolean => {
-    if (!writer?.words.edit.peek()) return false;
+    /** Sentences are too dear for one Escape: in a form they stay, and the dialog keeps them. */
+    if (!writer?.words.edit.peek() || own.props.editor && !own.props.onCommit) return false;
     writer.giveUp();
     return true;
   };
@@ -244,6 +269,7 @@ export const PlainField = component({
 
   let ground: HTMLElement | null = null, shown: Writer | null = null;
   ui.drawn(() => {
+    shownText.value = drawnText;
     if (writer && writer !== shown) untoast(ui.host, about(writer));
     shown = writer;
     if (ground || !wrapBox.current) return;
@@ -332,18 +358,19 @@ export const PlainField = component({
   };
 
   return props => {
-    const { label, value, kind, place, note: hint, placeholder, problem, locked, icon, unit, unitOne, min, max, step, steps, clearable, keychain, scope, onReset, onSlide, changed, first } = props;
+    const { label, value, kind, place, note: hint, placeholder, problem, locked, icon, unit, unitOne, min, max, step, steps, clearable, keychain, scope, onReset, onSlide, changed, first, editor } = props;
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
     const warning = kind === "secret" ? ui.words("forgets") : writer?.restored.value ? ui.words("restored") : undefined;
     const note: Words | undefined = hint && warning ? [hint[0] + " " + warning[0], hint[1] + " " + warning[1]] : warning ?? hint;
     const err = writer?.unkept.value ? ui.words("noRoom") : localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
-    const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
+    const back = () => { wrapBox.current?.ownerDocument.getElementById(ids.control)?.focus(); };
     const shownChanged: ForeignEdit | undefined = changed
       ? { ...changed, keep: () => { writer?.insist(own); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
       : writer?.words.overtaken.value
         ? { who: props.changedBy, value: kind === "secret" ? "••••••" : writer.words.stored.value, keep: () => { writer?.insist(own); back(); }, take: () => { writer?.giveUp(); back(); } }
         : undefined;
     const described = describedOf(ids, { note, locked, problem: err });
+    drawnText = { text: raw, locked: Boolean(locked), described, wrong: Boolean(err) };
     const isNum = kind === "number" || kind === "slider";
     const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret" || kind === "code";
     const isSecret = kind === "secret";
@@ -364,7 +391,7 @@ export const PlainField = component({
     const keychainLine = isSecret && keychain && place !== "cell" && createElement("p", ui.at("keychain"),
       createElement(Icon, { name: "key-round" }),
       createElement("span", { class: "orbit" }, ui.say(keychain)));
-    const inputEl = kind === "code"
+    const inputEl = editor ? editor(typing) : kind === "code"
       ? createElement("div", ui.at("code-wrap", { wrap: wrapped.value }),
         createElement("div", ui.at("code-bar"),
           createElement(UnfoldingAction, {
