@@ -407,7 +407,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       ]);
       assert.deepEqual(mountOrder, ["flowchart LR\nNEAR-->1", "BOOM", "flowchart LR\nFAR-->1"]);
       assert.equal(badEl.querySelector(".pele-error")?.querySelector(".orbit-diagrams-reason")?.textContent, "Pele mount failure");
-      assert.ok(badEl.querySelector(".orbit-diagrams-wrong")?.outerHTML.includes("示意图没有画出来。"), "what went wrong is said in the language of the person");
+      assert.ok(badEl.querySelector(".orbit-diagrams-wrong")?.outerHTML.includes("无法绘制示意图。"), "what went wrong is said in the language of the person");
       assert.ok(diagnostics.some(d => d.event === "diagrams.mount-error"));
 
       const printDoc = new FakeDoc();

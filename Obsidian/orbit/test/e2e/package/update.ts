@@ -53,7 +53,8 @@ await it.all(async () => {
     await wait(400);
     await it.press("Delete", "body");
     await wait(500);
-    await it.press("Delete", "body");
+    if (!Object.values((await it.state()).trash!).includes(TRASH))
+      await it.press("Delete", "body");
     await it.until("it is in the trash", async () => Object.values((await it.state()).trash!).includes(TRASH));
     await it.leave();
     await it.call("decision.create", { question: "Which printer do we order from?", options: [{ words: "North Press" }, { words: "Lotus Print" }] });
@@ -133,7 +134,7 @@ await it.all(async () => {
       return [k, v];
     const prev = oldMap[k], out: Record<string, unknown> = { ...v };
     for (const [f, d] of Object.entries(defaults))
-      if (!(prev && typeof prev === "object" && f in prev) && f in out && (d === undefined || JSON.stringify(out[f]) === JSON.stringify(d)))
+      if (!(prev && typeof prev === "object" && (prev as Record<string, unknown>)[f] != null) && f in out && (d === undefined || JSON.stringify(out[f]) === JSON.stringify(d)))
         delete out[f];
     return [k, out];
   }));

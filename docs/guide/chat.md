@@ -21,7 +21,7 @@ If an answer is heading the wrong way, press **Stop**. When a run is stopped or 
 
 From the kept answer, you can press **Copy the answer**, press **Throw it away**, or save the partial words where you asked:
 
-- In a note, press **Insert partial answer below the paragraph**, **Replace the passage with partial answer**, or **Add partial answer at the end of the note**. If the passage changed after you asked, press **Review partial replacement** to compare both versions first, then **Replace what stands there with partial answer**.
+- In a note, press **Insert partial answer below the paragraph**, **Replace the passage with partial answer**, or **Add partial answer at the end of the note**. If the passage changed after you asked, press **Compare and replace with partial answer** to compare both versions first, then **Replace what stands there with partial answer**.
 - In a comment thread, press **Post partial reply** or **Post partial answer as a comment**.
 
 If Orbit cannot tell whether an answer finished writing after an interruption, press **Check the note**, inspect the passage, and choose **It is there** or **It isn’t there**.
