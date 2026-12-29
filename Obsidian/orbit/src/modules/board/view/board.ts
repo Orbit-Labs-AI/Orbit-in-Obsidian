@@ -1,5 +1,5 @@
 import { boardLayouts, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
 import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
@@ -8,7 +8,6 @@ import { asWritten, derived, fill, state, toast, type From, type Line as MenuLin
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
-import { questionWords, readable } from "../../../shared/question.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
@@ -27,10 +26,8 @@ export const pair = (name: Name): Words => [name.zh, name.en]
 const words = {
   undo: ["撤销", "Undo"], undone: ["已撤销", "Undone"], notBack: ["没有撤销：{why}", "Nothing taken back: {why}"], some: ["有些内容", "Some of it"],
   kept: ["已撤销；{fields}之后又被改过，没有动", "Undone; {fields}: changed since then and left as it is"], nothingBack: ["没有撤销：{fields}之后又被改过", "Nothing taken back: {fields} has been changed since"],
-  changed: ["“{title}”刚被改过，这次没有动它，请再看一眼", "{title} has just been changed, so nothing was done; look at it again"], gone: ["“{title}”已不在这里", "{title} is no longer here"],
-  now: ["“{title}”现在是：{state}", "{title} is now: {state}"], saved: ["“{title}”已修改", "{title} is changed"],
-  archived: ["“{title}”已归档", "{title} is archived"], back: ["“{title}”已从归档取回", "{title} is out of the archive"],
-  deleted: ["“{title}”已移到回收站", "{title} is in the trash"], restored: ["“{title}”已恢复", "{title} is back"], restoredWith: ["“{title}”已恢复，连同 {n} 个子任务", "{title} is back, with {n} of its subtasks"],
+  changed: ["“{title}”刚被改过，这次没有动它，请再看一眼", "{title} has just been changed, so nothing was done; look at it again"], gone: ["“{title}”已不在这里", "{title} is no longer here"], hidden: ["找不到它了。它可能已经删除，或者你看不到它。", "This can’t be found any more. It may have been deleted, or you may not be able to see it."],
+  came: ["“{title}”：{says}", "{title}: {says}"], saved: ["“{title}”已修改", "{title} is changed"], restored: ["“{title}”已恢复", "{title} is back"], restoredWith: ["“{title}”已恢复，连同 {n} 个子任务", "{title} is back, with {n} of its subtasks"],
   restoredLeft: ["“{title}”已恢复；{left}留在回收站", "{title} is back; {left} stayed in the trash"], restoredWithLeft: ["“{title}”已恢复，连同 {n} 个子任务；{left}留在回收站", "{title} is back, with {n} of its subtasks; {left} stayed in the trash"],
 } as const satisfies Record<string, Words>
 
@@ -49,7 +46,6 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export class Board {
   readonly surface: Surface<Screen, Stay>
   readonly stay: Stay
-  readonly reads: (key: Key) => boolean
   /** What the program around the board does for other modules that show something on it. */
   readonly ui: Around
   readonly opened: Opened
@@ -95,7 +91,6 @@ export class Board {
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    this.reads = key => readable(stay.fate(taskRecords, key as TaskKey))
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
     this.view = opened.view
     life.own(stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }))
@@ -264,7 +259,7 @@ export class Board {
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
-  resetDisplay() { this.set({ group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   now(item: Item): ItemNow | null {
@@ -341,15 +336,15 @@ export class Board {
     for (const key of keys) this.#moving.set(key, run)
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
-  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean } = {}): Promise<Came> {
+  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after, detail }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void; readonly detail?: Words | undefined } = {}): Promise<Came> {
     const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
       await before
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
-        if (!row) { toast(ground, { ...about, text: this.reads(item.key) ? fill(words.gone, { title: item.title }) : pair(questionWords.hidden) }); return "refused" }
-        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said)
+        if (!row) { toast(ground, { ...about, text: this.stay.fate(taskRecords, item.key) === "deleted" ? fill(words.gone, { title: item.title }) : words.hidden }); return "refused" }
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)
         if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
@@ -358,12 +353,19 @@ export class Board {
       }
     })())
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words): Promise<Came> {
+  /** Takes a step at once, with everything that goes along. What came of it stands in one line, beside the way back. */
+  take(item: Item, step: Step, event: Event | undefined, { words: said = "", asks = false }: { readonly words?: string; readonly asks?: boolean } = {}) {
+    const { title } = step.item, along = step.along?.items ?? []
+    const names = step.id === "finish" || step.id === "accept" ? along.map(one => one.title) : []
+    const detail: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined
+    return this.act({ ...item, title }, () => step.act({ words: said, along }), event, () => fill(words.came, { title, says: pair(cameOf(step)) }), { asks, detail })
+  }
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
       const { act } = await this.#call(what, event)
       if (!act) return "done"
-      this.did(key, said(this.stay.get(taskRecords, item.key)), { act })
+      this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)
       return "done"
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
@@ -373,9 +375,9 @@ export class Board {
     }
   }
   /** Says what has been done, and keeps the way back for the message and for Mod+Z; both are spent together. */
-  did(key: string, text: Words, back: Back) {
+  did(key: string, text: Words, back: Back, detail?: Words) {
     const last = this.#last = { key, back }
-    toast(this.surface.ground, { key, text, action: { label: words.undo, onPress: (from: From) => this.undo(from.event, last) } })
+    toast(this.surface.ground, { key, text, detail, action: { label: words.undo, onPress: (from: From) => this.undo(from.event, last) } })
   }
   async undo(event: Event, which = this.#last) {
     if (!which) return
@@ -403,12 +405,5 @@ export class Board {
   changedStamp(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name) }
   isChanged(item: Item) { return (): Words => fill(words.saved, { title: item.title }) }
   changedBy(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name)?.by }
-  isNow(item: Item, title = item.title) {
-    return (row: Task | undefined): Words => {
-      const name = row?.title ?? title
-      if (!row) return fill(words.deleted, { title: name })
-      if (row.archived !== item.row.archived) return fill(row.archived ? words.archived : words.back, { title: name })
-      return fill(words.now, { title: name, state: pair(statuses[row.status]) })
-    }
-  }
+  isNow(item: Item) { return (row: Task | undefined): Words => fill(words.came, { title: row?.title ?? item.title, says: pair(statuses[row?.status ?? item.row.status]) }) }
 }

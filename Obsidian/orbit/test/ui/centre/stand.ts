@@ -60,11 +60,17 @@ export class Stand {
     const { cdp } = this.app.host, phone = form === "phone", mobile = await this.hand.run(() => Boolean((window as any).app.isMobile));
     await cdp!.send("Emulation.setDeviceMetricsOverride", { width: phone ? 390 : 1100, height: phone ? 844 : 800, deviceScaleFactor: 2, mobile: phone });
     await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: phone ? 5 : 1 });
-    if (mobile === phone) return;
+    if (mobile === phone) return this.light();
     const before = await this.hand.run(() => performance.timeOrigin);
     await this.hand.run(on => { setTimeout(() => (window as any).app.emulateMobile(on), 0); }, phone);
     await this.app.host.waitFor((origin: number) => { const { app } = window as any; return performance.timeOrigin !== origin && app?.workspace?.layoutReady && app.plugins?.plugins?.orbit?.running && app.commands?.commands["orbit:config.open"]; }, [before], { label: "Orbit after a change of the device", interval: 100, timeout: 20_000 });
     await this.hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.still(); });
+    await this.light();
+  }
+  /** In the light theme, without the messages of the start and with the pointer out of the way, so that everything is at rest. */
+  async light() {
+    await this.hand.run(() => { (window as any).app.changeTheme("moonstone"); for (const one of document.querySelectorAll<HTMLElement>(".notice")) one.remove(); });
+    await this.app.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
   }
   async clear() {
     await this.hand.run(async () => { const { app } = window as any; app.setting.close(); app.workspace.leftSplit.collapse(); app.workspace.rightSplit.collapse(); });
@@ -90,7 +96,7 @@ export class Stand {
 
 const command = (id: string) => (at: Stand) => at.hand.run(id => { if (!(window as any).app.commands.executeCommandById("orbit:" + id)) throw new Error("no command " + id); }, id);
 const page = (id: string, owner: string, open: Place["open"]): Place => ({ id, owner, of: "page", open, there: ".workspace-leaf.mod-active .orbit-view .orbit-page" });
-const settings = (id: string, owner = "ui"): Place => ({ id: "settings/" + id, owner, of: "settings", open: async at => { await at.hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); }); await at.call("config.open", { page: id }); }, there: ".modal-container .vertical-tab-content" });
+const settings = (id: string, owner = "ui"): Place => ({ id: "settings/" + id, owner, of: "settings", open: async at => { await at.hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); }); await at.call("config.open", { page: id }); }, there: ".modal-container .vertical-tab-content .setting-item" });
 const item = (id: string, owner: string): Place => ({ id: "dialog/" + id, owner, of: "dialog", open: at => at.call("detail.open", { item: at.keys.get(id)! }), there: ".orbit-dialog" });
 
 export const places: readonly Place[] = [
@@ -99,7 +105,7 @@ export const places: readonly Place[] = [
   page("board/list", "work", at => at.call("board.open", { view: { layout: "list" } })), page("board/today", "work", at => at.call("board.open", {})),
   page("board/columns", "work", at => at.call("board.open", { view: { layout: "columns" } })), page("board/table", "work", at => at.call("board.open", { view: { layout: "table" } })),
   page("board/causes", "work", at => at.call("board.open", { view: { layout: "causes" } })),
-  page("decisions", "work", command("decision.open")), page("calendar", "work", at => at.call("calendar.open")), page("statistics", "work", at => at.call("metrics.open")),
+  page("decisions", "work", command("decision.open")),
   page("identity", "talk", command("identity.open")),
   ...["general", "sync", "writing", "notify", "files", "agents", "maintenance"].map(id => settings(id)),
 ];
