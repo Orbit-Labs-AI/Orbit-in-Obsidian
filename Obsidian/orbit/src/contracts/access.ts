@@ -1,7 +1,7 @@
 import {
   collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { AnyCollection, By, KeyOf, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import type { AnyCollection, By, KeyOf, Of, Rec, Revision, Stamp, Watch, Words } from "../kernel/index.ts";
 import { recordRule, recordRules, type Known } from "./access-records.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
@@ -340,7 +340,7 @@ export const listCrossings = operation({
   id: "access.list-crossings", feature: "access.crossings", does: "read", agent: "may", when: { workspace: "team", role: "maintainer" },
   name: { zh: "列出越过规则的修改", en: "List changes against the rules" },
   what: { zh: "列出从别处到达、按规则本不该发出的修改。它们没有被撤销。", en: "Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone." },
-  input: shape({}), output: shape({ rows: list(crossing, 200) }),
+  input: shape({}), output: shape({ rows: list(shape({ ...crossing.fields, revision: text<Revision>(1_600) }), 200) }),
 });
 export const clearCrossings = operation({
   id: "access.clear-crossings", feature: "access.crossings", does: "write", silent: true, agent: "never", when: { workspace: "team", role: "maintainer" },

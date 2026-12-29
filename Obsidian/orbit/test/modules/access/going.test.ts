@@ -77,7 +77,7 @@ test("only a maintainer sees incoming crossings and clearing the displayed rows 
   const first = (await one.press(listCrossings, {})).out.rows;
   assert.equal(first[0]?.commit, "first");
   await audit("later");
-  await one.press(clearCrossings, { seen: first.map(row => row.crossing) });
+  await one.press(clearCrossings, { seen: first.map(row => row.crossing) }, { expect: first.map(row => row.revision) });
   assert.deepEqual((await one.press(listCrossings, {})).out.rows.map(row => row.commit), ["later"]);
   assert.equal(one.pages.files.get(path), "Original");
   one.orbit.setRole(null);

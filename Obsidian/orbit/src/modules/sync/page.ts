@@ -205,7 +205,7 @@ export const page: Draw = (screen, stay) => {
             id: row => row.crossing, name: row => row.path, more: row => asWritten([row.person, row.rule, row.commit.slice(0, 10)].join(" · ")), facts: [], empty: null }),
             h(Button, { label: pair(clearCrossings.name), onPress: attempt(async ({ event }) => {
               const press = screen.pressed(event);
-              await stay.call(clearCrossings, { seen: rows.map(row => row.crossing) }, press ? { press } : {});
+              await stay.call(clearCrossings, { seen: rows.map(row => row.crossing) }, { expect: rows.map(row => row.revision), ...press && { press } });
               review();
             }) })];
         },

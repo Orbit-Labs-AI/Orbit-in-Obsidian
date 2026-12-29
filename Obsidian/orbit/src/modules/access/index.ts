@@ -62,7 +62,9 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         if (at < 0) {
           if (!actor.maintains) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
         } else {
-          const own = personSettings(change.id.slice(0, at), false, actor.person);
+          const module = change.id.slice(0, at), own = personSettings(module, false, actor.person);
+          if (!restores && !change.made && context.keptSoloSettings && by.person === context.me && change.id === module + "@me"
+            && Object.entries(change.set).every(([key, value]) => key.startsWith("values/") && value === null)) continue;
           if (!own || change.id !== own && change.id !== own + "/private") return {
             yes: false, code: "not-allowed", says: { en: "Only the person concerned can change personal settings.", zh: "只有本人可以修改个人设置。" },
           };
@@ -139,8 +141,8 @@ export default implement(accessModule, context => {
       importTeamPlaces: oldPlaceWriter.take, importSoloPlaces: oldPlaceWriter.take,
       noteCrossings: remember,
       listCrossings(_, eye) {
-        return { rows: [...eye.all(crossings)].flatMap(({ crossing, path, person, at, rule, commit }) =>
-          at && here.scope(path, false) === "shared" ? [{ crossing, path, person, at, rule, commit }] : []).sort((a, b) => b.at.localeCompare(a.at)) };
+        return { rows: [...eye.all(crossings)].flatMap(({ crossing, path, person, at, rule, commit, $ }) =>
+          at && here.scope(path, false) === "shared" ? [{ crossing, path, person, at, rule, commit, revision: $.revision }] : []).sort((a, b) => b.at.localeCompare(a.at)) };
       },
       clearCrossings(tx, { seen }) {
         for (const key of new Set(seen)) if (tx.get(crossings, key)) tx.delete(crossings, key);

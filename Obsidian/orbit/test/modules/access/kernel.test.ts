@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
+import { config, sharedObsidian, shareObsidianFile } from "../../../src/contracts/config.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
 import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
@@ -258,6 +259,26 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
   await device.close();
 });
 
+test("shared Obsidian settings recheck the maintainer at the record boundary even when the command is not used", { tags: ["config.obsidian-shared", "access.check"] }, async t => {
+  const world = new World();
+  const of = contract({ id: config.id, collections: [sharedObsidian], gives: config.gives.filter(g => g.to === recordRules) });
+  const device = new Device(world, [...modules.filter(m => m.of.id === "access"), { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("config").start());
+  const can = (person: string) => orbit.part("access").living!.guard!.may({
+    operation: shareObsidianFile, by: { person }, via: "window", input: {},
+    changes: [{ in: sharedObsidian.id, id: "app.json", made: true, seen: [], set: { kind: "config", content: "{}" } }],
+  }).yes;
+  assert.equal(can("ann"), false);
+  orbit.setRole("maintainer");
+  assert.equal(can("ann"), true);
+  assert.equal(can("bob"), false);
+  orbit.setRole(null);
+  assert.equal(can("ann"), false);
+});
+
 test("team settings follow the current maintainer role, personal rows and local preferences do not", { tags: ["access.check", "metrics.ranking"] }, async t => {
   const world = new World(4);
   const installed = modules.filter(({ of }) => ["access", "metrics", "guard"].includes(of.id))
@@ -308,7 +329,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts",
     "alphaino.readings", "alphaino.turns", "anchor.passages", "anchor.seen", "auth.accounts", "board.looks",
     "board.own-views", "board.views", "component.device", "config.appearance-state", "config.device-settings",
-    "config.obsidian-shared", "config.start", "decision.drafts", "delivery.choices", "delivery.evidence",
+    "config.start", "decision.drafts", "delivery.choices", "delivery.evidence",
     "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files",
     "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
     "forge.publications", "git.receipts", "graph.places", "guard.private-moves", "guard.signer-pin",
