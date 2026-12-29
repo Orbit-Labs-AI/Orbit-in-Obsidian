@@ -1,6 +1,5 @@
 import { sideView } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
-import type { Stay } from "../../kernel/index.ts";
 import { asWritten, Button, confirm, fill, h, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
@@ -104,7 +103,6 @@ export class Screen implements Stage, Seat {
     leave();
     await there();
   }
-
 
   protected viewOf(shown: Shown, life: Life): PageView | BlankView {
     if (shown instanceof Blank) {

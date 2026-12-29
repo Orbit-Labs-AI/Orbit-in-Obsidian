@@ -216,7 +216,7 @@ export class Shell extends Component {
   }
 
   override onload() {
-    const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
+    const { app } = this.#plugin, { viewRegistry } = app as typeof app & { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
       () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
@@ -394,7 +394,7 @@ export class Shell extends Component {
     this.#fences.set(declared, () => { for (const end of ends) end(); });
     owner.registerMarkdownCodeBlockProcessor(fence, guardBlock((text, place, context) => {
       const ending = new AbortController(), child = new MarkdownRenderChild(place);
-      const { app } = this.#plugin, ignored = app.metadataCache as unknown as { isUserIgnored?(path: string): boolean };
+      const { app } = this.#plugin, ignored = app.metadataCache as { isUserIgnored?(path: string): boolean };
       let path = context.sourcePath;
       child.register(() => ending.abort());
       child.registerEvent(app.vault.on("rename", (file, old) => { if (old === path) path = file.path; }));

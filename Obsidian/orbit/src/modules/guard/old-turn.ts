@@ -332,7 +332,7 @@ function unreadMessage(path: string, kind: "newer" | "damaged"): Words {
   return kind === "newer"
     ? {
       zh: `无法读取 ${path}：该文件由更新版本的 Orbit 写入，当前版本无法接管。`,
-      en: `Cannot read ${path}: it was written by a newer Orbit schema and blocks the switch.`,
+      en: `Cannot read ${path}: it was written by a newer version of Orbit and blocks the switch.`,
     }
     : {
       zh: `无法读取 ${path}：文件损坏或格式不受支持，修复前不会开始接管。`,

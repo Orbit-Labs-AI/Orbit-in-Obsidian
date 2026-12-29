@@ -43,6 +43,6 @@
   }
 
   ::highlight(orbit-place) {
-    background-color: color-mix(in srgb, var(--orbit-warn) 35%, transparent);
+    background-color: var(--orbit-touched);
   }
 }

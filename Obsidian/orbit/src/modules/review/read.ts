@@ -139,6 +139,14 @@ export class Reviews {
     return about?.is === "here" ? about.path : null;
   }
 
+  /** At once, with the versions that are known; `versions.read` or `all` gets the rest. */
+  known(look: Look, register: FileRegister | undefined): readonly ReviewNow[] {
+    return this.#groups(look, register).map(rows => {
+      const path = this.#pathOf(look, register, rows);
+      return this.of(look, register, rows, (path && this.versions.note(path, look, register)?.version) || null);
+    });
+  }
+
   async all(look: Eye): Promise<readonly ReviewNow[]> {
     const register = await this.register(), groups = this.#groups(look, register);
     const paths = groups.map(rows => this.#pathOf(look, register, rows));

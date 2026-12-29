@@ -70,7 +70,7 @@ test("a step stands there only when he may take it, the one that everybody waits
   const asked = stands("waiting", { bob: "waiting" }, ["bob"], { can: ["submit", "approve", "send-back", "give-back"] });
   assert.deepEqual(offered(asked, looker("bob")), [["approve", "send-back", "give-back"], "approve"]);
   assert.deepEqual(offered(asked, looker("bob"), by => by.id !== "review.give-back"), [["approve", "send-back"], "approve"], "no button for what this Orbit can't do or refuses");
-  assert.deepEqual(offered(stands("waiting", { bob: "waiting" }, ["bob"], { can: ["submit", "update", "withdraw"] }), looker("alice")), [["withdraw"], undefined]);
+  assert.deepEqual(offered(stands("waiting", { bob: "waiting" }, ["bob"], { can: ["submit", "update", "withdraw"] }), looker("alice")), [["update", "withdraw"], undefined]);
   const mine = stands("sent-back", { bob: "sent-back" }, ["alice"], { can: ["revise", "withdraw"] });
   assert.deepEqual(offered(mine, looker("alice")), [["revise", "withdraw"], "revise"]);
   assert.deepEqual(offeredOf({ ...mine, can: ["revise", "approve", "send-back", "withdraw"] }, item, looker("alice"), () => true).steps.map(one => one.rare ?? false), [false, false, true, true], "two in the open at most, and taking the review back is never one of them");

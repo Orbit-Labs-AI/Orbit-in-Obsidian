@@ -43,6 +43,12 @@ function walkTree(node: unknown, visit: (node: { readonly type?: unknown; readon
       const slots = element.props["places"];
       if (slots && typeof slots === "object") for (const val of Object.values(slots as Record<string, unknown>)) walkTree(val, visit, seen);
     }
+    if ("properties" in element.props && Array.isArray(element.props["properties"])) {
+      for (const prop of element.props["properties"] as readonly { readonly draw?: unknown; readonly sign?: unknown }[]) {
+        walkTree(prop.draw, visit, seen);
+        walkTree(prop.sign, visit, seen);
+      }
+    }
   }
 }
 
