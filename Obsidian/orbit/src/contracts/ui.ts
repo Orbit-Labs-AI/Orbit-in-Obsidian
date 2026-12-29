@@ -64,7 +64,7 @@ function oldLanguage(value: unknown): LanguageChoice {
 
 export const uiLanguage = setting({
   id: "ui.language", feature: "ui.language", type: one(languages), normal: "obsidian",
-  for: "person", level: "main", at: "general/basics", order: 10,
+  for: "person", level: "main", agent: "may", at: "general/basics", order: 10,
   name: { zh: "界面语言", en: "Interface language" },
   what: { zh: "决定 Orbit 的按钮、菜单和提示用哪种语言。", en: "Sets the language of Orbit's buttons, menus and messages." },
   says: {

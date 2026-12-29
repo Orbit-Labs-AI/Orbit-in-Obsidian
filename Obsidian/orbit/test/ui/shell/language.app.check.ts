@@ -23,6 +23,7 @@ const switchToChinese = async (pane: Hand) => {
   await pane.until("the language sentence", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-editable-word")?.innerText === "the same language as Obsidian");
   await pane.until("General stops moving", () => !document.querySelector(".setting-page.is-sliding"));
   await pane.run(() => document.querySelector<HTMLElement>(".setting-page-content .orbit-editable-word")!.focus());
+
   await pane.key("Enter", "Enter", 13);
   await pane.until("the choices", () => document.querySelector('[data-words="Simplified Chinese"]'));
 
@@ -33,11 +34,11 @@ const snapshot = () => hand.run(() => {
   const app = (window as any).app;
   const said = (css: string) => document.querySelector<HTMLElement>(css)?.innerText;
   return {
-    dialog: said(".orbit-dialog"), menu: said(".orbit-menu"), board: said(".orbit-page"), tabs: [...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title")].map(one => one.innerText),
+    dialog: said(".orbit-dialog"), menu: said(".orbit-menu"), board: said('[data-type="orbit-board.main"] .orbit-page'), tabs: [...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title")].map(one => one.innerText),
     command: app.commands.commands["orbit:task.new"].name,
     kernel: app.plugins.plugins.orbit.running.orbit.me.say({ en: "English", zh: "中文" }),
     ribbon: [...document.querySelectorAll(".side-dock-ribbon-action")].map(el => el.getAttribute("aria-label")),
-    hint: said(".orbit-dialog .cm-placeholder"),
+    hint: [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-placeholder")].map(one => one.textContent).join(" "),
   };
 });
 await walk(session, hand, "language", ready, [
@@ -49,6 +50,7 @@ await walk(session, hand, "language", ready, [
       await switchToChinese(hand);
       await hand.picture("modal-zh");
       assert.equal(await heading(hand), "通用");
+
       await hand.until("focus is back in the row", () => document.activeElement?.matches(".orbit-editable-word"));
     } finally {
       await hand.run(() => { (window as any).app.setting.close(); });
@@ -56,8 +58,9 @@ await walk(session, hand, "language", ready, [
     }
   }],
   ["one switch translates the open board, task, menu, commands and General without discarding the draft", async () => {
+    await hand.until("the main window has closed settings", () => !document.querySelector(".modal.mod-settings"));
     await command("board.open");
-    await hand.until("the board", () => document.querySelector(".orbit-page"));
+    await hand.until("the board", () => document.querySelector<HTMLElement>('[data-type="orbit-board.main"] .orbit-page')?.innerText.includes("New task"));
     await command("task.new");
     await hand.until("the new task", () => document.querySelector(".orbit-dialog [data-first]"));
     await hand.type("Alpha 甲");
@@ -67,6 +70,7 @@ await walk(session, hand, "language", ready, [
     await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog .orbit-editable-word")?.click());
     await hand.until("the task menu", () => document.querySelector(".orbit-menu"));
     const before = await snapshot();
+
     assert.ok(before.tabs.includes("Today") && before.menu?.includes("In progress") && before.hint?.includes("Say what"));
     assert.ok(before.dialog?.includes("Alpha 甲") && before.board?.includes("New task") && before.ribbon.includes("Open the board"));
     assert.equal(before.kernel, "English");
@@ -83,6 +87,7 @@ await walk(session, hand, "language", ready, [
     await change("zh-CN");
     await hand.until("the kernel and palette switch", () => (window as any).app.commands.commands["orbit:task.new"].name.includes("新建任务"));
     const after = await snapshot();
+
     assert.ok(after.tabs.includes("今天") && after.tabs.includes("收件箱") && after.menu?.includes("进行中"));
     assert.ok(after.dialog?.includes("Alpha 甲") && after.hint?.includes("具体要求"));
     assert.ok(after.board?.includes("新建任务") && after.ribbon.includes("打开看板"));

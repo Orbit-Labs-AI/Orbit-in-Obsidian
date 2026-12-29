@@ -358,7 +358,7 @@ test("plain [[ link completion stays under 4 ms on 10,000 notes and calls fileTo
       parent: parent as never,
       shape: "short",
       text: "",
-      hint: "",
+      hint: [],
       enterSends: false,
       sends: false,
       note: () => "Notes/Current.md",
