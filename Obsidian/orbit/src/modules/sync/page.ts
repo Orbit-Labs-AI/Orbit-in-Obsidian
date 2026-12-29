@@ -47,7 +47,8 @@ export const page: Draw = (screen, stay) => {
     const button = (step: Step) => ({ label: steps[step], onPress: attempt(take[step]) });
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
-      if (!accepted) told.value = ["文件刚刚又变了，请再看一次后选择。", "The file has just changed. Look at it again, then choose."];
+      told.value = !accepted ? ["文件刚刚又变了，请再看一次后选择。", "The file has just changed. Look at it again, then choose."]
+        : action === "take" ? fill(["“{path}”已采用另一个版本。这里原来的内容会在本机保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) : null;
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
