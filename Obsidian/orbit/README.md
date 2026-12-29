@@ -67,13 +67,13 @@ Submit a note with `review.submit` (by an agent or via command/menu). A single h
 
 ## Note properties
 
-Use **Tidy the properties of this note** to put the current note in order. For example, Orbit renames `created` to `added` and keeps the date. If a property occurs twice, Orbit leaves the note unchanged and offers to open the offending line.
+In the command palette, choose “Tidy the properties of this note”. Orbit changes old names such as `created` to `added` without changing the date. If a property occurs twice, Orbit leaves the note unchanged and offers to open it at the duplicate line.
 
-For a folder or the vault, open **Settings → Maintenance → Tidy the properties of notes…**. The preview shows what will change. **Advanced** limits the preview to a folder and lists earlier runs. Only tags already described elsewhere and unused in note text, queries or Bases start selected. Custom properties stay unless you select them. In a team only a maintainer can tidy a batch. Orbit skips excluded folders, the archive and templates.
+To preview a folder or the whole vault, open Orbit’s settings and choose “Tidy the properties of notes…” under “Maintenance”. Under “Advanced” you can select a folder and see earlier runs. Orbit preselects only tags already described elsewhere and unused in note text, queries or Bases. Custom properties stay unless you select them. Only team maintainers can tidy a batch in a shared workspace. Orbit skips excluded folders, the archive and templates.
 
-**Stop** pauses a run. Choose **Go on** or **Undo** when you reopen the window. If the app quits unexpectedly, Orbit tries once to finish the run on restart. **Undo property tidying…** opens the history on this device. Orbit keeps up to 50 runs, including those taken over from Personal. It leaves a note alone if it has since changed or been tidied again.
+“Stop” pauses a run. When you reopen the window, choose “Go on” or “Undo”. If the app quits unexpectedly, Orbit tries once to finish the run on restart. The command “Undo property tidying…” opens the history on this device. Orbit keeps up to 50 runs, including those taken over from Personal. It leaves a note alone if it has since changed or been tidied again.
 
-In **Files**, choose the properties Orbit maintains. A solo workspace has dates, agents and types, without people fields. In a team, choose authors and reviewers in the note. Transferring ownership changes who can hand the note on, so Orbit asks before you give it to someone else.
+Under “Files”, choose the properties Orbit maintains. In a solo workspace, Orbit updates the date only on notes with properties and never adds people. In a team, Orbit records the author and date after a lasting edit to the body. Returning to the original text takes back only what Orbit wrote. You can also select authors and reviewers in the note. Transferring ownership changes who can hand the note on, so Orbit asks before you give it to someone else.
 
 ## Getting around
 
