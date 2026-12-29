@@ -10,7 +10,7 @@ export function createDesktopSaveAs(): (name: string, data: Uint8Array) => Promi
     if (!dialog || typeof dialog.showSaveDialog !== "function") {
       throw new Refusal("off", {
         en: "Saving a file with the system dialog is unavailable in this version of Obsidian.",
-        zh: "当前版本的 Obsidian 无法打开系统保存对话框。",
+        zh: "当前版本的 Obsidian 无法打开系统保存弹窗。",
       });
     }
     const result = await dialog.showSaveDialog(electron.remote?.getCurrentWindow(), {
