@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { approveReview, checkReview, listReviews, reviews, reviewTexts, submitReview } from "../../../src/contracts/review.ts";
@@ -311,4 +312,28 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   assert.equal(liveCount, 0);
   assert.equal(rightsCount, 0);
   assert.equal(itemsCount, 0);
+});
+
+test("work-69: note bar styles target .orbit-note-top and keep the one-line clamp and phone card", () => {
+  const clean = readFileSync(new URL("../../../src/modules/review/styles.css", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^[\s\S]*?@layer[^{]*\{/, "")
+    .replace(/\}\s*$/, "");
+  const rules = [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
+    selector: selector!.trim().replace(/\s+/g, " "),
+    body: body!.replace(/\s+/g, " "),
+  }));
+  const rule = (selector: string) => rules.find(one => one.selector === selector)?.body ?? "";
+
+  assert.equal(clean.includes("orbit-note-top-slot"), false, "no rule keys on the removed .orbit-note-top-slot");
+  assert.ok(rules.length <= 22, "rule count " + rules.length + " must not exceed the original 22");
+  assert.match(rule(".orbit-note-top > orbit-root:not(:empty)"), /padding:\s*4px 16px/);
+  assert.match(rule(".orbit-note-top > orbit-root:not(:empty)"), /border-block-end:\s*1px solid/);
+  assert.match(rule(".orbit-note-top .orbit-action-row"), /flex-wrap:\s*nowrap/);
+  assert.match(rule(".orbit-note-top .orbit-action-row > .orbit-sentence-pattern"), /-webkit-line-clamp:\s*1\b/);
+  assert.match(rule(".orbit-note-top .orbit-action-row > .orbit-sentence-pattern"), /overflow:\s*hidden/);
+  assert.match(rule(".orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-sentence-pattern"), /-webkit-line-clamp:\s*none/);
+  assert.match(rule(".is-phone .orbit-note-top"), /position:\s*absolute/);
+  assert.match(rule(".is-phone .orbit-note-top > orbit-root:not(:empty)"), /border-radius:\s*18px/);
+  assert.match(rule(".is-phone .orbit-note-top > orbit-root:not(:empty)"), /box-shadow:/);
 });

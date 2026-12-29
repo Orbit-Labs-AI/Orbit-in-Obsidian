@@ -1,11 +1,11 @@
 import { countWaiting, openInbox } from "../../../../src/contracts/inbox.ts";
 import {
-  exportReport, getRun, listEntries, logsModule, recordIncident, stateSources, type LogEntry, type RunKey, type StateEntry,
+  logsModule, recordIncident, stateSources, type LogEntry, type RunKey, type StateEntry,
 } from "../../../../src/contracts/logs.ts";
 import { clipboard } from "../../../../src/contracts/services.ts";
 import {
   collection, contract, give, implement, key, offer, operation, Orbit, Refusal, shape, signal, text, views, writes,
-  type ActId, type Context, type Day, type Disk, type Draw, type Handlers, type Key, type Module, type Moment, type Name, type Of,
+  type ActId, type Context, type Day, type Disk, type Draw, type Key, type Module, type Moment, type Name, type Of,
 } from "../../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../../src/shared/day.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
@@ -53,6 +53,8 @@ export async function start() {
   const days = new Map<Day, LogEntry[]>([[today, []], [yesterday, [
     row("y1", { at: at(yesterday, "18:20"), title: said("新建条目：潮汐表", "Created an entry: Tide table"), item: "note:tide" as Key }),
   ]]]);
+  const { listEntries, getRun, exportReport, ...stateOnly } = logsModule.operations;
+  const early = asked.has("early");
   const listed = ({ day = today, kind, person, agent: only, item, before, limit = 50 }: Of<typeof listEntries.input>): Of<typeof listEntries.output> => {
     const all = (days.get(day) ?? []).filter(one => (!kind || one.kind === kind) && (!person || one.by?.person === person) && (!only || one.by?.agent === only) && (!item || one.item === item))
       .toSorted((a, b) => a.at < b.at ? 1 : -1), from = before ? Number(before) : 0;
@@ -78,14 +80,17 @@ export async function start() {
     },
   };
 
+  const journal = implement({ id: logsModule.id, operations: { listEntries, getRun, exportReport } }, () => ({ operations: standIns }));
   const logs: Module = {
-    of: { ...logsModule, operations: { ...logsModule.operations, ...asked.get("early") === null && { listEntries, getRun, exportReport } } },
+    of: early ? { ...logsModule, operations: stateOnly } : logsModule,
     load: async () => {
       const { default: begin } = await import("../../../../src/modules/logs/index.ts");
       return { default: async (context, caller) => {
         own = context.own;
         const real = await begin(context, caller);
-        return { ...real, operations: { ...real.operations, ...standIns } } as unknown as Handlers;
+        if (early) return real;
+        const { operations } = await journal(context, caller);
+        return { ...real, operations: { ...real.operations, ...operations } };
       } };
     },
   };
