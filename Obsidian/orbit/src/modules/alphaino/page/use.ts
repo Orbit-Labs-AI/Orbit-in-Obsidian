@@ -132,7 +132,20 @@ function loadAnchors(stay: Stay): Promise<Anchors | undefined> {
   });
 }
 
-const confirmedByStay = new WeakMap<Stay, Set<string>>();
+class Confirmations {
+  readonly #byStay = new WeakMap<Stay, Set<string>>();
+
+  of(stay: Stay): Set<string> {
+    const known = this.#byStay.get(stay);
+    if (known) return known;
+    const made = new Set<string>();
+    this.#byStay.set(stay, made);
+    stay.leaving(() => { this.#byStay.delete(stay); });
+    return made;
+  }
+}
+
+const confirmations = new Confirmations();
 
 export const usesOf: UsesOf = (around, answer): readonly ThreadEntryAction[] => {
   const { surface, screens } = around;
@@ -157,11 +170,7 @@ export const usesOf: UsesOf = (around, answer): readonly ThreadEntryAction[] => 
     perform: (active: From) => Promise<void>,
   ): Promise<void> | void => {
     const notice = privateNotice(stay, answer.request, targetPath);
-    let confirmed = confirmedByStay.get(stay);
-    if (!confirmed) {
-      confirmed = new Set();
-      confirmedByStay.set(stay, confirmed);
-    }
+    const confirmed = confirmations.of(stay);
     const key = answer.request ?? answer.turn;
     if (!notice || confirmed.has(key)) return guarded(() => perform(from));
     confirm(() => ({
@@ -171,7 +180,7 @@ export const usesOf: UsesOf = (around, answer): readonly ThreadEntryAction[] => 
       act: {
         label: actLabel,
         onPress: async (next: From) => {
-          confirmed!.add(key);
+          confirmed.add(key);
           await guarded(() => perform(next));
         },
       },

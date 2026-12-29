@@ -32,7 +32,7 @@ import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
-import { entries, memoryModule } from "../contracts/memory.ts";
+import { entries, forgotten, memoryModule, memoryRefusals } from "../contracts/memory.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
@@ -57,6 +57,18 @@ import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
   ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
+});
+
+const forgottenRule = recordRule(forgotten, (change, by) => {
+  const denied = { yes: false, code: "not-allowed", says: memoryRefusals.forgotten } as const;
+  if (change.is === "create") return change.set.trace && change.set.lifted === false ? { yes: true } : denied;
+  if (by.agent) return denied;
+  if (change.is === "change") {
+    if (change.field !== "lifted") return denied;
+    if (!by.restores) return change.new === true ? { yes: true } : denied;
+    return change.before.$.private || by.maintains || change.wrote("lifted")?.by?.person === by.person ? { yes: true } : denied;
+  }
+  return by.restores && (change.before.$.private || by.maintains || change.before.$.made.by?.person === by.person) ? { yes: true } : denied;
 });
 
 export const modules: readonly Module[] = [
@@ -95,7 +107,7 @@ export const modules: readonly Module[] = [
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
-  { of: guarded(memoryModule, recordRule(entries, mayChangeEntry)), load: () => import("./memory/index.ts") },
+  { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },

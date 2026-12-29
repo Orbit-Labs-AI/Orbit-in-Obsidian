@@ -32,7 +32,7 @@ import {
 } from "../kernel/index.ts";
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
-import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
+import type { FileInfo, Key, Look, Of, Speaker, Stop } from "../kernel/index.ts";
 import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
@@ -317,6 +317,20 @@ export const vaultIgnores = service<VaultIgnores>("vault.ignores", {
   zh: "此设备无法读取 Obsidian 的已排除文件列表。",
 }, ["document"]);
 
+export interface Birth {
+  readonly text: string;
+  valid(): boolean;
+}
+export type NoteBirth = (path: string, turn: Pick<Speaker, "by">) => Birth | undefined;
+export const noteBirth = point<Record<never, never>, NoteBirth>({
+  id: "document.birth", feature: "document.auto-attribution", name: { en: "Local note creation", zh: "本机新建笔记" }, eager: true,
+});
+export interface LocalNotes {
+  watch(created: (path: string) => Promise<void>): Stop;
+  current(path: string): (() => boolean) | undefined;
+}
+export const localNotes = service<LocalNotes>("host.local-notes", { en: "Local note creation is unavailable.", zh: "无法识别本机新建的笔记。" }, ["document"]);
+
 export const noteScope = point<Record<never, never>, NoteScope>({
   id: "document.scope", feature: "document.scan-scope", name: { zh: "扫描哪些笔记", en: "Notes that Orbit reads" }, eager: true,
 });
@@ -386,8 +400,9 @@ export const documentModule = contract({
   settings: [excludedFolders, watchedFolders],
   operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
-  points: [fileRegister, noteScope],
+  points: [fileRegister, noteScope, noteBirth],
   gives: [
+    give(noteBirth, { id: "document.birth", feature: "document.auto-attribution", data: {} }),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
@@ -405,8 +420,8 @@ export const documentModule = contract({
     }),
   ],
   skill: {
-    en: "Preview a title with document.check-name. Call document.create with a key for safe retries, then use its version with docmodel.patch. Report any missed co-authors. Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
-    zh: "用 document.check-name 预览路径。调用 document.create 时传入 key 可安全重试；修改正文时将返回的版本传给 docmodel.patch。告知用户哪些合著者未能添加。查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
+    en: "Preview a title with document.check-name. Call document.create with a key for safe retries, then use its version with docmodel.patch. Report any missed co-authors. In a team, use property.update-people for authors and reviewers, property.hand-over for the owner. Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
+    zh: "用 document.check-name 预览路径。调用 document.create 时传入 key 可安全重试；修改正文时将返回的版本传给 docmodel.patch。告知用户哪些合著者未能添加。团队中用 property.update-people 调整作者和审阅人，用 property.hand-over 转交所有权。查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
   },
 });
 

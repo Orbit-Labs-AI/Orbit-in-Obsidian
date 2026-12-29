@@ -3,7 +3,6 @@ import {
 } from "../../contracts/logs.ts";
 import { Refusal, type Context, type Eye, type Item, type Moment, type Name, type Of, type Signal } from "../../kernel/index.ts";
 import { failedModules } from "./kernel-state.ts";
-import { clip } from "./sanitize.ts";
 
 type Answer = Of<typeof getState.output>;
 
@@ -33,7 +32,7 @@ export function createStateHandlers(context: Context) {
     if (error instanceof Refusal && error.code !== "invalid") return context.say(error.says);
     if (!broken.has(source)) {
       broken.add(source);
-      await context.own.call(recordIncident, { kind: "error", where: source, code: "state-unread", message: clip(String(error), logLimits.message) });
+      await context.own.call(recordIncident, { kind: "error", where: source, code: "state-unread", message: context.say(unread), private: true });
     }
     return context.say(unread);
   };
