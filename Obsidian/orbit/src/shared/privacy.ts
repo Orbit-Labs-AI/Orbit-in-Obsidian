@@ -1,5 +1,4 @@
 import type { FileKey, FileRegister } from "../contracts/document.ts";
-import type { About } from "../kernel/index.ts";
 
 export type TargetPrivacy = ReturnType<FileRegister["privacy"]>;
 
@@ -11,7 +10,7 @@ export function classifyTarget(
   workspace: TargetWorkspace | undefined,
   register: Pick<FileRegister, "about" | "privacy"> | undefined,
   target: string,
-  record?: (target: string) => { readonly $: Pick<About, "private"> } | undefined,
+  record?: (target: string) => { readonly $: { readonly private: boolean } } | undefined,
 ): TargetPrivacy {
   if (!workspace) return "unknown";
   if (target.startsWith("file:")) {
