@@ -241,10 +241,12 @@ test("10,000 records yield to a person's edit while the import is still running"
     },
   });
   const start = performance.now(), before = process.memoryUsage(), editAt = Math.floor(size / 2);
-  let seen = 0, edited = 0, turns = 0, peak = before.heapUsed;
+  let seen = 0, edited = 0, turns = 0, previous = 0, peak = before.heapUsed;
   host.progress = row => { seen = row.seen; };
   host.pause = async () => {
     turns++;
+    assert.ok(seen - previous <= 32, "more than one write batch before a pause: " + (seen - previous));
+    previous = seen;
     peak = Math.max(peak, process.memoryUsage().heapUsed);
     if (!edited && seen >= editAt) {
       await device.orbit.me.call(edit, { key: "entry:0" });

@@ -46,6 +46,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
         return done("partial");
       }
       if (!await host.settled()) { warnings.add("sync-pending"); return done("partial"); }
+      await pause(true);
       const personalNotes = edition === "mixed" ? new Map<string, string>() : undefined;
       for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition] as const) {
         const source = await sources(host, store, kinds, note, pause, personalNotes);
@@ -115,10 +116,10 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
             const results = await Promise.allSettled([...batch.values()].map(take));
             batch.clear();
             for (const result of results) if (result.status === "rejected") throw result.reason;
+            await pause(true);
           };
           for await (const item of kind.read(input)) {
-            await pause();
-            if ("remark" in item) { await take(item); continue; }
+            if ("remark" in item) { await pause(); await take(item); continue; }
             found.add(item.key);
             if (batch.has(item.key)) await flush();
             batch.set(item.key, item);
