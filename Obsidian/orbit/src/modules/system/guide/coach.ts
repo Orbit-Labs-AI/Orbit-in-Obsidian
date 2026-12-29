@@ -336,7 +336,7 @@ export class ModuleCoach {
   #held(): boolean {
     if (this.#deps.suppressed?.()) return true;
     const doc = this.#deps.ground.win.peek().document;
-    return Boolean(doc.querySelector(".orbit-dialog .orbit-setting-sheet, [role='dialog']:not([data-leaving]), .modal-container"));
+    return Boolean(doc.querySelector(".orbit-dialog .orbit-setting-sheet, [role='dialog']:not([data-leaving]), .modal-container, .orbit-layer:not([data-leaving])"));
   }
 
   #suppressed(kind: GuideSurface["kind"]): boolean {

@@ -6,6 +6,7 @@
     gap: 6px;
     block-size: auto;
     inline-size: min(24rem, calc(100vw - 16px));
+    pointer-events: none;
     max-block-size: calc(100vh - 16px);
     padding: 12px 14px;
     overflow: auto;
@@ -20,6 +21,10 @@
 
   .orbit-coach-card[data-docked="true"] {
     inline-size: auto;
+  }
+
+  .orbit-coach-card :is(button, a, input, [role="button"]) {
+    pointer-events: auto;
   }
 
   .orbit-coach-head {
