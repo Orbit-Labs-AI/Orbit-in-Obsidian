@@ -652,6 +652,7 @@ try {
   const phoneState = await hostNew.eval(async () => {
     await window.app.plugins.enablePlugin("orbit");
     const plugin = window.app.plugins.plugins.orbit;
+    for (let turn = 0; turn < 200 && !plugin.exportPdf; turn++) await new Promise(done => setTimeout(done, 50));
     const avail = plugin.exportPdf.adapter.availability();
     const cmds = Object.keys(window.app.commands.commands).filter(id => id.startsWith("orbit:export"));
     let rejected = "";
