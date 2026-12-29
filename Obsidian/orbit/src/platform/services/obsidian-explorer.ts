@@ -210,17 +210,13 @@ function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
   } };
 }
 
-export function explorerHooks(app: App, desktop: boolean): Pick<SplitHostAdapter, "dots" | "explorer" | "moveActiveFile" | "watchLegacyRules"> {
+export function explorerHooks(app: App, desktop: boolean): Pick<SplitHostAdapter, "dots" | "explorer" | "moveActiveFile"> {
   return {
     explorer: explorer(app),
     dots: desktop ? desktopFolders(app) : undefined,
     moveActiveFile(path) {
       const commands = (app as App & { commands: { executeCommandById(id: string): boolean } }).commands;
       return app.workspace.getActiveFile()?.path === path && !!commands?.executeCommandById?.("file-explorer:move-file");
-    },
-    watchLegacyRules(changed) {
-      const ref = (app.vault as Events).on("raw", path => { if (path === ".split-explorer") changed(); });
-      return () => app.vault.offref(ref);
     },
   };
 }
