@@ -70,9 +70,11 @@ test("an answer that was kept and then placed by a press can be taken back in ev
 
 test("what Undo keeps in memory goes with the details of an old request", { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new Desk().open(), sent = await desk.ask(await desk.question()), { request } = sent.ask, by = desk.orbit.me;
-  assert.ok(await desk.soon(desk.answering.undoing(request, by)));
+  const old = await desk.soon(desk.answering.undoing(request, by));
+  assert.ok(old);
   for (let i = 0; i < 500; i++) await desk.soon(by.call(stopRequest, { request: `request:later-${i}` as never }));
   assert.equal(desk.row(request)?.answer, null);
+  await assert.rejects(desk.soon(old(desk.orbit.press())));
   assert.equal(await desk.soon(desk.answering.undoing(request, by)), null);
   assert.equal(desk.by(TEXT).length, 1);
 });

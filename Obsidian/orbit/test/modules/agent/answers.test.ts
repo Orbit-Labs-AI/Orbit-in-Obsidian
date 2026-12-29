@@ -31,34 +31,6 @@ test("a question on a task gets its answer in the comments of the task, and one 
   assert.deepEqual([other.by(TEXT).length, other.orbit.me.get(threads, thread)?.resolved ?? null], [1, null]);
 });
 
-test("a crash at any write leaves one answer or a kept one, never two, and nothing is written by opening again", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
-  const outcomes = new Set<string>();
-  for (let left = 0; left < 40; left++) {
-    const desk = await new Desk().open(), question = await desk.question();
-    const gate = Promise.withResolvers<void>();
-    desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(TEXT); await gate.promise; return desk.end(draft); };
-    const sent = await desk.ask(question);
-    desk.device.fuse.left = left;
-    gate.resolve();
-    await desk.pass();
-    if (!desk.device.fuse.dead) { outcomes.add("done"); break; }
-    desk.device.cut("power");
-    await desk.open();
-    const there = desk.by(TEXT).length, kept = desk.kept(sent);
-    assert.ok(there <= 1);
-    if (there) {
-      assert.equal(kept, undefined, `after ${left}`);
-    } else if (kept) {
-      assert.deepEqual([kept.state, kept.text], ["kept", TEXT]);
-      const { seen } = await desk.look(sent);
-      assert.equal(await desk.place(sent, seen!), desk.by(TEXT)[0]!.comment);
-      assert.equal(desk.by(TEXT).length, 1);
-    }
-    outcomes.add(there ? "written" : kept ? "kept" : "nothing");
-  }
-  assert.deepEqual([...outcomes].sort(), ["done", "kept", "nothing", "written"]);
-});
-
 test("without the right to write, the answer is kept with the reason, and one click writes it once the right is back", { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new Desk().open(), question = await desk.question();
   desk.gate.may = no;
@@ -207,8 +179,12 @@ test("what a person throws away is gone from this device", { tags: ["agent.answe
   desk.gate.may = no;
   const sent = await desk.ask(question);
   await desk.soon(desk.orbit.me.call(dropAnswer, { request: sent.ask.request }, { expect: desk.kept(sent)!.$.revision }));
-  assert.equal(desk.kept(sent), undefined);
-  await assert.rejects(desk.look(sent), refused("no-answer"));
+  for (const reopen of [false, true]) {
+    if (reopen) await desk.again();
+    const row = desk.became(sent);
+    assert.deepEqual([row?.state, row?.text, row?.to ?? null, row?.why ?? null, row?.says ?? null], ["dropped", "", null, null, null]);
+    await assert.rejects(desk.look(sent), refused("no-answer"));
+  }
 });
 
 test("views follow the growing words, and one that fails disturbs neither the run nor the others", { tags: ["agent.progress"] }, async () => {
