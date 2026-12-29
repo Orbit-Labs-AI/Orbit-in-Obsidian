@@ -36,7 +36,8 @@ import { stillTextToPlain, type Still, type StillDocument } from "../../shared/s
 import { buildBlock } from "./blocks.ts";
 import type { BuildContext, DocxApi, DocxMathApi, WordExportOptions, WordExportResult } from "./context.ts";
 import { buildFontTableXml, eastAsianFonts } from "./fonts.ts";
-import { collapseSingleLine, buildCoverElements, buildTocElements } from "./front-matter.ts";
+import { buildFrontMatter } from "./front-matter.ts";
+import { collapseSingleLine } from "./heading.ts";
 import { createNumberingConfig } from "./numbering.ts";
 import { preIndexBookmarks } from "./bookmarks.ts";
 import { mmToTwip, sanitizeXmlText } from "./sanitize.ts";
@@ -130,9 +131,14 @@ function makeSectionProperties(
   };
 }
 
-export async function exportWord(
+export function exportWord(doc: StillDocument, options?: WordExportOptions): Promise<WordExportResult> {
+  return buildWord(doc, options, buildFrontMatter);
+}
+
+export async function buildWord(
   doc: StillDocument,
-  options?: WordExportOptions,
+  options: WordExportOptions | undefined,
+  frontMatter: typeof buildFrontMatter,
 ): Promise<WordExportResult> {
   const startedAt = performance.now();
   const docx: DocxApi = {
@@ -243,15 +249,9 @@ export async function exportWord(
 
   const initialWidth = allowLandscapeWide ? portraitWidth : landscapeWidth;
   const initialHeight = allowLandscapeWide ? portraitHeight : landscapeHeight;
-  const coverBuilt = buildCoverElements(ctx, doc, initialWidth);
-  pushToCurrent(coverBuilt.elements);
-  let pendingPageBreak = coverBuilt.wantsBreakAfter;
-
-  const tocBuilt = buildTocElements(ctx, doc, pendingPageBreak);
-  if (tocBuilt.elements.length > 0) {
-    pushToCurrent(tocBuilt.elements);
-    pendingPageBreak = tocBuilt.wantsBreakAfter;
-  }
+  const heading = frontMatter(ctx, doc, initialWidth);
+  pushToCurrent(heading.elements);
+  let pendingPageBreak = heading.wantsBreakAfter;
 
   const isWideTable = (b: Still | undefined): b is Extract<Still, { is: "table" }> =>
     Boolean(allowLandscapeWide && b && b.is === "table" && needsLandscape(ctx, b, portraitWidth));

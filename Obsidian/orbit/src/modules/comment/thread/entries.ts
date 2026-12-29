@@ -59,7 +59,8 @@ export function createThreadEntries(
     }));
 
   const beneath = (row: Comment): Child => [
-    env.unasked.under(row.comment),
+    env.around.asker.value && h(Native, { key: "unasked:" + row.comment, mount: (element: HTMLElement, own: Life) =>
+      own.effect(() => env.around.asker.value?.box.under(row.comment, element)) }),
     ...others.value.flatMap(({ id, code }) =>
       code
         ? h(Native, {

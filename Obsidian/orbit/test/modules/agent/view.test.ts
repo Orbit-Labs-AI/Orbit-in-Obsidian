@@ -9,6 +9,7 @@ import { inlay } from "../../../src/ui/inlay.ts";
 import { comparedOf, drawRequests, lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
+import { ready } from "./program-lab.ts";
 import { NOTE, NoteDesk } from "./note-desk.ts";
 
 const fields = (() => ({
@@ -53,6 +54,31 @@ test("only null means the place is unknown; an empty place still shows all of wh
     comes: [{ text: proposal, differs: false }],
   });
   assert.equal(comparedOf({ how: "instead", now: "Nine pay.", text: "Ten pay." })?.alike, "partly");
+});
+
+test("the line at a request names the agent that was asked", { tags: ["agent.progress", "agent.programs"] }, async t => {
+  const own = await new NoteDesk().open(), { ask: { request: mine } } = await own.askNote();
+  const at = await ready(t);
+  at.acts("hangs");
+  const sent = await at.ask("claude", "named");
+  assert.equal(await at.sends(sent), null);
+  const line = async (desk: Pick<NoteDesk, "orbit" | "answering" | "pass">, request: Key): Promise<string> => {
+    const { host, life, win, dispose, flushFrames, errors } = domHost();
+    const owner = life.child(), stay = desk.orbit.stay(desk.orbit.me, owner.signal), el = win.document.createElement("div"), place = life.child();
+    try {
+      inlay(drawRequests(desk.answering, () => ({ host, fields })), el, place, stay, { host, input: { on: request }, pressed: () => desk.orbit.press() });
+      await desk.pass();
+      flushFrames();
+      assert.deepEqual(errors, []);
+      return el.textContent!;
+    } finally { place.end(); owner.end(); dispose(); }
+  };
+  const [built, program] = await Promise.all([line(own, mine), line(at, sent.ask.request)]);
+  assert.match(built, /AlphainO · Working/);
+  assert.match(program, /Claude Code · Working/);
+  assert.doesNotMatch(program, /AlphainO/);
+  assert.match(program, /Stop/);
+  await own.go();
 });
 
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {

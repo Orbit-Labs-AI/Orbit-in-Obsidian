@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
-import { devices, join, linkRecords, members, people, trustDevice, type Members } from "../../../src/contracts/identity.ts";
+import { devices, join, linkRecords, members, people, trustDevice, update, type Members } from "../../../src/contracts/identity.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { meet, Seat } from "./seats.ts";
 
@@ -17,6 +17,18 @@ async function open(t: TestContext, name: string) {
   assert.ok(roster);
   return Object.assign(seat, { roster });
 }
+
+test("a joined name takes precedence, and undo restores the saved pre-join name", { tags: ["identity.alias", "identity.join"] }, async t => {
+  const a = await open(t, "Mac");
+  await a.press(update, { called: "Before" });
+  assert.equal(a.identity.here().called, "Before");
+  const { act } = await a.orbit.me.call(join, { name: "Member" }, { press: a.orbit.press() });
+  await a.rest();
+  await a.press(update, { called: "Override" });
+  assert.equal(a.identity.here().called, "Member");
+  await a.press(undo, { act: act! });
+  assert.equal(a.identity.here().called, "Before");
+});
 
 test("joining is a hand press, adds my own name to the shared list and repeats it on my signed card", { tags: ["identity.join", "identity.alias"] }, async t => {
   const a = await open(t, "Mac"), me = a.orbit.me;

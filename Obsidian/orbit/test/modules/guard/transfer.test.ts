@@ -130,7 +130,7 @@ test("only shareable paths cross between devices; Git exclusions still apply to 
   const { guard } = await open(t);
   const mac = new DeviceFolder(), mini = new DeviceFolder();
   const files = [
-    file("Notes/Private/a.md"), file("私有/b.md"), file("x/y/私人/c.png"), file("Orbit/private/log/local.jsonl"),
+    file("Notes/Private/a.md"), file("私有/b.md"), file("x/y/私人/c.png"), file("Orbit-Ob/private/log/local.jsonl"),
     file("D/ignored.md", { ignored: true }), file("ignored.txt", { tracked: true, ignored: true }),
     file("old/PRIVATE/plan.md", { tracked: true }), file("NotPrivate/ok.md"), file("private.md"),
   ];
@@ -146,7 +146,7 @@ test("only shareable paths cross between devices; Git exclusions still apply to 
 
 test("a team defaults to no extra private folder and pauses only when an existing legacy protection list is unconfirmed (#8496)", { tags: ["guard.private-folder"] }, async t => {
   const { guard, orbit, world, set, status } = await open(t, "team");
-  const files = [file("draft.md", { tracked: true }), file("Orbit/log/mac/piece.jsonl"), file("D/私有/x.md"), file("a", { ignored: null })];
+  const files = [file("draft.md", { tracked: true }), file("Orbit-Ob/log/mac/piece.jsonl"), file("D/私有/x.md"), file("a", { ignored: null })];
   strictEqual((await status()).setup, null);
   deepStrictEqual([...(await guard.going(files, signal))], [["D/私有/x.md", "private"], ["a", "unknown"]]);
 
@@ -281,9 +281,9 @@ test("a hundred ordinary deletions go through, one more holds the deletions only
 
 test("one unexplained loss from any shared store holds the deletion batch, never a changed page", { tags: ["guard.mass-deletion"] }, async t => {
   const { guard } = await open(t);
-  for (const path of ["Orbit/log/b/one.jsonl", "Collaboration/state/a.json", "Agent/collaboration/log/a.json"]) {
+  for (const path of ["Orbit-Ob/log/b/one.jsonl", "Collaboration/state/a.json", "Agent/collaboration/log/a.json"]) {
     const lost = gone(path);
-    strictEqual((await guard.going([{ ...lost, byOrbit: true }], signal)).size, path.startsWith("Orbit/") ? 1 : 0);
+    strictEqual((await guard.going([{ ...lost, byOrbit: true }], signal)).size, path.startsWith("Orbit-Ob/") ? 1 : 0);
     const held = await guard.going([lost, gone("x.md"), file("y.md")], signal);
     deepStrictEqual([...held], [[path, "unexpected"], ["x.md", "unexpected"]]);
     await guard.going([], signal);
@@ -295,7 +295,7 @@ test("the store proves a compacted log survives in both directions before a piec
   const { guard, orbit, world, device, set, status } = await open(t, "solo", new World(), () => delivered);
   for (let i = 1; i <= 16; i++) await set({ [deletionLimit.id]: 70 + i }, "person");
   const pieces = async () => new Map(await Promise.all(device.disk.names("log").map(async path =>
-    ["Orbit/" + path, (await world.finish(device.disk.read(path)))!] as const)));
+    ["Orbit-Ob/" + path, (await world.finish(device.disk.read(path)))!] as const)));
   const removed = new Map([...(await pieces())].filter(([name]) => !name.includes("/joined.")));
   delivered = true;
   await world.finish(orbit.store.log.tidy());
@@ -321,7 +321,7 @@ test("the store proves a compacted log survives in both directions before a piec
 
 test("record losses recognize Windows separators and filename case", { tags: ["guard.mass-deletion"] }, async t => {
   const { guard } = await open(t);
-  const record = "ORBIT\\Log\\mac\\a.jsonl";
+  const record = "ORBIT-OB\\Log\\mac\\a.jsonl";
   strictEqual((await guard.going([gone(record)], signal)).get(record), "unexpected");
   strictEqual((await guard.going([gone("Agent\\Collaboration\\x.TMP")], signal)).size, 0);
 });
@@ -329,7 +329,7 @@ test("record losses recognize Windows separators and filename case", { tags: ["g
 test("a person can review both directions, confirm only one batch and restore the other; an agent cannot", { tags: ["guard.mass-deletion"] }, async t => {
   const { guard, world, orbit, decide, status } = await open(t);
   await guard.going(many, signal);
-  const incoming = [{ ...gone("Orbit/log/x/y.jsonl"), device: "another" }];
+  const incoming = [{ ...gone("Orbit-Ob/log/x/y.jsonl"), device: "another" }];
   await guard.coming(incoming, signal);
   const { waiting, obsidianSync } = await status();
   ok(obsidianSync.en.includes("cannot"));
@@ -574,7 +574,7 @@ test("a personal override can only lower the team ceiling; a team cannot raise i
 
 test("a missing version cannot justify an Orbit removal or consume somebody's confirmation", { tags: ["guard.mass-deletion"] }, async t => {
   const { guard, status, decide } = await open(t);
-  const files = [file("Orbit/log/x/y.jsonl", { tracked: true, gone: true, byOrbit: true })];
+  const files = [file("Orbit-Ob/log/x/y.jsonl", { tracked: true, gone: true, byOrbit: true })];
   strictEqual((await guard.going(files, signal)).size, 1);
   await rejects(decide((await status()).waiting[0]!.batch, "confirm"), { code: "stale" });
   strictEqual((await guard.going(files, signal)).size, 1);

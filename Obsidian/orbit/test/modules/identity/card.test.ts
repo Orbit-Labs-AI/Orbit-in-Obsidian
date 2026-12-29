@@ -4,6 +4,7 @@ import { boardModule, listBoard } from "../../../src/contracts/board.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { cardFor, cardLines, getCard, identityModule, openIdentity, type Card, type CardOf, type Member } from "../../../src/contracts/identity.ts";
+import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { createTask, finishTask, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Module, type Of } from "../../../src/kernel/index.ts";
 import { hueFor, oldHues } from "../../../src/modules/identity/card/hue.ts";
@@ -119,4 +120,43 @@ test("a record says whose card it opens, and one without an author opens none", 
     { person: "p-me", agent: "alphaino", model: "Astra", device: "d-me", at: "2026-12-29T09:00:00Z" });
   assert.deepEqual(cardFor({ device: null, by: { person: "gh-bob" }, old: { from: "team/comments", place: "x" } }), { person: "gh-bob", old: "team/comments" });
   assert.equal(cardFor({ device: "d-me" }), null);
+});
+
+test("in a team, a person card surfaces verified super administrator and maintainer roles from guard.maintainers only", { tags: ["identity.member-card", "identity.overview"] }, async () => {
+  let admin: string | null = "ada";
+  const list = new Set<string>(["ada", "bob"]);
+  const listeners = new Set<() => void>();
+  const guardStub = contract({
+    id: "guard-stub", fixed: true, name: { zh: "维护者", en: "Guard" }, what: { zh: "测试维护者角色。", en: "Test maintainer roles." },
+    points: [maintainers],
+    gives: [give(maintainers, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} })],
+  });
+  const api: Maintainers = {
+    maintains: person => list.has(person),
+    maintained: () => null,
+    people: () => [...list],
+    administrator: () => admin,
+    watch: changed => { listeners.add(changed); return () => { listeners.delete(changed); }; },
+  };
+  const teamParts: readonly Module[] = [
+    { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: guardStub, load: async () => ({ default: implement(guardStub, () => ({ gives: { "guard.maintainers": api } })) }) },
+  ];
+  const world = new World(12);
+  const host = new Device(world, teamParts, "ada");
+  const baseSetup = host.setup.bind(host);
+  host.setup = () => ({ ...baseSetup(), workspace: { kind: "team", name: "Team" } });
+  const orbit = await host.open();
+  await world.finish(orbit.part("guard-stub").start());
+  await world.finish(orbit.part("identity").start());
+  await world.finish(orbit.still());
+  const card = async (of: CardOf) => (await world.finish(orbit.me.call(getCard, of))).out;
+  assert.equal((await card({ person: "ada", device: orbit.store.device })).says, "超级管理员");
+  assert.equal((await card({ person: "bob" })).says, null, "unconfirmed person without trusted device never displays a role");
+  admin = "bob";
+  for (const fn of listeners) fn();
+  assert.equal((await card({ person: "ada", device: orbit.store.device })).says, "维护者");
+  list.delete("ada");
+  assert.equal((await card({ person: "ada", device: orbit.store.device })).says, null);
+  await world.finish(orbit.close());
 });

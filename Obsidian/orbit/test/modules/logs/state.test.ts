@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  getState, incidentDays, logLimits, logsModule, stateChanged, stateSources, type StateEntry, type StateSource,
+  getState, incidentDays, listEntries, logLimits, logsModule, stateChanged, stateSources, type StateEntry, type StateSource,
 } from "../../../src/contracts/logs.ts";
 import { storeDiagnostics, storeInspection, storeModule, type StoreInspection } from "../../../src/contracts/store.ts";
 import {
@@ -96,7 +96,7 @@ test("a module that could not start stands still together with those that need i
 test("records that can't be read stand still, and those whose earlier step is on its way are syncing", FEATURE, async t => {
   const says = { zh: "日志文件超过同步上限。", en: "A log file is larger than the carrier takes." };
   const { now, read } = await desk(t, [], { health: {
-    ...healthy, held: [{ path: "Orbit/log/a.jsonl", why: "too-large", says }],
+    ...healthy, held: [{ path: "Orbit-Ob/log/a.jsonl", why: "too-large", says }],
     missing: [{ act: "a1" as never, device: "d2", waiting: 2, since: "2026-12-28T09:00:00.000Z" }, { act: "a2" as never, device: "d3", waiting: 1, since: "2026-12-27T09:00:00.000Z" }],
   } });
   const [stuck, coming, ...rest] = (await read()).items;
@@ -105,7 +105,7 @@ test("records that can't be read stand still, and those whose earlier step is on
   assert.deepEqual([coming!.bucket, coming!.since, coming!.reason], ["syncing", "2026-12-27T09:00:00.000Z", {
     zh: "有 3 处修改在等它们的上一步，到了会自动继续。", en: "3 changes wait for the step before. It goes on by itself once that has arrived.",
   }]);
-  now.health = { ...healthy, held: [1, 2, 3].map(n => ({ path: `Orbit/log/${n}.jsonl`, why: "too-large", says })) };
+  now.health = { ...healthy, held: [1, 2, 3].map(n => ({ path: `Orbit-Ob/log/${n}.jsonl`, why: "too-large", says })) };
   assert.deepEqual((await read()).items.map(one => one.reason), [{ zh: says.zh + "另有 2 项。", en: says.en + " And 2 more." }]);
   now.health = healthy;
   assert.deepEqual((await read()).items, []);
@@ -147,6 +147,7 @@ test("something private reaches the person and his own chat, not an answer that 
   const { world, orbit, read } = await desk(t, [
     { of: agent, load: async () => ({ default: implement(agent, context => { entrance = context.use(agentEntry); return {}; }) }) },
     source("demo", { read: () => [entry("open", "running"), entry("mine", "blocked", { private: true })] }),
+    source("angry", { read: () => { throw new Error("Private meeting with Terry"); } }),
   ]);
   await world.finish(orbit.part("agent").start());
   const run = (at: "own-chat" | `comment:${string}`) => entrance.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }), answer: { at } });
@@ -154,6 +155,10 @@ test("something private reaches the person and his own chat, not an answer that 
   assert.deepEqual((await read()).items.map(one => one.id), ["demo.state/mine", "demo.state/open"]);
   assert.deepEqual(await seen("own-chat"), [["demo.state/mine", "demo.state/open"], 1]);
   assert.deepEqual(await seen("comment:shared"), [["demo.state/open"], 0]);
+  const failures = [...orbit.me.all(incidentDays)].flatMap(day => Object.values(day.entries)).filter(one => one.code === "state-unread");
+  assert.deepEqual(failures.map(one => [one.private, one.message]), [[true, "Its state can't be read right now."]]);
+  const { out } = await world.finish(run("comment:shared").call(listEntries, { kind: "failed" }));
+  assert.equal(out.entries.length, 0);
 });
 
 test("the state is told anew when a source says so or a record that it read changes, and nothing waits on a clock", FEATURE, async t => {

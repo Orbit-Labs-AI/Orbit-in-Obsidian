@@ -1,5 +1,6 @@
 import { watchPoint } from "../../shared/points.ts"
-import { boardLink, boardMain, boardModule, kinds, listBoard, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { oldViews } from "./old.ts"
+import { boardLink, boardMain, boardModule, kinds, listBoard, looks, oldViewWriter, ownViews, refusals, views } from "../../contracts/board.ts"
 import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
@@ -86,6 +87,7 @@ export default implement(boardModule, context => {
         if (tx.get(looks, place)) tx.change(looks, place, patch)
         else tx.create(looks, { opened: null, changed: null, base: null, ...patch }, { key: place })
       },
+      importTeamViews: oldViewWriter.take, importSoloViews: oldViewWriter.take,
       createView(tx, input) {
         return createSavedView(tx, info(), input, knownKinds())
       },
@@ -118,8 +120,9 @@ export default implement(boardModule, context => {
     gives: {
       "board.card": openTasks(async (eye, view) => (await read(eye, { view, limit: 1 })).count, context.workspace.kind === "solo"),
       "board.tasks-block": tasksKindCode,
-      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
-      "board.page-of": (of: string) => (screen, stay) => { mount(screen, stay, surface => drawKindBoard(surface, of)) },
+      "board.old-views": oldViews,
+      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache, () => context.now())) },
+      "board.page-of": (of: string) => (screen, stay) => { mount(screen, stay, surface => drawKindBoard(surface, of, undefined, context.device, undefined, () => context.now())) },
     },
   }
 })

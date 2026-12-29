@@ -1,3 +1,4 @@
+import { foundComments } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
@@ -45,6 +46,7 @@ export interface CommentOptions {
   readonly draw?: Draw;
   readonly side?: Draw;
   readonly privacy?: PrivacyCheck;
+  readonly registerReady?: Promise<void>;
   readonly currentPrivacy?: CurrentPrivacy;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
   readonly identity?: IdentitySource | undefined;
@@ -359,6 +361,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       sameAuthor: (event, caller) => settleOwnWords(context, caller, event.record, creditOf(caller.by)),
     },
     gives: {
+      "comment.found": foundComments(context, options.privacy, options.registerReady),
       ...commentRules(context, creditOf, items, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
       "comment.old-threads": oldThreads(context),

@@ -108,10 +108,8 @@ function probeStyle(win: Win): CSSStyleDeclaration | null {
       "height:0",
       "visibility:hidden",
       "pointer-events:none",
-      "padding-top:var(--safe-area-inset-top, env(safe-area-inset-top, 0px))",
-      "padding-right:var(--safe-area-inset-right, env(safe-area-inset-right, 0px))",
-      "padding-bottom:var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))",
-      "padding-left:var(--safe-area-inset-left, env(safe-area-inset-left, 0px))",
+      ...["top", "right", "bottom", "left"].map(side =>
+        `padding-${side}:var(--safe-area-inset-${side}, env(safe-area-inset-${side}, 0px))`),
       "margin-top:var(--window-inset-top, 0px)",
       "margin-bottom:var(--keyboard-height, 0px)",
       "margin-left:var(--mobile-toolbar-height, 0px)",
@@ -205,6 +203,7 @@ export function watchRoom(win: Win, life: Life, onChange: () => void): End {
     for (const type of ["resize", "scroll"]) roomLife.on(win.visualViewport as EventTarget, type, check);
   }
   const { documentElement, body } = win.document;
+  const styleChanges = { attributes: true, attributeFilter: ["style", "class"] };
   let barEl: Element | null = null;
   let barLife: Life | null = null;
   const watchBar = () => {
@@ -215,13 +214,13 @@ export function watchRoom(win: Win, life: Life, onChange: () => void): End {
     barEl = nextBar;
     if (!barEl) return;
     barLife = roomLife.child();
-    barLife.observe(barEl, { attributes: true, attributeFilter: ["style", "class"] }, check);
+    barLife.observe(barEl, styleChanges, check);
     barLife.size(barEl, check);
     barLife.on(barEl, "transitionend", check);
   };
-  if (documentElement) roomLife.observe(documentElement, { attributes: true, attributeFilter: ["style", "class"] }, check);
+  if (documentElement) roomLife.observe(documentElement, styleChanges, check);
   if (body) {
-    roomLife.observe(body, { attributes: true, attributeFilter: ["style", "class"] }, check);
+    roomLife.observe(body, styleChanges, check);
     const hasToolbar = (list: NodeList) => [...list].some(node => node.nodeType === 1 && ((node as Element).matches?.(".mobile-toolbar") || Boolean((node as Element).querySelector?.(".mobile-toolbar"))));
     roomLife.observe(body, { childList: true }, records => {
       if (records.some(r => hasToolbar(r.addedNodes) || hasToolbar(r.removedNodes))) {
@@ -237,10 +236,11 @@ export function watchRoom(win: Win, life: Life, onChange: () => void): End {
 function applyRoomVars(element: HTMLElement, win: Win, room: Box) {
   const right = Math.max(0, win.innerWidth - room.left - room.width);
   const bottom = Math.max(0, win.innerHeight - room.top - room.height);
-  element.style.setProperty("--orbit-room-top", px(room.top));
-  element.style.setProperty("--orbit-room-right", px(right));
-  element.style.setProperty("--orbit-room-bottom", px(bottom));
-  element.style.setProperty("--orbit-room-left", px(room.left));
+  const set = (side: string, value: number) => element.style.setProperty(`--orbit-room-${side}`, px(value));
+  set("top", room.top);
+  set("right", right);
+  set("bottom", bottom);
+  set("left", room.left);
 }
 
 export function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
@@ -263,9 +263,9 @@ export function caretRectOf(win: Win, active: HTMLElement): { readonly top: numb
       }
     }
   }
+  const r = active.getBoundingClientRect();
   if (active.tagName === "TEXTAREA") {
     const ta = active as HTMLTextAreaElement;
-    const r = ta.getBoundingClientRect();
     const cs = win.getComputedStyle(ta);
     const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.4;
     if (r.height > lh * 3 && typeof ta.selectionStart === "number") {
@@ -275,22 +275,17 @@ export function caretRectOf(win: Win, active: HTMLElement): { readonly top: numb
       const lineBottom = lineTop + lh;
       if (lineTop >= r.top && lineBottom <= r.bottom) return { top: lineTop, bottom: lineBottom };
     }
-    return { top: r.top, bottom: r.bottom };
   }
-  const r = active.getBoundingClientRect();
   return { top: r.top, bottom: r.bottom };
 }
 
 export function isScrollableY(win: Win, el: HTMLElement): boolean {
   if (el.scrollHeight <= el.clientHeight + 1) return false;
-  try {
-    const cs = win.getComputedStyle(el);
-    const oy = cs.overflowY || cs.overflow;
-    return oy === "auto" || oy === "scroll" || oy === "overlay";
-  } catch {
-    const oy = el.style?.overflowY || el.style?.overflow;
-    return oy === "auto" || oy === "scroll" || oy === "overlay";
-  }
+  let style: CSSStyleDeclaration;
+  try { style = win.getComputedStyle(el); }
+  catch { style = el.style; }
+  const overflow = style?.overflowY || style?.overflow;
+  return overflow === "auto" || overflow === "scroll" || overflow === "overlay";
 }
 
 export function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
@@ -359,8 +354,9 @@ class Stack {
     this.#life = new Life({ win: signal(win), clock: host.clock, report: error => host.report(error) });
     this.#life.on(win, "pointerdown", event => this.#press(event), { capture: true });
     this.#life.on(win, "scroll", event => this.#lay(event.target), { capture: true, passive: true });
-    this.#life.on(win, "wheel", event => this.#markUserScroll(event.target as Element | null), { capture: true, passive: true });
-    this.#life.on(win, "touchmove", event => this.#markUserScroll(event.target as Element | null), { capture: true, passive: true });
+    for (const type of ["wheel", "touchmove"] as const) {
+      this.#life.on(win, type, event => this.#markUserScroll(event.target as Element | null), { capture: true, passive: true });
+    }
     this.#life.on(win, "pagehide", () => { for (const layer of [...this.layers].reverse()) layer.close("window"); });
     this.#life.on(win, "blur", () => { if (win.document.activeElement?.tagName === "IFRAME") this.#outside(win.document.activeElement); });
     this.#life.on(win.document, "focusin", event => this.#onFocusIn(event.target as Element));
@@ -607,6 +603,7 @@ export class Layer implements Steps {
   #release: End = () => {};
   /** How far the spot lies within the anchor. */
   readonly #spot: Spot | null;
+  readonly #width = signal(Infinity);
   #waits: End | null = null;
   #moved: { rearm(): void; readonly end: End } | null = null;
   #remove: End | null = null;
@@ -657,7 +654,7 @@ export class Layer implements Steps {
         this.element.lang = stack.host.language.value === "zh" ? "zh-CN" : "en";
         const content = this.element.querySelector("[data-slip-body]") ?? this.element;
         const stance = standsAs({
-          kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside),
+          kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside), width: this.#width.value,
           works: this.kind === "menu" || !!content.querySelector(TABBABLE),
         });
         this.element.dataset.stands = stance;
@@ -784,26 +781,42 @@ export class Layer implements Steps {
     if (!anchor || !this.open) return;
     if (!visible(anchor)) return this.close("anchor");
     const room = roomOf(this.#stack.win);
-    const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
+    this.#width.value = room.width;
+    const maxH = Math.max(0, room.height - 2 * EDGE_PX);
     if (element.dataset.stands === "sheet") {
       const box = sheetIn(room, room.height, false);
       delete element.dataset.side;
       Object.assign(element.style, {
         left: px(box.left), top: "auto", bottom: px(this.#stack.win.innerHeight - room.top - room.height),
-        width: px(box.width), maxWidth: px(box.width), maxHeight: px(box.height),
+        width: px(box.width), maxWidth: px(box.width), maxBlockSize: px(box.height),
       });
       this.#moved?.rearm();
       return;
     }
     Object.assign(element.style, { bottom: "", width: "", maxWidth: "" });
-    const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
+    const { beside, side = "below", align = "start" } = this.#options;
+    if (beside) applyRoomVars(element, this.#stack.win, room);
+    const border = element.offsetHeight - element.clientHeight;
+    const size = { width: element.offsetWidth, height: element.scrollHeight + border };
     const box = anchor.getBoundingClientRect();
-    const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
+    let target: Box = box;
+    if (this.#spot) target = { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 };
+    else if (beside && anchor.matches(FIELD)) {
+      const caret = caretRectOf(this.#stack.win, anchor as HTMLElement);
+      target = { left: box.left, width: box.width, top: caret.top, height: caret.bottom - caret.top };
+    }
+    const at = place({ anchor: target, size, room, side, align, gap: GAP_PX, edge: EDGE_PX });
+    if (beside && at.height < size.height) {
+      const style = this.#stack.win.getComputedStyle(element);
+      const start = parseFloat(style.paddingTop) + element.clientTop;
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      applyRoomVars(element, this.#stack.win, { ...room, top: at.top + start, height: Math.max(0, at.height - border - padding) });
+    }
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
       maxWidth: at.width < size.width ? px(at.width) : "",
-      maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
+      maxBlockSize: px(at.height < size.height ? at.height : maxH),
     });
     this.#moved?.rearm();
   }

@@ -5,7 +5,7 @@ import { changed, copyLink, linkItem, readGitHub, type Item, type Mode, type Pro
 import { copiesCleared, updateItem } from "../../../contracts/forge-act.ts";
 import { net, secrets } from "../../../contracts/services.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
-import { files, type Context, type Files, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts";
+import { files, type Context, type Files, type Key, type Of, type Revision, type Screen, type Stay } from "../../../kernel/index.ts";
 import {
   AlertBar, Button, ItemLink, LoadingState, Picker, Time,
   asWritten, fill, h, mount, screens, sentence, state, toast, type Child, type Life, type Surface, type ToolbarAction, type Words,
@@ -15,32 +15,24 @@ import { address, bound, foreign, linked, noteReferencesItem, urlOf } from "../d
 import { getFileRegister } from "../publish/records.ts";
 import type { Session } from "../session.ts";
 import { createChangesPart } from "./changes.ts";
-import { openMergeDialog } from "./merge.ts";
 import { createTalkPart } from "./talk.ts";
 
 export const words = {
   github: ["GitHub", "GitHub"], project: ["项目", "Project"], repository: ["GitHub 仓库", "GitHub repository"],
   add: ["添加仓库", "Add repository"], format: ["请输入 owner/name。", "Enter owner/name."],
-  projectFirst: ["先新建项目，再为它添加 GitHub 仓库。", "Create a project first, then add its GitHub repository."],
-  token: ["GitHub 个人访问令牌", "GitHub personal access token"], connect: ["连接 GitHub", "Connect to GitHub"],
-  keychain: ["只保存在这台设备的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
+  projectFirst: ["先新建项目，再为它添加 GitHub 仓库。", "Create a project first, then add its GitHub repository."], connect: ["连接 GitHub", "Connect to GitHub"],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
-  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
-  all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"], published: ["已发布", "Published"],
-  mine: ["与我相关", "Mine"], everyone: ["全部", "All"],
-  kind: ["类型", "Type"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
-  draft: ["草稿", "Draft"], author: ["作者", "Author"], updates: ["更新", "Updated"], checks: ["检查", "Checks"], review: ["审阅", "Review"], size: ["修改", "Changes"], labels: ["标签", "Labels"],
+  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"], published: ["已发布", "Published"],
+  mine: ["与我相关", "Mine"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
+  draft: ["草稿", "Draft"], author: ["作者", "Author"], updates: ["更新", "Updated"],
   unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
   none: ["无检查", "No checks"], noItems: ["这个仓库还没有议题或拉取请求。", "No issues or pull requests in this repository."],
   noMatch: ["没有符合条件的条目。", "No matching items."], count: ["显示 {n} 条", "{n} shown"],
   unknownAge: ["这台设备的副本，无法确定核对时间", "Device copy, age unknown"],
   fresh: ["刚刚核对过", "Just checked"], recent: ["这台设备的副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["这台设备的副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
   partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
-  openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copyBranch: ["复制分支链接", "Copy branch link"], copied: ["已复制链接", "Link copied"], copiedBranch: ["已复制分支链接", "Branch link copied"],
-  related: ["关联任务与笔记", "Related tasks and notes"], relatedNotes: ["关联笔记", "Related notes"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
-  wait: ["让任务等待此条目", "Make task wait for this item"], choose: ["选择任务", "Choose task"],
-  description: ["正文与讨论", "Description and thread"], noBody: ["没有正文", "No description"],
-  merge: ["合并拉取请求", "Merge pull request"], assignMe: ["分配给我", "Assign to me"], unassignMe: ["取消分配给我", "Unassign me"],
+  openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copyBranch: ["复制分支链接", "Copy branch link"], copied: ["已复制链接", "Link copied"], copiedBranch: ["已复制分支链接", "Branch link copied"], relatedNotes: ["关联笔记", "Related notes"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
+  wait: ["让任务等待这个条目", "Make task wait for this item"], choose: ["选择任务", "Choose task"], assignMe: ["分配给我", "Assign to me"], unassignMe: ["取消分配给我", "Unassign me"],
   markReady: ["标为可审阅", "Mark ready for review"], close: ["关闭", "Close"], reopen: ["重新打开", "Reopen"],
   assignedDone: ["已分配给你", "Assigned to you"], unassignedDone: ["已取消分配", "Unassigned"],
   readyDone: ["已标为可审阅", "Marked ready for review"], closedDone: ["已关闭条目", "Closed item"], reopenedDone: ["已重新打开条目", "Reopened item"],
@@ -52,7 +44,7 @@ export const reasons = {
   "signed-out": ["还没有连接 GitHub。", "Not connected to GitHub."],
   rejected: ["GitHub 拒绝了令牌，请换一个。", "GitHub rejected this token. Enter a different one."],
   storage: ["无法访问这台设备的钥匙串。", "Cannot access the keychain on this device."],
-  offline: ["当前离线。", "You’re offline."], limited: ["GitHub 暂时限制了请求。", "GitHub is limiting requests."],
+  offline: ["当前离线。", "You are offline."], limited: ["GitHub 暂时限制了请求。", "GitHub is limiting requests."],
   denied: ["没有权限读取。", "Access denied."], missing: ["找不到，或没有权限查看。", "Not found or not accessible."],
   gone: ["条目已移除。", "This item is gone."], moved: ["地址已改变，请在 GitHub 上核对。", "The address changed. Check it on GitHub."],
   failed: ["没有读到完整答复。", "Could not read a complete answer."],
@@ -247,7 +239,7 @@ export async function findBacklinkedNotes(
   return found;
 }
 
-function metadataLines(item: Item): Line[] {
+function metadataLines(item: Item, team: boolean): Line[] {
   const lines: Line[] = [];
   const pull = item.facts?.pull;
   if (pull) {
@@ -255,19 +247,19 @@ function metadataLines(item: Item): Line[] {
     lines.push({
       words: {
         zh: `+${pull.added} -${pull.removed}（${pull.files} 个文件）`,
-        en: `+${pull.added} -${pull.removed} (${pull.files} files)`,
+        en: `+${pull.added} -${pull.removed} (${pull.files} ${pull.files === 1 ? "file" : "files"})`,
       },
     });
     if (pull.decision === "approved") lines.push({ words: pair(words.approved) });
     else if (pull.decision === "changes") lines.push({ words: pair(words.changes), tone: "warn" });
-    else if (pull.decision === "waiting") lines.push({ words: pair(words.waiting) });
-    if (pull.asked.length) {
+    else if (team && pull.decision === "waiting") lines.push({ words: pair(words.waiting) });
+    if (team && pull.asked.length) {
       const asked = pull.asked.map(u => "@" + u).join(", ");
       lines.push({ words: { zh: `等待审阅：${asked}`, en: `Reviewers: ${asked}` } });
     }
   }
   const assignees = item.facts?.assignees ?? [];
-  if (assignees.length) {
+  if (team && assignees.length) {
     const names = assignees.map(u => "@" + u).join(", ");
     lines.push({ words: { zh: `负责人：${names}`, en: `Assignees: ${names}` } });
   }
@@ -277,50 +269,24 @@ function metadataLines(item: Item): Line[] {
   return lines;
 }
 
-function itemSteps(session: Session, repo: string, key: Key<"github">, item: Item, revision: Revision): Step[] {
+function itemSteps(session: Session, repo: string, key: Key<"github">, item: Item, revision: Revision, team: boolean): Step[] {
   const account = session.account;
   if (!account) return [];
-  const seenItem = { key, title: item.title, revision };
+  const { title, number } = item;
   const steps: Step[] = [];
-  const mineAssigned = (item.facts?.assignees ?? []).some(u => u.toLowerCase() === account.login.toLowerCase());
+  const add = (id: string, icon: string, name: Words, after: Words, change: Of<typeof updateItem.input>["change"]) => steps.push({
+    id, icon, name: pair(name), after: pair(after), item: { key, title, revision }, ...(id === "close" && { rare: true as const }),
+    act: () => act(updateItem, { account, repository: repo, number, title, change }, []),
+  });
   if (item.state === "open") {
-    steps.push({
-      id: mineAssigned ? "unassign-me" : "assign-me",
-      name: pair(mineAssigned ? words.unassignMe : words.assignMe),
-      after: pair(mineAssigned ? words.unassignedDone : words.assignedDone),
-      icon: mineAssigned ? "user-minus" : "user-plus",
-      item: seenItem,
-      act: () => act(updateItem, { account, repository: repo, number: item.number, title: item.title, change: { mine: !mineAssigned } }, []),
-    });
-    if (item.kind === "pull" && item.facts?.pull?.draft) {
-      steps.push({
-        id: "ready",
-        name: pair(words.markReady),
-        after: pair(words.readyDone),
-        icon: "eye",
-        item: seenItem,
-        act: () => act(updateItem, { account, repository: repo, number: item.number, title: item.title, change: { ready: true } }, []),
-      });
+    if (team) {
+      if (item.facts?.assignees.some(u => u.toLowerCase() === account.login.toLowerCase()))
+        add("unassign-me", "user-minus", words.unassignMe, words.unassignedDone, { mine: false });
+      else add("assign-me", "user-plus", words.assignMe, words.assignedDone, { mine: true });
     }
-    steps.push({
-      id: "close",
-      name: pair(words.close),
-      after: pair(words.closedDone),
-      icon: "circle-x",
-      item: seenItem,
-      rare: true,
-      act: () => act(updateItem, { account, repository: repo, number: item.number, title: item.title, change: { state: "closed" } }, []),
-    });
-  } else if (item.state === "closed") {
-    steps.push({
-      id: "reopen",
-      name: pair(words.reopen),
-      after: pair(words.reopenedDone),
-      icon: "rotate-ccw",
-      item: seenItem,
-      act: () => act(updateItem, { account, repository: repo, number: item.number, title: item.title, change: { state: "open" } }, []),
-    });
-  }
+    if (item.kind === "pull" && item.facts?.pull?.draft) add("ready", "eye", words.markReady, words.readyDone, { ready: true });
+    add("close", "circle-x", words.close, words.closedDone, { state: "closed" });
+  } else if (item.state === "closed") add("reopen", "rotate-ccw", words.reopen, words.reopenedDone, { state: "open" });
   return steps;
 }
 
@@ -370,6 +336,7 @@ function typingTarget(target: EventTarget | null): boolean {
 }
 
 export function detail(ctx: Context, session: Session): ItemCode {
+  const team = ctx.workspace.kind === "team";
   const current = new WeakMap<Stay, { reader: Observer; answer: ReturnType<typeof state<Reading | undefined>> }>();
   return {
     watch(key, stay, show) {
@@ -387,15 +354,10 @@ export function detail(ctx: Context, session: Session): ItemCode {
         else if (item?.state === "open" && pull?.merges === "conflicts") stateName = words.conflicts;
         else if (item?.state === "open" && pull?.merges === "behind") stateName = fill(words.behind, { base: pull.base });
         const revision = String(reading?.checked ?? 0) as Revision;
-        const account = session.account;
+        const steps = item ? itemSteps(session, point.repository, key as Key<"github">, item, revision, team) : [];
+        const next = steps.find(step => step.id === "ready" || step.id === "reopen");
         const itemTools: ItemTool[] = [
           { id: "refresh", icon: "refresh-cw", name: pair(words.refresh), run: reader.refresh },
-          ...(item && item.kind === "pull" && item.state === "open" && pull && !pull.draft && account ? [{
-            id: "merge",
-            icon: "git-merge",
-            name: pair(words.merge),
-            run: () => { openMergeDialog(ctx, stay, session, point.repository, item, account); },
-          }] : []),
           ...(item ? actions(ctx, stay, point.repository, item, session.host) : []),
         ];
         show({
@@ -406,8 +368,8 @@ export function detail(ctx: Context, session: Session): ItemCode {
           values: { title },
           texts: {},
           path: [{ title: point.repository + "#" + point.number }],
-          lines: item ? metadataLines(item) : [],
-          steps: item ? itemSteps(session, point.repository, key as Key<"github">, item, revision) : [],
+          lines: item ? metadataLines(item, team) : [],
+          steps, ...(next && { next: next.id }),
           mayNot: ["title"],
           open: [],
         });
@@ -422,7 +384,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
         if (!point || !here) return;
         mount(screen, stay, surface => {
           visible(surface.life, screen.el, here.reader);
-          const talk = createTalkPart(ctx, stay, session, surface.life, point.repository, point.number, (el, text, l) => renderStranger(ctx, el, text, l));
+          const talk = createTalkPart(ctx, stay, session, surface.life, screen.el, point.repository, point.number, (el, text, l) => renderStranger(ctx, el, text, l));
           surface.life.on(screen.el, "keydown", event => {
             if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
             if (typingTarget(event.target)) return;

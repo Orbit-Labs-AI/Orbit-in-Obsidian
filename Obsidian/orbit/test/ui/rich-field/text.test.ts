@@ -123,6 +123,29 @@ class FakeTextBox extends Writer {
   }
 }
 
+test("an item asks only after its explicit save succeeds; ordinary saves never reuse that press", { tags: ["mention.ask", "editor.edit-in-place"] }, async () => {
+  const { store } = makeMemoryStore(), calls: string[] = [];
+  const box = new FakeTextBox({
+    label: "Description", draft: ["task", "pier", "description"], base: { text: "Harbour", revision: "1" },
+    send: async text => {
+      calls.push("saved " + text);
+      return text === "stale" ? { failed: "changed" } : { done: true, base: { text, revision: "2" } };
+    },
+  }, { triggers: [], writings: new Writings(store, systemClock), notify: () => {} });
+  await box.ready;
+  const ask = async (text: string) => { calls.push("asked " + text); };
+  box.openEdit();
+  box.type("stale");
+  await box.send("save-and-ask", ask);
+  box.type("question");
+  await box.send("save-and-ask", ask);
+  box.openEdit();
+  box.type("blur");
+  await box.send();
+  box.closeDialog();
+  assert.deepEqual(calls, ["saved stale", "saved question", "asked question", "saved blur"]);
+});
+
 test("standInMergeThree handles identity edits, disjoint edits, and returns null on conflicting edits", () => {
   assert.equal(standInMergeThree("base", "base", "base added"), "base added");
   assert.equal(standInMergeThree("base", "same", "same"), "same");

@@ -4,6 +4,7 @@ import {
 } from "../../contracts/access.ts";
 import { sends } from "../../contracts/detail.ts";
 import { filesChanged, Refusal, undo, type AnyOperation, type Context, type Draw, type Eye, type Files, type Of, type Revision } from "../../kernel/index.ts";
+import { takesRule } from "./change.ts";
 import { folderKey } from "../../shared/home.ts";
 import {
   AlertBar, asWritten, Button, Disclosure, EditableWord, h, mount, pair, PickerList, PlainField, screens, sentence, state, toast,
@@ -80,7 +81,7 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
       allowed ? h(EditableWord, { name: label, value, change: { slip: (close: () => void) => choices(label, rows, chosen, pick, close, multiple) } }) : value;
 
     function chooseFolder(): Child {
-      const folders = [...vault?.all() ?? []].filter(one => one.folder && one.path && !one.path.startsWith(".") && one.path !== "Orbit" && !one.path.startsWith("Orbit/"));
+      const folders = [...vault?.all() ?? []].filter(one => one.folder && takesRule(one.path));
       return choices(choose, folders.map(one => option(one.path, asWritten(one.path))), [], id => { path.value = id; }, () => screen.close());
     }
 

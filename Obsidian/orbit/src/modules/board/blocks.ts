@@ -39,6 +39,7 @@ interface ListedTask {
   readonly files?: readonly string[];
   readonly waits?: boolean;
   readonly archived?: boolean;
+  readonly private?: boolean;
   readonly revision?: Revision;
 }
 
@@ -65,6 +66,7 @@ function readListedTask(raw: Json, fallbackId: string): ListedTask {
   const files = asStrings(rec["files"]);
   const waits = flag("waits");
   const archived = flag("archived");
+  const isPrivate = flag("private");
   const revision = str("revision") as Revision | undefined;
   return {
     key: str("key") ?? fallbackId,
@@ -79,6 +81,7 @@ function readListedTask(raw: Json, fallbackId: string): ListedTask {
     ...(files !== undefined ? { files } : {}),
     ...(waits !== undefined ? { waits } : {}),
     ...(archived !== undefined ? { archived } : {}),
+    ...(isPrivate !== undefined ? { private: isPrivate } : {}),
     ...(revision !== undefined ? { revision } : {}),
   };
 }
@@ -126,7 +129,7 @@ const SPACES: Readonly<Record<"project" | "person" | "label" | "note", Words>> =
   project: words("names of projects, with commas; `not …` leaves them out, `none` is without one", "项目名，用逗号隔开；`not …` 是排除，`none` 是没有项目"),
   person: words("`me`, `my agents`, or names of people and agents, with commas; also `not …` and `none`", "`me`（我）、`my agents`（我的 Agent），或人和 Agent 的名字，用逗号隔开；也可以写 `not …` 和 `none`"),
   label: words("tags, with commas; also `not …` and `none`", "标签，用逗号隔开；也可以写 `not …` 和 `none`"),
-  note: words("`this note`, or names of notes; also `not …` and `none`", "`this note`（本页），或笔记名；也可以写 `not …` 和 `none`"),
+  note: words("`this note`, or names of notes; also `not …` and `none`", "`this note`（这篇笔记），或笔记名；也可以写 `not …` 和 `none`"),
 };
 const AGENTS = words("`me`, `my agents`, or the name of an agent, with commas; also `not …` and `none`", "`me`（我）、`my agents`（我的 Agent），或某个 Agent 的名字，用逗号隔开；也可以写 `not …` 和 `none`");
 
@@ -135,6 +138,15 @@ const DEFAULT_FACTS_TEAM = ["assignee", "due"] as const;
 const DEFAULT_FACTS_ALONE = ["project", "due"] as const;
 
 type NamedWithWords = NamedChoice & { readonly words: Words };
+
+function isPrivateNote(here: Here): boolean {
+  if (here.workspace === "alone") return true;
+  if (!here.note) return false;
+  return here.note.split(/[\\/]/).slice(0, -1).some(part => {
+    const name = part.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
+    return name === "私有" || name === "私人" || name === "private";
+  });
+}
 
 function lineOf(field: ItemField, alone: boolean): BlockLine {
   const more = {
@@ -426,6 +438,7 @@ export const tasksKindCode: KindCode<Values, BoardAnswer> = {
         of: "task",
         view: viewOf(values, here),
         limit: boardLimits.page,
+        ...(!isPrivateNote(here) ? { shared: true } : {}),
       },
     },
   }),
@@ -516,6 +529,8 @@ export const tasksKindCode: KindCode<Values, BoardAnswer> = {
         }
         continue;
       }
+      const parsed = readListedTask(one.item, one.id);
+      if (parsed.private && !isPrivateNote(here)) continue;
       totalItems += 1;
       if (current < 0) {
         groups.push({ name: null, count: data.count, rows: [] });
@@ -546,8 +561,8 @@ export const tasksKindCode: KindCode<Values, BoardAnswer> = {
     const hiddenDone = data.hidden.done;
     const notes: Said[] = [
       both(querySentence(values, here, false), querySentence(values, here, true)),
-      ...(hiddenDone > 0 ? [say(here, `${hiddenDone} more are done`, `另有 ${hiddenDone} 项已完成`)] : []),
-      ...(strangers.size > 0 ? [say(here, `${strangers.size} of these name somebody who isn't in this space`, `其中 ${strangers.size} 项写着不在这个空间的人`)] : []),
+      ...(hiddenDone > 0 ? [say(here, hiddenDone === 1 ? "1 more is done" : `${hiddenDone} more are done`, `另有 ${hiddenDone} 项已完成`)] : []),
+      ...(strangers.size > 0 ? [say(here, strangers.size === 1 ? "1 of these names somebody who isn't in this space" : `${strangers.size} of these name somebody who isn't in this space`, `其中 ${strangers.size} 项写着不在这个空间的人`)] : []),
     ];
     return {
       title,

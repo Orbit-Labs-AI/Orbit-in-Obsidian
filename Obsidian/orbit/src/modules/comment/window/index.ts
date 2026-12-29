@@ -1,5 +1,6 @@
 import { openNew, toggleMargin, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { Refusal, type Draw, type Key, type Look, type Stay } from "../../../kernel/index.ts";
+import type { Picked } from "../../../ui/host.ts";
 import { AlertBar, asWritten, derived, h, mount, type Child, type KernelScreen, type Surface } from "../../../ui/index.ts";
 import { discussionOf, type WindowInput } from "../discussion.ts";
 import { both, writeKey, type Around, type Meant } from "../thread/ground.ts";
@@ -22,12 +23,14 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
   mount(around.host, screen, stay, surface => windowOf(around, surface, screen.input as WindowInput));
 };
 
+type NoteSelection = { readonly path: string; readonly picked: Picked | null };
+
 export interface Shell {
   readonly about: Around["about"];
   readonly signal?: AbortSignal;
   ready?(eye?: Look): Promise<unknown>;
-  /** What the box shall be about: what is selected in the open note, or in the one at this path. */
-  here(eye: Look, path?: string | null, still?: () => boolean): Promise<WindowInput | null>;
+  capture(eye: Look, path?: string | null): Promise<NoteSelection | null>;
+  here(note: NoteSelection, eye: Look, still?: () => boolean): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
   /** Shows the list beside the notes: of the open note, of the one at this path or of everything. */
   list(input: { readonly all?: boolean | null; readonly path?: string | null }): Promise<unknown>;
@@ -39,7 +42,7 @@ export interface Shell {
   offer(what: "list" | "block", open: () => Promise<unknown>): void;
 }
 
-export const commentWindow = ({ here, open, list, choose, offer, toggleMargin: expand, about: locate, ready, signal }: Shell) => {
+export const commentWindow = ({ capture, here, open, list, choose, offer, toggleMargin: expand, about: locate, ready, signal }: Shell) => {
   let opening = 0;
   const still = (turn: number) => turn === opening && !signal?.aborted;
   return {
@@ -60,10 +63,10 @@ export const commentWindow = ({ here, open, list, choose, offer, toggleMargin: e
       return { shown: "here" } as const;
     },
     async openNew({ on, path }: { readonly on?: Key | null; readonly path?: string | null }, eye: Look) {
-      const turn = ++opening;
+      const turn = ++opening, note = on ? null : await capture(eye, path);
       await ready?.(eye);
       if (!still(turn)) return { shown: "here" } as const;
-      const about = on ? { on: writeKey(locate, on, eye) } : await here(eye, path, () => still(turn));
+      const about = on ? { on: writeKey(locate, on, eye) } : note && await here(note, eye, () => still(turn));
       if (!still(turn)) return { shown: "here" } as const;
       if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
       await open(about);

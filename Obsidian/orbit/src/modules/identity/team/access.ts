@@ -2,6 +2,7 @@ import type { Actor, MayChange } from "../../../contracts/access.ts";
 import { known, memberFolders, memberRefusals, people, takeFolder, type PersonId } from "../../../contracts/identity.ts";
 import type { Context, May } from "../../../kernel/index.ts";
 import type { List, Me } from "../rules.ts";
+import type { ObservedMove } from "./folders/keep.ts";
 import { KINDS, overlap } from "./folders/place.ts";
 import type { Maintains } from "./members/change.ts";
 import { claims, joinedByMe } from "./members/names.ts";
@@ -15,6 +16,7 @@ export function teamRules(
   now: () => List,
   me: Me,
   maintains: Maintains,
+  observed?: ObservedMove,
 ): {
   readonly [people.id]: MayChange<typeof people, typeof known>;
   readonly [memberFolders.id]: MayChange<typeof memberFolders, typeof memberFolders | typeof people | typeof known>;
@@ -50,12 +52,13 @@ export function teamRules(
 
   const mayFolders: MayChange<typeof memberFolders, typeof memberFolders | typeof people | typeof known> = (change, by) => {
     if (context.workspace.kind !== "team") return yes;
-    if (change.is === "delete" || by.restores) {
-      const entry = change.other(people, change.key);
-      if (entry && entry !== "new") {
-        const ids = claims(entry.before, (_key, id) => entry.wrote("ids", id));
-        if (ids.length && !isMine(ids, by)) return theirs;
-      }
+    const entry = change.other(people, change.key);
+    if (entry && entry !== "new") {
+      const ids = claims(entry.before, (_key, id) => entry.wrote("ids", id));
+      if (ids.length && !isMine(ids, by) && !(
+        !by.restores && !by.agent && by.person === me.person && change.is === "change"
+        && observed?.(change.key, change.field, change.old, change.new)
+      )) return theirs;
     }
     const written = change.is === "create" ? [change.set.own, change.set.weekly]
       : change.is === "restore" ? [change.before.own, change.before.weekly]

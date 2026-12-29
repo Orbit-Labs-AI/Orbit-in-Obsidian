@@ -1,3 +1,4 @@
+import { recordRule } from "./access-records.ts";
 import { PRODUCT_NAME } from "../kernel/brand.ts";
 import {
   collection,
@@ -21,6 +22,7 @@ import {
   whole as count,
   writes,
   give,
+  type Revision,
   type Explained,
   type SettingConflict as KernelSettingConflict,
   type Sample,
@@ -135,7 +137,7 @@ export const places = {
   general: ["basics", "window", "work"],
   features: [],
   sync: ["method", "git"],
-  files: ["file-list", "file-list-more", "folders", "into-notes"],
+  files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "citations", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
@@ -209,6 +211,7 @@ export interface Setting<T = any> {
   readonly normal: T;
   readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device";
+  readonly private?: true;
   readonly level: "main" | "advanced";
   readonly at?: Place;
   readonly order?: number;
@@ -250,7 +253,7 @@ export const shown = <const S extends Setting>(
 ): S & Shown<S extends Setting<infer T> ? T : never> => ({ ...of, ...on });
 
 export type Press =
-  | { readonly by: { readonly id: string }; readonly input?: Json; readonly name?: Name; readonly icon?: string }
+  | { readonly by: { readonly id: string }; readonly input?: Json; readonly expect?: Revision | readonly Revision[]; readonly name?: Name; readonly icon?: string }
   | { readonly opens: { readonly id: string }; readonly input?: Json; readonly name?: Name; readonly icon?: string };
 
 export type Act = Press;
@@ -291,6 +294,8 @@ export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void)
 
 export interface PartData {
   readonly id: string;
+  readonly name?: Name;
+  readonly words?: readonly Name[];
   readonly at: Place | PageId;
   readonly order: number;
   readonly first?: number;
@@ -628,6 +633,9 @@ export const config = declare({
   collections: [appearanceState, sharedObsidian, start],
   operations: { beginStart, finishStart, open: openSettings, revertAppearance, saveAppearanceState, shareObsidian: shareObsidianFile },
   gives: [
+    recordRule(sharedObsidian, (_, by) => by.maintains && !by.solo ? { yes: true } : {
+      yes: false, code: "not-allowed", says: { zh: "只有维护者可以共享 Obsidian 设置。", en: "Only maintainers can share Obsidian settings." },
+    }),
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),

@@ -1,4 +1,5 @@
 import { talk } from "./talk.ts";
+import { foundProjects } from "./found.ts";
 import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
@@ -59,13 +60,14 @@ export default implement(projectModule, context => {
 
   return { gives: {
     "project.block-names": (_stay, show) => context.live(projects, {}, rows => {
-      show(rows.filter(row => !row.archived).map(row => ({
+      show(rows.filter(row => !row.archived && !row.$.private).map(row => ({
         id: row.key,
         words: { zh: row.name, en: row.name },
         ...(row.formerNames.length ? { also: row.formerNames } : {}),
       })));
     }),
     "project.talk": talk,
+    "project.found": foundProjects(context),
     "project.reference": projectReferences(context),
     "project.old": oldProjects(context),
   }, operations: {

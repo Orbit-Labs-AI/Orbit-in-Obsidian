@@ -59,6 +59,8 @@ import { createObsidianSaveAs } from "./save-as.ts";
 import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { localNotes } from "../../contracts/document.ts";
+import { localNoteHost } from "./local-notes.ts";
 import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
@@ -192,14 +194,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const device = hostDevice(Platform, borrowed.get("appMobileFlag"));
   const desktop = device.form === "computer";
   let detectGit: (() => boolean) | undefined;
-  let defaultCwd: string | undefined;
+  let vault: string | undefined;
   if (desktop) {
     const desktopProbes = await import("../desktop/probes.ts");
     borrowed.checkDesktop(await desktopProbes.probeDesktopInternals());
     const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
     if (typeof adapter.getBasePath === "function") {
       const basePath = adapter.getBasePath();
-      defaultCwd = basePath;
+      vault = basePath;
       detectGit = () => desktopProbes.hasGitRepository(basePath);
     }
   }
@@ -258,7 +260,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const noteVersionsCtrl = createNoteVersions({
     app,
     desktop,
-    ...(defaultCwd !== undefined ? { root: defaultCwd } : {}),
+    ...(vault !== undefined ? { root: vault } : {}),
     versions: options.versions,
     now: () => time.now(),
     watchSync: listener => obsidianSyncCtrl.watch(report => { if (report.phase === "settled") listener(); }),
@@ -276,7 +278,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
-    ...(defaultCwd !== undefined ? { defaultCwd } : {}),
+    ...(vault !== undefined ? { vault } : {}),
   });
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
@@ -344,6 +346,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
       return { unrepaired: res.unrepaired.map(item => ({ path: item.path, original: item.original })) };
     },
   };
+  const templates = createObsidianTemplateHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
@@ -361,7 +364,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
-    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
+    offer<TemplateHost>(templateHost, templates),
+    offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);

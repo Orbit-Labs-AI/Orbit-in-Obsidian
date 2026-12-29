@@ -20,7 +20,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Name, Pane } from "../kernel/index.ts";
+import type { Key, Name, Pane } from "../kernel/index.ts";
 import { eraseCopies } from "./erase.ts";
 import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
 
@@ -144,6 +144,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly asksAgents?: boolean;
+  readonly askAbout?: Key;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
@@ -211,7 +212,10 @@ export interface ComposerHandle extends ShownHandle {
   discard(): Promise<void>;
   changed(base: DraftBase): void;
   settle(): Promise<SettleResult>;
+  /** While what was sent is at work, the button of an empty field ends it; words that are written meanwhile can be sent as always. Null: nothing is at work. */
+  atWork(end: AtWork | null): void;
 }
+export interface AtWork { readonly label: string; stop(): void }
 
 export interface TextHandle extends ShownHandle {
   readonly el: HTMLElement;
@@ -319,7 +323,9 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export type AfterSave = (text: string, sending: Sending) => Promise<void>;
 export interface StripNow {
+  readonly save?: { readonly item: Key; run(after: AfterSave): Promise<void> };
   readonly text: string;
   readonly picks: readonly PickedItem[];
   readonly lapsed: readonly PickedItem[];

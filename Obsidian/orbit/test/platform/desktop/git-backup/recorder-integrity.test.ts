@@ -105,7 +105,7 @@ test("private, newly ignored and excluded bytes stay out of both object stores",
   write(dir, "draft.md", "used to be public");
   await run();
   write(dir, ".gitignore", "/draft.md\n*.env\n");
-  const held = ["Orbit/private/日记.md", "draft.md", "local.env", "excluded/today.md"];
+  const held = ["Orbit-Ob/private/日记.md", "draft.md", "local.env", "excluded/today.md"];
   for (const path of held) write(dir, path, "not for backup: " + path);
   write(dir, note, "allowed edit");
   await run();

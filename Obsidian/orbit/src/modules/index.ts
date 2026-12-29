@@ -27,22 +27,25 @@ import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
-import { identityModule, known, memberFolders, people } from "../contracts/identity.ts";
+import { devices, identityModule, known, memberFolders, people } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
+import { entries, forgotten, memoryModule, memoryRefusals } from "../contracts/memory.ts";
 import { mentionLinks, mentionModule } from "../contracts/mention.ts";
-import { messageModule } from "../contracts/message.ts";
+import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
+import { searchModule } from "../contracts/search.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
+import { toolModule } from "../contracts/tool.ts";
 import { templateModule } from "../contracts/template.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
@@ -50,10 +53,24 @@ import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeLink } from "./mention/convert/rights.ts";
+import { mayChangeEntry } from "./memory/team.ts";
+import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
   ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
+});
+
+const forgottenRule = recordRule(forgotten, (change, by) => {
+  const denied = { yes: false, code: "not-allowed", says: memoryRefusals.forgotten } as const;
+  if (change.is === "create") return change.set.trace && change.set.lifted === false ? { yes: true } : denied;
+  if (by.agent) return denied;
+  if (change.is === "change") {
+    if (change.field !== "lifted") return denied;
+    if (!by.restores) return change.new === true ? { yes: true } : denied;
+    return change.before.$.private || by.maintains || change.wrote("lifted")?.by?.person === by.person ? { yes: true } : denied;
+  }
+  return by.restores && (change.before.$.private || by.maintains || change.before.$.made.by?.person === by.person) ? { yes: true } : denied;
 });
 
 export const modules: readonly Module[] = [
@@ -86,22 +103,25 @@ export const modules: readonly Module[] = [
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
-  { of: guarded(identityModule, recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])), load: () => import("./identity/index.ts") },
+  { of: guarded(identityModule, recordRule(devices, "owner"), recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])), load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
+  { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },
   { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
-  { of: messageModule, load: () => import("./message/index.ts") },
+  { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: searchModule, load: () => import("./search/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: toolModule, load: () => import("./tool/index.ts") },
   { of: templateModule, load: () => import("./template/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },

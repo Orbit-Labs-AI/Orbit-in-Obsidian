@@ -46,6 +46,7 @@ test("a line says from where a change came, and the record holds not a word of t
   files.create("Pictures/map.png", "bytes", typed);
   files.edit("Templates/Letter.md", "x", typed);
   files.create("Orbit/log/x.md", "x", other);
+  files.create("Orbit-Ob/log/x.md", "x", other);
   await rest();
   assert.deepEqual(told(await list()).sort(), [["Edited", "A.md", "here", null, 1], ["Edited", "B.md", "mine", null, 1], ["Edited", "C.md", "outside", null, 1], ["Added a file", "Pictures/map.png", "here", null, 1]].sort());
   assert.equal(JSON.stringify([...orbit.me.all(noteDays)]).includes("secret"), false);

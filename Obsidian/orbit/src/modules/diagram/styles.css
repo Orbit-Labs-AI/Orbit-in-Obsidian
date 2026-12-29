@@ -24,10 +24,8 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     --orbit-diagram-focus: color-mix(in srgb, var(--interactive-accent) 70%, transparent);
     --orbit-diagram-edge: color-mix(in srgb, var(--orbit-diagram-ink) 9%, transparent);
     --orbit-diagram-active: color-mix(in srgb, var(--orbit-diagram-ink) 10%, transparent);
-    --orbit-diagram-border: color-mix(in oklab, var(--orbit-diagram-ink) 24%, var(--orbit-diagram-bg));
+    --orbit-diagram-border: color-mix(in oklab, var(--orbit-diagram-ink) var(--orbit-diagram-mb, 24%), var(--orbit-diagram-bg));
   }
-
-  body.orbit-diagrams .mermaid { line-height: 1.5; }
 
   body.orbit-diagrams-theme :is(.mermaid, .orbit-diagrams-stage) > svg { filter: none; }
   /* A picture stands on the page as an image does, without a box around it. */
@@ -66,7 +64,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
   }
 
   .pele-error > p { margin: 0; }
-  .orbit-diagrams-wrong { display: flex; align-items: baseline; gap: 8px; }
   .orbit-diagrams-sign { display: inline-flex; align-self: center; color: var(--orbit-crit); }
   .orbit-diagrams-sign svg { width: 1.1em; height: 1.1em; }
 
@@ -86,29 +83,12 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     text-underline-offset: 0.3em;
   }
 
-  .orbit-diagrams-reason { color: var(--text-muted); font-size: var(--font-ui-small); }
-
-  body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn) {
+  body button.orbit-diagrams-icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     margin: 0;
     cursor: pointer;
-  }
-
-  body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):focus-visible {
-    outline: 2px solid var(--orbit-diagram-focus);
-    outline-offset: 1px;
-    box-shadow: none;
-  }
-
-  body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
-    opacity: .5;
-    box-shadow: none;
-    cursor: not-allowed;
-  }
-
-  body button.orbit-diagrams-icon-btn {
     width: 26px;
     height: 26px;
     padding: 0;
@@ -117,6 +97,18 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     background: transparent;
     box-shadow: none;
     color: var(--orbit-diagram-muted);
+  }
+
+  body button.orbit-diagrams-icon-btn:focus-visible {
+    outline: 2px solid var(--orbit-diagram-focus);
+    outline-offset: 1px;
+    box-shadow: none;
+  }
+
+  body button.orbit-diagrams-icon-btn:disabled {
+    opacity: .5;
+    box-shadow: none;
+    cursor: not-allowed;
   }
 
   body button.orbit-diagrams-icon-btn svg { width: 15px; height: 15px; }
@@ -140,15 +132,12 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
 
   /* The place at the very corner is that of Obsidian's sign for the source. */
   .cm-embed-block .orbit-diagrams-tools { right: 40px; }
-  :is(.mermaid, .orbit-diagrams-frame) > .orbit-diagrams-tools:focus-within { opacity: 1; pointer-events: auto; }
-
   @media (hover: hover) {
     :is(.mermaid, .orbit-diagrams-frame):hover > .orbit-diagrams-tools { opacity: 1; pointer-events: auto; }
   }
 
   /* A finger presses the picture itself; without the large view there is only this. */
   @media (hover: none) {
-    body:not(.orbit-diagrams-full) :is(.mermaid, .orbit-diagrams-frame) > .orbit-diagrams-tools { opacity: 1; pointer-events: auto; }
     body button.orbit-diagrams-icon-btn { width: 44px; height: 44px; }
   }
 
@@ -176,11 +165,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     background: var(--orbit-diagram-bg, var(--orbit-ground));
   }
 
-  .orbit-dialog[data-page] .orbit-diagram-fullview {
-    flex: 1 1 auto;
-    min-block-size: 0;
-  }
-
   .orbit-diagrams-stage {
     position: absolute;
     inset: 0;
@@ -189,9 +173,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     touch-action: none;
     background: var(--orbit-diagram-bg, var(--orbit-ground));
   }
-
-  .orbit-diagrams-stage:focus { outline: none; }
-  .orbit-diagrams-stage.is-dragging { cursor: grabbing; }
   .orbit-diagrams-stage > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
 
   .orbit-diagrams-zoombar {
@@ -200,8 +181,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     left: 50%;
     transform: translateX(-50%);
     z-index: 2;
-    display: inline-flex;
-    align-items: center;
     padding: 4px;
     border-radius: var(--orbit-round, 10px);
     background: var(--orbit-ground, var(--background-primary));
@@ -212,8 +191,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
   }
 
   .orbit-diagrams-zoombar > .orbit-root {
-    display: inline-flex;
-    align-items: center;
     gap: 2px;
     inline-size: auto;
     block-size: auto;
@@ -232,20 +209,26 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
 
   .orbit-diagram-fullview:hover > .orbit-diagrams-zoombar,
   .orbit-diagrams-zoombar:focus-within,
-  .orbit-dialog[data-page] .orbit-diagrams-zoombar {
+  .orbit-dialog[data-page] .orbit-diagrams-zoombar,
+  :is(.mermaid, .orbit-diagrams-frame) > .orbit-diagrams-tools:focus-within {
     opacity: 1;
     pointer-events: auto;
   }
 
   @media (hover: none) {
-    .orbit-diagrams-zoombar { opacity: 1; pointer-events: auto; }
+    .orbit-diagrams-zoombar,
+    body:not(.orbit-diagrams-full) :is(.mermaid, .orbit-diagrams-frame) > .orbit-diagrams-tools {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .orbit-diagrams-zoombar { transition: none; }
+  .orbit-diagrams-probe,
+  .orbit-folder-map-body.is-pending {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
   }
-
-  .orbit-diagrams-probe { position: absolute; visibility: hidden; pointer-events: none; }
 
   body.orbit-diagrams-pele.orbit-diagrams-theme,
   .orbit-diagrams-paper {
@@ -255,7 +238,6 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     --orbit-diagram-ms: 3.5%;
     --orbit-diagram-ma: 2.2%;
     --orbit-diagram-mb: 24%;
-    --orbit-diagram-border: color-mix(in oklab, var(--orbit-diagram-ink) var(--orbit-diagram-mb), var(--orbit-diagram-bg));
     --mermaid-background: var(--orbit-diagram-bg);
     --mermaid-text-color: var(--orbit-diagram-ink);
     --mermaid-muted-color: var(--orbit-diagram-muted);
@@ -292,11 +274,13 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) { --_r: 10px; }
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) > rect { fill-opacity: 1; }
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-title { font-size: 15px; }
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .accent,
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation { --orbit-diagram-tone: var(--interactive-accent); }
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.accent, .pele-activation) {
+    --orbit-diagram-tone: var(--interactive-accent);
+  }
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .ok { --orbit-diagram-tone: var(--text-success); }
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .warn,
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note { --orbit-diagram-tone: var(--text-warning); }
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.warn, .pele-note) {
+    --orbit-diagram-tone: var(--text-warning);
+  }
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.crit, .pele-task.pele-crit) { --orbit-diagram-tone: var(--text-error); }
 
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.accent, .ok, .warn, .crit, .pele-crit, .pele-activation, .pele-note) {
@@ -305,7 +289,10 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     --orbit-diagram-label: color-mix(in oklab, var(--orbit-diagram-tone) 50%, var(--orbit-diagram-ink));
   }
 
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :not(.pele-marker, text, g) {
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-cluster):is(.accent, .ok, .warn, .crit) > :not(.pele-marker, text, g),
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
+  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > rect {
     fill: var(--orbit-diagram-fill);
     stroke: var(--orbit-diagram-stroke);
   }
@@ -324,21 +311,13 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     fill: var(--orbit-diagram-muted);
   }
 
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-activation,
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note > :is(rect, path),
-  body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > rect {
-    fill: var(--orbit-diagram-fill);
-    stroke: var(--orbit-diagram-stroke);
-  }
-
   body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note .pele-label { fill: var(--orbit-diagram-ink); }
 
   body.orbit-diagrams-pele .mermaid { position: relative; --pele-zoom-top: 6px; --pele-zoom-right: 44px; }
   body.orbit-diagrams-pele .cm-embed-block .mermaid { --pele-zoom-right: 78px; }
-  body.orbit-diagrams-pele .mermaid > svg.pele { display: block; margin-inline: auto; }
-
-  .orbit-folder-map { position: relative; }
-  .orbit-folder-map-body.is-pending { position: absolute; inset: 0 0 auto 0; visibility: hidden; pointer-events: none; }
+  .orbit-folder-map-body.is-pending {
+    inset: 0 0 auto 0;
+  }
 
   @media print {
     .orbit-diagrams-tools,
@@ -360,6 +339,9 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .orbit-diagrams-tools { transition: none; }
+    .orbit-diagrams-tools,
+    .orbit-diagrams-zoombar {
+      transition: none;
+    }
   }
 }

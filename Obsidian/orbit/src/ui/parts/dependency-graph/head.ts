@@ -15,7 +15,7 @@ import { Time } from "../time/time.ts";
 
 const SEARCH_ABOVE = 8;
 const WORDS = {
-  back: ["回到", "Back to"], goals: ["换一个终点", "Another goal"], loose: ["{count} 项没有关联的任务", "{count} tasks without relations"],
+  back: ["回到", "Back to"], goals: ["换一个终点", "Another goal"], loose: ["{count} 项没有关联的任务", "{count} tasks without relations"], looseOne: ["1 项没有关联的任务", "1 task without relations"],
   ready: ["能开始 {count}", "Ready {count}"], decideFirst: ["先决定“{name}”", "Decide “{name}” first"], decisionFirst: ["先要作出决定", "Begins with a decision"],
   contradict: ["日期矛盾 {count}", "Date conflicts {count}"], some: ["日期有矛盾", "dates contradict each other"],
 } as const satisfies Record<string, Words>;
@@ -34,7 +34,7 @@ export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "li
     });
     return createElement("div", at("goals"),
       createElement(PickerList, { spec: { label: WORDS.goals, options, kind: "tasks", workspace: "team", wakeableOnly: false, multiple: false, selectedIds: () => [here], query, showSearch: goals.length > SEARCH_ABOVE, inline: false, onSelect: ({ id }) => { if (id !== here) onGoal(id); }, onClose: close } }),
-      loose && loose.count > 0 && leads({ at, say }, "loose", fill(WORDS.loose, { count: loose.count }), () => { close(); loose.onOpen(); }));
+      loose && loose.count > 0 && leads({ at, say }, "loose", loose.count === 1 ? WORDS.looseOne : fill(WORDS.loose, { count: loose.count }), () => { close(); loose.onOpen(); }));
   } });
   return Object.assign((from: Parameters<Opens>[0]) => { query.value = ""; return slip(from); }, { opens: "dialog" } as const);
 }
@@ -51,7 +51,7 @@ export const Head = component({
 }, ui => {
   const { doing } = ui.props.peek(), { at } = doing, here: Here = { at, say: words => ui.say(words) }, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
   return ({ goal, name, label, back, ask, others, marked, wrong, faults, told }) => {
-    const says = [name, goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
+    const says = [createElement("span", { ...at("goal-title"), title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
     const hasMeta = goal.steps > 0 || wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0;
     return createElement("header", at("head"),
       back !== undefined && createElement("div", at("back"), leads(here, "back", asWritten(back), doing.back, { before: WORDS.back })),

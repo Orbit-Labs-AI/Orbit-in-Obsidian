@@ -215,12 +215,28 @@ export function reads(work: Work): Reads {
     deletedPlaces(_, eye) {
       let all = 0;
       for (const _row of eye.deletedOf(tasks)) all++;
-      const index = work.index(eye);
-      const seesTask = (key: TaskKey | null) => key && (index.rows.has(key) || !!work.deleted(eye, key)) ? key : null;
+      const rows = eye.all(tasks);
+      if (!all) {
+        for (const _row of rows) break;
+        return { all, places: [] };
+      }
+      const live = new Set<TaskKey>(), named = new Set<TaskKey>(), gone: Task[] = [];
+      for (const row of rows) {
+        live.add(row.key);
+        if (row.parent) named.add(row.parent);
+        for (const key of row.prerequisites) if (key.startsWith("task:")) named.add(key as TaskKey);
+      }
+      for (const key of named) {
+        const row = live.has(key) ? undefined : work.deleted(eye, key);
+        if (!row) continue;
+        gone.push(row);
+        if (row.parent) named.add(row.parent);
+      }
+      const seesTask = (key: TaskKey | null) => key && (live.has(key) || !!work.deleted(eye, key)) ? key : null;
       const seesProject = (key: ProjectKey | null) => key && eye.get(projects, key) ? key : null;
       return {
         all,
-        places: index.gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({
+        places: gone.slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({
           key, title, parent: seesTask(parent), project: seesProject(project), beforeMove: seesProject(beforeMove),
         })),
       };

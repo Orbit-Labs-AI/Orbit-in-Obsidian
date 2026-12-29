@@ -1,4 +1,5 @@
 import { accessModule, localRights, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { oldMessageWriter } from "../../contracts/message.ts";
 import { files, implement, personSettings, resolveConflict, settings, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { changesOf } from "./change.ts";
@@ -33,8 +34,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
   const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
   const stop = context.modules(parts => {
     for (const owner of parts) for (const gift of owner.of.gives ?? []) {
-      if (gift.to === sightRules && "data" in gift) sight.add(owner.of, gift.data as NonNullable<typeof sightRules.data>);
-      if (gift.to !== recordRules || !("data" in gift)) continue;
+      if (gift.to === sightRules) sight.add(owner.of, gift.data as NonNullable<typeof sightRules.data>);
+      if (gift.to !== recordRules) continue;
       const data = gift.data as NonNullable<typeof recordRules.data>;
       const rule = { ...data, may: data.may === "owner" ? ownerRule(context, owner.of.id, gift.id) : data.may };
       if (!owner.of.collections?.includes(rule.of)) {
@@ -49,7 +50,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
   });
   stop();
 
-  function check(by: By, changes: readonly Change[], restores: boolean, visible?: Look): May {
+  function check(by: By, changes: readonly Change[], operation: Asked["operation"], visible?: Look): May {
+    const restores = operation === undo || operation === resolveConflict;
     const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
     let ask: ReturnType<typeof effects> | undefined;
     let notice: Words | undefined;
@@ -71,6 +73,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       if (!entry || entry.rule.of.place === "device") continue;
       const { owner, rule } = entry;
       if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
+      if (change.old && rule.of === oldMessageWriter.of && actor.maintains && !by.agent && operation === (actor.solo ? oldMessageWriter.solo : oldMessageWriter.team)) continue;
       ask ??= effects(context, changes, actor, visible);
       const answer = ask(rule, change);
       if (answer instanceof Promise) void answer.catch(report);
@@ -99,7 +102,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       try {
         const first = touched(asked);
         if (!first.yes || !changes?.length) return first;
-        const answer = check(by, changes, operation === undo || operation === resolveConflict, visible);
+        const answer = check(by, changes, operation, visible);
         const entry = { changes, by, answer };
         checked = entry;
         void Promise.resolve().then(() => { if (checked === entry) checked = undefined; });

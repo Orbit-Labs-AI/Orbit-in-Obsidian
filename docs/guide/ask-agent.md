@@ -6,22 +6,23 @@ You can ask your built-in **AlphainO** agent directly from a note paragraph or f
 
 ## Ask where you write
 
-Typing or pasting a name alone starts nothing. Orbit sends a request only when you pick **AlphainO** from the `@` list and press the button or shortcut yourself.
+Typing or pasting a name alone starts nothing. To ask without adding a name to the note, select text or put the cursor in a paragraph. Choose **Ask an agent here** in the editor menu, write your question, choose where the answer should go, then press **Ask**. The answer can go below the passage, replace it or appear as a comment.
 
 - In a note (Live Preview prose), type `@` and pick **AlphainO**. **Ask** appears beside the name, and a box below the paragraph displays the model and account that will run. Press **Ask** or Mod+Enter (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux) to send the paragraph as it stands. If the current terms are not on screen, the first press draws them without sending; press again to send.
+- In an existing task or decision, pick an agent while editing the title or text. Check the terms and press **Save and ask** to ask about the saved words. Moving the cursor outside the field just saves your edit.
 - In a comment or reply box, pick **AlphainO** from the `@` list and check the line above the button. Press **Comment**, **Reply**, or **Reply and reopen** to post your words and start the request together.
 
 On a computer, press `F6` or run **Focus note panel** from the command palette to move between the note and the open box below a paragraph; `Escape` returns to the cursor while the note stays open. On a phone or tablet, tap **Ask**, **Comment**, **Reply**, and panel buttons directly. Waiting names in a note live in the current window only; after a restart, an unasked name becomes plain text.
 
 ## Say exactly what you mean
 
-Type `@` in a note or comment box to choose your agents or a note in the vault. Choosing a note opens its headings (**Heading {level}** in the list) so you can point at a specific section without editing that note. Space closes the list without picking. When two agents share a name, Orbit adds the device name to tell them apart.
+Type `@` in a note or comment box to choose an agent, a note, a skill or an available tool. Naming a tool does not run it. If it sends your words outside Orbit, check the destination before you confirm. Choosing a note opens its headings (**Heading {level}** in the list) so you can point at a specific section without editing that note. Space closes the list without picking. When two agents share a name, Orbit adds the device name to tell them apart.
 
-To pick the model or thinking level for one request alone, use the line below the waiting name or above the send button. Select **Model** directly, or open **Thinking level and destination** to choose **Thinking level**. Choosing **its own setting** falls back to your default.
+To change **Model** or **Thinking level** for this request only, select the current value below the waiting name or above the send button. Choose **Model default** to reset it.
 
 ## See beforehand what it reads and what it costs
 
-Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, and payer account before anything leaves your device. Unfold **Thinking level and destination** to see the thinking level and destination. Press **Don’t ask it, keep only the name** to keep the mention as plain text without sending a request.
+Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, thinking level, account and destination before anything leaves your device. To keep the name without sending a request, open the arrow beside that agent in the comment box and select **Don’t ask it, keep only the name**.
 
 Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources. A colleague’s request leaves out private quotes even in a shared note.
 

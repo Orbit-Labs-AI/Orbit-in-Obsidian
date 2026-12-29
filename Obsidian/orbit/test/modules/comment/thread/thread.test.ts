@@ -15,6 +15,7 @@ import type { ThreadGround } from "../../../../src/modules/comment/thread/part.t
 import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import { commentParts, partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
+import { createBox } from "../../../../src/modules/mention/box.ts";
 import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
 import { state } from "../../../../src/ui/component.ts";
 import { Device, World } from "../../../kit/world/world.ts";
@@ -221,16 +222,21 @@ test("late consent details scroll above sticky Reply without moving keyboard foc
   Object.defineProperty(view.root, "scrollTop", { value: 0, writable: true, configurable: true });
   const field = foot.querySelector("textarea")!;
   field.focus();
-  asker.value = {
-    unfinished: async () => [{ sending: { key: "ask", source: comment }, open: [{ request: "fees", names: [], to: { agent: "AlphainO" } }] }],
+  const inner = {
+    unfinished: async () => [{ sending: { key: "ask", source: comment, asks: [] }, open: [{ request: "fees", names: [], to: { agent: "AlphainO" } }] }],
     line: (_asks: unknown, place: HTMLElement) => {
       place.getBoundingClientRect = () => ({ top: 620 - view.root.scrollTop, bottom: 660 - view.root.scrollTop } as DOMRect);
       return () => {};
     },
   } as unknown as Asker;
+  const boxStay = { signal: new AbortController().signal, live: (_of: unknown, _query: unknown, show: (rows: readonly unknown[]) => void) => { show([]); return () => {}; } };
+  asker.value = {
+    ...inner,
+    box: createBox(boxStay as any, inner, { host: dom.host, line: () => () => {}, scope: { termsUnder: () => new Map() }, fileOf: async () => NOTE_KEY, pressed: () => undefined, now: () => 0 } as any),
+  } as unknown as Asker;
   await settle(world, dom);
   assert.match(view.root.textContent!, /not asked yet/);
-  const consent = view.root.querySelector<HTMLElement>(".orbit-thread-entry-block .orbit-native")!;
+  const consent = [...view.root.querySelectorAll<HTMLElement>(".orbit-thread-entry-block .orbit-native")].at(-1)!;
   assert.equal(consent.getBoundingClientRect().bottom, foot.getBoundingClientRect().top);
   assert.ok(dom.win.document.activeElement === field);
 });

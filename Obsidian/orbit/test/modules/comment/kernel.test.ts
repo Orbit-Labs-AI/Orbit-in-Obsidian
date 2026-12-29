@@ -16,6 +16,8 @@ import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
 import { carrier } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 
 import { AGENT, defaultPrivacy, NOTE_A, NOTE_B, PRIVATE_NOTE, refused, start, UNRESOLVED_NOTE, type CommentDevice } from "./peers.ts";
 
@@ -990,16 +992,12 @@ test("window integration hook validates inputs, refuses when unbound, and delega
     `thread:${created.out.thread}:${created.out.comment}`,
   ]);
 
-  const stop = new AbortController();
-  await wired.one.device.orbit.show(commentWindowDialog, {
-    el: {} as HTMLElement,
-    signal: stop.signal,
-    input: { on: NOTE_A },
-    title() {},
-    close() {},
-    pressed() { return undefined; },
-  });
-  assert.equal(drawn, 1);
+  const { orbit } = wired.one.device, ui = domHost(), pages = new Pages(orbit, ui.host);
+  pages.open(ui.win.document.createElement("div"), commentModule, commentWindowDialog, { input: { on: NOTE_A } });
+  await wired.world.finish(orbit.still());
+  assert.deepEqual([drawn, ui.errors], [1, []]);
+  pages.end();
+  ui.dispose();
 });
 
 test("no comment operation requests external services and live views inspect only changed arrivals", { tags: ["comment.reply"] }, async () => {

@@ -4,8 +4,7 @@ import { net, secrets, surroundings, type Net, type Secrets, type Surroundings }
 import { screens } from "../../../src/ui/index.ts";
 import type { Screens } from "../../../src/ui/host.ts";
 import { createProject, listProjects } from "../../../src/contracts/project.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
-import { changed, connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
+import { changed, connection, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import { checkRequests, getHead, rememberCheck, news, requests, pulls, newsKinds, tellNews, watchByItself } from "../../../src/contracts/forge-act.ts";
 import { inboxModule, listWaiting, waiting, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { happened, type HappenedSource } from "../../../src/contracts/activity.ts";
@@ -13,7 +12,7 @@ import { openItem } from "../../../src/contracts/detail.ts";
 import { offer, updateSettings, type Gesture, type Item, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { taskModules } from "../task/fixture.ts";
+import { forgeModules } from "./fixture.ts";
 import { news as notifyNews } from "../../../src/modules/notify/news.ts";
 import { pullTransitions } from "../../../src/modules/forge/asked.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
@@ -42,10 +41,8 @@ interface Harness {
 async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; form?: "computer" | "phone" | "tablet"; front?: boolean; reposInProject?: boolean } = {}): Promise<Harness> {
   const world = new World(), fake = new FakeGitHub(), raw = new Map<string, string>();
   const modules: Module[] = [
-    ...taskModules,
+    ...forgeModules,
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ];
   const form = opts.form ?? "computer";
   const front = { value: opts.front ?? false };

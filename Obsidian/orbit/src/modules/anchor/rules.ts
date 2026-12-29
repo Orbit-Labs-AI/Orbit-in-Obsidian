@@ -1,3 +1,4 @@
+import { evidence } from "../../contracts/anchor.ts";
 import type {
   Choice, Evidence as StoredEvidence, FileKey, OldPassage, PassageNow, PassageRow, PassageWas,
   Place, SeenRow, Selection, Span, Standing, Step as StoredStep, Target, Version,
@@ -11,7 +12,7 @@ import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { createPassageEngine, fileOfPlace, limits, sliceSafe } from "../../shared/passage/index.ts";
 import type * as engine from "../../shared/passage/index.ts";
-import { sha256Hex } from "./sha256.ts";
+import { sha256 } from "../../kernel/index.ts";
 
 export { fileOfPlace, limits, sliceSafe };
 export type EngineEvidence = engine.Evidence<Place, Version>;
@@ -19,14 +20,54 @@ export type EngineStep = engine.Step<Place, Version>;
 export type EngineKept = engine.Kept<Place, Version>;
 export type EngineStanding = engine.Standing<Block>;
 
-export const digestOld = (text: string): string => sha256Hex(text);
+export const digestOld = sha256;
 export const digest = (text: string): string => digestOld(text).slice(0, 16);
 
-const versionCache = new WeakMap<MarkdownTree, Version>();
+class TreeFacts {
+  readonly #versions = new WeakMap<MarkdownTree, Version>();
+  readonly #blockHeadings = new WeakMap<Block, boolean>();
+  readonly #headingIndexes = new WeakMap<MarkdownTree, readonly HeadingEntry[]>();
+
+  version(tree: MarkdownTree): Version {
+    let cached = this.#versions.get(tree);
+    if (!cached) this.#versions.set(tree, (cached = hash(tree.text, 10)));
+    return cached;
+  }
+
+  blockHasHeading(block: Block): boolean {
+    let cached = this.#blockHeadings.get(block);
+    if (cached === undefined) {
+      cached = block.kind === "heading" || block.children.some(child => this.blockHasHeading(child));
+      this.#blockHeadings.set(block, cached);
+    }
+    return cached;
+  }
+
+  headingIndex(tree: MarkdownTree): readonly HeadingEntry[] {
+    const cached = this.#headingIndexes.get(tree);
+    if (cached) return cached;
+    const built: HeadingEntry[] = [];
+    const open: { level: number; text: string }[] = [];
+    const visit = (block: Block) => {
+      if (!this.blockHasHeading(block)) return;
+      if (block.kind === "heading") {
+        const loc = tree.locate(block);
+        while (open.length > 0 && open[open.length - 1]!.level >= block.level) open.pop();
+        open.push({ level: block.level, text: sliceSafe(tree.text.slice(loc.from, loc.to).replace(/^#+\s*/, ""), 0, limits.heading) });
+        built.push({ from: loc.from, trail: open.map(entry => entry.text).slice(-limits.headings) });
+      }
+      for (const child of block.children) visit(child);
+    };
+    for (const root of tree.roots) visit(root);
+    this.#headingIndexes.set(tree, built);
+    return built;
+  }
+}
+
+const treeFacts = new TreeFacts();
+
 export function versionOf(tree: MarkdownTree): Version {
-  let cached = versionCache.get(tree);
-  if (!cached) versionCache.set(tree, (cached = hash(tree.text, 10)));
-  return cached;
+  return treeFacts.version(tree);
 }
 
 export const normalizeText = (raw: string): string => new FileText(raw).text;
@@ -42,40 +83,9 @@ export const { nameOf, evidenceOf, stepOf, spotAt, stand, targetOf, trail, worth
   });
 
 interface HeadingEntry { readonly from: number; readonly trail: readonly string[]; }
-const blockHasHeadingCache = new WeakMap<Block, boolean>();
-const headingIndexCache = new WeakMap<MarkdownTree, readonly HeadingEntry[]>();
-
-function blockHasHeading(block: Block): boolean {
-  let cached = blockHasHeadingCache.get(block);
-  if (cached === undefined) {
-    cached = block.kind === "heading" || block.children.some(blockHasHeading);
-    blockHasHeadingCache.set(block, cached);
-  }
-  return cached;
-}
-
-function headingIndexOf(tree: MarkdownTree): readonly HeadingEntry[] {
-  let index = headingIndexCache.get(tree);
-  if (index) return index;
-  const built: HeadingEntry[] = [];
-  const open: { level: number; text: string }[] = [];
-  const visit = (block: Block) => {
-    if (!blockHasHeading(block)) return;
-    if (block.kind === "heading") {
-      const loc = tree.locate(block);
-      while (open.length > 0 && open[open.length - 1]!.level >= block.level) open.pop();
-      open.push({ level: block.level, text: sliceSafe(tree.text.slice(loc.from, loc.to).replace(/^#+\s*/, ""), 0, limits.heading) });
-      built.push({ from: loc.from, trail: open.map(entry => entry.text).slice(-limits.headings) });
-    }
-    for (const child of block.children) visit(child);
-  };
-  for (const root of tree.roots) visit(root);
-  headingIndexCache.set(tree, built);
-  return built;
-}
 
 export function headingsAt(tree: MarkdownTree, at: number): string[] {
-  const index = headingIndexOf(tree);
+  const index = treeFacts.headingIndex(tree);
   let lo = 0, hi = index.length - 1, best = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
@@ -106,11 +116,12 @@ export const toEngineStep = (one: StoredStep | null | undefined): EngineStep | n
   one ? { ...one, around: one.around ?? null, span: one.span ?? null } : null;
 const readOld = (one: OldPassage): engine.Old => ({ ...one, to: one.from + one.length });
 const rivals = (row: PassageRow) =>
-  row.$.open.flatMap(one =>
-    one.is === "other-value" && one.field === "chosen"
-      ? [{ value: one.value as unknown as StoredEvidence | null, wrote: one.wrote }]
-      : [],
-  );
+  row.$.open.flatMap((one): { value: StoredEvidence | null; wrote: Stamp }[] => {
+    if (one.is !== "other-value" || one.field !== "chosen") return [];
+    if (one.value === null) return [{ value: null, wrote: one.wrote }];
+    const checked = evidence.check(one.value);
+    return checked.ok ? [{ value: checked.value, wrote: one.wrote }] : [];
+  });
 
 export const keptOf = (row: PassageRow, seenStep: EngineStep | null): EngineKept => ({
   read: row.read ? readEvidence(row.read) : null,
@@ -170,6 +181,10 @@ export function choiceHistoryOf(row: PassageRow, acts: readonly Act[]): readonly
 
 export interface Now { readonly file: FileKey; readonly version: Version; readonly tree: MarkdownTree; }
 
+const isTarget = (value: unknown): value is Target =>
+  typeof value === "object" && value !== null && "at" in value && "since" in value
+  && typeof value.at === "string" && typeof value.since === "string";
+
 function leadsTo(tree: MarkdownTree, atPlace: Place, at: MdSpot): boolean {
   const found = find(tree, atPlace as MdPlace, true);
   if (!("at" in found)) return false;
@@ -187,8 +202,8 @@ export function shownOf(
   const standing = stand(tree, version, keptOf(row, seenStep), { sameFile: one => same(one, file) });
   if (standing.is !== "here") return { standing, target: null };
   const rawTarget = row.$.open.length === 0 ? targetOf(tree, version, file, standing) : null;
-  const proven = rawTarget !== null && (standing.at === null || leadsTo(tree, rawTarget.at, standing.at));
-  return { standing: { ...standing, proven }, target: proven ? (rawTarget as unknown as Target) : null };
+  const target = rawTarget !== null && isTarget(rawTarget) && (standing.at === null || leadsTo(tree, rawTarget.at, standing.at)) ? rawTarget : null;
+  return { standing: { ...standing, proven: target !== null }, target };
 }
 
 export function projectWas(row: PassageRow): PassageWas | null {

@@ -1116,9 +1116,11 @@
           "zh": "查看问题",
           "for": "everybody",
           "from": [
-            "lint"
+            "lint",
+            "mention"
           ],
           "owns": [
+            "mention.unclear",
             "lint.check",
             "lint.in-text",
             "lint.list",
@@ -2309,11 +2311,14 @@
           "zh": "阅读消息和报告",
           "for": "everybody",
           "from": [
-            "message"
+            "message",
+            "notify"
           ],
           "owns": [
             "message.board",
             "message.report",
+            "message.old-messages",
+            "notify.personal-device-migration",
             "message.from-orbit",
             "message.waiting",
             "message.find",
@@ -2564,8 +2569,17 @@
           "from": [
             "memory"
           ],
-          "owns": [],
-          "says": "By person, project, time and further dimensions."
+          "owns": [
+            "memory.along",
+            "memory.browse",
+            "memory.by-itself",
+            "memory.in-item",
+            "memory.look-up",
+            "memory.sources",
+            "memory.sum-up",
+            "memory.write"
+          ],
+          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
         },
         {
           "id": "correct",
@@ -2575,8 +2589,13 @@
           "from": [
             "memory"
           ],
-          "owns": [],
-          "says": "What happens to what was drawn from it."
+          "owns": [
+            "memory.correct",
+            "memory.forget",
+            "memory.merge",
+            "memory.now"
+          ],
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -2586,7 +2605,9 @@
           "from": [
             "memory"
           ],
-          "owns": []
+          "owns": [
+            "memory.dimensions"
+          ]
         }
       ]
     },
@@ -3150,7 +3171,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -4241,6 +4264,14 @@
           "says": "What each may have changed, and how often."
         },
         {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
+        },
+        {
           "id": "ask",
           "en": "Ask, and see who pays",
           "zh": "发出请求，看清由谁付费",
@@ -4254,7 +4285,7 @@
             "agent.offer",
             "mention.question"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",

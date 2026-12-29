@@ -1,6 +1,7 @@
 import type { Anchors } from "../../../contracts/anchor.ts";
 import type { FileKey, FileRegister } from "../../../contracts/document.ts";
 import { listPlaces, mentionLinkKey, mentionLinks, sameAddress, type Address, type NamedPlace } from "../../../contracts/mention.ts";
+import { projects } from "../../../contracts/project.ts";
 import { tasks } from "../../../contracts/task.ts";
 import type { Eye, FileChange, Files, Look as EyeOf, Of } from "../../../kernel/index.ts";
 import { fromLink } from "../../../shared/markdown/link.ts";
@@ -47,6 +48,7 @@ export class Places {
       },
       is(target) {
         if (target.to === "file") return file(target.file);
+        if (target.to === "item" && target.item.startsWith("project:")) return standing(eye.fate(projects, target.item as `project:${string}`));
         if (target.to === "item" && target.item.startsWith("task:")) return standing(eye.fate(tasks, target.item as `task:${string}`));
         return "unknown";
       },

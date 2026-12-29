@@ -25,7 +25,7 @@ export interface OldSource {
   readonly pair?: object;
   readonly edition: "team" | "personal";
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
-  files(accepts?: (path: string, event?: string) => boolean): AsyncIterable<OldFile>;
+  files(accepts?: (path: string, event?: string) => boolean, missing?: (path: string) => void): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
@@ -33,7 +33,10 @@ export interface OldSource {
   private(path: string): boolean;
   pause(): Promise<void>;
 }
-export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
+export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roster"> {
+  person(login: string, edition: OldSource["edition"]): string | null;
+  readonly device?: OldDevice | null;
+  readonly movedAt?: string | null;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
   settled(): Promise<boolean>;
@@ -70,6 +73,11 @@ export interface OldKind<C extends AnyCollection = AnyCollection> {
   projects?(source: OldSource, texts: ReadonlySet<string>): Promise<OldSource["project"]>;
   read(source: OldSource): AsyncIterable<Reading<C>> | Iterable<Reading<C>>;
 }
+export type PersonalReports = (device: OldDevice) => Promise<readonly { readonly path: string; readonly text: string | null }[]>;
+export const reportSources = point<{}, PersonalReports>({
+  id: "message.report-sources", feature: "message.old-messages", name: { zh: "个人版的报告来源", en: "Personal report sources" },
+});
+
 export const oldKinds = point<{ feature: Feature }, OldKind>({
   id: "transfer.old-kinds", feature: "transfer.import-records", name: { en: "Old record readers", zh: "旧版记录读取器" },
 });

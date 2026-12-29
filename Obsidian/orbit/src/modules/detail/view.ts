@@ -168,8 +168,9 @@ export class PageView extends View {
     if (this.otherAccount || !field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${this.otherAccount ? "other:" : ""}${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
+        ...(/^(task|decision):/.test(page.key) && { askAbout: page.key, asksAgents: true }),
         shape, get label() { return screen.say(label); }, draft: this.draft(name), base, get hint() { return hint ? screen.say(pair(hint)) : ""; },
-        send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
+        send: async (typed, { base: from, picks }) => screen.sent(await page.save(name, typed, (from ?? base) as Text, picks)),
         ...(shape === "long" && { onTick: async tick => {
           const now = page.text(name), next = now && ticked(now.text, tick);
           if (!next) return { failed: screen.say(words.moved) };

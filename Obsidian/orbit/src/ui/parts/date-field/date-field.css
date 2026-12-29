@@ -1,36 +1,8 @@
 @layer orbit.parts {
-  .orbit-date-field-trigger {
-    flex: 1 1 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-inline-size: 0;
-    min-block-size: var(--orbit-target);
-    padding-block: 4px;
-    color: var(--orbit-ink);
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-  }
-
   /* As flat as the word of a Picker, with the ground a little wider than the date. */
   .orbit-date-field-trigger {
-    flex: 0 1 auto;
-    margin-inline-start: -10px;
-    padding-inline: 10px;
-    border-radius: var(--orbit-round);
-  }
-
-  .orbit-date-field-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
-    background: var(--orbit-touched);
-  }
-
-  .orbit-date-field-trigger[data-empty],
-  .orbit-date-field-trigger[aria-disabled="true"] {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-date-field-trigger[aria-disabled="true"] {
-    cursor: default;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
   }
 
   .orbit-date-field-slip {
@@ -38,11 +10,6 @@
     gap: 8px;
     inline-size: min(328px, calc(100vw - 24px));
     padding: 4px;
-  }
-
-  .orbit-date-field-slip-entry {
-    display: grid;
-    gap: 4px;
   }
 
   .orbit-date-field-slip-phrase {
@@ -58,7 +25,7 @@
     outline: none;
     border-block-end-color: var(--orbit-here);
     border-radius: 0;
-    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
+    background: linear-gradient(var(--orbit-here) 0 0) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-date-field-slip-preview {
@@ -66,14 +33,7 @@
     flex-wrap: wrap;
     gap: 2px 8px;
     padding-inline: 6px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
     line-height: 1.4;
-  }
-
-  .orbit-date-field-slip-preview-date {
-    color: var(--orbit-ink);
-    font-weight: 600;
   }
 
   .orbit-date-field-slip-quick-btn,
@@ -101,21 +61,12 @@
 
   .orbit-date-field-slip-missing-holidays {
     display: block;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
     font-weight: 400;
   }
 
   .orbit-date-field-slip-month {
     text-align: center;
     font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .orbit-date-field-slip-grid {
-    display: grid;
-    gap: 2px;
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-date-field-slip-row {
@@ -125,23 +76,14 @@
     align-items: center;
   }
 
-  .orbit-date-field-slip-wd {
-    padding-block: 2px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-  }
-
   .orbit-date-field-slip-day {
     position: relative;
     display: grid;
     place-items: center;
     inline-size: 100%;
-    min-block-size: var(--orbit-target);
     border-radius: var(--radius-s);
     color: var(--orbit-ink);
-    font-size: var(--orbit-side);
     line-height: 1.1;
-    cursor: pointer;
   }
 
   .orbit-date-field-slip-day[data-today] {
@@ -151,12 +93,6 @@
 
   .orbit-date-field-slip-day[data-preview] {
     box-shadow: inset 0 0 0 1.5px var(--orbit-here);
-  }
-
-  .orbit-date-field-slip-day[data-selected] {
-    background: var(--orbit-here);
-    color: var(--orbit-ground);
-    font-weight: 600;
   }
 
   .orbit-date-field-slip-day[data-cued]::after {
@@ -169,21 +105,12 @@
     background: var(--orbit-warn);
   }
 
-  .orbit-date-field-slip-day[data-selected][data-cued]::after {
-    background: var(--orbit-ground);
-  }
-
   .orbit-date-field-slip-day-mark {
-    font-size: var(--orbit-small);
     line-height: 1;
-    color: var(--orbit-soft);
   }
 
-  .orbit-date-field-slip-day[data-workday] > .orbit-date-field-slip-day-mark {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-date-field-slip-day[data-selected] > .orbit-date-field-slip-day-mark {
+  .orbit-date-field-slip-day[data-selected] > .orbit-date-field-slip-day-mark,
+  .orbit-date-field-slip-day[data-selected] {
     color: var(--orbit-ground);
   }
 
@@ -193,8 +120,6 @@
     gap: 2px;
     padding-block-start: 4px;
     border-block-start: 1px solid var(--orbit-line);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
   }
 
   .orbit-date-field-slip-cue {
@@ -202,26 +127,9 @@
     gap: 6px;
   }
 
-  .orbit-date-field-slip-cue-day {
-    flex: none;
-    color: var(--orbit-warn);
-    font-weight: 600;
-  }
-
   .orbit-date-field-slip-extra {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--orbit-line);
-  }
-
-  .orbit-date-field-slip-extra-col {
-    display: grid;
-    gap: 4px;
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--orbit-line);
   }
 
   .orbit-date-field-slip-time,
@@ -254,18 +162,9 @@
   .orbit-date-field-slip-foot {
     position: sticky;
     inset-block-end: 0;
-    display: flex;
-    justify-content: flex-end;
     gap: 8px;
     padding-block: 6px 2px;
     border-block-start: 1px solid var(--orbit-line);
-    background: var(--orbit-ground);
   }
 
-  @media (hover: none) {
-    .orbit-date-field-slip-quick-btn,
-    .orbit-date-field-slip-rep-btn {
-      min-inline-size: var(--orbit-target);
-    }
-  }
 }

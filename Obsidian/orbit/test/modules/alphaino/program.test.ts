@@ -28,7 +28,7 @@ test("a question in a comment gets one answer in its thread, written by the agen
   deepStrictEqual(sent!.answer.input.seal, "seal-1");
   await lab.until("the worker goes", () => lab.workers.activeCount === 0);
   strictEqual(sent!.answer.closed, 1);
-  await lab.until("the answer receipt is saved", () => lab.kept(request)?.state === "placed");
+  await lab.until("the answer record settles", () => lab.kept(request)?.state === "placed");
   const kept = lab.kept(request);
   deepStrictEqual([kept?.state, kept?.text, kept?.answer], ["placed", "", lab.row(request.ask.request)?.answer], "its words stand in one place");
 });

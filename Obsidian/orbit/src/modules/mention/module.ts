@@ -1,59 +1,87 @@
 import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
-import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
+import { implement, Refusal, type Draw, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
 import { NoteInbox } from "./inbox.ts";
 import { drawConversion } from "./convert/dialog.ts";
 import { conversion } from "./convert/index.ts";
 import { mentionPart } from "./convert/part.ts";
+import type { FieldBox } from "./box.ts";
 import { buttons } from "./buttons.ts";
-import { Names } from "./names.ts";
+import { Names, nowhere } from "./names.ts";
+import { openAskBoxOp } from "./note-box.ts";
+import { mentionFieldOps } from "./ops.ts";
 import type { Places } from "./places/index.ts";
 import { reader } from "./reads.ts";
 import { resend } from "./resend.ts";
 import type { Team } from "./team.ts";
-import { Asking, type Around } from "./ask.ts";
+import { skills, type SourceBook } from "./sources.ts";
+import { Asking, type Around, type Review } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
+import { unclearLintCode } from "./unclear.ts";
 
 const refuse = (code: keyof typeof refusals): never => { throw new Refusal(code, refusals[code]); };
 
 const shut: TriggerCode = { find: () => [], show: () => undefined, text: () => undefined };
 const noPanels: NotePanelsCode = { watch: () => () => undefined };
+const emptyDraw: Draw = () => undefined;
 
-export interface Front {
+export interface Front extends Review {
   readonly list: TriggerCode<any>;
   readonly card: MentionReads["open"];
+  readonly askBox?: Draw;
   everyone(): string;
   openName(target: Of<typeof openMention.input>["target"]): Promise<boolean>;
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
+  box(asker: Asker): FieldBox;
   readonly line: Asker["line"];
-  paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
-export const createMentionModule = (around: Around, front?: Front, names: Live<Names> = state(new Names([], false)), places?: Places, team?: Team) => implement(mentionModule, context => {
+export const createMentionModule = (
+  around: Around,
+  front?: Front,
+  names: Live<Names> = state(new Names([], false)),
+  places?: Places,
+  team?: Team,
+  sources?: SourceBook,
+) => implement(mentionModule, context => {
   const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
   const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
-  const asker: Asker = {
+  const asAsker = (review?: Review): Asker => Object.freeze<Asker>({
+    get box() {
+      if (!box) throw new Refusal("off", { zh: "这里没有输入框", en: "There is no field here" });
+      return box;
+    },
     terms: () => only.terms(),
     line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
-    send: from => paying(from.key, from.press, () => only.send(from)),
-    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)),
-    discard: key => only.discard(key),
+    send: from => paying(from.key, from.press, () => only.send(from, review)).finally(() => box?.look()),
+    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal, review)).finally(() => box?.look()),
+    discard: key => only.discard(key).finally(() => box?.look()),
     unfinished: () => only.unfinished(),
-  };
+  });
+  const asker = asAsker(), box = front?.box(asker);
   front?.by(asker);
   const reads = reader(() => names.peek(), front?.card, places?.look(context));
   const inbox = new NoteInbox(context, team, names);
+  const lint = unclearLintCode(() => names.peek(), eye => places ? places.look(eye) : nowhere, tell => names.subscribe(() => tell(null)));
+  const fieldOps = mentionFieldOps(context, asAsker(front), around);
   return {
     gives: {
       "mention.convert-dialog": drawConversion(context), "mention.on-task": mentionPart,
       "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels,
       "mention.reader": reads,
       "mention.inbox": inbox, "mention.buttons": buttons(names, reads.open, front?.everyone),
+      "mention.skills": skills(context),
+      "mention.ask-box": front?.askBox ?? emptyDraw, "mention.unclear": lint,
     },
     operations: {
       ...conversion(context, places),
+      ...fieldOps,
+      async listTargets(input, eye) {
+        return sources ? sources.listTargets(input, eye) : { entries: [] };
+      },
+      openAskBox: openAskBoxOp(context),
       async listPlaces(input, eye) {
         return places ? places.list(input, eye) : { places: [], scanned: 0 };
       },

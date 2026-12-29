@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { cameOf, act, items, listChanges, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
+import { meantKey, noWish, TRIGGER } from "../../../src/contracts/mention.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, submitTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Page, type Note } from "../../../src/modules/detail/page.ts";
@@ -59,6 +60,20 @@ test("opening the acceptance page reads the one report, not the history of 50, 1
     await page.leave();
     await device.close();
   }
+});
+
+test("a saved task remembers a chosen spelling with its target, but pasted text adds no identity", { tags: ["mention.names"] }, async t => {
+  const { me, world, orbit, make, code, device } = await desk("ada", Member);
+  t.after(() => device.close());
+  const key = (await make({ title: "Pier" }))[0]!;
+  const page = new Page({ stay: me, during: signal => orbit.stay(me, signal), pressed: () => orbit.press(), report: error => { throw error; }, tell() {}, wait: () => () => {} }, key, taskItem, code, []);
+  await world.run();
+  const target = { to: "person", person: "bob" } as const;
+  const text = "@Bob and @Eve";
+  const saved = await world.finish(page.save("title", text, page.text("title")!, [{ trigger: TRIGGER, value: JSON.stringify({ target, wish: noWish, ask: false }), text: "@Bob ", from: 0, to: 5 }]));
+  ok("done" in saved);
+  deepStrictEqual(Object.entries(me.get(tasks, key)!.names), [[meantKey("@Bob", target), target]]);
+  await page.leave();
 });
 
 test("the open page pairs Accept with a 280-character report and replaces it with the reason on return", { tags: ["task.history"] }, async () => {
@@ -341,7 +356,7 @@ test("in a team only who asked for it or made it may delete, others' open subtas
 });
 
 test("whoever may not see a task finds it neither on its page nor in the trash nor in a count, and is offered no Restore", async () => {
-  const hidden = new Set<string>(), eyes = contract({ id: "eyes", words: { zh: "可见", en: "Eyes" }, guards: true });
+  const hidden = new Set<string>(), eyes = contract({ id: "eyes", name: { zh: "可见", en: "Eyes" }, guards: true });
   const guard: Module = { of: eyes, load: async () => ({ default: implement(eyes, () => ({ guard: { may: () => ({ yes: true }), sees: (by, _of, key) => by.person !== "bob" || !hidden.has(key) } })) }) };
   const world = new World(29), device = new Member(world, [guard, ...taskModules], "ada"), orbit = await device.open(), { me } = orbit, bob = orbit.stay(orbit.as({ person: "bob" }, "window"), new AbortController().signal);
   for (const name of ["eyes", "task"]) await world.finish(orbit.part(name).start());
@@ -446,7 +461,7 @@ test("an imported deleted task without writer or time says unknown in a team and
 
 test("#4356: an assignee on an asker-edited task gets a give-back step across todo, done and archived while assignees stays disabled", async () => {
   let denyAssign = false;
-  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true });
+  const of = contract({ id: "access", name: { en: "Access", zh: "权限" }, guards: true });
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: {
     sees: () => true,
     may: ({ operation }) => denyAssign && operation === assignTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },

@@ -9,6 +9,7 @@ import { screens } from "../../ui/index.ts";
 import { check } from "./check.ts";
 import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
+import { personalReports } from "./old.ts";
 import { pace, restUntil } from "./pace.ts";
 import { messages, refusal, tell } from "./tell.ts";
 
@@ -155,6 +156,7 @@ export default implement(notifyModule, context => {
       },
     },
     gives: {
+      "notify.personal-reports": personalReports,
       "notify.test": tests.lines,
       "notify.mobile-banners": (_, show) => show([{ kind: "says", id: "notify.mobile", says: banners.missing, places: {} }]),
     },

@@ -1,3 +1,4 @@
+import { isOrbitRoot, taskPage } from "../../shared/orbit-root.ts";
 import type { App } from "obsidian";
 import { checksum, conflictHelp, type ConflictFiles, type ConflictVersion, type JoinConflicts } from "../../contracts/conflict.ts";
 import { portable, type Guard } from "../../contracts/guard.ts";
@@ -18,7 +19,7 @@ const busy = () => new Refusal("busy", conflictHelp.busy);
 
 function checkPath(path: string) {
   if (!path || !path.isWellFormed() || path.split("/").some(part => !portable(part) || part.startsWith(".")) ||
-      /^(Orbit|Collaboration)\//i.test(path) && path !== "Orbit/Tasks.md") throw denied();
+      (isOrbitRoot(path.split("/", 1)[0]!) || /^Collaboration\//i.test(path)) && path !== taskPage) throw denied();
 }
 
 function bounded(text: string, room: number) {
@@ -263,7 +264,7 @@ export function conflictAccess(host: Host): ConflictAccess {
       return () => life.abort();
     },
     async join(batch, signal, turn) {
-      if (!active) return batch.map(({ path }) => ({ path, hold: "clash" as const }));
+      if (!active) return batch.map(({ path }) => ({ path, hold: "clash" as const, ...(turn && { retry: true as const }) }));
       return active.join(batch, AbortSignal.any([signal, active.signal]), turn);
     },
   };

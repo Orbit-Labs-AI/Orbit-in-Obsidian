@@ -1,26 +1,35 @@
 import {
-  collection, command, contract, day, dialog, either, flag, give, key, list, maybe, moment, one, operation, orNull, shape, text, view, whole, writes,
+  collection, command, contract, day, dialog, either, flag, give, key, list, maybe, moment, one, operation, orNull, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
+import { requests } from "./agent.ts";
 import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import { sightRule } from "./access.ts";
+import { itemRules } from "./comment-items.ts";
 import { longest, said, sourceOf } from "./comment.ts";
+import { kinds } from "./component.ts";
 import { decisions } from "./decision.ts";
 import { act, detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { inboxModule, marks, waiting } from "./inbox.ts";
+import { oldKinds, oldWriter, reportSources } from "./old-records.ts";
 import { tasks } from "./task.ts";
 
 export type MessageKey = Key<"message">;
-export const limits = { title: 120, to: 50, about: 20, days: 90, usualDays: 30, start: 300, page: 100 } as const;
+export const limits = { title: 120, to: 50, coSenders: 9, about: 20, days: 90, usualDays: 30, start: 300, page: 100 } as const;
 
 const person = text<By["person"]>(80), agent = text<NonNullable<By["agent"]>["id"]>(80);
 export const recipient = either(shape({ to: one(["person"]), person }), shape({ to: one(["agent"]), person, agent }), shape({ to: one(["agents-of"]), person }), shape({ to: one(["everyone"]) }));
 export type Recipient = Of<typeof recipient>;
+export const coSender = either(shape({ to: one(["person"]), person }), shape({ to: one(["agent"]), person, agent }));
+export type CoSender = Of<typeof coSender>;
+export const coSenderKey = (one: CoSender): string => one.to === "person" ? `person:${one.person}` : `agent:${one.person}:${one.agent}`;
 
 const days = whole(1, limits.days, { zh: "在消息板上显示几天；不写则为 30 天", en: "For how many days it stands on the board; 30 without it" });
 
 /** Written once and never changed. Its author and time stand under `$.made`; answers are comments on it. */
 export const messages = collection({
+  oldRights: {},
   id: "message.messages", feature: "message.write", name: { zh: "消息", en: "Messages" }, key: { message: key("message") }, shownAs: "title",
   fields: {
     to: list(recipient, limits.to),
@@ -31,12 +40,45 @@ export const messages = collection({
     days: maybe(days),
     /** Orbit itself says it, on the device of its author. */
     automatic: flag(),
+    /** Named co-senders invited by the poster in a team; each joins only after confirming for themselves. */
+    coSenders: maybe(list(coSender, limits.coSenders)),
+    /** People whose reply the sender waits for in a team. */
+    askReply: maybe(list(person, limits.to)),
     /** What an old file says where nobody can tell today whom or what it means. Words, so nothing can be sent to them. `sure`: the file says whether a person or his agent was meant. `late`: an old Orbit wrote it after this workspace had moved, so its recipient still has to hear of it. */
-    asWritten: maybe(shape({ to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60) })),
+    asWritten: maybe(shape({
+      to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60),
+      until: maybe(moment()), read: maybe(flag()), delivery: maybe(one(["pending", "submitted", "failed", "read"])),
+    })),
   },
   replaces: ["team/orbit-notify/record/Collaboration/records/notices/<uuid>.json", "team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json"],
 });
 export type Message = Rec<typeof messages>;
+export const oldMessageWriter = oldWriter(messages, "message.old-messages");
+
+const messageRef = text<MessageKey>(200);
+export const coSenderConfirmOf = (message: MessageKey, sender: string): string => `${message}/${sender}`;
+export const coSenderConfirms = collection({
+  id: "message.co-senders", feature: "message.co-senders", name: { zh: "共同发送者确认", en: "Co-sender confirmations" },
+  key: { confirm: text(300) },
+  fields: { message: messageRef, sender: maybe(coSender), confirmed: flag(), at: text(40) },
+});
+export type CoSenderConfirm = Rec<typeof coSenderConfirms>;
+
+export const ackOf = (message: MessageKey, who: string): string => `${message}/${who}`;
+export const acknowledgements = collection({
+  id: "message.acknowledgements", feature: "message.got-it", name: { zh: "知道了确认", en: "Got it acknowledgements" },
+  key: { ack: text(300) },
+  fields: { message: messageRef, person, at: text(40) },
+});
+export type Acknowledgement = Rec<typeof acknowledgements>;
+
+export const waitOf = (message: MessageKey, who: string): string => `${message}/${who}`;
+export const replyWaits = collection({
+  id: "message.reply-waits", feature: "message.ask-people", name: { zh: "等待回复", en: "Waiting for replies" },
+  key: { wait: text(300) },
+  fields: { message: messageRef, person, status: one(["waiting", "replied", "ended"]), endedBy: maybe(person), at: text(40) },
+});
+export type ReplyWait = Rec<typeof replyWaits>;
 
 const draftValues = { to: list(recipient, limits.to), title: text(longest) };
 const draftDays = either(days, text(longest));
@@ -53,20 +95,24 @@ export const messageOf = (sending: string, { person, agent }: By, alone: boolean
 export type Mine = (person: string, written: Stamp) => boolean;
 export type Concern = "to-me" | "to-my-agents" | "from-me";
 /** What a message is to the one who looks. null: it isn't his, and he hears no more than that it is missing. The one rule for reading, answering, marking and showing. */
-export function concernOf({ to, automatic, $: { made } }: Pick<Message, "to" | "automatic" | "$">, by: By, mine: Mine): Concern | null {
+export function concernOf({ to, automatic, coSenders, askReply, $: { made } }: Pick<Message, "to" | "automatic" | "$"> & Partial<Pick<Message, "coSenders" | "askReply">>, by: By, mine: Mine): Concern | null {
   const own = made.by !== undefined && mine(made.by.person, made), wrote = made.by?.agent?.id, reads = by.agent?.id;
   const toAgent = (id?: string) => to.some(one => (one.to === "agent" && mine(one.person, made) && (id === undefined || one.agent === id)) || (one.to === "agents-of" && mine(one.person, made)));
-  if (reads !== undefined) return made.old ? null : own && wrote === reads ? "from-me" : toAgent(reads) ? "to-me" : null;
+  const coAgent = (id?: string) => Boolean(coSenders?.some(one => one.to === "agent" && mine(one.person, made) && (id === undefined || one.agent === id)));
+  const coPerson = Boolean(coSenders?.some(one => one.to === "person" && mine(one.person, made)));
+  const asked = Boolean(askReply?.some(one => mine(one, made)));
+  if (reads !== undefined) return made.old ? null : own && wrote === reads ? "from-me" : (toAgent(reads) || coAgent(reads)) ? "to-me" : null;
   if (own && wrote === undefined && !automatic && !made.old) return "from-me";
-  if (to.some(one => one.to === "everyone" || one.to === "person" && mine(one.person, made))) return "to-me";
-  return own || toAgent() ? "to-my-agents" : null;
+  if (coPerson || asked || to.some(one => one.to === "everyone" || one.to === "person" && mine(one.person, made))) return "to-me";
+  return own || toAgent() || coAgent() ? "to-my-agents" : null;
 }
 /** Its author takes it back, and a person also what an agent of his wrote. What an old Orbit wrote stays as history. */
 export const mayWithdraw = ({ $: { made } }: Pick<Message, "$">, by: By, mine: Mine): boolean =>
   !made.old && made.by !== undefined && mine(made.by.person, made) && (!by.agent || made.by.agent?.id === by.agent.id);
 
 /** The last moment on the board. A date that can't be read ends nothing. */
-export const standsUntil = ({ days, $: { made } }: Pick<Message, "days" | "$">): number => {
+export const standsUntil = ({ days, asWritten, $: { made } }: Pick<Message, "days" | "$"> & Partial<Pick<Message, "asWritten">>): number => {
+  if (made.old && asWritten?.until) return Date.parse(asWritten.until);
   const at = Date.parse(made.at ?? "");
   return Number.isNaN(at) ? Infinity : at + (days ?? limits.usualDays) * 86_400_000;
 };
@@ -93,6 +139,10 @@ export const messageRefusals = {
   "orbit-only": { zh: "只有 Orbit 自己可以这样发布", en: "Only Orbit itself posts this way" },
   stale: { zh: "分页位置已失效，请重新从头列出消息", en: "This page cursor is no longer in the list; start again from the beginning" },
   missing: { zh: "找不到这条消息", en: "This message can’t be found" },
+  "team-only": { zh: "这项功能仅在团队空间可用", en: "This is only available in a team workspace" },
+  "too-many-senders": { zh: "一条消息最多添加 9 位共同发送者（含发件人共 10 位）", en: "Up to 9 co-senders can join (10 senders in all)" },
+  "not-invited": { zh: "你没有被列为这条消息的共同发送者", en: "You are not listed as a co-sender on this message" },
+  "not-waiting": { zh: "这条消息没有在等待这位成员回复", en: "This message is not waiting for a reply from this person" },
 } as const satisfies Record<string, Name>;
 const refuses = <const K extends keyof typeof messageRefusals>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, messageRefusals[code]])) as Pick<typeof messageRefusals, K>;
 
@@ -113,11 +163,13 @@ export const createMessage = operation({
     to: maybe(list(recipient, 1_000, { zh: "发给谁；Agent 不写时，发给它的使用者", en: "Whom it is for; without it an agent writes to its person" })),
     ...content,
     names: maybe(said.fields.names),
+    with: maybe(list(coSender, 100, { zh: "最多 9 位共同发送者（仅团队空间），每人确认后才会显示为发送者", en: "Up to 9 co-senders (team only); each appears as a sender only after confirming for themselves" })),
+    askReply: maybe(list(person, limits.to, { zh: "请哪些人回复（仅团队空间）", en: "People whose reply you wait for (team only)" })),
     sending: maybe(text(200, { zh: "这次发送的键；同一个键只会有一条消息，在别的设备上重试也一样", en: "The key of the sending; one key makes one message, also when it is tried again on another device" })),
   }),
   output: posted,
-  writes: [writes(messages, { create: true })], with: [ensureFile],
-  refuses: refuses("empty", "nobody", "too-many", "not-here", "no-item", "private", "taken"),
+  writes: [writes(messages, { create: true }), writes(replyWaits, { create: true })], with: [ensureFile],
+  refuses: refuses("empty", "nobody", "too-many", "too-many-senders", "not-here", "no-item", "private", "taken", "team-only"),
   says: ({ title, text }, language) => language === "zh" ? `写消息：“${start(title || text)}”` : `Write a message: "${start(title || text)}"`,
   replaces: ["team/orbit-notify/operation/notify.notice"],
   example: { input: { title: "Anchors checked", text: "All 214 links in the harbour guide lead somewhere again.", notes: ["Docs/Harbour guide.md"] } },
@@ -149,6 +201,59 @@ export const withdrawMessage = operation({
   replaces: ["team/orbit-notify/operation/notify.withdraw"],
 });
 
+export const confirmCoSender = operation({
+  id: "message.confirm-co-sender", feature: "message.co-senders", does: "write", agent: "may", when: { workspace: "team" },
+  name: { zh: "确认作为共同发送者", en: "Confirm as co-sender" },
+  what: { zh: "被列为共同发送者的人或 Agent 自行确认（或取消确认）共同发送。", en: "A person or agent listed as a co-sender confirms (or declines) joining as sender for themselves." },
+  input: shape({ message: which, confirm: maybe(flag({ zh: "是否确认加入；不写则为确认", en: "Whether to confirm; true without it" })) }),
+  output: shape({ message: which, sender: text(180), confirmed: flag() }),
+  writes: [writes(coSenderConfirms, { create: true, fields: ["confirmed", "at"] })],
+  refuses: refuses("missing", "not-invited", "team-only"),
+  says: ({ message, confirm }, language, nameOf) => language === "zh" ? `${confirm === false ? "取消共同发送" : "确认共同发送"}“${nameOf(message)}”` : `${confirm === false ? "Decline co-sending" : "Confirm co-sending"} "${nameOf(message)}"`,
+});
+
+export const acknowledgeMessage = operation({
+  id: "message.got-it", feature: "message.got-it", does: "write", agent: "never", when: { workspace: "team" },
+  name: { zh: "知道了", en: "Got it" },
+  what: { zh: "一键告知发送者你已知悉这条消息；是否已读仍属于你自己的标记。", en: "Tell the sender with one click that you have taken note; your own read mark stays private." },
+  input: shape({ message: which }),
+  output: shape({ message: which, was: one({ noted: { zh: "已告知", en: "Noted" }, already: { zh: "之前已告知", en: "Already noted" } }) }),
+  writes: [writes(acknowledgements, { create: true })],
+  refuses: refuses("missing", "team-only"),
+  says: ({ message }, language, nameOf) => language === "zh" ? `已知悉“${nameOf(message)}”` : `Got it on "${nameOf(message)}"`,
+});
+
+export const askPeople = operation({
+  id: "message.ask-people", feature: "message.ask-people", does: "write", agent: "may", when: { workspace: "team" },
+  name: { zh: "请人回复", en: "Ask people to reply" },
+  what: { zh: "在一条消息上点名等待回复的成员。", en: "Name the people whose reply you wait for on a message." },
+  input: shape({ message: which, people: list(person, limits.to) }),
+  output: shape({ message: which, waiting: list(person, limits.to) }),
+  writes: [writes(replyWaits, { create: true, fields: ["status", "endedBy", "at"] })],
+  refuses: refuses("missing", "not-yours", "nobody", "not-here", "team-only"),
+  says: ({ message }, language, nameOf) => language === "zh" ? `在“${nameOf(message)}”中请人回复` : `Ask people to reply on "${nameOf(message)}"`,
+});
+
+export const endWaiting = operation({
+  id: "message.end-waiting", feature: "message.ask-people", does: "write", agent: "may", when: { workspace: "team" },
+  name: { zh: "结束等待回复", en: "End waiting for reply" },
+  what: { zh: "发送者结束等待某人或所有人的回复，或被点名的人标为已回复。", en: "The sender ends waiting on one person or everyone, or an asked person marks that they replied." },
+  input: shape({
+    message: which,
+    person: maybe(person),
+    as: maybe(one({ replied: { zh: "已回复", en: "Replied" }, ended: { zh: "已结束等待", en: "Ended waiting" } })),
+  }),
+  output: shape({ message: which, ended: list(person, limits.to) }),
+  writes: [writes(replyWaits, { fields: ["status", "endedBy", "at"] })],
+  refuses: refuses("missing", "not-yours", "not-waiting", "team-only"),
+  says: ({ message }, language, nameOf) => language === "zh" ? `结束“${nameOf(message)}”的等待回复` : `End waiting on "${nameOf(message)}"`,
+});
+
+export const messageWithdrawn = signal<{ readonly message: MessageKey }>({
+  id: "message.withdrawn", feature: "message.withdraw",
+  name: { zh: "消息已撤回", en: "Message withdrawn" },
+});
+
 export const setDraft = operation({
   id: "message.set-draft", feature: "message.write", does: "write", silent: true, agent: "never",
   name: { zh: "记住未发出消息的收件人", en: "Remember whom an unsent message is for" },
@@ -176,7 +281,9 @@ export const listMessages = operation({
     of: maybe(one({ "to-me": { zh: "写给我的", en: "To me" }, "to-my-agents": { zh: "写给我的 Agent 的", en: "To my agents" }, "from-me": { zh: "我写的", en: "From me" } }, { zh: "哪些；不写则为全部", en: "Which ones; all without it" })),
     words: maybe(text(200, { zh: "标题和内容中的文字", en: "Words in title and text" })),
     about: maybe(text<Key>(400, { zh: "关于哪篇笔记或哪个条目", en: "About which note or item" })),
+    note: maybe(text(1_000, { zh: "关于哪篇笔记，写路径或编号", en: "About which note, by path or key" })),
     unread: maybe(flag({ zh: "只要未读的", en: "Only those not read yet" })),
+    waiting: maybe(flag({ zh: "只看仍在等待回复或处理的", en: "Only those still waiting for an answer" })),
     since: maybe(moment({ zh: "从什么时候起", en: "Written since" })),
     past: maybe(flag({ zh: "也包括已不在消息板上显示的", en: "Also those that no longer stand on the board" })),
     oldest: maybe(flag({ zh: "旧的在前", en: "The oldest first" })),
@@ -200,6 +307,10 @@ export const getMessage = operation({
       item: text<Key>(400), title: orNull(text(1_000)), path: orNull(text(1_000)),
       is: one({ here: { zh: "在这里", en: "Here" }, deleted: { zh: "已删除", en: "Deleted" }, "on-its-way": { zh: "还没到这台设备", en: "Not on this device yet" }, unknown: { zh: "找不到", en: "Can’t be found" } }),
     }), 200),
+    coSenders: list(shape({ sender: coSender, confirmed: flag() }), limits.coSenders),
+    gotIt: list(shape({ person, at: moment() }), limits.to),
+    waitingPeople: list(shape({ person, status: one(["waiting", "replied", "ended"]) }), limits.to),
+    waitingAgents: list(shape({ request: key("request"), state: text(40) }), 100),
   }),
   refuses: refuses("missing"),
   replaces: ["team/orbit-notify/operation/notify.get"],
@@ -239,6 +350,18 @@ export const messageItem = on.item({
 });
 export const withdraw = (message: MessageKey, revision: Message["$"]["revision"]) => act(withdrawMessage, { message }, [revision]);
 
+export const messagesBlockKind = give(kinds, {
+  id: "message.block", feature: "message.block", order: 70,
+  data: {
+    name: "messages", icon: "messages-square", words: { zh: "消息", en: "Messages" },
+    when: { zh: "关于一件事的消息，或者还没读的消息。", en: "Your messages about one matter, or those you haven't read." },
+    examples: [
+      { zh: "messages: 还没读的\nstatus: unread", en: "messages: Unread messages\nstatus: unread" },
+      { zh: "messages: 关于这篇笔记\nnote: this note", en: "messages: About this note\nnote: this note" },
+    ],
+  },
+});
+
 export const messageBoard = view({
   id: "message.board", feature: "message.board", name: { zh: "消息板", en: "Message board" }, icon: "messages-square", place: "main", rank: 40,
 });
@@ -249,20 +372,36 @@ export const newMessage = dialog({
 
 export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
-  when: { workspace: "solo" },
-  needs: [detailModule, documentModule, editorModule, inboxModule], collections: [drafts, messages], reads: [decisions, marks, registeredFiles, tasks],
-  operations: { createMessage, createFromOrbit, getMessage, listMessages, openMessages, setDraft, withdrawMessage },
+  points: [reportSources],
+  needs: [detailModule, documentModule, editorModule, inboxModule], collections: [acknowledgements, coSenderConfirms, drafts, messages, replyWaits], reads: [decisions, marks, registeredFiles, requests, tasks],
+  signals: [messageWithdrawn],
+  operations: {
+    askPeople, confirmCoSender, createMessage, createFromOrbit, endWaiting, getMessage, acknowledgeMessage,
+    importTeamMessages: oldMessageWriter.team, importSoloMessages: oldMessageWriter.solo,
+    listMessages, openMessages, setDraft, withdrawMessage,
+  },
   gives: [
+    give(itemRules, { id: "message.answers", feature: "message.board", data: { kind: "message" } }),
+    messagesBlockKind,
     messageBoard,
     command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
+    sightRule(messages, ({ before }, by) => {
+      const origin = before.$.made.old;
+      if (!origin) return true;
+      if (by.agent) return false;
+      if (origin.edition === "personal") return by.solo && before.$.private;
+      return origin.edition === "team" && !by.solo && !before.$.private && before.asWritten?.sure === true &&
+        before.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
+    }, [], { solo: true }),
     newMessage,
+    give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     command(openMessages, { icon: "messages-square" }),
     give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,
   skill: {
-    zh: "需要通知、提醒或告诉使用者一件事时，用 message.create 发给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。它会停在收件箱直到被阅读，读完留在消息板；同样的内容发两次只保留一条。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending，例如“周报-2026-52”，重试不会多出一条。",
+    zh: "需要通知、提醒或告诉使用者一件事时，用 message.create 发给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。它会停在收件箱直到被阅读，读完留在消息板；同样的内容发两次只保留一条。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending 键，重试不会多出一条。",
     en: "To notify, post a notice, or tell the person something, call message.create: without to it goes to him; name the notes, tasks and decisions to look at in notes and about. It stands in the Inbox until read and on the board afterwards; sending the same subject and words twice keeps one message. To leave words for another agent, name him in to. A message starts nobody. Before you begin work, look with message.list { unread: true } whether something was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly use a fixed sending, such as weekly-2026-52, so that trying again makes no second one.",
   },
 });

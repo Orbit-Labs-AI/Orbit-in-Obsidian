@@ -185,6 +185,7 @@ export function readMarkState(
   by: By,
   alone: boolean,
   personal = false,
+  previouslyRead = false,
 ): MarkState {
   const get = (agent: string | null, asAlone: boolean) => {
     const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
@@ -195,7 +196,7 @@ export function readMarkState(
   const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
   const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
   const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
-  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
+  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? previouslyRead;
   return { read, away: state.away, until: state.until };
 }
 
@@ -352,10 +353,15 @@ export const updateEntries = operation({
       shape({ away: flag({ zh: "收起，或放回列表", en: "Put away, or back into the list" }) }),
       shape({ until: moment({ zh: "稍后提醒到什么时候，最多 30 天", en: "Snooze until then, 30 days at most" }) }),
     ),
-    private: maybe(flag({ zh: "条目的标记记入私密日志", en: "Keep marks for private entries in the private log" })),
+    private: maybe(flag({ zh: "只允许写入私密日志。私密条目始终写入私密日志。", en: "Require private storage. Private entries always use it." })),
+    ifUnmarked: maybe(flag({ zh: "仅在所有条目都没有标记时写入", en: "Write only if none of the entries have a mark" })),
   }),
   writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
-  refuses: { "wrong-time": { zh: "稍后提醒时间不能超过 30 天后", en: "Entries can be snoozed for up to 30 days" } },
+  refuses: {
+    "wrong-time": { zh: "稍后提醒时间不能超过 30 天后", en: "Entries can be snoozed for up to 30 days" },
+    changed: { zh: "收件箱已变化，请刷新后再试。", en: "The inbox changed. Refresh it and try again." },
+    private: { zh: "请分开整理私密条目和共享条目。", en: "Mark private and shared entries separately." },
+  },
   says: ({ entries, set }, language) => {
     const [zh, en] = "read" in set ? set.read ? ["标为已读", "Mark as read"] : ["标为未读", "Mark as unread"] : "away" in set ? set.away ? ["收起", "Put away"] : ["放回收件箱", "Put back"] : ["稍后提醒", "Snooze"];
     return language === "zh" ? `${zh} ${entries.length} 条` : `${en}: ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
@@ -368,11 +374,10 @@ export const updateEntries = operation({
 });
 
 export const takeOver = operation({
-  id: "inbox.take-over", feature: "inbox.reminder-import", does: "write", agent: "never", uses: [oldVersion, oldDevice],
+  id: "inbox.take-over", feature: "inbox.reminder-import", does: "reach", resumes: true, agent: "never", uses: [oldVersion, oldDevice],
   name: { zh: "接管旧版的收件箱标记", en: "Take over the marks of the old inbox" },
   what: { zh: "这台设备切换时读一次旧版的已读、收起和稍后提醒标记，只写给现在还在的条目。旧文件保持原样，读不出的会说出在哪里。", en: "At the switch of this device, reads the read, put away, and snoozed marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named." },
   input: shape({}), output: taken,
-  writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
   says: (_, language) => language === "zh" ? "接管旧版的收件箱标记" : "Take over the marks of the old inbox",
 });
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { approveReview, checkReview, listReviews, reviews, reviewTexts, submitReview } from "../../../src/contracts/review.ts";
@@ -52,7 +53,7 @@ async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo") 
   let emitChange: ((c: FileChange) => void) | undefined;
   let entry!: AgentEntry;
   const vault = new VaultFiles(() => world.now, c => emitChange?.(c));
-  vault.seed("Orbit/private/secret.md", "# Top Secret\nSalary: $999,999\n", 1000);
+  vault.seed("Orbit-Ob/private/secret.md", "# Top Secret\nSalary: $999,999\n", 1000);
   vault.seed("Private/secret.md", "# Personal Secret\nKey: XYZ-123\n", 1000);
   vault.seed("Notes/Public.md", "# Public\nHello team\n", 1000);
 
@@ -111,7 +112,7 @@ async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo") 
   return { world, dev, orbit, vault, entry, openRun, reg: () => reg };
 }
 
-test("work-48: review.check never reads Orbit/private or Private notes for shared agents or colleagues, and matches missing notes", { tags: ["review.check", "ops.check-access"] }, async t => {
+test("work-48: review.check never reads Orbit-Ob/private or Private notes for shared agents or colleagues, and matches missing notes", { tags: ["review.check", "ops.check-access"] }, async t => {
   const { world, orbit, vault, openRun } = await privacyDesk(t);
   const sharedRun = openRun();
   const commentRun = openRun("comment:thread-1");
@@ -126,7 +127,7 @@ test("work-48: review.check never reads Orbit/private or Private notes for share
   probes.length = 0;
 
   for (const caller of [sharedRun, commentRun, bob]) {
-    for (const secretPath of ["Orbit/private/secret.md", "Private/secret.md"]) {
+    for (const secretPath of ["Orbit-Ob/private/secret.md", "Private/secret.md"]) {
       const out = (await world.finish(caller.call(checkReview, { path: secretPath, withText: true }))).out;
       assert.equal(out.exists, false);
       assert.equal(out.approved, false);
@@ -140,8 +141,8 @@ test("work-48: review.check never reads Orbit/private or Private notes for share
   }
   assert.deepEqual(probes, [], "must never probe vault.get or vault.read for private or unknown-privacy paths");
 
-  await assert.rejects(world.finish(orbit.me.call(approveReview, { path: "Orbit/private/secret.md" }, { press: orbit.press() })), { code: "no-note" });
-  await assert.rejects(world.finish(sharedRun.call(submitReview, { path: "Orbit/private/secret.md" })), { code: "no-note" });
+  await assert.rejects(world.finish(orbit.me.call(approveReview, { path: "Orbit-Ob/private/secret.md" }, { press: orbit.press() })), { code: "no-note" });
+  await assert.rejects(world.finish(sharedRun.call(submitReview, { path: "Orbit-Ob/private/secret.md" })), { code: "no-note" });
   await assert.rejects(world.finish(sharedRun.call(submitReview, { path: "Private/secret.md" })), { code: "no-note" });
 });
 
@@ -159,7 +160,7 @@ test("work-48: owner private agent run reading Private note via review.check is 
     { code: "private" },
   );
 
-  const ownOrbit = (await world.finish(ownRun.call(checkReview, { path: "Orbit/private/secret.md", withText: true }))).out;
+  const ownOrbit = (await world.finish(ownRun.call(checkReview, { path: "Orbit-Ob/private/secret.md", withText: true }))).out;
   assert.equal(ownOrbit.fileState, "unknown");
   assert.equal(ownOrbit.currentText, null);
 });
@@ -311,4 +312,28 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   assert.equal(liveCount, 0);
   assert.equal(rightsCount, 0);
   assert.equal(itemsCount, 0);
+});
+
+test("work-69: note bar styles target .orbit-note-top and keep the one-line clamp and phone card", () => {
+  const clean = readFileSync(new URL("../../../src/modules/review/styles.css", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^[\s\S]*?@layer[^{]*\{/, "")
+    .replace(/\}\s*$/, "");
+  const rules = [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
+    selector: selector!.trim().replace(/\s+/g, " "),
+    body: body!.replace(/\s+/g, " "),
+  }));
+  const rule = (selector: string) => rules.find(one => one.selector === selector)?.body ?? "";
+
+  assert.equal(clean.includes("orbit-note-top-slot"), false, "no rule keys on the removed .orbit-note-top-slot");
+  assert.ok(rules.length <= 22, "rule count " + rules.length + " must not exceed the original 22");
+  assert.match(rule(".orbit-note-top > orbit-root:not(:empty)"), /padding:\s*4px 16px/);
+  assert.match(rule(".orbit-note-top > orbit-root:not(:empty)"), /border-block-end:\s*1px solid/);
+  assert.match(rule(".orbit-note-top .orbit-action-row"), /flex-wrap:\s*nowrap/);
+  assert.match(rule(".orbit-note-top .orbit-action-row > .orbit-sentence-pattern"), /-webkit-line-clamp:\s*1\b/);
+  assert.match(rule(".orbit-note-top .orbit-action-row > .orbit-sentence-pattern"), /overflow:\s*hidden/);
+  assert.match(rule(".orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-sentence-pattern"), /-webkit-line-clamp:\s*none/);
+  assert.match(rule(".is-phone .orbit-note-top"), /position:\s*absolute/);
+  assert.match(rule(".is-phone .orbit-note-top > orbit-root:not(:empty)"), /border-radius:\s*18px/);
+  assert.match(rule(".is-phone .orbit-note-top > orbit-root:not(:empty)"), /box-shadow:/);
 });

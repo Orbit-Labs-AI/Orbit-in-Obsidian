@@ -8,7 +8,7 @@ import { listOf, type Row } from "../../../src/modules/mention/list.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
 import { Notes } from "../../../src/modules/mention/notes.ts";
 import { Places } from "../../../src/modules/mention/places/index.ts";
-import { sentences } from "../../../src/modules/mention/places/sentences.ts";
+import { paragraph, reference, sentences, type Passage } from "../../../src/modules/mention/places/sentences.ts";
 import { fromLink } from "../../../src/shared/markdown/link.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { find, spanOf } from "../../../src/shared/markdown/place.ts";
@@ -58,6 +58,15 @@ test("a page closed during the read cannot leak words, even on a cache hit", { t
   assert.deepEqual((await places.list({}, eye)).places, []);
 });
 
+test("passage titles and link labels never split a supplementary character at either limit", { tags: ["mention.reference"] }, () => {
+  const text = "a".repeat(47) + "🌊" + "b".repeat(40) + "🌊";
+  const tree = parse(text), row = paragraph(tree, key, [...tree.blocks()][0]!, "en");
+  for (const part of [row, ...row.parts]) {
+    assert.equal(part.title, text.slice(0, 89));
+    assert.ok(reference(part).startsWith("[" + "a".repeat(47) + "]("));
+  }
+});
+
 test("a sentence link drills into the chosen heading and resolves to those words without changing the note", { tags: ["mention.reference"] }, async () => {
   const { host, dispose } = domHost();
   try {
@@ -87,4 +96,26 @@ test("a sentence link drills into the chosen heading and resolves to those words
     assert.deepEqual(reads, [note]);
     assert.deepEqual(sentences("Go. Stop. Then.", [{ from: 0, to: 9 }], "en"), [{ from: 0, to: 9 }, { from: 10, to: 15 }]);
   } finally { dispose(); }
+});
+
+test("passage titles and reference labels never cut an emoji surrogate pair at 90 or 48", { tags: ["mention.places", "mention.reference"] }, () => {
+  const ship = "\u{1F6A2}";
+  const paraTree = parse("a".repeat(89) + ship + " more words here.\n");
+  const para = paragraph(paraTree, "file:port", paraTree.roots[0]!, "en");
+  assert.equal(para.title.isWellFormed(), true);
+  assert.equal(para.title, "a".repeat(89));
+
+  const wholeTree = parse("a".repeat(88) + ship + " more words here.\n");
+  const whole = paragraph(wholeTree, "file:port", wholeTree.roots[0]!, "en");
+  assert.equal(whole.title.isWellFormed(), true);
+  assert.equal(whole.title, "a".repeat(88) + ship);
+
+  const row: Passage = { ...para, title: "b".repeat(47) + ship + " trailing words" };
+  const link = reference(row);
+  assert.equal(link.isWellFormed(), true);
+  assert.ok(link.startsWith("[" + "b".repeat(47) + "]("));
+
+  const refTree = parse("c".repeat(47) + ship + " trailing words in a sentence.\n");
+  const refPara = paragraph(refTree, "file:port", refTree.roots[0]!, "en");
+  assert.equal(reference(refPara).isWellFormed(), true);
 });

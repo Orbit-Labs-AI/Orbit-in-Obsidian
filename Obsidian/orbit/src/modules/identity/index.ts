@@ -1,3 +1,4 @@
+import type { MayChange } from "../../contracts/access.ts";
 import {
   confirmDevice,
   devices,
@@ -98,8 +99,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const provided = context.has(thisDevice) ? context.use(thisDevice) : null;
     const host: IdentityHost = provided ?? unsignedHost(context.device);
     const seed = context.has(identitySeed) ? context.use(identitySeed) : null;
-    const language = () => context.has(screens) ? context.use(screens).host.language.peek()
-      : context.say({ zh: "中文", en: "English" }) === "中文" ? "zh" : "en";
+    const language = () => (context.has(screens) ? context.use(screens).host?.language?.peek() : undefined)
+      ?? (context.say({ zh: "中文", en: "English" }) === "中文" ? "zh" : "en");
     const form: Card["form"] = options.first?.form ?? provided?.form ?? seed?.form ?? "computer";
     const team = context.workspace.kind === "team";
     const supplied = options.first?.called ?? provided?.called ?? seed?.called ?? "";
@@ -115,6 +116,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const keyNow = () => host.key ?? rules.unsignedKey(host.id);
     const me: Me = { key: keyNow(), device: host.id, person: context.me };
     const over = () => keyNow() !== me.key;
+    const mayPublish: MayChange<typeof devices> = (change, by) =>
+      change.key === host.key && !over() && by.person === me.person
+        ? { yes: true }
+        : { yes: false, code: "other-device", says: { en: "Only that device can change its signed record.", zh: "只有设备本身可以修改自己的签名记录。" } };
     const listOf = (look: Pick<Eye, "all">, home = me.key): Map<Source, Row> =>
       new Map([...look.all(known)]
         .filter(row => (row.home ?? rules.unsignedKey(me.device)) === home && row.$.last.by?.person === me.person)
@@ -195,7 +200,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const keep = (tx: Tx, list: Map<Source, Row>, found: Found) => {
       if (team) {
-        const own = list.get(me.key)!, called = roster.list().find(member => member.me)?.name ?? first.called;
+        const own = list.get(me.key)!, called = myself()?.name ?? own.beforeJoin ?? first.called;
         if (own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
       }
       const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card);
@@ -226,8 +231,25 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const roster = directory(context, now, me);
     let chain: Maintainers | undefined;
-    if (team) context.items(maintainers, ([item]) => { chain = item?.code; });
+    let stopChain: (() => void) | undefined;
+    if (team) {
+      context.defer(context.items(maintainers, ([item]) => {
+        stopChain?.();
+        chain = item?.code;
+        stopChain = chain?.watch(() => context.work.once("maintainers", "now", turn => { context.emit(identityChanged, null, turn); }));
+      }));
+      context.defer(() => { stopChain?.(); });
+    }
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
+    const verifiedRole = (ids: readonly PersonId[]): "administrator" | "maintainer" | null => {
+      if (!team || !chain) return null;
+      const admin = chain.administrator();
+      if (admin && ids.includes(admin)) return "administrator";
+      if (ids.some(id => chain!.maintains(id) === true)) return "maintainer";
+      return null;
+    };
+    const memberRole = (member: { readonly ids: readonly PersonId[]; readonly me: boolean; readonly stands: string }): "administrator" | "maintainer" | null =>
+      member.me || member.stands === "confirmed" ? verifiedRole(member.ids) : null;
     const myself = () => roster.list().find(member => member.me);
     const places = team ? folders(context, myself, caller => context.emit(identityChanged, null, caller)) : null;
     const claiming = (name: string) => fill(memberWords.claiming, { name })[language() === "zh" ? 0 : 1];
@@ -283,12 +305,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const effective = (): List => {
       const list = now();
       if (list.has(me.key) || over()) return list;
-      return rules.begin(me, first, listOf(context, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, claims);
+      return rules.begin(me, first, listOf(context, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, claims, generatedName);
     };
 
     const reads: IdentityReads = {
       here() {
-        const list = effective(), own = list.get(me.key) ?? rules.begin(me, first).get(me.key)!;
+        const list = effective(), own = list.get(me.key) ?? rules.begin(me, first, new Map(), undefined, undefined, undefined, generatedName).get(me.key)!;
         const stoppedKeys = [...rules.stops(list, me, me.key)];
         return {
           device: me.device,
@@ -433,6 +455,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           return {
             ...own,
             autoName: explicit ? false : (own.autoName ?? null),
+            ...team && called != null && !myself() && { beforeJoin: called },
             card: { ...card, called: called ?? card.called, name: device ?? card.name },
           };
         }),
@@ -456,16 +479,17 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             if (list) keep(tx, list, found);
           },
         },
-        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of })),
+        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of }), verifiedRole),
       },
       gives: {
-        ...teamRules(context, now, me, maintains),
+        [devices.id]: mayPublish,
+        ...teamRules(context, now, me, maintains, places?.observed),
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, folders: () => places!.waits() } : undefined),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, role: memberRole, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
-        "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
+        "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host?.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
         "identity.workspace": drawWorkspace,
         "identity.waiting": waitingForDevices(context, async eye => {
           await read(undefined, eye);

@@ -4,20 +4,21 @@ import { act, items, openItem, type Act, type ItemData } from "../../contracts/d
 import { canRegisterPath, excludedFolders, fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { About, AnyCollection, By, Context, Event, Eye, Key, Look, Stay } from "../../kernel/index.ts";
+import { shortLine } from "../../shared/whole-text.ts";
 
 export type Row = Readonly<Record<string, unknown>> & { readonly $: About };
 type Seen = Pick<Look, "nameOf"> & { get(of: AnyCollection, key: string): Row | undefined };
 /** What a line is about, whoever tells of it. */
-export type Thing = Pick<Happened, "item" | "part" | "path" | "title" | "under" | "place" | "private">;
+type Thing = Pick<Happened, "item" | "part" | "path" | "title" | "under" | "place" | "private">;
 
 const PARENTS = 40;
 /** Whoever has written a commit and is nobody whom Orbit knows stands as this and the name that he gave Git. */
 export const GIT = "git:";
 const kindOf = (key: string) => key.slice(0, key.indexOf(":"));
-export const prefixOf = (of: AnyCollection): string => Object.values(of.key ?? {})[0]?.prefix ?? "";
-export const short = (words: string): string => { const all = [...words.replace(/\s+/g, " ").trim()]; return all.length > limits.title ? `${all.slice(0, limits.title - 1).join("")}…` : all.join(""); };
-export const noteTitle = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-export const folder = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+const prefixOf = (of: AnyCollection): string => Object.values(of.key ?? {})[0]?.prefix ?? "";
+const short = (words: string) => shortLine(words, limits.title);
+const noteTitle = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+const folder = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export const isNote = (path: string): boolean => /\.md$/i.test(path);
 /** The line of a note, whoever tells of it. */
 export const noteLine = (path: string, is: keyof typeof noteChanges, more: Pick<Happened, "line" | "at" | "by" | "from" | "concerns" | "fresh" | "private"> & Partial<Happened>): Happened => ({

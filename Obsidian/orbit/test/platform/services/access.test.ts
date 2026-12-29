@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { probes } from "../../../src/contracts/crew.ts";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
 import { contract, flag, implement, one, Orbit, Refusal, setting, text, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -155,10 +156,12 @@ test("the chosen program check can probe versions but cannot start an agent", { 
   const { sent, programs } = device();
   const scan = programs.for(call("agent", "agent.scan-programs"));
   await scan.run({ program: "program", args: ["--version"] }, signal);
+  await scan.run({ program: "program", args: probes.models }, signal);
   await assert.rejects(scan.run({ program: "program", args: ["work"] }, signal), denied);
+  await assert.rejects(scan.run({ program: "program", args: ["--list-models"] }, signal), denied);
   assert.throws(() => scan.open({ program: "program", args: [] }, signal), denied);
   await assert.rejects(programs.for(call("other", "agent.scan-programs")).run({ program: "program", args: ["--version"] }, signal), denied);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
 });
 
 test("forge desktop credential probe starts closed, runs only prompt-free github.com gh/git lookups, and stops on token-only or custom host", { tags: ["host.offline-default", "forge.settings"] }, async () => {
@@ -173,14 +176,18 @@ test("forge desktop credential probe starts closed, runs only prompt-free github
   access.attach(orbit);
   const set = (values: Record<string, string>) => world.finish(orbit.me.call(updateSettings, { for: "device", set: values }, { press: orbit.press() }));
   const forge = programs.for(call("forge"));
-  const pressed = programs.for(call("forge", "forge.change-account"));
+  const button = call("forge", "forge.change-account"), pressed = programs.for(button);
   const ghProbe = { program: "gh", args: ["auth", "token", "--hostname", "github.com", "--user", "alice"], env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } };
   const gitProbe = { program: "git", args: ["credential", "fill"], env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" }, input: "protocol=https\nhost=github.com\n\n" };
   await assert.rejects(forge.run(ghProbe, signal), denied);
   await assert.rejects(programs.for({ ...call("forge", "forge.change-account"), by: { person: "me", agent: { id: "a1" } } }).run(ghProbe, signal), denied);
   await assert.rejects(programs.for(call("other", "forge.change-account")).run(ghProbe, signal), denied);
+  await assert.rejects(programs.for(call("forge", "forge.auto-connect")).run(ghProbe, signal), denied);
   await pressed.run(ghProbe, signal);
+  await assert.rejects(pressed.run(ghProbe, signal), denied);
   await pressed.run(gitProbe, signal);
+  await assert.rejects(pressed.run(gitProbe, signal), denied);
+  await assert.rejects(programs.for(button).run(ghProbe, signal), denied);
   assert.throws(() => pressed.open(ghProbe, signal), denied);
   await set({ [source.id]: "auto" });
   await forge.run(ghProbe, signal);

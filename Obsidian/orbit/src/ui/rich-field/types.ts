@@ -6,7 +6,7 @@ import type {
 } from "../../contracts/editor.ts";
 
 export type {
-  ComposerOptions, DraftBase as Base, DraftKey, DraftRecord as Draft, FieldOptions, FieldOptionsBase,
+  AfterSave, AtWork, ComposerOptions, DraftBase as Base, DraftKey, DraftRecord as Draft, FieldOptions, FieldOptionsBase,
   FieldShape as Shape, FurtherAction, NoteParagraph, NotePickAction, NotePickQuery, NotePickRun,
   PickedItem as Picked, PicksChangeReason, PicksUpdate, Sending, SendingQuestion, Sent, SettleResult,
   ShowOptions, StripNow, TextOptions, Tick, Ticked, TriggerAsked as Asked, TriggerAsking as Asking,

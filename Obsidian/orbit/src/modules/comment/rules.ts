@@ -1,6 +1,6 @@
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
-import { authorOf } from "../../shared/author.ts";
+import { authorOf, type AuthorIdentity } from "../../shared/author.ts";
 import { closing } from "../../shared/markdown/close.ts";
 import { canonical } from "../../shared/old.ts";
 
@@ -81,6 +81,20 @@ export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
 export type Wrote = { readonly by?: By | undefined; readonly device: string | null; readonly old?: unknown };
 export type CommentByline = { readonly you: boolean; readonly name: string; readonly person: string | null; readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null };
 export interface CommentIdentity { author(wrote: Wrote): string | null; byline?(wrote: Wrote): CommentByline; mine?(): readonly string[]; }
+export function commentAuthor(fallback: CommentIdentity | undefined): AuthorIdentity | null {
+  if (!fallback?.byline) return null;
+  return {
+    byline: wrote => {
+      const found = fallback.byline!(wrote);
+      const sure = "sure" in found && typeof found.sure === "string"
+        ? found.sure as ReturnType<AuthorIdentity["byline"]>["sure"]
+        : (found.you || found.person !== null ? "known" : "open");
+      return { ...found, sure };
+    },
+    ...(fallback.mine ? { mine: () => fallback.mine!() } : {}),
+  };
+}
+
 export interface AuthorCredit { readonly maintains?: boolean; readonly device?: string | null | undefined; readonly author?: ((wrote: Wrote) => string | null) | undefined; readonly mine?: Iterable<string> | undefined; }
 
 export const isKnownPerson = (person: string | undefined | null): person is string =>

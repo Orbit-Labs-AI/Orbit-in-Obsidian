@@ -38,20 +38,38 @@ export class ExportModule {
     openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), this.canPrint ? format ?? "pdf" : "docx");
   }
 
-  /** A PDF with the last options: it only asks where to save. */
   async quick(note: ExportNoteRef): Promise<void> {
+    const pdf = this.pdf;
+    if (pdf.unloaded || !this.canPrint) return;
+    const settings = { ...this.settings };
+    const job = pdf.createDocument([note], note.basename);
+    pdf.activeJobs.add(job);
     try {
-      const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
-      if (!target || this.pdf.unloaded) return;
-      await this.pdf.exportFile(note, target);
-      await this.pdf.rememberSettings(null, desktop.dirnamePath(target));
-      if (this.pdf.unloaded) return;
+      await job.build(settings);
+      if (job.destroyed || pdf.unloaded) return;
+      if (settings.internalLinks !== "plain" && job.vaultLinks(false)) {
+        this.open([note], "pdf");
+        return;
+      }
+      await job.apply(settings);
+      if (job.destroyed || pdf.unloaded) return;
+      const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, settings.lastDir || undefined);
+      if (!target || job.destroyed || pdf.unloaded) return;
+      const bytes = await job.printToBytes(settings);
+      await job.checkSources?.();
+      if (job.destroyed || pdf.unloaded) return;
+      await desktop.writeFile(target, bytes);
+      await pdf.rememberSettings(null, desktop.dirnamePath(target));
+      if (pdf.unloaded) return;
       this.say(wasSaved(target));
-      if (this.settings.openAfterExport) desktop.openPath(target);
+      if (settings.openAfterExport) desktop.openPath(target);
     } catch (error) {
-      if (this.pdf.unloaded) return;
+      if (pdf.unloaded) return;
       console.error(error);
       this.say(notMade(error), "crit");
+    } finally {
+      pdf.activeJobs.delete(job);
+      job.destroy();
     }
   }
 

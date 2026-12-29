@@ -264,6 +264,7 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     });
     await enter(page, w.show);
     await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 5);
+    await page.settled();
     const rows = await rowsOf(page), of = (name: string) => rows.find(row => row.includes(name)) ?? "";
     assert.ok(of("Ada").includes(w.you) && of("Bob Miller").includes("@bob") && of("Bob Miller").includes(w.waits) && of("Lin").includes(w.unchecked), rows.join(" | "));
     assert.ok(!of("Ada").includes(w.unchecked) && rows.at(-1)!.includes("Gus"), rows.join(" | "));
@@ -299,7 +300,6 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await row("Dana");
     await screen.move(await screen.at("[data-row]"));
     await screen.click(await screen.at("[data-row] button.orbit-unfolding-action"));
-    await enter(page, w.rename);
     await page.until("the slip of the row", () => document.activeElement?.matches(".orbit-popover input"));
     await screen.run(() => { (document.activeElement as HTMLInputElement).select(); });
     await screen.type("Dana Lee");

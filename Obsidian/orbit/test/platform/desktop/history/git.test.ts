@@ -12,6 +12,7 @@ import { projection } from "../../../../src/platform/host/storage.ts";
 import { handClock } from "../git-carrier/two.ts";
 import { sourceSays } from "../../../../src/contracts/history.ts";
 import { gitSource } from "../../../../src/platform/desktop/history/git.ts";
+import { bindBackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
 
 
 async function snapshotTree(dir: string, prefix = ""): Promise<string[]> {
@@ -302,6 +303,25 @@ test("reports off, empty, partial, and ignored notes cleanly with bilingual sour
   }
 });
 
+test("a failed backup read with readable HEAD reports partial Git history and wording that names it", { tags: ["history.git-source"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write("note.md", "head\n");
+  const head = await commit("head");
+  const detach = bindBackupHistory(root, async () => { throw new Error("backup unreadable"); });
+  t.after(detach);
+  const source = gitSource(root);
+  t.after(() => source.dispose());
+  const listed = await source.list("note.md", { most: 20, after: null, since: null }, t.signal);
+  assert.equal(listed.state, "partial");
+  assert.deepEqual(listed.versions.map(v => v.id), ["git:" + head]);
+  assert.equal(listed.mark, null);
+  assert.match(sourceSays.git.partial.zh, /部分历史/);
+  assert.match(sourceSays.git.partial.zh, /备份读取失败/);
+  assert.match(sourceSays.git.partial.en, /part of Git’s history/);
+  assert.match(sourceSays.git.partial.en, /backup couldn’t be read/);
+  assert.doesNotMatch(sourceSays.git.partial.en, /cloned without/);
+});
+
 test("supports SHA-256 repositories with reftable storage", { tags: ["history.git-source"] }, async t => {
   const { root, write, commit } = await lab(t, "--object-format=sha256", "--ref-format=reftable");
   await write("note.md", "alpha\nbeta\n");
@@ -546,4 +566,49 @@ test("approved backup heads join HEAD once across moves and pages and lose acces
   assert.deepEqual((await source.list(path, ask, signal)).versions.map(v => v.id), ["git:" + main]);
   assert.equal((await source.list(path, { ...ask, after: page.next }, signal)).versions.length, 0);
   assert.equal((await source.read([{ id: "git:" + empty, path }], signal)).get("git:" + empty)?.is, "gone");
+});
+
+test("a failed HEAD walk cannot grant later backup pages permanent access after approval ends", { tags: ["history.git-source", "git.live-backup"] }, async t => {
+  const { root, home, git, write, commit } = await lab(t);
+  const binding = "a".repeat(64), path = "A.md";
+  await write(path, "main");
+  await commit("main");
+  const tree = await git("rev-parse", "HEAD^{tree}");
+  await git("switch", "--orphan", "saved");
+  await write(path, "earlier backup");
+  const earlier = await commit("earlier");
+  await write(path, "later backup");
+  const later = await commit("later");
+  await git("update-ref", "refs/orbit/backup/" + binding + "/history/confirmed", later);
+  await git("switch", "-q", "main");
+  await rename(join(root, ".git/objects", tree.slice(0, 2), tree.slice(2)), join(home, "removed-tree"));
+
+  const detach = bindBackupHistory(root, async () => binding);
+  t.after(detach);
+  const source = gitSource(root);
+  t.after(() => source.dispose());
+  const first = await source.list(path, { most: 1, after: null, since: null }, t.signal);
+  assert.equal(first.state, "partial");
+  assert.ok(first.next);
+  const second = await source.list(path, { most: 1, after: first.next, since: null }, t.signal);
+  assert.equal(second.state, "partial");
+  const both = [...first.versions, ...second.versions];
+  assert.deepEqual(both.map(item => item.id), ["git:" + later, "git:" + earlier]);
+  assert.deepEqual((await source.read(both, t.signal)).get("git:" + earlier), { is: "text", text: "earlier backup" });
+  detach();
+  const revoked = await source.read(both, t.signal);
+  assert.deepEqual(both.map(item => revoked.get(item.id)?.is), ["gone", "gone"]);
+});
+
+test("a malformed UTF-16 path cannot poison another Git version in the batch", { tags: ["history.git-source"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write("A.md", "first");
+  const earlier = "git:" + await commit("first");
+  await write("A.md", "second");
+  const later = "git:" + await commit("second");
+  const source = gitSource(root);
+  t.after(() => source.dispose());
+  const result = await source.read([{ id: earlier, path: "A.md" }, { id: later, path: "\ud800.md" }], t.signal);
+  assert.deepEqual(result.get(earlier), { is: "text", text: "first" });
+  assert.deepEqual(result.get(later), { is: "gone" });
 });

@@ -11,6 +11,11 @@ type Pin = Awaited<ReturnType<Anchors["read"]>>;
 type Request = Of<typeof convertMention.input>;
 type Ops = Pick<Implementation<typeof mentionModule>["operations"], "convertMention" | "unlinkMention" | "openConvert">;
 
+const markRead = ({ reminder }: Request) => reminder ? {
+  operation: updateEntries,
+  input: { entries: [reminder], set: { read: true } },
+} : undefined;
+
 function refuse(reason: "other-person" | "not-found" | "changed" | "duplicate"): never {
   throw new Refusal(reason, convertMention.refuses[reason]);
 }
@@ -21,6 +26,7 @@ export function conversion(context: Context, places?: Places): Ops {
   return {
     openConvert(input) { return context.use(screens).open(convertDialog, input); },
     convertMention: {
+      prepare: markRead,
       async look(input, eye) {
         if (input.person && input.person !== eye.by.person) refuse("other-person");
         if (!input.source.trim() || !input.words.trim()) refuse("changed");
@@ -38,8 +44,8 @@ export function conversion(context: Context, places?: Places): Ops {
         const { mode, source, file, words } = input, person = tx.by.person;
         const link = mentionLinkKey(source, person), previous = tx.visible.get(mentionLinks, link);
         const mark = () => {
-          const reminder = input.reminder;
-          if (reminder) tx.do(updateEntries, { entries: [reminder], set: { read: true } });
+          const read = markRead(input);
+          if (read) tx.do(read.operation, read.input);
         };
         if (previous) {
           if (previous.person !== person || previous.source !== source || previous.file !== (file ?? null)) refuse("other-person");

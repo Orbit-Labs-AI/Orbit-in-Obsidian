@@ -1,16 +1,17 @@
+import { isActive, requests } from "../../contracts/agent.ts";
 import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import { marks, readMarkState } from "../../contracts/inbox.ts";
 import {
-  concernOf, getMessage, itemsOf, limits, listMessages, markedAs, messageRefusals, messages, standsUntil,
+  acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, getMessage, itemsOf, limits, listMessages, markedAs, messageRefusals, messages, replyWaits, standsUntil,
   type Line, type Message, type MessageKey, type Mine,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { clip, mineOf, noteTitle } from "./words.ts";
+import { clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface ReadDeps {
   readonly context: Context;
@@ -99,7 +100,7 @@ function resolveAboutEntry(
   }
   if (item.startsWith("message:")) {
     const row = eye.get(messages, item as MessageKey);
-    if (row && concernOf(row, eye.by, mine) !== null) {
+    if (row && messageConcern(row, eye.by, mine, eye, context.workspace.kind === "solo") !== null) {
       return { item, title: row.title, path: null, is: "here" };
     }
     return { item, title: null, path: null, is: "unknown" };
@@ -117,12 +118,53 @@ export function readOps({ context, register, identity }: ReadDeps) {
       const sinceMs = input.since ? Date.parse(input.since) : Number.NaN;
       const hasSince = !Number.isNaN(sinceMs);
       const hasMarks = eye.all(marks)[Symbol.iterator]().next().done !== true;
+      let noteKeys: ReadonlySet<Key> | null = null;
+      if (input.note) {
+        const raw = input.note.trim();
+        const keys = new Set<Key>();
+        if (raw.startsWith("file:")) {
+          keys.add(raw as Key);
+        } else if (raw) {
+          const reg = register();
+          const found = reg?.keyOf(raw, eye);
+          if (found) keys.add(found);
+          for (const extra of reg?.keysOf(raw, eye) ?? []) keys.add(extra);
+          const folded = raw.toLowerCase();
+          const stripped = folded.replace(/\.md$/i, "");
+          for (const fileRow of eye.all(registeredFiles)) {
+            if (fileRow.$.private) continue;
+            const p = fileRow.path.toLowerCase();
+            const base = p.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
+            if (p === folded || p.replace(/\.md$/i, "") === stripped || base === stripped) {
+              keys.add(fileRow.file);
+            }
+          }
+        }
+        noteKeys = keys;
+      }
+
+      let waitingKeys: ReadonlySet<MessageKey> | null = null;
+      if (input.waiting) {
+        const set = new Set<MessageKey>();
+        for (const req of eye.all(requests)) {
+          if (!isActive(req.state)) continue;
+          for (const target of req.on) {
+            if (target.startsWith("message:")) set.add(target as MessageKey);
+          }
+        }
+        if (!alone) {
+          for (const wait of eye.all(replyWaits)) {
+            if (wait.status === "waiting") set.add(wait.message);
+          }
+        }
+        waitingKeys = set;
+      }
 
       const matched: { readonly row: Message; readonly at: string; readonly read: boolean }[] = [];
       let unreadCount = 0;
 
       for (const row of eye.all(messages)) {
-        const concern = concernOf(row, eye.by, mine);
+        const concern = messageConcern(row, eye.by, mine, eye, alone);
         if (concern === null) continue;
         if (input.of && concern !== input.of) continue;
         if (!input.past && standsUntil(row) <= now) continue;
@@ -132,10 +174,12 @@ export function readOps({ context, register, identity }: ReadDeps) {
           if (Number.isNaN(parsed) || parsed < sinceMs) continue;
         }
         if (input.about && !row.about.includes(input.about) && !itemsOf(row).includes(input.about)) continue;
+        if (noteKeys !== null && (noteKeys.size === 0 || !itemsOf(row).some(item => noteKeys.has(item)))) continue;
+        if (waitingKeys !== null && !waitingKeys.has(row.message)) continue;
         if (needle && !row.title.toLowerCase().includes(needle) && !row.said.text.toLowerCase().includes(needle)) continue;
         const read = hasMarks
-          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, Boolean(row.$.private)).read
-          : false;
+          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, row.$.private, row.asWritten?.read).read
+          : row.asWritten?.read ?? false;
         if (input.unread && read) continue;
         if (!read) unreadCount += 1;
         matched.push({ row, at, read });
@@ -167,16 +211,40 @@ export function readOps({ context, register, identity }: ReadDeps) {
 
     getMessage(input: Of<typeof getMessage.input>, eye: Eye): Of<typeof getMessage.output> {
       const row = eye.get(messages, input.message);
+      const alone = context.workspace.kind === "solo";
       const mine = mineOf(context.workspace.kind, eye.by.person, identity());
-      if (!row || concernOf(row, eye.by, mine) === null) {
+      if (!row || messageConcern(row, eye.by, mine, eye, alone) === null) {
         throw new Refusal("missing", messageRefusals.missing);
       }
-      const alone = context.workspace.kind === "solo";
       const { entry, round } = markedAs(row.message);
-      const { read } = readMarkState(eye, entry, round, eye.by, alone, Boolean(row.$.private));
+      const { read } = readMarkState(eye, entry, round, eye.by, alone, row.$.private, row.asWritten?.read);
       const reg = register();
       const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine));
-      return { message: toLine(row, read), text: row.said.text, about };
+      const coSenders = alone
+        ? []
+        : (row.coSenders ?? []).map(sender => {
+          const confirmRow = eye.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(sender)));
+          return { sender, confirmed: confirmRow?.confirmed === true };
+        });
+      const gotIt: { readonly person: Message["$"]["made"]["by"] extends infer B ? B extends { readonly person: infer P } ? P : string : string; readonly at: string }[] = [];
+      if (!alone) {
+        for (const ack of eye.all(acknowledgements)) {
+          if (ack.message === row.message) gotIt.push({ person: ack.person, at: ack.at });
+        }
+        gotIt.sort((a, b) => a.at.localeCompare(b.at) || a.person.localeCompare(b.person));
+      }
+      const waitingPeople: { readonly person: typeof gotIt[number]["person"]; readonly status: "waiting" | "replied" | "ended" }[] = [];
+      if (!alone) {
+        for (const wait of eye.all(replyWaits)) {
+          if (wait.message === row.message) waitingPeople.push({ person: wait.person, status: wait.status });
+        }
+        waitingPeople.sort((a, b) => a.person.localeCompare(b.person));
+      }
+      const waitingAgents: { readonly request: import("../../contracts/agent.ts").RequestRow["request"]; readonly state: string }[] = [];
+      for (const req of eye.all(requests)) {
+        if (req.on.includes(row.message)) waitingAgents.push({ request: req.request, state: req.state });
+      }
+      return { message: toLine(row, read), text: row.said.text, about, coSenders, gotIt, waitingPeople, waitingAgents };
     },
   };
 }

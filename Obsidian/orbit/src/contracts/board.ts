@@ -2,6 +2,7 @@ import { collection, command, contract, either, files, flag, give, json, key, li
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
 import { kinds as componentKinds } from "./component.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
+import { oldKinds, oldWriter } from "./old-records.ts"
 import { touching } from "./access-touches.ts"
 import { cardLines, GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
@@ -345,6 +346,7 @@ const viewRecordFields = {
   ...parts, filters: named(filter, boardLimits.filters, field),
 }
 export const views = collection({
+  oldRights: {},
   id: "board.views", feature: "board.shared-views", name: { zh: "视图", en: "Views" },
   key: { view: key("view") }, shownAs: "name",
   fields: {
@@ -352,6 +354,7 @@ export const views = collection({
     shared: flag({ zh: "团队都能看到；否则只在自己的列表里", en: "Everybody sees it; otherwise it stands only in the list of whoever made it" }),
   },
 })
+export const oldViewWriter = oldWriter(views, "board.shared-views")
 export const ownViews = collection({
   id: "board.own-views", feature: "board.shared-views", name: { zh: "个人视图", en: "Personal views" }, place: "device", most: 500,
   key: { view: key("view") }, shownAs: "name",
@@ -451,7 +454,7 @@ export const listBoard = operation({
   id: "board.list", feature: "board.list", does: "read", agent: "may",
   name: { zh: "读取看板", en: "Read the board" },
   what: { zh: "给出一个视图里的分组、条目和数量，与屏幕上看到的一致。", en: "The groups, items and counts of a view, exactly as a person sees them." },
-  input: shape({ of: kindOf, start, view: maybe(boardView), limit: maybe(whole(1, boardLimits.page, { zh: "最多几条；分组和数量总是完整的", en: "At most so many items; heads and counts are always whole" })), after: maybe(text(2_600)) }),
+  input: shape({ of: kindOf, start, view: maybe(boardView), shared: maybe(flag({ zh: "只包含共享记录，排除私密任务和私密项目", en: "Shared records only, excluding private tasks and projects" })), limit: maybe(whole(1, boardLimits.page, { zh: "最多几条；分组和数量总是完整的", en: "At most so many items; heads and counts are always whole" })), after: maybe(text(2_600)) }),
   output: shape({
     rows: list(row, 5_000), ...totals,
     hidden: shape({ done: whole(0, 1e6), canceled: whole(0, 1e6), archived: whole(0, 1e6), search: whole(0, 1e6), filters: named(whole(0, 1e6), boardLimits.filters) }),
@@ -552,12 +555,13 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [kinds, boardLayouts, boardPage],
-  operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
+  operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
     touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,
     boardMain,
+    give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} }),
     command(refreshBoard, { icon: "refresh-cw", replaces: ["personal/orbit-board/command/refresh-board", "team/orbit-board/command/refresh-board"] }),

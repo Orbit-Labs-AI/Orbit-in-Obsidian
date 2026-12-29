@@ -1,8 +1,4 @@
 @layer orbit.parts {
-  .orbit-layer[data-kind="popover"] {
-    overscroll-behavior: contain;
-  }
-
   .orbit-popover {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -23,7 +19,6 @@
     font-size: var(--orbit-text);
     font-weight: 600;
     line-height: 1.5;
-    overflow-wrap: anywhere;
   }
 
   .orbit-popover-close {
@@ -36,10 +31,5 @@
     grid-area: 2 / 1 / auto / -1;
     display: grid;
     gap: 12px;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-popover[data-head="shown"] > .orbit-popover-body {
-    padding-block-start: 4px;
   }
 }

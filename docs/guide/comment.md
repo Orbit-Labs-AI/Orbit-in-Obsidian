@@ -34,7 +34,7 @@ Reply inside a thread when you want follow-up thoughts to stay beside the origin
 
 When a thread points to several passages, press the passage count beside the comment count to see them. In an item, the **Comments** tab shows the count. In the note margin, choose **More** and **Show resolved threads too** to include resolved threads. Remove **With resolved** to hide them again.
 
-Open the thread, type in **Write a reply**, and press **Reply**. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
+Open the thread and type in **Write a reply**. The underline changes color when the box has focus. When the draft is ready to send, the **Reply** button fills with color. Press it to send. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
 
 ## Resolve, reopen or delete
 

@@ -4,8 +4,6 @@
     align-items: flex-start;
     gap: 8px;
     padding: 4px 12px;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-near);
   }
 
   .orbit-alert-bar[data-tone="warn"] {
@@ -25,18 +23,8 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-alert-bar[data-tone="crit"] > .orbit-icon {
-    color: var(--orbit-crit);
-  }
-
-  .orbit-alert-bar[data-tone="ai"] > .orbit-icon {
-    color: var(--orbit-ai);
-  }
-
   .orbit-alert-bar-inside {
     flex: 1 1 0;
-    display: flex;
-    flex-wrap: wrap;
     align-items: flex-start;
     gap: 0 16px;
   }
@@ -46,7 +34,6 @@
     max-inline-size: 44em;
     padding-block: calc((var(--orbit-target) - 1.5em) / 2);
     line-height: 1.5;
-    overflow-wrap: anywhere;
   }
 
   .orbit-alert-bar-text[data-brief] {
@@ -54,10 +41,5 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
-  }
-
-  .orbit-alert-bar-exits {
-    display: flex;
-    flex-wrap: wrap;
   }
 }

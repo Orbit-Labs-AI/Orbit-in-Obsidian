@@ -37,7 +37,7 @@ const says = (words: Words | null | undefined, zh: string | RegExp, en: string |
   assert.ok(words, `nothing is said; expected ${en}`);
   for (const [at, wanted] of [zh, en].entries()) if (typeof wanted === "string") assert.equal(words[at], wanted); else assert.match(words[at]!, wanted);
 };
-const all = (one: PageSays) => [one.lead, ...one.bars.map(bar => bar.text), ...one.agents.map(row => row.beside), ...one.elsewhere.map(row => row.beside), ...[...one.devices, ...one.leaving, ...one.removed, ...one.earlier].flatMap(row => [row.beside, ...row.notes])].filter(words => words !== null);
+const all = (one: PageSays) => [one.lead, one.diagnostics, ...one.bars.map(bar => bar.text), ...one.agents.map(row => row.beside), ...one.elsewhere.map(row => row.beside), ...[...one.devices, ...one.leaving, ...one.removed, ...one.earlier].flatMap(row => [row.beside, ...row.notes])].filter(words => words !== null);
 
 test("somebody alone reads that he uses the vault, his agent and his device, and nothing about other devices", { tags: ["identity.overview"] }, async t => {
   const [mac] = await seats(t, "Mac") as [Seat];
@@ -46,6 +46,7 @@ test("somebody alone reads that he uses the vault, his agent and his device, and
   assert.deepEqual([now.bars, now.elsewhere, now.leaving, now.removed, now.earlier], [[], [], [], [], []]);
   assert.deepEqual(now.agents.map(({ name, beside, turn }) => [name, beside, turn]), [["AlphainO", null, null]]);
   assert.deepEqual(now.devices.map(({ row, beside, notes }) => [row.name, beside[1], notes]), [["Mac", "This device", []]]);
+  says(now.diagnostics, new RegExp(`^核对码 ${mac.identity.here().code}，1 台设备，1 个 Agent$`), new RegExp(`^Code ${mac.identity.here().code}, 1 device, 1 agent$`));
 });
 
 test("each step that the page names is the one that is missing: a request is refused before it and starts after the last one", { tags: ["identity.trust", "identity.agents", "identity.overview"] }, async t => {
