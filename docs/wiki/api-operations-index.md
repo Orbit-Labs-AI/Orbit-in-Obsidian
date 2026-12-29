@@ -66,7 +66,7 @@ An MCP client sees three tools:
 
 ### Skills
 
-Built-in skills describe how an agent works safely with notes, tasks, discussions, memory and vault care. An agent reads them with `tool.get-help`, or a person saves the starter skill file from **Other programs** with **Save the instructions**. Orbit omits sections for switched-off modules and adapts wording automatically between personal and team workspaces.
+Built-in skills describe how an agent works safely with notes, tasks, discussions, memory and vault care. An agent reads them with `tool.get-help`, or a person saves the starter skill file from **Other programs** with **Instructions for outside agents**. Orbit omits sections for switched-off modules and adapts wording automatically between personal and team workspaces.
 
 ## Who may do what
 
