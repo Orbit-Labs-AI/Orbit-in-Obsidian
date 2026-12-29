@@ -184,7 +184,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         sentence(words.writes, {}),
         h(Native, { key: `closed ${revision}`, mount: drawPieces([{ text, differs: false }, { text: suffix, differs: true }], "ins") }),
       ] : [],
-      whole && !compared && !suffix ? body : h(Disclosure, { key: `part ${request}`, title: compared || suffix ? words.looks : words.part, place: `agent.${request}` }, body),
+      whole && !compared && !suffix ? body : h(Disclosure, { key: `part ${request}`, label: words.part, place: "agent.answer", folds: [{ id: "part", says: compared || suffix ? words.looks : words.part, draw: () => body }] }),
       ...note ? [
         sentence(words.checking, { path: [note.path, note.path] }),
         h(Native, { key: note.seen, mount: drawPieces([{ text: note.text, differs: false }], "ins") }),

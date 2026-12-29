@@ -9,11 +9,15 @@
     min-block-size: var(--orbit-target);
     padding: 3px 10px;
     border-radius: var(--orbit-round);
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
     font-size: var(--orbit-side);
     line-height: 1.4;
     text-align: start;
     cursor: pointer;
+  }
+
+  .orbit-button[data-tone="quiet"] > .orbit-icon {
+    color: var(--orbit-soft);
   }
 
   .orbit-button[data-tone="quiet"]:first-child {

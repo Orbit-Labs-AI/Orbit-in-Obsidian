@@ -49,7 +49,7 @@ function availableFonts(doc: Document): Set<string> {
   return found;
 }
 
-export function fontChoices(cjkOnly: boolean, doc = globalThis.document): [string, string][] {
+export function fontChoices(cjkOnly: boolean, doc: Document | undefined): [string, string][] {
   if (!doc) return [];
   const found = availableFonts(doc);
   const choices: [string, string][] = [];
@@ -73,11 +73,11 @@ function macFamilies(languages: readonly string[]): string {
 export function cjkFallbackFonts(
   custom: unknown,
   isMacOS: boolean,
-  languages = globalThis.navigator?.languages,
-  doc = globalThis.document,
+  languages?: readonly string[],
+  doc?: Document,
 ): string {
   const configured = fontList(custom);
-  if (isMacOS) return configured || macFamilies(languages?.length ? languages : [globalThis.navigator?.language ?? ""]);
+  if (isMacOS) return configured || macFamilies(languages ?? []);
   const stack = new Set(configured ? configured.split(", ") : []);
   for (const [name] of fontChoices(true, doc)) stack.add(name);
   return [...stack].join(", ");
