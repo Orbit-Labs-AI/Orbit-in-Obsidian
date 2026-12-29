@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { chats, createQuestion, readingOf, readings } from "../../../src/contracts/alphaino.ts";
 import { checkSources, packer, type Handle, type Packer } from "../../../src/contracts/context.ts";
-import { createEntry, entries, goesAlong, mostAlong, updateEntry } from "../../../src/contracts/memory.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { createEntry, entries, goesAlong, lendEntries, mostAlong, updateEntry } from "../../../src/contracts/memory.ts";
+import { agentEntry, contract, implement, updateSettings, type AgentEntry } from "../../../src/kernel/index.ts";
 import { questionFor, sentOf } from "../../../src/shared/agent/question.ts";
 import { about, harbour } from "../alphaino/harbour.ts";
 import { memory } from "../memory/fixture.ts";
@@ -82,6 +82,41 @@ test("a shared question never includes a chosen private memory, even if ranked f
     assert.doesNotMatch(prompt + JSON.stringify(sentOf(packet)), /PRIVATE_MEMORY|HIDDEN_DETAILS|PRIVATE_QUOTE|SECRET_TITLE/);
     assert.ok(!prompt.includes(entry));
   }
+});
+
+test("a shared agent checking memory sources cannot distinguish hidden from absent entries or read private titles", { tags: ["context.freshness", "context.privacy"] }, async t => {
+  const agent = contract({ id: "agent", uses: [agentEntry] });
+  let runs!: AgentEntry;
+  let classified: string | undefined, restricted: string | undefined;
+  const env = await openHarness({
+    workspace: "team", privacy: { git: async () => "excluded" },
+    classify: key => key === classified ? "private" : "shared",
+    guard: { may: () => ({ yes: true }), sees: (by, _of, id) => !by.agent || id !== restricted },
+    extra: [memory, { of: agent, load: async () => ({ default: implement(agent, context => {
+      runs = context.use(agentEntry);
+      return {};
+    }) }) }],
+  });
+  t.after(env.close);
+  const from = env.orbit.me;
+  const secret = (await env.call(createEntry, { text: "Private decision" })).out.entry;
+  const lent = (await env.call(createEntry, { text: "Private but lent" })).out.entry;
+  await env.call(lendEntries, { entries: [lent], lent: true }, { expect: [from.get(entries, lent)!.$.revision], press: env.orbit.press() });
+  classified = (await env.call(createEntry, { text: "Classified decision", shared: true })).out.entry;
+  restricted = (await env.call(createEntry, { text: "Restricted decision", shared: true })).out.entry;
+  const visible = (await env.call(createEntry, { text: "Public decision", shared: true })).out.entry;
+  const run = { from, signal: from.signal, agent: { id: "alphaino" }, bounds: () => ({ yes: true } as const) };
+  const shared = runs.open(run);
+  assert.equal(shared.by.person, from.by.person);
+  const sources = [secret, restricted, "memory:absent", lent, classified, visible].map(address => ({ address, revision: "old" }));
+  const denied = { title: null, state: "not-allowed" };
+  const checked = await env.world.finish(shared.call(checkSources, { sources }));
+  assert.deepEqual(checked.out.sources, [denied, denied, denied, denied, denied, { title: "Public decision", state: "changed" }]);
+  assert.equal(runs.drew(shared), false);
+  const personal = runs.open({ ...run, answer: { at: "own-chat" } });
+  const own = await env.world.finish(personal.call(checkSources, { sources }));
+  assert.deepEqual(own.out.sources.map(source => source.title), ["Private decision", null, null, "Private but lent", "Classified decision", "Public decision"]);
+  assert.equal(runs.drew(personal), true);
 });
 
 test("chosen memories respect revision, disappearance, packet and memory budgets, and the owner's switch", { tags: ["context.budget", "context.freshness", "memory.along"] }, async t => {

@@ -131,8 +131,9 @@ export async function checkStanding(
   async function checkMemory(entry: MemoryKey, revision: string): Promise<SourceStanding> {
     if (!context.isOn(memoryModule) || !eye.may(getEntry).yes) return { title: null, state: "not-allowed" };
     const row = eye.get(entries, entry);
-    if (!row) return missingOrDenied(context.get(entries, entry) !== undefined, eye.fate(entries, entry) === "deleted");
-    if (!own && (row.$.private || await classify(entry))) return { title: null, state: "not-allowed" };
+    if (!row) return missing(eye.fate(entries, entry));
+    const hidden = row.$.private || await classify(entry);
+    if (hidden && !eye.readPrivate()) return { title: null, state: "not-allowed" };
     const same = !row.$.open.length && (revision === row.$.revision || revision === digest(row.$.revision));
     return { title: row.text, state: same ? "same" : "changed" };
   }
