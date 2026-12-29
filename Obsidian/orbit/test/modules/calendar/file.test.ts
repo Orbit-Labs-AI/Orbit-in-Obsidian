@@ -6,13 +6,15 @@ import {
 } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision, startVote, vote } from "../../../src/contracts/decision.ts";
 import { createProject } from "../../../src/contracts/project.ts";
+import { saveAs } from "../../../src/contracts/services.ts";
 import { createTask, finishTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
 import {
-  contract, dialogs, give, implement, switchModule, ways,
+  contract, dialogs, give, implement, offer, switchModule, ways,
   type Day, type Key, type Of, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { calendarExporter, exportCalendarLine, exportCalendarMore, exportFileName } from "../../../src/modules/calendar/file.ts";
 import { Dates } from "../../../src/modules/calendar/dates.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { screens, type Host } from "../../../src/ui/index.ts";
 import { ask, type AnyWay } from "../../../src/ui/shell/ways.ts";
@@ -340,11 +342,13 @@ test("desktop Save as uses saveAs with a genuine gesture, handles cancel, and ag
       }),
     };
     const world2 = new World(43);
-    const kit2 = createTestServices({ clock: worldClock(world2), person: "alice", surroundings: { form: "computer" } });
+    const kit2 = createTestServices({ clock: worldClock(world2), person: "alice", surroundings: { form: "computer" }, omit: ["saveAs"] });
     class DesktopDevice extends Device {
       override setup() {
+        const base = super.setup();
         return kit2.setup({
-          ...super.setup(),
+          ...base,
+          services: [...base.services ?? [], offer(saveAs, new DeviceAccess().saveAs(kit2.saveAs.service))],
           person: "alice",
           workspace: { kind: "solo", name: "Studio" },
           environment: { device: "computer" },

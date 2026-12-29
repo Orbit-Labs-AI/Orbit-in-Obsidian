@@ -44,12 +44,12 @@ const words = {
   noProject: ["请先选择一个项目", "Choose a project first"],
   unavailable: ["这台设备无法保存日程文件。", "This device cannot save a calendar file."],
   summary: [
-    "将保存最近 30 天起共 {n} 条日程，适用于 Apple 日历、Google 日历和 Outlook。之后的变化不会自动同步。",
-    "Saves {n} dated items from 30 days ago on, for Apple Calendar, Google Calendar and Outlook. Later changes do not follow automatically.",
+    "将保存最近 30 天起共 {n} 条日程，可导入支持 .ics 的日历应用。之后的变化不会自动同步。",
+    "Saves {n} dated items from 30 days ago onward. Import the file into any calendar that supports .ics. Later changes won’t sync automatically.",
   ],
   summaryOne: [
-    "将保存最近 30 天起共 1 条日程，适用于 Apple 日历、Google 日历和 Outlook。之后的变化不会自动同步。",
-    "Saves 1 dated item from 30 days ago on, for Apple Calendar, Google Calendar and Outlook. Later changes do not follow automatically.",
+    "将保存最近 30 天起共 1 条日程，可导入支持 .ics 的日历应用。之后的变化不会自动同步。",
+    "Saves 1 dated item from 30 days ago onward. Import the file into any calendar that supports .ics. Later changes won’t sync automatically.",
   ],
   privateNoteOne: ["有 1 项私密内容不会写入文件。", "1 private item will stay out of the file."],
   privateNoteMany: ["有 {n} 项私密内容不会写入文件。", "{n} private items will stay out of the file."],
@@ -236,7 +236,7 @@ export function calendarExporter(context: Context, dates: Dates) {
       const ics = toICalendar(items, { generatedAt: Math.trunc(context.now()), calendarName });
 
       if (useDisk) {
-        const savedPath = await context.use(saveAs).save(fileName, utf8.encode(ics), gesture);
+        const savedPath = await context.use(saveAs, turn).save(fileName, utf8.encode(ics));
         return {
           saved: savedPath !== null,
           place: "disk" satisfies ExportPlace,
