@@ -8,7 +8,7 @@ import type { Day, Key, Name, Revision, Stamp, Type } from "../../kernel/index.t
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PriorityMark, priorityOf, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -509,8 +509,9 @@ abstract class View {
 
   word(name: string): Child | Words {
     const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = ["choice", "day"].includes(controlOf(field.type)) ? inside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
-    if (!field.write || !this.source.may(name)) return said ?? missing;
-    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
+    const priority = name === "priority" ? priorityOf(this.source.values()[name]) : "none";
+    if (!field.write || !this.source.may(name)) return priority === "none" ? said ?? missing : h(PriorityMark, { priority, label: said });
+    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), ...priority !== "none" && { sign: h(PriorityMark, { priority, words: "none" }) }, missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
   sentence(said: Name, stateWord: Child | Words, where?: Child | Words): Child {
     const places = placesOf(said.en);
@@ -542,8 +543,9 @@ abstract class View {
           draw: [h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }), note],
         };
       }
-      return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
-        : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
+      const priority = name === "priority" ? priorityOf(values[name]) : "none";
+      return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), ...priority !== "none" && { sign: h(PriorityMark, { priority, words: "none" }) }, missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
+        : { id: name, name: this.nameOf(name), draw: priority === "none" ? said ?? (field.empty ? pair(field.empty) : words.nothing) : h(PriorityMark, { priority, label: said }) };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }

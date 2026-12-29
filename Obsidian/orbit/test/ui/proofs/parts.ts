@@ -21,6 +21,34 @@ const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]
 ];
 
 export const parts: readonly Proof[] = [
+  { name: "priority is legible by shape in forty rows and agent marks match the four registered brand drawings", async run({ screen }) {
+    await screen.run(() => {
+      const levels = ["none", "low", "medium", "high", "urgent"] as const;
+      orbit.stand("priorities", () => Array.from({ length: 40 }, (_, index) =>
+        orbit.createElement("div", { class: "sample" }, orbit.h(orbit.PriorityMark, { priority: levels[index % levels.length]!, words: "hidden" }), "Item " + index)));
+      orbit.stand("signs", () => [
+        orbit.h(orbit.PersonMark, { kind: "agent", name: "AlphainO" }),
+        orbit.h(orbit.StateMark, { state: "running" }),
+        ...["orbit-mark", "orbit-agent", "orbit-link-card", "orbit-heatmap"].map(name => orbit.h(orbit.Button, { label: [name, name], icon: name, onPress: () => {} })),
+      ]);
+    });
+    await screen.rest(40);
+    const seen = await screen.run(() => {
+      const rows = [...document.querySelectorAll("#priorities .sample")];
+      const drawings = [...document.querySelectorAll("#signs svg")].map(svg => svg.querySelector("g")?.outerHTML);
+      return {
+        shapes: rows.map(el => el.querySelector(".orbit-priority-mark") ? (el.querySelector("svg path")?.localName ?? el.querySelectorAll("svg rect").length) : null),
+        words: rows.slice(1, 5).map(el => el.querySelector("[data-unseen]")?.textContent),
+        colors: rows.slice(1, 5).map(el => getComputedStyle(el.querySelector(".orbit-priority-mark")!).color),
+        icons: drawings.length, distinct: new Set(drawings.filter(Boolean)).size, agent: drawings[0] === drawings[3] && drawings[1] === drawings[3],
+      };
+    });
+    assert.deepEqual(seen.shapes, Array.from({ length: 40 }, (_, i) => [null, 1, 2, 3, "path"][i % 5]));
+    assert.deepEqual(seen.words, ["低", "中", "高", "紧急"]);
+    assert.equal(new Set(seen.colors.slice(0, 3)).size, 1);
+    assert.notEqual(seen.colors[2], seen.colors[3]);
+    assert.deepEqual([seen.icons, seen.distinct, seen.agent], [6, 4, true]);
+  } },
   { name: "the Close label leaves the Move control reachable", async run({ screen }) {
     await screen.run(view);
     await screen.run(() => orbit.speak("en"));
