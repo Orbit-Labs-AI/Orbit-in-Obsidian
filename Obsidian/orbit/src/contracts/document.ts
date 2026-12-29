@@ -23,12 +23,12 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { FileInfo, Key, Look, Of } from "../kernel/index.ts";
-import { pathPrivacy, type Guard } from "./guard.ts";
+import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
 export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
-  const parts = path.replaceAll("\\", "/").split("/");
+  const parts = vaultParts(path);
   if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }

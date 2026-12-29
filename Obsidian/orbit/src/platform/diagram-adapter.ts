@@ -1,8 +1,9 @@
+import { normalizeVaultPath as fallbackVaultPath } from "../shared/path.ts";
 import * as obsidian from "obsidian";
 import { Component, MarkdownRenderer, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFolder } from "obsidian";
 const normalizeVaultPath = (p: string): string => {
   const fn = (obsidian as { normalizePath?: (s: string) => string }).normalizePath;
-  return typeof fn === "function" ? fn(p) : String(p || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
+  return typeof fn === "function" ? fn(p) : fallbackVaultPath(p);
 };
 const loadObsidianMermaid = async (): Promise<unknown> => {
   const fn = (obsidian as { loadMermaid?: () => Promise<unknown> }).loadMermaid;

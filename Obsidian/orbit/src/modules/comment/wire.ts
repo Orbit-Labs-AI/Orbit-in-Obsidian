@@ -1,3 +1,4 @@
+import { noteTitle as noteNameOf } from "../../shared/path.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
@@ -18,11 +19,6 @@ import { draftSelections, watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
 import { words } from "./window/words.ts";
-
-const noteNameOf = (path: string): string => {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
-};
 
 const dialogInput = (input: WindowInput): Record<string, Json> =>
   Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;

@@ -1,3 +1,4 @@
+import { normalizeVaultPath as normalizePath, noteTitle as noteNameOf } from "../../../shared/path.ts";
 import {
   passages, seen,
   type AnchorKey, type Anchors, type Choice, type Evidence, type PassageReport, type PassageRow, type PassageWas,
@@ -124,14 +125,7 @@ export function sliceSafe(text: string, max: number): string {
   return text.slice(0, end);
 }
 
-export function noteNameOf(path: string): string {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
-}
-
-export function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\/+/, "");
-}
+export { noteNameOf, normalizePath };
 
 export function formerPaths(context: Context): ReadonlyMap<string, FileKey> {
   const former = new Map<string, FileKey>();

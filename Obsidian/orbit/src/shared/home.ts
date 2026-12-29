@@ -1,7 +1,8 @@
+import { normalizeVaultPath as cleaned } from "./path.ts";
 import type { FileKey } from "../contracts/document.ts";
 import type { Project, ProjectKey } from "../contracts/project.ts";
 
-export const cleaned = (path: string) => path.replaceAll("\\", "/").replace(/\/{2,}/g, "/").replace(/^\/|\/$/g, "");
+export { cleaned };
 /** Capitals and the two ways to write an accent don't make another folder; neither macOS nor Windows tells them apart. */
 export const folderKey = (path: string) => cleaned(path).normalize("NFC").toLowerCase().normalize("NFC");
 

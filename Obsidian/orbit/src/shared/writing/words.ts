@@ -1,3 +1,4 @@
+import { noteTitle } from "../path.ts";
 /** Han, kana and hangul count by character, everything else by word. */
 export const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
 const LETTER = `(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}])`;
@@ -41,7 +42,7 @@ export function countWords(text: string): number {
 
 const comments = /<!--[\s\S]*?(?:-->|$)|%%[\s\S]*?(?:%%|$)/g, embeds = /!\[\[[^\]\n]*\]\]/g, wikilinks = /\[\[([^\]|\n]*)(?:\|([^\]\n]*))?\]\]/g;
 const links = /!?\[([^\]\n]*)\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, tags = /<\/?[A-Za-z][^<>\n]*>/g, blockId = /(^|\s)\^[A-Za-z0-9-]+\s*$/;
-const leaf = (target: string) => target.split("#")[0]!.split("/").at(-1)!.replace(/\.md$/i, "") || target.replace(/^#+/, "");
+const leaf = (target: string) => noteTitle(target.split("#")[0]!) || target.replace(/^#+/, "");
 /** What a reader sees of a line: the name of a link and not its address, no comment, no tag, no block ID. */
 export const visible = (line: string): string => !/[<%![\]^]/.test(line) ? line
   : line.replace(comments, " ").replace(embeds, " ").replace(wikilinks, (_, target: string, alias?: string) => alias ?? leaf(target)).replace(links, "$1").replace(tags, " ").replace(blockId, "$1");

@@ -1,14 +1,13 @@
+import { vaultPathInput } from "../../shared/path.ts";
 import { Refusal, type FileInfo, type Files } from "../../kernel/index.ts";
 
-export function normalizePath(raw: string): string {
-  return raw.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
-}
+export { normalizeVaultPath as normalizePath } from "../../shared/path.ts";
 
 export function assertValidPath(raw: string): string {
   if (typeof raw !== "string") {
     throw new Refusal("invalid", { en: "File path must be text.", zh: "文件路径必须是文本。" });
   }
-  const clean = normalizePath(raw);
+  const clean = vaultPathInput(raw);
   if (!clean || clean.length > 1_000) {
     throw new Refusal("invalid", { en: "File path cannot be empty.", zh: "文件路径不能为空。" });
   }

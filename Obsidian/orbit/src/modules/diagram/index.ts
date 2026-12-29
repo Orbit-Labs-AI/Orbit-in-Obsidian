@@ -1,3 +1,4 @@
+import { vaultPathInput } from "../../shared/path.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -20,7 +21,7 @@ function cleanTarget(raw: string): { readonly path: string; readonly invalid: bo
   if (singleLine && trimmed.startsWith("file:")) {
     return { path: trimmed, invalid: false, looksLikeFile: true, isKey: true };
   }
-  const path = trimmed.replaceAll("\\", "/").replace(/^\.?\/+/, "").replace(/\/+$/, "").normalize("NFC");
+  const path = vaultPathInput(trimmed.replace(/^\.[\\/]+/, "")).normalize("NFC");
   const parts = path.split("/");
   const invalid = !path || parts.some(part => !part || part === "." || part === ".." || part.includes("\0"));
   const looksLikeFile = singleLine && /\.(md|canvas)$/i.test(path);
