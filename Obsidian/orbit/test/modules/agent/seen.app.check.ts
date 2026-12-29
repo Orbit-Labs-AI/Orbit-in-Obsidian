@@ -7,6 +7,7 @@ import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
 import { ownText, unitsOf } from "../../../src/shared/markdown/units.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+import { VIEW } from "../comment/side-walk.ts";
 
 const TABLE = "| Name | Paid | Sent |\n| --- | --- | --- |\n| Bill | no |  |\n";
 const TABLE_TREE = parse(TABLE);
@@ -18,26 +19,35 @@ const session = await openOrbitApp({ name: `seen-${part}`, deadlineMs: 90_000, s
 await installWith(session.pluginDir, resolve(import.meta.dirname, "stand-in.modules.ts"));
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "seen-"));
 const send = (method: string, params: object) => session.host.cdp!.send(method, params as never);
+const SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`;
+const COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
+const composerVisible = (surface: string) => {
+  const cm = document.querySelector<HTMLElement>(surface + " .orbit-composer .cm-content");
+  return !!cm && cm.getClientRects().length > 0;
+};
 
 const said = (words: string) => hand.until(words, shows, words);
 const gone = (words: string) => hand.until(`no ${words}`, (words: string) => !document.body.innerText.includes(words), words);
 const standIn = (what: "say" | "finish", ...input: string[]) => hand.run((what: string, input: string[]) => (window as any).standIn[what](...input), what, input);
 const inDialog = (words: string) => hand.until(`${words}, in sight on the page`, (words: string) => !!document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(words), words);
-const entries = () => hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length);
+const entries = () => hand.run((surface: string) => document.querySelector(surface)?.querySelectorAll("[data-entry]").length ?? 0, SURFACE);
 const ask = async (words: string, button: string) => {
-  await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+  await hand.reach("the box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
   for (const one of "@al") await hand.type(one);
   await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
   await hand.key("Enter", "Enter", 13);
   for (const one of words) await hand.type(one);
   await hand.press(button.toLowerCase(), button);
 };
-const openNote = () => hand.run(async () => {
+const showNote = () => hand.run(async () => {
   const { app } = window as any;
   await app.workspace.openLinkText("Notes/Harbour.md", "", false);
   await new Promise(done => setTimeout(done, 300));
-  app.commands.executeCommandById("orbit:comment.open-new");
 });
+const openNote = async () => {
+  await showNote();
+  await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:comment.open-new"); });
+};
 const looks = async (name: string, expect?: Readonly<Record<"en" | "zh", readonly string[]>>) => {
   for (const [lang, dark, width] of [["en", false, 0], ["zh", true, 0], ["en", true, 360], ["zh", false, 360]] as const) {
     if (width) {
@@ -70,7 +80,7 @@ const reads = async (what: string, test: (text: string) => boolean, path = "Note
   assert.fail(`${what}: ${text}`);
 };
 const requestButton = (label: string) => hand.reach(label, (name: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === name), label);
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.replace(/\s+/g, " ").trim() === name), label);
 let count = 0;
 /** No page lets a person write @ in a task yet, so the request comes from here; all after it is the product. */
 const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly path?: string; readonly at?: string; readonly words: string }) => {
@@ -100,7 +110,7 @@ let task = "";
 
 const first = async (words: string) => {
   await openNote();
-  await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
+  await hand.until("the box", composerVisible, SURFACE);
   await ask(words, "Comment");
 };
 
@@ -116,7 +126,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("Nine of");
     await standIn("say", "Nine of the **twelve** boats pay:\n\n- the ferry\n- the pilot");
     await said("the pilot");
-    assert.equal(await hand.run(() => document.querySelector('[role="dialog"] strong')?.textContent), "twelve");
+    assert.equal(await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)?.querySelector("strong")?.textContent, SURFACE), "twelve");
     assert.equal(await entries(), 1);
     await looks("2-growing");
     await standIn("say", Array.from({ length: 40 }, (_, i) => `Boat ${i + 1} pays.`).join("\n\n"));
@@ -127,21 +137,21 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
   }],
   ["once the answer stands in the thread, what grew is gone, and one press on Undo takes the answer back", async () => {
     await standIn("finish");
-    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2);
+    await hand.until("the answer", (surface: string) => (document.querySelector(surface)?.querySelectorAll("[data-entry]").length ?? 0) === 2, SURFACE);
     await gone("AlphainO · Working");
-    assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.split("the pilot").length - 1), 1);
+    assert.equal(await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)!.innerText.split("the pilot").length - 1, SURFACE), 1);
     assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
-    await hand.clickOn('[role="dialog"] [data-entry]:nth-of-type(2)').catch(() => {});
-    await hand.until("Undo beside the answer", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.textContent!.trim() === "Undo the answer"));
-    const undo = await hand.run(() => { const { left, top, width, height } = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.textContent!.trim() === "Undo the answer")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
+    await hand.clickOn(SURFACE + " [data-entry]:nth-of-type(2)").catch(() => {});
+    await hand.until("Undo beside the answer", (surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.textContent!.trim() === "Undo the answer"), SURFACE);
+    const undo = await hand.run((surface: string) => { const { left, top, width, height } = [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.textContent!.trim() === "Undo the answer")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; }, SURFACE);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...undo });
     await new Promise(done => setTimeout(done, 900));
     await hand.picture("3-answered");
-    const cut = await hand.run(() => { const said = [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-unfolding-action-words')].find(one => one.textContent === "Undo the answer")!; const { left, top, height } = said.getBoundingClientRect(); return { clip: getComputedStyle(said).clipPath, seen: said.contains(document.elementFromPoint(left + 14, top + height / 2)) }; });
+    const cut = await hand.run((surface: string) => { const said = [...document.querySelectorAll<HTMLElement>(surface + " .orbit-unfolding-action-words")].find(one => one.textContent === "Undo the answer")!; const { left, top, height } = said.getBoundingClientRect(); return { clip: getComputedStyle(said).clipPath, seen: said.contains(document.elementFromPoint(left + 14, top + height / 2)) }; }, SURFACE);
     assert.deepEqual(cut, { clip: "inset(0px)", seen: true }, "the words of Undo stand there whole");
     await hand.press("undo", "Undo the answer");
-    await hand.until("the answer is gone", () => !document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot"));
-    assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot")), false);
+    await hand.until("the answer is gone", (surface: string) => !document.querySelector<HTMLElement>(surface)!.innerText.includes("the pilot"), SURFACE);
+    assert.equal(await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)!.innerText.includes("the pilot"), SURFACE), false);
     await hand.picture("3-undone");
   }],
 ], stop: [
@@ -150,11 +160,11 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("AlphainO · Working");
     await standIn("say", "Twice as much, because");
     await said("Twice as much");
-    await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === "Stop")!.focus());
+    await hand.run((surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.innerText.trim() === "Stop")!.focus(), SURFACE);
     await hand.key("Enter", "Enter", 13);
     await said("AlphainO · Stopped");
     await said("What was written so far");
-    await hand.until("no Stop", () => ![...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.innerText.trim() === "Stop"));
+    await hand.until("no Stop", (surface: string) => ![...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.innerText.trim() === "Stop"), SURFACE);
     assert.equal(await entries(), 1);
     assert.equal(await hand.run(() => !!document.activeElement?.closest("[data-entry]")), true, "the focus stays at the question");
     await looks("4-stopped");
@@ -163,7 +173,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.press("part", "What was written so far");
     await said("Twice as much, because");
     await hand.picture("5-part");
-    await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.includes("Throw it away"))!.scrollIntoView({ block: "center" }));
+    await hand.run((surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.innerText.includes("Throw it away"))!.scrollIntoView({ block: "center" }), SURFACE);
     await hand.press("drop", "Throw it away");
     await gone("What was written so far");
     await said("The answer was thrown away");
@@ -179,17 +189,22 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.press("post", "Post partial reply");
     await said("Stopped; the unfinished answer was added");
     assert.equal(await entries(), 3);
-    await hand.until("Undo beside the answer", () => !!document.querySelector('[role="dialog"] [data-entry] .orbit-thread-entry-actions button .orbit-unfolding-action-words') && [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.textContent!.trim() === "Undo the answer"));
+    await hand.until("Undo beside the answer", (surface: string) => !!document.querySelector(surface + " [data-entry] .orbit-thread-entry-actions button .orbit-unfolding-action-words") && [...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.textContent!.trim() === "Undo the answer"), SURFACE);
     await looks("6-partial-placed");
-    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.textContent!.trim() === "Undo the answer")!.focus(); });
+    await hand.run((surface: string) => { [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.textContent!.trim() === "Undo the answer")!.focus(); }, SURFACE);
     await hand.key("Enter", "Enter", 13);
     await said("The answer was taken back");
-    await hand.until("the partial reply is gone", () => !document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("Half as much"));
+    await hand.until("the partial reply is gone", (surface: string) => !document.querySelector<HTMLElement>(surface)!.innerText.includes("Half as much"), SURFACE);
     await hand.picture("6-partial-undone");
   }],
   ["after Stop, an unfinished replacement says so in its button, also after the passage changed", async () => {
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
+    if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("the page is closed", () => !document.querySelector(".orbit-dialog"));
+    } else {
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
+    }
     task = await taskPage();
     await askOnTask(task, "instead");
     await standIn("say", "The other boats");
@@ -213,9 +228,12 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("AlphainO · Working");
     await session.relaunch();
     await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
-    await openNote();
-    await said("Open threads");
-    await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"] [data-hang], [role="dialog"] .orbit-item-link, [role="dialog"] a')?.click());
+    await showNote();
+    await hand.reach("the thread in the margin", () => {
+      const margin = document.querySelector(".orbit-margin");
+      return margin ? [...margin.querySelectorAll<HTMLElement>("button")].find(one => (one.textContent ?? "").includes("and in winter?")) ?? null : null;
+    });
+    await hand.until("the thread is open", () => Boolean(document.querySelector(".orbit-margin-card[data-open]")?.innerText.includes("and in winter?")));
     await said("AlphainO · Not finished");
     await said("Orbit or the agent closed while it was working");
     await looks("6-interrupted");
