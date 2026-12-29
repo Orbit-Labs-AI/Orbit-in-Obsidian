@@ -5,6 +5,7 @@ import { reference, type References } from "../../contracts/reference.ts";
 import { historyPage, report, type Check } from "./finds.ts";
 import { retry, settleItems } from "./settle.ts";
 import { waitingForItems, wakeInbox } from "./waiting.ts";
+import { createLinkMarks } from "./marks.ts";
 
 const expected = ["task", "comment", "decision", "review", "project", "message", "attachments"];
 const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
@@ -58,7 +59,7 @@ export default implement(lifecycleModule, async context => {
     const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
     const available = sources;
     const [evidence, providers] = await Promise.all([proof(vault, path), Promise.all(available.map(item => item.load()))]);
-    const keys = register.keysOf(path);
+    const keys = register.keysOf(path, eye);
     const unknown = expected.filter(name => !available.some(item => item.module === name));
     const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
     const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));
@@ -148,6 +149,7 @@ export default implement(lifecycleModule, async context => {
       "lifecycle.waiting": waitingForItems(check),
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
+      "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
       listFinds: (input, eye) => report(check, input, eye),

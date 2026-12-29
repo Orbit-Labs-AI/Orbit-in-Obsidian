@@ -33,13 +33,13 @@ test("an unregistered note gets a key on approval and an absent task module stay
   const register = await device.register();
   const { out: { stamp, unknown, roots } } = await world.finish(me.call(impact, { path, action: "archive" }));
   assert.ok(unknown.includes("task"));
-  assert.equal(register.keyOf(path), undefined);
+  assert.equal(register.keyOf(path, me), undefined);
   const { destination } = roots[0]!;
   assert.equal(destination, "Archive/Plans/Launch 1.md");
   const { out, act } = await world.finish(me.call(archiveNote, { path, stamp }));
   await world.run();
   assert.deepEqual((await world.finish(me.call(result, { ticket: out.tickets[0]! }))).out, { state: "applied", destination, act });
-  assert.ok(register.keyOf(destination));
+  assert.ok(register.keyOf(destination, me));
   assert.equal(await device.vault.service.read(to), "Already archived");
   await device.close();
 });

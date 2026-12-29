@@ -1,0 +1,48 @@
+# Keep track of tasks
+
+English | [简体中文](tasks.zh-CN.md)
+
+A task is one thing that has to be done. It has a state and, if you like, a day, parts of its own and other tasks that it waits for. The board shows all of them, so that you see what you can begin now and what has to wait.
+
+## Write a task down
+
+Open the command palette with Cmd+P (Ctrl+P on Windows and Linux) and choose **Open the board**. On a phone, press the last sign in the bar at the bottom and choose it there; on a tablet it stands in the left sidebar. On an empty board, type the title into the first line and press Enter: that is a complete task.
+
+Later you press **New task** and get a page with more room:
+
+1. Type the title; on a phone or tablet press its line first. The sentence below it says the state and the day. Every underlined word in it can be changed: press **no due date** and choose **Tomorrow**.
+2. Say in the large box what exactly has to be done and how you will know that it is. It takes the same Markdown as a note, so `- [ ] fold them` becomes a box to tick.
+3. Press **Create**. Only now is there a task.
+
+If you close the page before that, your words are kept. The next time you press **New task**, a line at the top names what you had begun: **Go on with it** brings your words back, **Throw it away** drops them.
+
+## See what comes next
+
+The board shows the same tasks in several ways. **Today** answers what to do now: what waits for you to accept it, what is overdue, what you have begun and what is ready to begin, and apart from these what still waits. **List** shows how the tasks belong together, by project and with each subtask below its parent. **Columns** has one column for each state. Drag a card into another column to change its state. By finger, hold the task in **List** and choose **Change the state**.
+
+![A task goes from Backlog over Todo and In progress to Done. When an agent hands it in, it stands in Awaiting acceptance first and is done when you accept it.](task-states.svg)
+
+**Backlog** is for what you may do one day. Such a task stays out of **Today** until it is overdue; then it stands there under **Overdue**. The number of the others is in the last line of **Today**, and pressing it shows them.
+
+**Awaiting acceptance** is where an agent leaves a task that it has worked on. Open the task: **Accept** makes it done, **Send back** asks you what is missing.
+
+## Change a task
+
+State and day can be changed in the row itself: press the word. For everything else press the title, which opens the task. **Add** brings what a task doesn't show yet, such as a priority, a tag, a start date or an estimate in working days. Rarer steps, **Archive** and **Delete** among them, are under **All actions**.
+
+After a step a message offers **Undo** for a moment.
+
+## Divide a task, or let it wait
+
+Two things look alike and are not the same. A *subtask* is a part of the task. A *prerequisite* is something else that has to be done first: until then the task waits.
+
+- For a part, open the task, press **Add** and choose **Subtasks**, then type its title and press Enter. When all parts are done, the task itself is still open: finish it with **Done** at the top, not with the one in the row of a part. If you do that while parts are open, Orbit names them and asks whether they are finished too.
+- To let it wait, press **Add** and choose **It waits for**, then pick a task that is there already. This one then says what it waits for, and is ready by itself when that is done.
+
+Tasks for the same goal belong to one project. Press **Put it in a project or task** at the top of the task, choose **Project** and type the name. For a new project, pick the line that offers to create it, or press Enter on it; typing alone makes none.
+
+## Find a task, put it away, get it back
+
+The search field looks for words. In **List** you can also narrow the tasks with **Filter**, by state, project or priority. If a task seems to be missing, read the last line of the board: it says how many are not shown and why, and offers to show them.
+
+**Archive** takes a task out of sight and doesn't change its state. **Delete** asks first and then moves the task to the trash. The open task then offers **Restore**. Later you reach the trash through the number of deleted tasks in the last line of the board; if a message lies over that line, close the message first.
