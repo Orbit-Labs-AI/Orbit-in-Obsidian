@@ -1,18 +1,17 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { appendFile, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { parseArgs, promisify } from "node:util";
+import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const repoRoot = resolve(import.meta.dirname, "../../../..");
 
 export const OBSIDIAN_VERSION = "1.16.2";
-export const OBSIDIAN_WINDOWS_URL = `https://github.com/obsidianmd/obsidian-releases/releases/download/v${OBSIDIAN_VERSION}/Obsidian-${OBSIDIAN_VERSION}.exe`;
+const release = `https://github.com/obsidianmd/obsidian-releases/releases/download/v${OBSIDIAN_VERSION}`;
+export const OBSIDIAN_WINDOWS_URL = `${release}/Obsidian-${OBSIDIAN_VERSION}.exe`;
 export const OBSIDIAN_WINDOWS_SHA256 = "7091e2cbb364120d9a217a63c9eb95e09998d19cd888d1a5dced8b6f461d7f4c";
 
 export async function verifySha256(filePath, expectedHex) {
@@ -44,7 +43,7 @@ export async function downloadVerifiedInstaller({
   }
   const partFile = `${destFile}.part-${process.pid}`;
   try {
-    const response = await fetch(url, { redirect: "follow" });
+    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(90_000) });
     if (!response.ok || !response.body) {
       throw new Error(`Download failed (${response.status} ${response.statusText}) for ${url}`);
     }
@@ -132,125 +131,53 @@ export async function unpackWindowsInstaller(installerPath, extractDir) {
   return { binary: found, method: "nsis-silent", ms: Date.now() - started };
 }
 
-function runCheck(scriptRel, args, env, timeoutMs) {
-  const started = Date.now();
-  return new Promise(resolvePromise => {
-    const child = spawn(process.execPath, [scriptRel, ...args], {
-      cwd: repoRoot,
-      env,
-      stdio: "inherit",
-      windowsHide: false,
-    });
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeoutMs);
-    child.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      resolvePromise({
-        script: scriptRel,
-        exitCode: timedOut ? 124 : (code ?? 1),
-        signal: signal ?? null,
-        timedOut,
-        ms: Date.now() - started,
-      });
-    });
-    child.once("error", error => {
-      clearTimeout(timer);
-      console.error(`Failed to run ${scriptRel}: ${error.message}`);
-      resolvePromise({
-        script: scriptRel,
-        exitCode: 1,
-        signal: null,
-        timedOut: false,
-        ms: Date.now() - started,
-      });
-    });
-  });
+export function desktopInstaller(platform, arch) {
+  if (arch === "x64" && platform === "win32") return { url: OBSIDIAN_WINDOWS_URL, sha256: OBSIDIAN_WINDOWS_SHA256 };
+  if (arch === "x64" && platform === "linux") return {
+    url: `${release}/obsidian_${OBSIDIAN_VERSION}_amd64.deb`,
+    sha256: "e9423adc37eda5fd60abb335a4c3b5e008c204ec90dfb59b7ab68dc557bcaeaf",
+  };
+  throw new Error(`Unsupported hosted Obsidian platform: ${platform}/${arch}`);
 }
 
-async function listScreenshots(shotsDir) {
-  if (!existsSync(shotsDir)) return [];
-  const entries = (await readdir(shotsDir)).filter(name => name.endsWith(".png")).sort();
-  const files = [];
-  for (const name of entries) {
-    const info = await stat(join(shotsDir, name));
-    files.push({ name, bytes: info.size });
+export async function extractPackage(stageDir, artifact, workDir) {
+  if (!/^orbit-next-[a-f0-9]{9}$/.test(artifact)) throw new Error("Invalid next package artifact");
+  const name = artifact + ".zip";
+  const archive = join(stageDir, name);
+  const sums = await readFile(join(stageDir, "SHA256SUMS"), "utf8");
+  const rows = sums.split(/\r?\n/).filter(line => line.endsWith("  " + name));
+  if (rows.length !== 1 || !/^[0-9a-f]{64}$/.test(rows[0].split("  ")[0])) throw new Error("Expected one SHA-256 for " + name);
+  await verifySha256(archive, rows[0].slice(0, 64));
+  const plugin = join(workDir, "orbit");
+  if (existsSync(plugin)) throw new Error("Package destination already exists: " + plugin);
+  await mkdir(workDir, { recursive: true });
+  if (process.platform === "win32") {
+    await execFileAsync(resolve7z(), ["x", "-y", `-o${workDir}`, archive], { windowsHide: true });
+  } else {
+    await execFileAsync("unzip", ["-q", archive, "-d", workDir]);
   }
-  return files;
+  const manifest = JSON.parse(await readFile(join(plugin, "manifest.json"), "utf8"));
+  if (manifest.id !== "orbit") throw new Error("Unexpected staged plugin: " + manifest.id);
 }
 
-async function main() {
-  if (process.platform !== "win32") {
-    throw new Error(`windows-app.mjs runs on Windows only (current platform: ${process.platform})`);
-  }
-  const { values } = parseArgs({
-    options: {
-      shots: { type: "string" },
-      work: { type: "string" },
-    },
-  });
-  const totalStart = Date.now();
-  const workDir = resolve(values.work || join(tmpdir(), "orbit-windows-app-work"));
-  const shotsDir = resolve(values.shots || join(workDir, "shots"));
-  const e2eTmp = join(workDir, "e2e-tmp");
-  await mkdir(shotsDir, { recursive: true });
-  await mkdir(e2eTmp, { recursive: true });
-
-  const installerFile = join(workDir, `Obsidian-${OBSIDIAN_VERSION}.exe`);
-  const extractDir = join(workDir, `obsidian-${OBSIDIAN_VERSION}`);
-
-  console.log(`[windows-app] Downloading Obsidian ${OBSIDIAN_VERSION} from ${OBSIDIAN_WINDOWS_URL}`);
-  const download = await downloadVerifiedInstaller({ destFile: installerFile });
-  console.log(`[windows-app] Verified SHA-256 ${download.sha256} (${download.bytes} bytes, cached=${download.cached}, ${download.ms} ms)`);
-
-  const unpack = await unpackWindowsInstaller(installerFile, extractDir);
-  console.log(`[windows-app] Ready binary ${unpack.binary} via ${unpack.method} (${unpack.ms} ms)`);
-
-  const checkEnv = {
-    ...process.env,
-    ORBIT_E2E_OBSIDIAN_BIN: unpack.binary,
-    ORBIT_E2E_VISIBLE: "1",
-    ORBIT_E2E_TMP: e2eTmp,
-  };
-
-  const plan = [
-    { script: "Obsidian/orbit/test/modules/board/board.app.check.ts", args: [shotsDir], timeoutMs: 210_000 },
-    { script: "Obsidian/orbit/test/e2e/install-reopen.app.check.ts", args: [], timeoutMs: 160_000 },
-    { script: "Obsidian/orbit/test/e2e/crash-reopen.app.check.ts", args: [], timeoutMs: 110_000 },
-  ];
-
-  const results = [];
-  for (const item of plan) {
-    console.log(`[windows-app] Running ${item.script}`);
-    const result = await runCheck(item.script, item.args, checkEnv, item.timeoutMs);
-    console.log(`[windows-app] Finished ${item.script}: exit=${result.exitCode} (${result.ms} ms)`);
-    results.push(result);
-  }
-
-  const screenshots = await listScreenshots(shotsDir);
-  const summary = {
-    ok: results.every(item => item.exitCode === 0) && screenshots.length > 0,
-    platform: process.platform,
-    arch: process.arch,
-    obsidianVersion: OBSIDIAN_VERSION,
-    installerSha256: download.sha256,
-    unpackMethod: unpack.method,
-    downloadMs: download.ms,
-    unpackMs: unpack.ms,
-    totalMs: Date.now() - totalStart,
-    checks: results,
-    screenshots,
-  };
-  await writeFile(join(shotsDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  console.log("[windows-app] Summary:", JSON.stringify(summary));
-  if (!summary.ok) process.exitCode = 1;
+async function unpackLinuxInstaller(installer, dir) {
+  await execFileAsync("dpkg-deb", ["--extract", installer, dir]);
+  const binary = join(dir, "opt", "Obsidian", "obsidian");
+  if (!(await stat(binary)).isFile()) throw new Error("Obsidian executable missing: " + binary);
+  return binary;
 }
 
 if (import.meta.main) {
-  main().catch(error => {
-    console.error("[windows-app]", error);
-    process.exitCode = 1;
-  });
+  const { RUNNER_TEMP: work, GITHUB_ENV: env, STAGE_ARTIFACT: artifact } = process.env;
+  if (!work || !env || !artifact) throw new Error("Expected a hosted package job");
+  const installer = desktopInstaller(process.platform, process.arch);
+  await extractPackage(join(work, "orbit-next"), artifact, work);
+  const destFile = join(work, basename(installer.url));
+  const download = await downloadVerifiedInstaller({ ...installer, destFile });
+  console.log(`Verified Obsidian ${OBSIDIAN_VERSION}: ${download.sha256}`);
+  const dir = join(work, "obsidian-" + OBSIDIAN_VERSION);
+  const binary = process.platform === "win32"
+    ? (await unpackWindowsInstaller(destFile, dir)).binary
+    : await unpackLinuxInstaller(destFile, dir);
+  await appendFile(env, `ORBIT_E2E_OBSIDIAN_BIN=${binary}\n`);
 }
