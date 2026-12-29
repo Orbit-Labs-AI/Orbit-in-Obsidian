@@ -3,7 +3,6 @@ import type { Words } from "../../../../ui/index.ts";
 export const W = {
   claiming: ["自称是 {name} 的人", "Somebody who says he is {name}"],
   title: ["成员", "Members"],
-  show: ["查看成员", "Show members"],
   nobody: ["名单里还没有人", "Nobody is in the list yet"],
   more: ["更多", "More"],
   add: ["添加名字", "Add a name"],

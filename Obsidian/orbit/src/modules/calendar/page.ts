@@ -134,7 +134,7 @@ export const calendarPage = (dates: Dates): Draw => (screen, stay) => {
         : missing.length ? ["未能读取：" + missing.join("、"), "Could not read: " + missing.join(", ")] : undefined;
       const scope = all.find(one => one.key === chosen);
       const select = (key: Key<"project"> | undefined, label: ui.Words): ui.Line => ({
-        id: key ?? "calendar.all", label, checked: key === chosen, onPress: () => { project.value = key; },
+        id: key ?? "calendar.all", label, icon: key ? "folder" : "layers", current: key === chosen, onPress: () => { project.value = key; },
       });
       return ui.h(ui.Page, {
         wide: true,
