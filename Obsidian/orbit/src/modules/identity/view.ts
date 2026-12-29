@@ -44,6 +44,7 @@ import {
   type Surface,
   type Words,
 } from "../../ui/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
 import { W } from "./words.ts";
 
@@ -58,6 +59,9 @@ const nameProblem = (raw: string): Words | undefined => {
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
   form === "phone" ? "smartphone" : form === "tablet" ? "tablet" : "laptop";
+
+const deviceLabel = (name: string): Words =>
+  !isOpaqueId(name) ? asWritten(name) : ["另一台设备", "Another device"];
 
 const sourceOf = (input: unknown): Source | null =>
   typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;
@@ -176,22 +180,24 @@ const IdentityPage = component(
         ),
       });
 
-    const removing = (row: DeviceRow) =>
-      Object.assign(
+    const removing = (row: DeviceRow) => {
+      const label = deviceLabel(row.name);
+      return Object.assign(
         (from: From) => confirm({
-          title: fill(W.removeTitle, { name: row.name }),
+          title: fill(W.removeTitle, { name: label }),
           says: W.removeSays,
           tone: "danger",
           act: {
             label: W.removeConfirm,
             onPress: async ({ event }) => {
               await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
-              toast(ground, { text: fill(W.removedToast, { name: row.name }) });
+              toast(ground, { text: fill(W.removedToast, { name: label }) });
             },
           },
         })(from),
         { opens: "dialog" as const },
       );
+    };
 
     const startingAnew = () => confirm({
       title: W.renewTitle,
@@ -233,10 +239,11 @@ const IdentityPage = component(
     };
     const lineOf = ({ row, beside, notes }: Line, info: Here, leads: string | null) => {
       const acts = actsOf(row, info, row.source === leads);
+      const label = deviceLabel(row.name);
       return h(
         SettingItemRow,
-        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name: asWritten(row.name), beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
-        acts && h(ActionRow, { label: asWritten(row.name) }, acts),
+        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name: label, beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
+        acts && h(ActionRow, { label }, acts),
       );
     };
 
@@ -322,7 +329,7 @@ const IdentityPage = component(
           page.earlier.map(({ row, beside, linked }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, linking(row.source, linked))),
           silent.map(row => h(
             SettingItemRow,
-            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
+            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
             h(Button, { label: W.remove, onPress: removing(row) }),
           )),
           info.key !== null && h(

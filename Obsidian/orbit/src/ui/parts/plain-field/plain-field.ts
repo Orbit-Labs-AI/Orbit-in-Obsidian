@@ -58,6 +58,8 @@ export const PlainField = component({
     locked: s.optional(s.words()),
     icon: s.optional(s.icon()),
     unit: s.optional(s.words()),
+    /** The unit beside the number 1, where it is another word. */
+    unitOne: s.optional(s.words()),
     min: s.optional(s.number()),
     max: s.optional(s.number()),
     step: s.preset(s.number({ min: 0 }), 1),
@@ -287,7 +289,7 @@ export const PlainField = component({
   };
 
   return props => {
-    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
+    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
     const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
     const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
@@ -302,8 +304,8 @@ export const PlainField = component({
     const isSecret = kind === "secret";
     const inputType = isSecret ? (revealed.value ? "text" : "password") : kind === "url" ? "url" : "text";
     const inputMode = isNum ? (decimalsOf(step) > 0 ? "decimal" : "numeric") : kind === "url" ? "url" : undefined;
-    const unitText = unit ? ui.say(unit) : "";
     const parsed = Number(raw);
+    const unitText = unit ? ui.say(unitOne && parsed === 1 ? unitOne : unit) : "";
     const sliderMin = min ?? 0, sliderMax = max ?? 100;
     const sliderVal = Number.isFinite(parsed) ? clamp(parsed, sliderMin, sliderMax) : sliderMin;
     const sliderText = unitText ? sliderVal + " " + unitText : String(sliderVal);

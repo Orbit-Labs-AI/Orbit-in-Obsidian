@@ -32,6 +32,7 @@ import type {
 } from "../../contracts/identity.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
@@ -217,7 +218,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           called: own.card!.called,
           name: own.card!.name,
           agents: rules.agentsOf(own),
-          stoppedBy: stoppedKeys.map(one => (list.get(one) ?? claims.get(one))?.card?.name ?? ""),
+          stoppedBy: stoppedKeys.map(one => (list.get(one) ?? claims.get(one))?.card?.name ?? "").filter(name => !isOpaqueId(name)),
           stoppedKeys,
           restoredConflict: own.conflict,
           waiting: rules.waitingCount(list, me, claims.keys()),
