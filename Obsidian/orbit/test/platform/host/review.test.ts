@@ -57,6 +57,7 @@ function profile(t: TestContext) {
   };
   Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
   t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
+  return { rows, store };
 }
 
 function place(root: string) {
@@ -193,10 +194,10 @@ test("an original that returns after its copy was opened is told what it lost", 
   assert.ok(draft === "unsent" || said.length > 0, "the drafts are gone and nobody said so");
 });
 
-function obsidian() {
-  const files = new Map<string, string>(), dirs = new Set<string>();
+function obsidian(files = new Map<string, string>(), dirs = new Set<string>()) {
   const within = (dir: string) => (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))) === dir;
   return {
+    snapshot: () => [new Map(files), new Set(dirs)] as const,
     async stat(path: string) {
       if (!files.has(path) && !dirs.has(path)) return null;
       return { type: files.has(path) ? "file" as const : "folder" as const, size: files.get(path)?.length ?? 0, mtime: 1, ctime: 1 };
@@ -535,10 +536,10 @@ test("when Obsidian quits, words that are not saved yet are kept before Orbit cl
 });
 
 test("the phone host signs on first open and restarts after each renewal with its drafts intact", { tags: ["identity.trust"] }, async t => {
-  profile(t);
+  const { rows, store } = profile(t);
   const adapter = obsidian(), { orbit: instance } = await plugin(t, adapter);
   instance.setup.person = "alice";
-  let lastKey: string | null;
+  let lastKey: string | null, other: string;
   try {
     await instance.onload();
     await instance.ready;
@@ -573,7 +574,16 @@ test("the phone host signs on first open and restarts after each renewal with it
       assert.equal(notices.length, 1);
       assert.match(notices.shift()!, before === "me" ? /new comparison code/ : /new author and comparison code/);
     }
+    other = current.person;
+    await instance.running!.orbit.host.local.write("draft/note", other);
   } finally { await instance.close(); }
+  const cuts: Map<string, unknown>[] = [], vault = adapter.snapshot(), put = store.put;
+  const record = t.mock.method(store, "put", (value: unknown, key: string) => {
+    const returning = key.endsWith("/person") && value === "alice";
+    if (returning) cuts.push(structuredClone(rows));
+    put(value, key);
+    if (returning) cuts.push(structuredClone(rows));
+  });
   const { orbit: back } = await plugin(t, adapter);
   back.setup.person = "alice";
   try {
@@ -586,6 +596,22 @@ test("the phone host signs on first open and restarts after each renewal with it
     assert.ok(out.key && out.key !== lastKey);
     assert.equal(await orbit.host.local.read("draft/note"), "alice");
   } finally { await back.close(); }
+  record.mock.restore();
+  assert.equal(cuts.length, 2);
+  for (const [i, cut] of cuts.entries()) {
+    rows.clear();
+    for (const [key, value] of cut) rows.set(key, value);
+    const { orbit: restored } = await plugin(t, obsidian(...structuredClone(vault)));
+    try {
+      await restored.onload();
+      await restored.ready;
+      const { orbit } = restored.running!;
+      const { out } = await orbit.me.call(getIdentity, {});
+      assert.equal(out.person, i === 0 ? other : "alice");
+      assert.ok(out.key && out.key !== lastKey);
+      assert.equal(await orbit.host.local.read("draft/note"), out.person);
+    } finally { await restored.close(); }
+  }
 });
 
 test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {
