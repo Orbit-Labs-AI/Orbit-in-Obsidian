@@ -157,12 +157,17 @@ export const copyFiles = operation({
   example: { input: { paths: ["Notes/Plan.md"], into: "Archive drafts" } },
 });
 
+const checked = {
+  zh: "动手之前检查全部步骤，包括文件夹里的每一项，每一步再查一次。",
+  en: "Before anything moves, all its steps are checked, including everything inside a folder, and each step is checked again.",
+};
+
 export const continueMove = operation({
   id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "may", uses: [moveHost, linkHost],
   name: { zh: "处理中断的移动", en: "Finish an interrupted move" },
   what: {
-    zh: "移动中断后，继续移动其余文件、把已移动的移回，或保持现状。Orbit 自己不会做这个选择。",
-    en: "After an interrupted move, moves the rest, moves back what was moved, or leaves everything as it is. Orbit never chooses by itself.",
+    zh: `移动中断后，继续移动其余文件、把已移动的移回，或保持现状。Orbit 自己不会做这个选择。${checked.zh}`,
+    en: `After an interrupted move, moves the rest, moves back what was moved, or leaves everything as it is. Orbit never chooses by itself. ${checked.en}`,
   },
   input: shape({
     move: key("split-move"),
@@ -180,8 +185,8 @@ export const undoMove = operation({
   id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "may", uses: [moveHost, linkHost],
   name: { zh: "撤销一次移动", en: "Undo a move" },
   what: {
-    zh: "把一次移动的文件移回原来的文件夹，链接恢复原文，分区也一起恢复。之后又被移动的文件留在现在的位置，并逐一说明。",
-    en: "Puts the files of one move back into the folders they came from, with their links as they were written and their section. What has been moved again since stays where it is and is named.",
+    zh: `把一次移动的文件移回原来的文件夹，链接恢复原文，分区也一起恢复。之后又被移动的文件留在现在的位置，并逐一说明。${checked.zh}`,
+    en: `Puts the files of one move back into the folders they came from, with their links as they were written and their section. What has been moved again since stays where it is and is named. ${checked.en}`,
   },
   input: shape({ move: key("split-move"), dryRun: maybe(dryRun) }),
   output: outcome, progress: moveProgress, refuses: refusals,

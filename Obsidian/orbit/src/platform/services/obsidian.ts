@@ -364,6 +364,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     leads: (link, from) => linksCtrl.service.leads(link, from),
     follow: (link, from, mayRead) => linksCtrl.service.follow(link, from, mayRead),
     write: (path, from) => linksCtrl.service.write(path, from),
+    ...(linksCtrl.service.markdown && { markdown: linksCtrl.service.markdown }),
     watch: changed => linksCtrl.service.watch(changed),
     remember: paths => rememberLinks(app, paths),
     async repair(moved, remembered, notes, moveSignal) {
