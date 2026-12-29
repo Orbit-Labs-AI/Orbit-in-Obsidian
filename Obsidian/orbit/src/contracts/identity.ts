@@ -441,6 +441,7 @@ export interface IdentityReads {
   ): Promise<AskCheck>;
   vouches(key: KeyText, device: DeviceId, person: PersonId): boolean;
   wasVouched?(key: KeyText, device: DeviceId, person: PersonId): boolean;
+  endorses?(key: KeyText, device: DeviceId, person: PersonId): boolean;
 }
 
 export const identityReads = point<Record<string, never>, IdentityReads>({

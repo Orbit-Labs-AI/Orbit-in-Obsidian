@@ -305,7 +305,10 @@ export function createMaintainersPart(
   const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval, concurrentHere, sum }: TeamWrite): boolean => {
     const by = wrote.by;
     if (!by || !wrote.device) return false;
-    if (!local && (!signedBy || !identity?.vouches?.(signedBy, wrote.device, by.person))) return false;
+    const vouched = !!signedBy && (identity?.vouches?.(signedBy, wrote.device, by.person) === true
+      || role === "roster" && (operation === handOverMaintainers.id || operation === keepErasesOp.id)
+        && (identity?.wasVouched?.(signedBy, wrote.device, by.person) === true || identity?.endorses?.(signedBy, wrote.device, by.person) === true));
+    if (!local && !vouched) return false;
     if (personalRow({ role, change })) {
       const owner = change.id.slice(change.id.indexOf("@") + 1);
       return owner === by.person || owner === "me" && by.person === context.me;
@@ -324,7 +327,7 @@ export function createMaintainersPart(
     if (role === "roster") {
       if (local && operation === importMaintainers.team.id && change.old) return true;
       const before = resolveRoster(previous as MaintainerRoster | undefined, gitSnapshot);
-      if (operation === keepErasesOp.id) return !change.made && keepsErases(change.set, before, by.person);
+      if (operation === keepErasesOp.id) return keepsErases(change, previous ? before : resolveRoster(currentRecord, gitSnapshot), by.person);
       if (operation !== handOverMaintainers.id) return false;
       return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));
     }

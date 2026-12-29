@@ -316,11 +316,22 @@ function sameLogins(a: Readonly<Record<string, string>> | undefined, b: Readonly
   return left.length === right.length && left.every(([k, v]) => b[k] === v);
 }
 
-export function keepsErases(set: Readonly<Record<string, unknown>>, before: ResolvedRoster, actor: string): boolean {
-  const paths = Object.keys(set);
+export function keepsErases(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {
+  const { set } = change, paths = Object.keys(set);
   if (before.verified !== true || !before.maintainers.includes(actor) || !paths.some(path => path.startsWith("terms/erased:") && set[path] !== null)) return false;
-  return paths.every(path => path.startsWith("terms/erased:") ? set[path] === null || validAttestTerm(set[path], before.maintainers)
-    : path.startsWith("terms/") && set[path] === null && before.administrator === actor);
+  const same = (value: unknown): boolean => Array.isArray(value) && value.length === before.maintainers.length
+    && new Set(value).size === value.length && value.every(person => typeof person === "string" && before.maintainers.includes(person));
+  const members = paths.filter(path => path.startsWith("members/")).map(path => path.slice("members/".length));
+  const created = (path: string): boolean => !!change.made && (path === "administrator" ? (set[path] ?? null) === before.administrator
+    : path.startsWith("members/") ? set[path] === true
+    : path === "written" || path === "$order/members" ? same(set[path])
+    : path.startsWith("logins/") ? before.logins[path.slice("logins/".length)] === set[path]
+    : path === "genesis" ? (set[path] ?? null) === before.genesis
+    : path === "source" ? set[path] === (before.source ?? "store")
+    : (path === "terms" || path === "logins") && set[path] !== null && typeof set[path] === "object" && !Object.keys(set[path] as object).length);
+  return (!change.made || same(members)) && paths.every(path => path.startsWith("terms/erased:")
+    ? set[path] === null && change.made ? false : set[path] === null || validAttestTerm(set[path], before.maintainers)
+    : path.startsWith("terms/") ? set[path] === null && before.administrator === actor && !change.made : created(path));
 }
 
 function attestsErases(change: MaintainerRecordChange, roster: ResolvedRoster | undefined): boolean {

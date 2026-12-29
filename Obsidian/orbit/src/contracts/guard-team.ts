@@ -480,7 +480,7 @@ export const keepErases = operation({
   },
   input: shape({}),
   output: shape({ count }),
-  writes: [writes(maintainerRoster, { create: true, fields: ["terms"] })],
+  writes: [writes(maintainerRoster, { create: true, fields: ["administrator", "members", "written", "terms", "logins", "genesis", "source"] })],
   refuses: {
     denied: { zh: "只有已验证的维护者可以续签已接受的抹除清单。", en: "Only a verified maintainer can sign accepted erases." },
   },

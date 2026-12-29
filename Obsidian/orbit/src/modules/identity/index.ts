@@ -357,6 +357,15 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
       vouches: (key, device, person) => rules.vouches(now(), me, key, device, person),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
+      endorses: (key, device, person) => {
+        const card = claimOf(device, person);
+        if (!card || card.key !== key) return false;
+        for (const row of now().values()) {
+          if (row.answer !== "yes" || row.whose !== person || !row.card || row.card.person !== person || row.card.key === key) continue;
+          if (row.card.knows.includes(key)) return true;
+        }
+        return false;
+      },
     };
 
     const unanswered = () => {
