@@ -19,7 +19,7 @@ const long: readonly Answer[] = ["a", "b", "c", "d", "e", "f", "g", "h"].map((id
 
 export const examples: readonly Example[] = [
   { name: ["投票中：我选了哑粉纸，再按一次就收回", "While people vote: I chose the matte paper, and a second press takes it back"], shows: ["one"], draw: () => createElement(Answers, { label: paper, chosen: one.value, onPick: choose(one), answers: [
-    { id: "light", words: light, note: ["优点：便宜两成。", "For: a fifth cheaper."], tally: tally([marta], 3) }, { id: "matte", words: matte, tally: tally([shen, me], 3) }, { id: "plates", words: plates, tally: tally([], 3) },
+    { id: "light", words: light, points: [{ side: "for", words: ["便宜两成", "A fifth cheaper"] }, { side: "against", words: ["图会透到背面", "Pictures show through"] }], tally: tally([marta], 3) }, { id: "matte", words: matte, tally: tally([shen, me], 3) }, { id: "plates", words: plates, tally: tally([], 3) },
   ] }) },
   { name: ["哪些部分用哑粉纸：可以选几个", "Which parts use matte paper: several can be chosen"], shows: ["several"], draw: () => createElement(Answers, { label: ["哪些部分", "Which parts"], several: true, chosen: some.value, onPick: toggle, answers: [
     { id: "cover", words: ["封面", "Cover"], tally: tally([marta, me], 2) }, { id: "text", words: ["正文", "Text pages"], tally: tally([marta], 2) }, { id: "plates", words: ["彩插", "Plates"], tally: tally([me], 2) },

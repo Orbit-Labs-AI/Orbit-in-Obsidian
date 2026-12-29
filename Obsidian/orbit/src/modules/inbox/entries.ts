@@ -96,7 +96,8 @@ export class LeavingFlush {
   track<T>(work: PromiseLike<T>): Promise<T> {
     const promise = Promise.resolve(work);
     this.#pending.add(promise);
-    void promise.finally(() => { this.#pending.delete(promise); });
+    const over = () => { this.#pending.delete(promise); };
+    void promise.then(over, over);
     return promise;
   }
 

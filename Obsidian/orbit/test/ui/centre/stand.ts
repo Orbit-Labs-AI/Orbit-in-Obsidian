@@ -5,17 +5,19 @@ type Language = "zh" | "en";
 /** One page of the program, and how one gets there. */
 export type Place = { readonly id: string; readonly owner: string; readonly of: "page" | "dialog" | "settings"; readonly open: (at: Stand) => Promise<unknown>; readonly there: string };
 
+export const day = (n: number) => { const at = new Date(); at.setDate(at.getDate() + n); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`; };
+
 /** The real Obsidian with a guide to birds in the making: two projects, tasks that wait for each other, a talk and some decisions. */
 export class Stand {
   readonly app: Awaited<ReturnType<typeof openOrbitApp>>;
   readonly hand: Hand;
   readonly keys = new Map<string, string>();
-  readonly #say: (zh: string, en: string) => string;
-  constructor(app: Stand["app"], hand: Hand, language: Language) { this.app = app; this.hand = hand; this.#say = (zh, en) => language === "zh" ? zh : en; }
+  protected readonly say: (zh: string, en: string) => string;
+  protected constructor(app: Stand["app"], hand: Hand, language: Language) { this.app = app; this.hand = hand; this.say = (zh, en) => language === "zh" ? zh : en; }
 
-  static async open(language: Language, shots?: string) {
-    const app = await openOrbitApp({ name: "centre-" + language, deadlineMs: 280_000, seedFiles: { "Guide.md": "# Guide\n" } });
-    return new Stand(app, new Hand((method, params) => app.host.cdp!.send(method, params), shots, 15_000), language);
+  static async open(language: Language, shots?: string, deadlineMs = 280_000) {
+    const app = await openOrbitApp({ name: "centre-" + language, deadlineMs, seedFiles: { "Guide.md": "# Guide\n" } });
+    return new this(app, new Hand((method, params) => app.host.cdp!.send(method, params), shots, 15_000), language);
   }
   ready() { return this.hand.until("the kernel runs", () => { const { app } = window as any; return app?.plugins?.plugins?.orbit?.running && app.commands.commands["orbit:config.open"]; }); }
   call(name: string, input: object = {}, expect: string | null = null): Promise<any> {
@@ -29,7 +31,7 @@ export class Stand {
     await this.fill();
   }
   async fill() {
-    const say = this.#say, day = (n: number) => { const at = new Date(); at.setDate(at.getDate() + n); return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`; };
+    const { say } = this;
     const { project: guide } = await this.call("project.create", { name: say("春季观鸟手册", "Spring bird guide") }), { project: water } = await this.call("project.create", { name: say("河口水质记录", "Estuary water log") });
     const task = async (id: string, zh: string, en: string, more: object = {}) => { const { tasks: [key] } = await this.call("task.create", { title: say(zh, en), ...more }); this.keys.set(id, key); return key as string; };
     const book = await task("book", "春季观鸟手册付印", "Spring bird guide goes to print", { project: guide, due: day(24), priority: "high" });
@@ -56,20 +58,22 @@ export class Stand {
     await decide("names", "鸟名用哪一份名录？", "Which list of bird names do we follow?", { options: [{ words: say("郑光美第四版", "Zheng, 4th edition") }, { words: say("IOC 名录", "The IOC list") }] });
     return paper;
   }
-  async size(form: "wide" | "phone") {
-    const { cdp } = this.app.host, phone = form === "phone", mobile = await this.hand.run(() => Boolean((window as any).app.isMobile));
-    await cdp!.send("Emulation.setDeviceMetricsOverride", { width: phone ? 390 : 1100, height: phone ? 844 : 800, deviceScaleFactor: 2, mobile: phone });
-    await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: phone ? 5 : 1 });
-    if (mobile === phone) return this.light();
+  size(form: "wide" | "phone") { return form === "phone" ? this.fit("phone", 390, 844) : this.fit("desk", 1100, 800); }
+  /** A window of the desk, a tablet or a phone of this size. */
+  async fit(device: "desk" | "tablet" | "phone", width: number, height: number, dark = false) {
+    const { cdp } = this.app.host, touch = device !== "desk", is = await this.hand.run(() => { const { body } = document; return body.classList.contains("is-phone") ? "phone" : body.classList.contains("is-tablet") ? "tablet" : "desk"; });
+    await cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: touch });
+    await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: touch ? 5 : 1 });
+    if (is === device) return this.light(dark);
     const before = await this.hand.run(() => performance.timeOrigin);
-    await this.hand.run(on => { setTimeout(() => (window as any).app.emulateMobile(on), 0); }, phone);
+    await this.hand.run(on => { setTimeout(() => (window as any).app.emulateMobile(on), 0); }, touch);
     await this.app.host.waitFor((origin: number) => { const { app } = window as any; return performance.timeOrigin !== origin && app?.workspace?.layoutReady && app.plugins?.plugins?.orbit?.running && app.commands?.commands["orbit:config.open"]; }, [before], { label: "Orbit after a change of the device", interval: 100, timeout: 20_000 });
     await this.hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.still(); });
-    await this.light();
+    await this.light(dark);
   }
   /** In the light theme, without the messages of the start and with the pointer out of the way, so that everything is at rest. */
-  async light() {
-    await this.hand.run(() => { (window as any).app.changeTheme("moonstone"); for (const one of document.querySelectorAll<HTMLElement>(".notice")) one.remove(); });
+  async light(dark = false) {
+    await this.hand.run(theme => { (window as any).app.changeTheme(theme); for (const one of document.querySelectorAll<HTMLElement>(".notice")) one.remove(); }, dark ? "obsidian" : "moonstone");
     await this.app.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
   }
   async clear() {
@@ -97,7 +101,7 @@ export class Stand {
 const command = (id: string) => (at: Stand) => at.hand.run(id => { if (!(window as any).app.commands.executeCommandById("orbit:" + id)) throw new Error("no command " + id); }, id);
 const page = (id: string, owner: string, open: Place["open"]): Place => ({ id, owner, of: "page", open, there: ".workspace-leaf.mod-active .orbit-view .orbit-page" });
 const settings = (id: string, owner = "ui"): Place => ({ id: "settings/" + id, owner, of: "settings", open: async at => { await at.hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); }); await at.call("config.open", { page: id }); }, there: ".modal-container .vertical-tab-content .setting-item" });
-const item = (id: string, owner: string): Place => ({ id: "dialog/" + id, owner, of: "dialog", open: at => at.call("detail.open", { item: at.keys.get(id)! }), there: ".orbit-dialog" });
+export const item = (id: string, owner: string): Place => ({ id: "dialog/" + id, owner, of: "dialog", open: at => at.call("detail.open", { item: at.keys.get(id)! }), there: ".orbit-dialog" });
 
 export const places: readonly Place[] = [
   item("plates", "work"), item("filter", "work"), item("paper", "work"),

@@ -72,13 +72,6 @@ export function createSurroundingsController(options: {
   };
 }
 
-function readLanguage(getLanguage?: () => string): Language {
-  try {
-    if (getLanguage) return getLanguage().toLowerCase().startsWith("zh") ? "zh" : "en";
-  } catch {}
-  const nav = typeof navigator !== "undefined" ? navigator.language : "en";
-  return nav.toLowerCase().startsWith("zh") ? "zh" : "en";
-}
 
 function readTimeZone(): string {
   try {
@@ -105,10 +98,10 @@ export function createObsidianSurroundings(options: {
   readonly borrowed: BorrowedReport;
   readonly emit: (signal: typeof surroundingsChanged, snapshot: Surroundings) => void;
   readonly signal: AbortSignal;
-  readonly getLanguage?: () => string;
+  readonly language: () => Language;
   readonly detectGit?: () => boolean;
 }): SurroundingsController {
-  const { app, clock, borrowed, emit, signal, getLanguage, detectGit } = options;
+  const { app, clock, borrowed, emit, signal, language, detectGit } = options;
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
   let git = false;
@@ -127,7 +120,7 @@ export function createObsidianSurroundings(options: {
     const online = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
     return {
       ...options.device,
-      language: readLanguage(getLanguage),
+      language: language(),
       dark,
       fontSize: readFontSize(borrowed, doc),
       timeZone: readTimeZone(),
@@ -148,7 +141,7 @@ export function createObsidianSurroundings(options: {
     const stop = new AbortController();
     const scope = AbortSignal.any([signal, stop.signal]);
     const trigger = () => { controller.refresh(); };
-    for (const name of ["online", "offline", "languagechange"]) {
+    for (const name of ["online", "offline"]) {
       win.addEventListener(name, trigger, { signal: scope });
     }
     try {

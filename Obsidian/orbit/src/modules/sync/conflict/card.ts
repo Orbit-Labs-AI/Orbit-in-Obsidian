@@ -102,11 +102,11 @@ export function card(context: Context) {
         }
       };
       stay.on(syncChanged, refresh);
-      stay.rights(() => {
+      life.own(stay.rights(() => {
         comparison.value = null;
         questions.value = null;
         refresh();
-      });
+      }));
       void load();
 
       return () => {
@@ -140,7 +140,7 @@ export function card(context: Context) {
     if (!by.agent) { await open(); return { shown: "dialog" }; }
     const offer = toast(ui.here, {
       key: showConflicts.id, lasting: true,
-      text: ["智能体请你核对两版内容。", "Your agent wants you to compare two versions."],
+      text: ["Agent 请你核对两版内容。", "Your agent wants you to compare two versions."],
       action: { label: ["核对", "Compare"], onPress: open },
     });
     context.defer(offer.close);
