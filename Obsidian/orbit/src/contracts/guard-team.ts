@@ -404,6 +404,7 @@ export interface TrustedTeam {
   readonly status: Omit<GitSignerStatus, "signing">;
   readonly roster: GitMaintainerSnapshot;
   readonly keys: string;
+  keysAt(id: string): string | null;
   allows(id: string): boolean | null;
 }
 

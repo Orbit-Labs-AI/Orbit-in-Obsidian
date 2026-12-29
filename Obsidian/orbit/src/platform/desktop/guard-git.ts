@@ -102,9 +102,8 @@ export class DesktopGuard implements GuardGit {
       const { head, team, revision } = await this.#trust(repo, signal, tip);
       const version = await repo.signing.last(head, path, signal);
       if (!version) return { path, trusted: false, unverifiable: false, reason: "untracked", author: "", headBlob: "" };
-      const permitted = team.allows(version.id);
-      const valid = permitted === true && (team.status.required === false || team.status.required === true &&
-        (await repo.signing.verify([version.id], team.keys, signal)).has(version.id));
+      const permitted = team.allows(version.id), keys = team.keysAt(version.id);
+      const valid = permitted === true && keys !== null && (!keys || (await repo.signing.verify([version.id], keys, signal)).has(version.id));
       let sha256: string | undefined;
       if (valid && /\/plugins\/[^/]+\/(main\.js|manifest\.json|styles\.css)$/i.test(path)) {
         for await (const blob of repo.objects([{ oid: version.blob }], { signal })) {

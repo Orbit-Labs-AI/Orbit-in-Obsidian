@@ -87,6 +87,37 @@ function history(steps: [string, string[], string][], signed: readonly string[] 
   };
 }
 
+test("a rotation preserves earlier signed handovers and files, and a new key cannot approve an earlier edit", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
+  const revoked = "d".repeat(40), tip = "e".repeat(40);
+  const entries = [first, second, last, revoked, tip];
+  const order = entries.map((id, i) => ({
+    id, email, parents: i ? [entries[i - 1]!] : [], at: new Date(5000 - i).toISOString(),
+  }));
+  const record = (...maintainers: string[]) => JSON.stringify({ schema: 1, maintainers });
+  const ledger: SignerLedger = {
+    order, head: tip, signers: new Map([[first, key1], [last, key2]]),
+    rosters: new Map([[first, record("alice")], [second, record("alice", "bob")], [revoked, record("bob")]]),
+    async verify(ids, keys) {
+      return new Map(ids.filter(id => keys === (id === revoked ? key2 : key1)).map(id => [id, { principal: email, fingerprint: "SHA256:test" }]));
+    },
+  };
+  const start = await inspectTeam(history([[first, [], key1]]), people);
+  const rotated = await inspectTeam(ledger, { ...people, genesis: first, maintainers: ["bob"], pin: start.status.pinned });
+  assert.equal(rotated.status.pinned?.commit, last);
+  assert.deepEqual(rotated.roster.maintainers, ["bob"]);
+  assert.equal(rotated.allows(second), true);
+  assert.equal(rotated.allows(tip), false);
+  assert.equal(rotated.keysAt(second), key1);
+  assert.equal(rotated.keysAt(last), key1);
+  assert.equal(rotated.keysAt(tip), key2);
+  const restart = await inspectTeam(ledger, { ...people, genesis: first, maintainers: ["bob"], pin: rotated.status.pinned });
+  assert.equal(restart.keysAt(second), key1);
+  const early = await inspectTeam({ ...ledger, rosters: new Map([[first, record("alice")], [second, record("bob")]]),
+    verify: async (ids, keys) => new Map(ids.filter(id => keys === (id === second ? key2 : key1)).map(id => [id, { principal: email, fingerprint: "SHA256:test" }])) },
+    { ...people, genesis: first, pin: start.status.pinned });
+  assert.deepEqual(early.roster.maintainers, ["alice"]);
+});
+
 test("unrelated roots wait for a choice; only a descendant signed with the pinned set advances it", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
   const fork = history([[first, [], key1], [second, [], key2]]);
   const uncertain = await inspectTeam(fork, people);

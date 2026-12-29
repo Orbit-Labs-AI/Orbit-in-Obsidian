@@ -5,6 +5,8 @@ import {
 import { parseLegacyAllowedSigners, parseLegacySyncJson, type ParsedLegacySigner } from "./old-turn.ts";
 import { changesIn, replay, type MaintainerWrite } from "./replay.ts";
 import { gitCarries } from "../../contracts/sync.ts";
+import { personOfLogin } from "../../contracts/identity.ts";
+import { judgeStoreTerms } from "./maintainers.ts";
 import { Refusal, type Context, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { TEAM_ROSTER_KEY, resolveRoster } from "./authority.ts";
 import { GUARD_PROTECTED_KEY, GUARD_SIGNER_PIN_KEY } from "./old.ts";
@@ -20,6 +22,7 @@ export interface TrustInput {
   readonly pin: Pin;
   readonly keys: string;
   readonly maintainers: readonly string[];
+  readonly roleAt?: (login: string, at: string) => boolean | null;
   readonly genesis: string | null;
   readonly verified: boolean;
 }
@@ -67,8 +70,45 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
       return change ? { ...change, isSigned: valid(id) } : null;
     }) : null;
   const provisional = history(() => true);
-  const current = (id: string) => input.verified && input.maintainers.includes(login(id));
-  const entitled = (id: string) => current(id) && (provisional?.entitled.get(id)?.includes(login(id)) ?? true);
+  const entitled = (id: string, replayed: ReturnType<typeof history>) => {
+    const who = login(id);
+    if (!input.verified || !who) return false;
+    const then = replayed?.entitled.get(id);
+    if (!then) return !writes.size && (input.roleAt ? input.roleAt(who, records.get(id)!.at) === true : input.maintainers.includes(who));
+    return then.includes(who) && (input.maintainers.includes(who) || replayed?.lists.get(head)?.includes(who) === false);
+  };
+  const chain: Version[] = [];
+  const keyHistory = (stored: string) => {
+    const timeline = new Map<string, string | null>(), known = new Map<string, number>();
+    const versions = new Map(chain.map((item, i) => [item.id, i]));
+    for (const { id, parents } of order) {
+      const prior = parents.reduce((n, parent) => Math.max(n, known.get(parent) ?? -1), -1);
+      const next = versions.get(id);
+      known.set(id, next ?? prior);
+      if (!chain.length) timeline.set(id, stored);
+      else if (prior >= 0) timeline.set(id, chain[prior]!.text);
+      else if (next === 0) timeline.set(id, chain[0]!.text);
+      else timeline.set(id, null);
+    }
+    return (id: string) => {
+      const version = timeline.get(id);
+      if (version !== null) return version ?? null;
+      return chain.length && below(chain[0]!.id, id) && !ledger.signers.has(id) ? "" : null;
+    };
+  };
+  const verifiedHistory = async (at: (id: string) => string | null) => {
+    const groups = new Map<string, string[]>(), valid = new Set<string>();
+    for (const id of writes.keys()) {
+      const keys = at(id);
+      if (keys === null) continue;
+      if (!keys) { valid.add(id); continue; }
+      const list = groups.get(keys) ?? [];
+      list.push(id);
+      groups.set(keys, list);
+    }
+    for (const [keys, ids] of groups) for (const id of (await ledger.verify(ids, keys)).keys()) valid.add(id);
+    return history(id => valid.has(id));
+  };
   const changes: Version[] = [];
   for (const commit of order) {
     const text = ledger.signers.get(commit.id);
@@ -90,6 +130,10 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
       base = changes.find(item => item.id === pin.commit);
       if (!base || pin.root && !below(base.id, pin.root)) return result("missing", pin, "", roots(changes));
       if (!contains(base, pin.fingerprints)) return result("unmatched", pin, "", roots(changes));
+      if (pin.root) {
+        base = changes.find(item => item.id === pin.root);
+        if (!base) return result("missing", pin, "", roots(changes));
+      }
       how = pin.how;
     } else if (!ledger.signers.size) {
       const stored = await version("", input.keys);
@@ -108,7 +152,7 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
       how = "advance";
     } else {
       const published = await version("", input.keys);
-      const selected = roots(changes.filter(item => entitled(item.id) && published && item.keys.every(key =>
+      const selected = roots(changes.filter(item => entitled(item.id, provisional) && published && item.keys.every(key =>
         published.keys.some(known => key.principal === known.principal && key.fingerprint === known.fingerprint))));
       if (selected.length !== 1 || possible.length > 1 && !input.genesis) {
         return result(selected.length > 1 || possible.length > 1 ? "ambiguous" : "untrusted", pin, "", selected.length ? selected : roots(changes));
@@ -116,13 +160,17 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
       base = selected[0]!;
     }
     let tip = base;
+    chain.push(base);
     for (const next of changes) {
-      if (next === base || !below(next.id, tip.id) || !entitled(next.id)) continue;
-      if ((await ledger.verify([next.id], tip.text)).has(next.id)) {
-        tip = next;
-        how = "advanced";
-      }
+      if (next === base || !below(next.id, tip.id)) continue;
+      if (pin?.commit && !below(tip.id, pin.commit) && !below(pin.commit, next.id)) continue;
+      if (!(await ledger.verify([next.id], tip.text)).has(next.id)) continue;
+      if (!input.maintainers.includes(login(next.id)) && !entitled(next.id, provisional)) continue;
+      tip = next;
+      chain.push(next);
+      if (tip.id !== pin?.commit) how = "advanced";
     }
+    if (pin?.commit && !chain.some(item => item.id === pin.commit)) return result("unmatched", pin, "", roots(changes));
     const pinned = { root: pin?.root ?? base.id, commit: tip.id, fingerprints: fingerprints(tip), how };
     const other = changes.filter(item => !below(tip.id, item.id));
     const newer = [...ledger.signers.keys()].some(id => !below(tip.id, id));
@@ -132,19 +180,20 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
   };
 
   const { keys, ...status } = await trust();
-  const signed = keys ? await ledger.verify([...writes.keys()], keys) : new Map();
-  const anchor = status.pinned?.root;
-  const final = history(id => status.required === false || !!anchor && below(anchor, id) && !ledger.signers.has(id) || signed.has(id));
+  const keysAt = keyHistory(keys);
+  const final = status.required === null ? null : await verifiedHistory(keysAt);
+  if (status.required === true && chain.some(item => !entitled(item.id, final))) {
+    return { status: { ...status, state: "untrusted", required: null, pinned: pin }, roster: unknown, keys: "", keysAt: () => null, allows: () => null };
+  }
   const listed = final?.lists.get(head);
   const roster: GitMaintainerSnapshot = listed?.length && first && final && status.required !== null
     ? { verified: true, genesis: first, maintainers: listed, diverged: false, terms: changesIn(final.changes) }
     : unknown;
   return {
-    status, roster, keys,
+    status, roster, keys, keysAt,
     allows(id) {
-      if (status.required === null || !records.has(id)) return null;
-      if (!input.verified) return null;
-      return current(id) && (final?.entitled.get(id)?.includes(login(id)) ?? true);
+      if (status.required === null || !records.has(id) || !input.verified || keysAt(id) === null) return null;
+      return entitled(id, final);
     },
   };
 }
@@ -190,7 +239,14 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
       pin: pin && (pin.commit || pin.fingerprints.length) ? pin : null,
       keys: activeKeys().map(row => trusted(row) ? [row.principal, row.keyType, row.publicKey].join(" ") + "\n" : "invalid\n").join(""),
       genesis: roster.genesis,
-      maintainers: Object.keys(roster.logins).filter(login => roster.maintainers.includes(roster.logins[login]!)),
+      roleAt: (login, at) => judgeStoreTerms(roster.terms, roster.maintainers, roster.disputed, roster.logins[login] ?? personOfLogin(login), at),
+      maintainers: [...new Set([
+        ...Object.keys(roster.logins).filter(login => roster.maintainers.includes(roster.logins[login]!)),
+        ...roster.maintainers.flatMap(person => {
+          const login = person.slice(3);
+          return login && personOfLogin(login) === person ? [login] : [];
+        }),
+      ])],
       verified: roster.verified === true && !roster.diverged,
     };
   };
