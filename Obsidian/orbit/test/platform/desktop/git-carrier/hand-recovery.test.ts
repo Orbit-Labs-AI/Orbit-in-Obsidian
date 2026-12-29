@@ -71,7 +71,7 @@ test("a restart at each hand-commit boundary retains staged bytes and publishes 
     await a.git("commit", "-qm", "chapter " + when);
     const original = await tip(a);
     if (nth === 2) {
-      await at(seed, "pull", "-q", "--ff-only");
+      await at(seed, "pull", "-q", "--ff-only", "origin", "main");
       await writeFile(join(seed, "Peer.md"), "a paragraph from Ben\n");
       await at(seed, "add", "Peer.md");
       await at(seed, "commit", "-qm", "Ben sends a paragraph");
