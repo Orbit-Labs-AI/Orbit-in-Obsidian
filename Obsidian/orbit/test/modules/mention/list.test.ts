@@ -49,6 +49,13 @@ test("@ opens the list after a Chinese word, a sign or a blank, and never within
   for (const before of ["ada@orbit", "a.@x", "obsidian://@x", "meet @ noon", "2@x", "é@x"]) assert.equal(typed(list, before), null, before);
 });
 
+test("the team strip names each person once and leaves out me and quotes", { tags: ["mention.recipients"] }, () => {
+  const names = new Names(["Ada", "Bob", "Chen"].map(name => ({ address: { to: "person", person: name.toLowerCase() }, names: [name] })), true, { vault: "Team", person: "ada" });
+  const told = new Set<string>();
+  goingOf({ text: "@Ada @Bob @Bob\n\n> @Chen", picks: [], lapsed: [] }, names, parse, told);
+  assert.deepEqual([...told], ["@Bob"]);
+});
+
 test("my agents stand first, then notes; a blank belongs to a name that goes on, and closes the list otherwise", { tags: ["mention.choose"] }, async () => {
   const { find } = await listed([alphaino], "Harbour fees.md", "Old/Alps.md", "picture.png", "Tide.md");
   assert.deepEqual(await find(""), ["AlphainO", "Tide", "Alps", "Harbour fees"]);

@@ -17,7 +17,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - Migrating the remaining earlier functions into `Obsidian/orbit/` (as of 2026-12-29 at commit `a512d0133`, 752 of 1,270 earlier functions are declared in the package, 692 are named by tests, 300 were tried in real Obsidian, 35 are confirmed for removal, and 483 remain open).
 - Finishing automatic import of earlier tasks, comments, and records into the unified store.
-- Ask about selected text without inserting an agent’s name. The @ list includes team names, skills and available tools. Note checks flag unclear names and broken links.
+- Ask about selected text without inserting an agent’s name, or choose **Save and ask** in a task or decision. The @ list includes team names, skills and available tools. Note checks flag unclear names and broken links.
 - Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
 - Testing AlphainO against real provider APIs, improving billing and key error messages, and verifying the private-prompt privacy fix (`dcbbe5a208`) before any new preview package ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.

@@ -18,6 +18,7 @@ export interface Around {
   readonly payers: Live<readonly Payer[]>;
   readonly offers: Offers;
   names(): Names;
+  askOnSave?(save: NonNullable<StripNow["save"]>, event: Event): Promise<void>;
   /** Asks him for what an answer still needs: an account, a model, his yes. */
   setUp(): void;
 }
@@ -28,7 +29,7 @@ export interface Going {
   readonly picks: readonly PickedItem[];
 }
 
-export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax = parse): readonly Going[] {
+export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax = parse, told?: Set<string>): readonly Going[] {
   if (!picks.length && !lapsed.length && !/@|obsidian:\/\/orbit\?agent=/.test(text)) return [];
   const tree = syntax(text), { to, dropped } = recipients(picks, tree, null, lapsed), asked = new Map(to.map(({ agent, wish }) => [addressKey({ to: "agent", ...agent }), wish ?? noWish]));
   const all = new Map<string, Going>();
@@ -39,7 +40,10 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax 
     const wish = asked.get(key), sent = wish ? { target: choice.target, wish, ask: true } : had?.choice.ask ? had.choice : choice;
     all.set(key, { agent: choice.target, how, choice: sent, picks: [...had?.picks ?? [], pick] });
   }
-  for (const { target } of read(tree, names, nowhere).names) {
+  for (const { target, from, to, quoted } of read(tree, names, nowhere).names) {
+    if (told && !quoted && names.team && (target.to === "group" || target.to === "everyone" || target.to === "person" && target.person !== names.here?.person)) {
+      told.add(text.slice(from, to).replace(/^\[([^\]]+)\]\(.+\)$/, "$1"));
+    }
     if (target.to === "agent" && !all.has(addressKey(target))) all.set(addressKey(target), { agent: target, how: "pasted", choice: { target, wish: noWish, ask: false }, picks: [] });
   }
   return [...all.values()];
@@ -72,7 +76,7 @@ function wordFor(name: Words, now: string | null, value: Words, options: readonl
   return h(EditableWord, { name, value, change: { options: all, value: chosen as typeof held } });
 }
 
-export function stripOf({ host, agents, models, payers, offers, names, setUp }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: true; readonly act?: LineAct | undefined }): Child; end(): void } {
+export function stripOf({ host, agents, models, payers, offers, names, setUp, askOnSave }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: true; readonly act?: LineAct | undefined }): Child; end(): void } {
   const syntax = fieldTree();
   const shown = new Map<HTMLElement, { readonly mounted: Mounted; seen: boolean }>(), isOpen = state(false);
   const sweep = (parent: HTMLElement | null): void => {
@@ -95,7 +99,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
     /** It keeps its place while it can't be pressed, so that nothing moves and nobody looks for it. */
     const asks = (blocked?: Words): Child => act && h(Button, { label: act.label, tone: "main", blocked, onPress: act.onPress });
     const reading = offers.of(agent, choice.wish).value, runs = reading && "model" in reading ? reading : null, not = reading && "cannot" in reading ? whyNot(reading.cannot, reading) : null;
-    if (reading && "remote" in reading) return h(ActionRow, { key, label }, sentence(remoteWords(reading), {}, "side"), leave);
+    if (reading && "remote" in reading) return h(ActionRow, { key, label, end: [leave, asks()] }, sentence(remoteWords(reading), {}, "side"));
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     const model = !change || !models.value.length ? on : wordFor(words.model, choice.wish.model, on, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null }));
@@ -126,18 +130,23 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
   return {
     lines,
     going: now => {
-      const going = goingOf(now, names(), syntax);
-      return going.length ? JSON.stringify(going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])) : "";
+      const told = new Set<string>(), going = goingOf(now, names(), syntax, told);
+      return going.length || told.size ? JSON.stringify([[...told], going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])]) : "";
     },
     strip(_picks, place, change, now) {
       sweep(place.parentElement);
       offers.renew();
-      const going = goingOf(now, names(), syntax);
+      const told = new Set<string>(), going = goingOf(now, names(), syntax, told);
       for (const { how, choice: { wish }, picks } of going) if (how === "asked") for (const { id, value } of picks) {
         const had = choiceOf(value)!;
         if (canonical(had.wish) !== canonical(wish)) void Promise.resolve().then(() => place.parentElement && change(id, JSON.stringify({ ...had, wish })));
       }
-      if (going.length) shown.set(place, { mounted: mount(host, place, () => lines(going, change)), seen: false });
+        const save = now.save;
+      const act = save && askOnSave ? { label: words.saveAndAsk, onPress: ({ event }: { event: Event }) => askOnSave(save, event) } : undefined;
+      if (going.length || told.size) shown.set(place, { mounted: mount(host, place, () => [
+        told.size > 0 && sentence(words.tells, { names: asWritten([...told].join(host.language.value === "zh" ? "、" : ", ")) }, "side"),
+        lines(going, change, { act }),
+      ]), seen: false });
     },
     end() { for (const { mounted } of shown.values()) mounted.end(); shown.clear(); },
   };

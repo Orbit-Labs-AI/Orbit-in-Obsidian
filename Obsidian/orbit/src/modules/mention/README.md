@@ -60,6 +60,10 @@ Hiding a finished request keeps its answer. Undo shows the request again without
 
 What waits is known only to the window in which it was picked. It is kept while other notes are open, but after a restart the name is plain text. In a team, a note without a lasting key is refused, because Orbit can't tell yet whether it is private.
 
+## Saving an item
+
+For a task or decision, `OrbitText` uses the same recipient line as the composer. **Save and ask** captures the press and the displayed terms. Only a successful save of those words can continue to a request; blur, conflict retries and closing the field cannot. A task stores the chosen spelling and target in the same edit.
+
 ## Asking from another box
 
 Take the asker from the point `mention.asking` and call `send()`. `leave()` writes your words, `source` is the key that they will have, `press` is the person's own click or key, and `terms` is what `terms()` said in that event. Pass `signal`, so that a closed window frees the sending. The comment window does this in [sending.ts](../comment/window/sending.ts).

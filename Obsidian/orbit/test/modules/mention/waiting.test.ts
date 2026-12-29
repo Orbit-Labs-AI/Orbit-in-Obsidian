@@ -255,6 +255,43 @@ test("a name that comes into code afterwards stops waiting once the typing rests
   assert.deepEqual([note.waiting, note.refreshed], [["a"], 2]);
 });
 
+test("Save and ask waits for the item save, then sends the exact saved text as a reply on the task", { tags: ["mention.ask", "mention.recipients"] }, async t => {
+  const { host, win, dispose } = domHost();
+  t.after(dispose);
+  const note = await new Open(ASK, "solo", host).open(), pick = await note.pick();
+  const row = win.document.createElement("div");
+  win.document.body.append(row);
+  const stored = Promise.withResolvers<void>();
+  let saves = 0;
+  note.list.strip!([pick], row, () => {}, {
+    text: ASK, picks: [pick], lapsed: [],
+    save: { item: "task:harbour", async run(after) {
+      saves++;
+      await stored.promise;
+      await after(ASK, { key: "item:harbour", base: undefined, action: "save-and-ask", question: "none", picks: [pick], lapsed: [] });
+    } },
+  });
+  await note.pass();
+  const ask = [...row.querySelectorAll("button")].find(button => button.textContent?.includes("Save and ask"));
+  assert.ok(ask, row.textContent ?? "");
+  ask.click();
+  assert.deepEqual([saves, note.asked.length], [1, 0]);
+  stored.resolve();
+  await note.pass();
+  assert.deepEqual(note.asked.map(ask => [ask.words, ask.about[0].on, ask.answer]), [[ASK, { to: "item", item: "task:harbour" }, "reply"]]);
+});
+
+test("taking a name out of a quotation cannot ask before the renewed terms stand below it", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open(around(`> ${ASK}`)).open();
+  await note.pick();
+  note.type("> ", "");
+  await note.press(note.text.indexOf(NAME));
+  assert.equal(note.asked.length, 0);
+  assert.deepEqual(note.waiting, ["a"]);
+  await note.press(note.text.indexOf(NAME));
+  assert.equal(note.asked.length, 1);
+});
+
 test("what the page does by itself is no click: nothing is asked, the reason stands below, and the name waits again", { tags: ["mention.ask-here"] }, async () => {
   const note = await new Open().open(), { from } = await note.pick();
   await note.press(from, "button", "made up");

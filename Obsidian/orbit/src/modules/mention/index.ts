@@ -1,15 +1,16 @@
 import { watchPoint } from "../../shared/points.ts";
 import { accessReads, type AccessReads } from "../../contracts/access.ts";
-import { agentModule, BUILT_IN, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
+import { agentModule, BUILT_IN, drivers, whyNot, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
 import { deliveryModule, evidence, send, type Route } from "../../contracts/delivery.ts";
 import { getBlocks, noteMoments, type NoteMoments } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { getIdentity, identityChanged, identityReads, members, openIdentity, type IdentityReads, type Members } from "../../contracts/identity.ts";
-import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type RequestKey, type Requests } from "../../contracts/mention.ts";
+import { aboutOf, namesOf, recipients, putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type RequestKey, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule, settingUp, status } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Speaker, type Draw } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { derived, mount, screens, state, toast, type Life, type Live, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
@@ -195,7 +196,24 @@ export function wireMention(context: Context): { readonly around: Around; readon
     stay.answer(status, {}, () => offers.renew(), () => undefined);
   }
   const setUp = (): void => { context.emit(settingUp, null, stay); };
-  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp });
+  const { going, strip, lines, end } = stripOf({
+    host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp,
+    async askOnSave({ item, run }, event) {
+      const asker = boxAsker, press = ui.pressed(event);
+      if (!asker || !press) return;
+      const terms = asker.terms(), me = context.me, at = new Date(context.now()).toISOString();
+      await run(async (text, { key, picks, lapsed }) => {
+        if (context.signal.aborted || me !== context.me) return;
+        const { to, dropped } = recipients(picks, parse(text), null, lapsed);
+        if (!to.length) return;
+        const names = await namesOf(picks, fileOf);
+        const about = aboutOf([{ on: { to: "item", item }, seen: null, words: text, why: "here" }], names);
+        const out = await asker.send({ key, asker: me, words: text, names, to, dropped, about, answer: "reply", source: null, at, signal: context.signal, press, terms, leave: async () => undefined });
+        const why = "stopped" in out ? whyNot(out.stopped, out) : out.open[0] && whyNot(out.open[0].why, out.open[0]);
+        if (why) toast(ui.here, { key: "mention.unasked", text: [why.zh, why.en] });
+      });
+    },
+  });
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
