@@ -284,7 +284,7 @@ test("only access guards, and each shared collection is accounted for by its own
   assert.deepEqual(unguarded.sort(), [
     "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",
+    "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",
     "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
     "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts",
     "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves",
@@ -293,7 +293,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes",
     "lint.aside", "logs.incidents", "logs.runs", "mention.links", "mention.put-away", "mention.sendings",
     "model.choices", "model.consents", "model.exchanges", "model.payers", "notify.here", "notify.told",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "sync.conflict-receipts", "template.runs",
+    "ops.questions", "project.projects", "review.reviews", "review.texts", "store.pending-erases", "sync.conflict-receipts", "template.runs",
     "transfer.devices", "transfer.personal-devices", "ui.looks",
   ]);
 });

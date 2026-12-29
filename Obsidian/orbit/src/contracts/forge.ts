@@ -129,10 +129,10 @@ export const forgeModule = contract({
   signals: [changed, copiesCleared],
   settings: [hostAddress, signInWith, tellNews, watchByItself],
   operations: {
-    accountMatch, autoConnect, disconnectGitHub, identityGate, memberScope, openConnect, retryConnection,
-    rotate, checkNote, checkRequests, clearCopies, copyLink, createComment, createIssue, getAccount, getHead, getPull, getRepository,
-    keepAttempt, keepCopies, linkItem, listPublished, mergePull, openGitHub, openPublish, publishNote, react,
-    readGitHub, recordPublication, rememberCheck, resolveThread, reviewPull, settleAttempt, updateItem,
+    accountMatch, autoConnect, rotate, checkNote, checkRequests, clearCopies, copyLink, createComment, createIssue, disconnectGitHub,
+    getAccount, getHead, getPull, getRepository, identityGate, keepAttempt, keepCopies, linkItem, listPublished, memberScope, mergePull,
+    openGitHub, openConnect, openPublish, publishNote, react, readGitHub, recordPublication, rememberCheck, resolveThread,
+    retryConnection, reviewPull, settleAttempt, updateItem,
   },
   points: [gitHubConsumers, gitHubEntry],
   gives: [
