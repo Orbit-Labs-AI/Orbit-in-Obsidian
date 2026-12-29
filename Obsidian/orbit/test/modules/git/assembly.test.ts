@@ -129,7 +129,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     const part = parts.find(one => one.id === id);
     assert.ok(part);
     let rows: readonly Line[] = [];
-    const stop = (await part.load())(orbit.me, next => { rows = next; });
+    const stop = (await world.finish(part.load()))(orbit.me, next => { rows = next; });
     await world.finish(orbit.still());
     stop?.();
     return rows[0];

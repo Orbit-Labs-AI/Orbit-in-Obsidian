@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Orbit, offer, settingsParts, updateSettings, type Host, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
+import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { syncModule } from "../../../src/contracts/sync.ts";
 import {
   enableObsidianSyncOtherTypes,
@@ -131,7 +132,7 @@ test("a quiet line for no Sync and for ordinary activity; only a repairable prob
   }
 });
 
-test("native Sync reports only its own state, even with Git transport off and a separate backup", { tags: ["obsidian-sync.settings-status"] }, async () => {
+test("native Sync reports only its own state when Git transport is switched on and off", { tags: ["obsidian-sync.settings-status"] }, async () => {
   const clock = createFakeClock();
   const fake = createFakeObsidianSyncApp({ enabled: true, vaultId: null });
   const adapter = createObsidianSyncAdapter({ app: fake.app, clock });
@@ -139,6 +140,7 @@ test("native Sync reports only its own state, even with Git transport off and a 
     makeHost(clock),
     [
       { of: obsidianSyncModule, load: () => import("../../../src/modules/obsidian-sync/index.ts") },
+      { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
       { of: syncModule, load: () => import("../../../src/modules/sync/index.ts") },
     ],
     {
