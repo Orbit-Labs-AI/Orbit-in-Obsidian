@@ -1,0 +1,42 @@
+# Write in one vault
+
+English | [简体中文](together.zh-CN.md)
+
+> [!CAUTION]
+> An agent drafted this page. A person has not checked it yet.
+
+In a team vault, Orbit shows who is editing a note, names colleagues on conflict cards, tracks who owns each note, locks read-only notes when rules are enforced, and holds unauthorized edits on this device without losing your work. For personal sync and conflict basics, see [When two devices changed the same thing](two-versions.md) and [When something is wrong](trouble.md).
+
+## See who is at work, and how soon you see it
+
+While someone edits a note, Orbit shows who edited which section in the note header and the desktop status bar (**Editing now**) for 3 minutes without locking the note, distinguishing colleagues from another device of your own.
+
+On a computer using Git sync, Orbit commits and pushes store records (comments, votes, tasks and editing presence) 0.4 seconds after they are written, up to 4 times per minute, so team activity reaches others within seconds. Phones and tablets cannot run Git.
+
+## When both of you changed a passage
+
+Beyond [Choose between two versions](two-versions.md#choose-between-two-versions), **Review sync conflicts** in a team names the colleague and timestamp above their words and labels choices by person (**Use my version**, the colleague's version, or **Keep both**).
+
+Orbit checks edit permissions before applying a choice: if you may not edit that note, resolving the conflict is refused and both versions remain untouched until an authorized editor decides.
+
+## Know who is in charge of a note
+
+Team notes keep seven ordered properties (`added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer` and `Types`; see [Keep properties tidy](properties.md)). In Obsidian's Properties panel (or the note title bar while Properties is folded), open **Authors** or **Reviewers** to add or remove registered members (former members who left cannot be newly added, and **Authors** also offers the Agent marker), then close the list to save in one step. On an unowned note, adding yourself as an author does not grant handover rights.
+
+Only the current **Owner** or a maintainer (or an author while nobody owns the note) can choose another registered human member as **Owner** and confirm **Hand over**. An agent can never become owner. The handover is recorded in shared history and cannot be reversed by editor undo.
+
+Run **Show who can edit this note** (or open **Who can edit** from the note menu) to change **Priority** (any editor) and, as owner or maintainer, set **Who can edit** to **Every member**, **Whoever is in charge, and chosen people**, **Only whoever is in charge**, or **Use the parent rule**.
+
+## When you may not edit
+
+Choose **Who can edit** on any note or folder to inspect accumulated **People in charge**, **Responsibility**, **Selected editors**, where the rule is inherited from, and whether the team is in reminder-only mode or enforces edit rules. From a file or folder menu (or under **More rules**), a person can also choose **Lock** (or run **Lock this note**) so nobody can change or delete it until **Unlock**, or **Keep agents out** so only people may edit; agents cannot lift either, and a note keeps its lock across moves and renames.
+
+Hovering a folder in the file list shows its inherited owners and duty on desktop, and folder actions check edit rules before running. On a restricted or locked note, an alert bar at the top names who is in charge and tells reminders apart from enforcement. When rules are enforced or a note is locked, Orbit locks the editor, properties and inline title (you can still read, select and copy text) and hides link-card resize handles, refusing card edits with the names of who may edit.
+
+## Ask for the right, or offer your change
+
+From a read-only alert bar, **Who can edit**, or a held file on the sync page, press **Ask to edit** to create a linked task for the first named person in charge. If an open request already exists, Orbit opens it instead of creating a duplicate; if nobody is in charge, Orbit tells you so.
+
+On a computer using Git sync, edits against edit rules stay on this device under **Files for you to decide** on the sync page. Both ends of a restricted move or rename, along with any note that reused the old path, are held together as one group.
+
+For each held file, press **Ask to edit** or **Use the other version** (which saves a copy of your local file on this device for 30 days first). When multiple permission holds appear on the page, you can request access together or press **Keep local copies and confirm** to take the other versions in batch; the batch stops at the first file whose version changed and reports how many were handled.
