@@ -209,6 +209,8 @@ test("old move chains follow the original document, not the new note at its form
   equal(input.file("A.md", "2026-09-05T00:00:00Z"), "file:reused");
   files.set("Collaboration/log/documents/2.json", JSON.stringify({ schema: 1, id: "2", documentId: "two", event: "deleted", path: "A.md", to: "", by: "mira", at: "2026-09-04T10:00:00Z" }));
   const deleted = trackMoves(host);
-  await Array.fromAsync(deleted.paths());
+  const remaining = [];
+  for await (const path of deleted.paths()) remaining.push(path);
+  deepStrictEqual(remaining, [...files.keys()]);
   equal(deleted.moved("A.md", "2026-09-05T00:00:00Z", false), null);
 });

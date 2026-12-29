@@ -113,7 +113,7 @@ async function openTeamTransfer(
     environment: { device: "computer", role: "maintainer" },
     services: [
       offer(files, { for: () => vault }),
-      offer(surroundings, { ...hostDevice({ isPhone: false }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: "git" }),
+      offer(surroundings, { ...hostDevice({ isPhone: false }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: "git" }),
       offer(transport, road),
       ...legacyVault(app, () => ({ me: "gh-ada", team: true })),
     ],
