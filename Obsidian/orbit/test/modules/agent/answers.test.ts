@@ -169,6 +169,25 @@ test("whatever else kept it, the sentence beside the button says that an answer 
   }
 });
 
+test("a crash while the person places a private answer leaves it there once, or kept with the reason and one sentence about what is private", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const outcomes = new Set<string>();
+  for (let left = 0; left < 60; left++) {
+    const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret();
+    desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(await read(handoff)); return desk.end(draft); };
+    const sent = await desk.ask(question), { seen } = await desk.look(sent);
+    desk.device.fuse.left = left;
+    await desk.place(sent, seen!).catch(() => undefined);
+    if (!desk.device.fuse.dead) { outcomes.add("done"); break; }
+    desk.device.cut("power");
+    await desk.open();
+    const kept = desk.kept(sent);
+    assert.equal(desk.by(SECRET).length, kept ? 0 : 1, `after ${left}`);
+    if (kept) assert.ok(kept.why === "private" || kept.why === "interrupted" && kept.says!.en.startsWith("Orbit closed") && kept.says!.en.match(/private/g)!.length === 1, `${left}: ${kept.why} ${kept.says?.en}`);
+    outcomes.add(kept?.why ?? "written");
+  }
+  assert.deepEqual([...outcomes].sort(), ["done", "interrupted", "private", "written"]);
+});
+
 test("a kept answer moves only by a click on what was seen; nobody else can record or place one", { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new Desk().open(), question = await desk.question();
   desk.gate.may = no;
