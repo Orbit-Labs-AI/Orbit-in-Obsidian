@@ -199,7 +199,7 @@ export class Answers implements Answering {
       catch (error) { if (!isStale(error)) throw error; }
     } finally { this.#recording.delete(request); }
   }
-  #keep(request: RequestKey, as: Kept): Promise<void> { return this.#record(request, caller => caller.call(keepAnswer, { request, as: { ...as, says: worded(as) } })); }
+  #keep(request: RequestKey, as: Kept): Promise<void> { return this.#record(request, caller => caller.call(keepAnswer, { request, as: { ...as, says: as.state === "kept" ? worded(as) : null } })); }
   async #close(request: RequestKey, state: "placed" | "undone", answer: Key | null = null): Promise<void> {
     const row = this.#context.get(answers, request);
     if (row) await this.#keep(request, { ...this.#plain(row), ...EMPTY, state, answer, drew: false });

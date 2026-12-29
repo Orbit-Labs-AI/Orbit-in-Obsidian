@@ -6,6 +6,8 @@ import { keptWhys } from "../../../src/contracts/answer.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import type { AnswerPlace, NewRequest } from "../../../src/contracts/mention.ts";
 import type { Module } from "../../../src/kernel/index.ts";
+import { placeOf, spotOf, type FileKey } from "../../../src/shared/markdown/place.ts";
+import { parse } from "../../../src/shared/markdown/parser.ts";
 import { MemoryPages, type Moment } from "../docmodel/pages.ts";
 import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
 
@@ -34,10 +36,10 @@ class NoteDesk extends Desk {
     };
   }
   get text() { return this.notes.panes(NOTE)[0]?.text ?? this.notes.files.get(NOTE)!; }
-  async askNote(answer: AnswerPlace = "below", words = LINE): Promise<NewRequest> {
+  async askNote(answer: AnswerPlace = "below", words = LINE, named?: string): Promise<NewRequest> {
     const { out: { file } } = await this.soon(this.orbit.me.call(ensureFile, { path: NOTE }));
     const { out } = await this.soon(this.orbit.me.call(getBlocks, { file })), block = out.blocks.find(({ text }) => text.includes(words))!;
-    const sent = await this.send(this.request({ answer, about: [{ on: { to: "place", place: file + block.at }, seen: out.version, words, why: "here" }] }));
+    const sent = await this.send(this.request({ answer, about: [{ on: { to: "place", place: file + (named ?? block.at) }, seen: out.version, words, why: "here" }] }));
     await this.pass();
     return sent;
   }
@@ -150,6 +152,20 @@ test("in a note with twins the answer still stands by itself below the one that 
   assert.equal(desk.text, LINE + "\n\n" + TWIN.replace(LINE, LINE + "\n\n" + TEXT));
 });
 
+test("a passage that the document model finds again by its neighbours still waits while the same words stand elsewhere", { tags: ["agent.answer-in-note"] }, async () => {
+  const long = "Everybody who took part in the survey of the northern harbour gets the final report before the end of October.", text = TWIN.replaceAll(LINE, long).replace("paid yet", "paid yet, says the office in its letter of the third of March"), tree = parse(text), notes = new MemoryPages();
+  notes.files.set(NOTE, text);
+  const desk = await new NoteDesk(notes).open(), sent = await desk.askNote("below", long, placeOf(tree, "" as FileKey, spotOf([tree.roots[1]!])));
+  const now = text.replace("## Other section", "Nothing else was decided.\n\n## Other section");
+  desk.notes.outside(NOTE, now);
+  const { on: { place }, seen } = sent.ask.about[0] as { on: { place: string }; seen: string };
+  const { out } = await desk.soon(desk.orbit.me.call(getBlocks, { file: place.split("/")[0]!, at: place, since: seen }));
+  assert.equal(out.blocks[0]!.text, long);
+  await desk.go();
+  assert.deepEqual([desk.text, desk.kept(sent)?.why], [now, "unsure"]);
+  assert.equal((await desk.look(sent)).now, "# Delta\n\n" + long);
+});
+
 test("an old press never follows the words to another place: it refuses, and the next look says what stands there now", { tags: ["agent.answer-in-note"] }, async () => {
   for (const now of [TWIN.replace("30", "31"), TWIN.replace(LINE, ""), TWIN.replace("30", "31").replace("Other section", "Unrelated")]) {
     const desk = await new NoteDesk(twins()).open(), sent = await desk.askNote("instead");
@@ -216,6 +232,15 @@ test("an answer counts as written when the file has it: one that only the open n
     await never.place(asked, (await never.look(asked)).seen!);
     assert.deepEqual([never.count(), never.kept(asked)], [1, undefined]);
   }
+});
+
+test("a file that takes nothing leaves the request unclear and the answer kept, although the open note shows it", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
+  await desk.go();
+  await desk.pass(40_000);
+  assert.deepEqual([pane.text, desk.notes.files.get(NOTE), desk.state(sent)], [DONE, NOW, ["failed", "unclear"]]);
+  assert.deepEqual([desk.kept(sent)?.why, desk.kept(sent)?.text, (await desk.look(sent)).seen], ["unclear", TEXT, null]);
 });
 
 test("instead of the passage waits for the person, and replaces it only as it was seen", { tags: ["agent.answer-in-note"] }, async () => {
