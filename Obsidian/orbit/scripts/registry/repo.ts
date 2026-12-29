@@ -141,17 +141,65 @@ export function findLiveTeamKeys(
   return { live, unclaimedByPlugin };
 }
 
-function gitText(rootDir: string, args: readonly string[]): string {
+export function gitText(rootDir: string, args: readonly string[]): string {
   return execFileSync("git", args, { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function gitFind(rootDir: string, args: readonly string[]): string | null {
+export function gitFind(rootDir: string, args: readonly string[]): string | null {
   try {
     return gitText(rootDir, args);
   } catch (error) {
     if ((error as { status?: unknown }).status === 1) return null;
     throw error;
   }
+}
+
+export const DEFAULT_BASE_REFS = ["core/noon-next", "next", "core/noon", "origin/next"] as const;
+
+export function findBaseCommits(
+  rootDir: string,
+  refs: readonly string[] = DEFAULT_BASE_REFS,
+): Map<string, string> {
+  const bases = new Map<string, string>();
+  if (!existsSync(join(rootDir, ".git"))) return bases;
+  const head = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (!head) return bases;
+  for (const ref of refs) {
+    const resolved = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    if (!resolved) continue;
+    const base = gitFind(rootDir, ["merge-base", "HEAD", resolved]);
+    if (base && !bases.has(base)) bases.set(base, `merge-base with ${ref}`);
+  }
+  return bases;
+}
+
+export function findPullRequestBase(
+  rootDir: string,
+  refs: readonly string[] = DEFAULT_BASE_REFS,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { readonly commit: string; readonly label: string } | null {
+  if (!existsSync(join(rootDir, ".git"))) return null;
+  const head = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (!head) return null;
+  const explicit = env["PR_BASE"]?.trim();
+  const candidates = explicit ? [explicit, ...refs] : refs;
+  const bases = findBaseCommits(rootDir, candidates);
+  if (!bases.size) return null;
+  if (explicit) {
+    for (const [commit, label] of bases) {
+      if (label === `merge-base with ${explicit}`) return { commit, label };
+    }
+  }
+  let best: { readonly commit: string; readonly label: string } | null = null;
+  for (const [commit, label] of bases) {
+    if (!best) {
+      best = { commit, label };
+      continue;
+    }
+    const isNewer = gitFind(rootDir, ["merge-base", "--is-ancestor", best.commit, commit]) !== null;
+    if (isNewer) best = { commit, label };
+  }
+  return best;
 }
 
 function mappedOriginsIn(
@@ -227,9 +275,8 @@ function checkOldOriginGrowth(
   const baselines = new Map<string, string>();
   baselines.set(head, "HEAD");
 
-  for (const ref of ["next", "core/noon", "origin/next"]) {
-    const base = gitFind(rootDir, ["rev-parse", "--verify", "--quiet", ref]) && gitFind(rootDir, ["merge-base", "HEAD", ref]);
-    if (base && !baselines.has(base)) baselines.set(base, `merge-base with ${ref}`);
+  for (const [base, label] of findBaseCommits(rootDir, ["next", "core/noon", "origin/next"])) {
+    if (!baselines.has(base)) baselines.set(base, label);
   }
 
   const parentsLine = gitText(rootDir, ["rev-list", "--parents", "-n", "1", "HEAD"]);
