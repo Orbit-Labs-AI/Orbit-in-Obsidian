@@ -26,6 +26,7 @@ interface Entry {
   readonly listeners: Set<Show>;
   turn: number;
   waiting: boolean;
+  checking: boolean;
 }
 type Plan = { readonly row: PassageRow; readonly data: Outcome };
 type Batch = { readonly anchors: readonly AnchorKey[] };
@@ -47,6 +48,8 @@ export function keepPlaces(
 ) {
   const watching = new Map<FileKey, Entry>();
   const pending = new Map<FileKey, Map<AnchorKey, Plan>>();
+  const earliest = new Map<FileKey, number>();
+  const finishing = new Set<FileKey>();
   let offNotes: Stop | undefined, offRows: Stop | undefined, offArrival: Stop | undefined;
   let arrivals = 0;
 
@@ -79,22 +82,34 @@ export function keepPlaces(
   };
 
   const key = (file: FileKey) => "remember:" + file;
-  const flush = async (file: FileKey, caller: Speaker) => {
-    const batch = pending.get(file);
-    if (!batch) return;
+  const flush = async (file: FileKey, caller: Speaker, leaving = false) => {
     context.work.forget(key(file));
+    if (finishing.delete(file)) {
+      const latest = await judge(notes.passagesOf(file).map(row => row.key));
+      remember(file, latest, true);
+    }
+    const batch = pending.get(file);
+    if (leaving) earliest.delete(file);
+    if (!batch) return;
+    if (!leaving) earliest.set(file, context.now() + limits.shareEvery);
     try {
       await caller.call(setSeen, { anchors: [...batch.keys()] });
     } finally {
       if (batch === pending.get(file)) pending.delete(file);
+      else if (pending.has(file)) schedule(file, true);
     }
   };
-  const save = (file: FileKey) => context.work.once(key(file), "soon", caller => flush(file, caller));
+  const schedule = (file: FileKey, saved: boolean) => {
+    const delay = (earliest.get(file) ?? 0) - context.now();
+    if (delay <= 0 && saved) context.work.once(key(file), "soon", caller => flush(file, caller));
+    else context.work.after(delay > 0 ? delay : limits.shareEvery, key(file), caller => flush(file, caller));
+  };
   context.hear(leaving, async (_, caller) => {
-    for (const file of [...pending.keys()]) await flush(file, caller);
+    for (const entry of watching.values()) if (entry.checking) finishing.add(notes.canonical(entry.file));
+    for (const file of new Set([...pending.keys(), ...finishing])) await flush(file, caller, true);
   });
 
-  function remember(file: FileKey, judged: readonly Judged[]) {
+  function remember(file: FileKey, judged: readonly Judged[], final = false) {
     const batch = new Map<AnchorKey, Plan>();
     for (const { row, shown, ended } of judged) {
       const { version, standing } = shown;
@@ -108,12 +123,14 @@ export function keepPlaces(
       if (!unchanged(before, data)) batch.set(row.key, { row, data });
     }
     const saved = notes.isSaved(file);
-    if (saved) sharing.saved(file);
-    if (!batch.size) return;
+    if (saved && !final) sharing.saved(file);
+    if (!batch.size) {
+      pending.delete(file);
+      return;
+    }
     const first = !pending.has(file);
     pending.set(file, batch);
-    if (saved) save(file);
-    else if (first) context.work.after(limits.shareEvery, key(file), () => save(file));
+    if (!final && (first || saved && context.now() >= (earliest.get(file) ?? 0))) schedule(file, saved);
   }
 
   function cached(file: FileKey) {
@@ -135,12 +152,14 @@ export function keepPlaces(
 
   function refresh(entry: Entry) {
     entry.turn++;
+    entry.checking = true;
     context.work.once("check:" + entry.file, "soon", async () => {
       await notes.ready;
       if (!entry.listeners.size || context.signal.aborted) return;
       const turn = entry.turn, before = arrivals;
       const answers = await judge(notes.passagesOf(entry.file).map(row => row.key));
       if (!entry.listeners.size || entry.turn !== turn || context.signal.aborted) return;
+      entry.checking = false;
       entry.waiting = answers.some(one => one.waiting);
       if (entry.waiting && arrivals !== before) return refresh(entry);
       const shown = new Map(answers.map(one => [one.row.key, one.shown]));
@@ -165,6 +184,8 @@ export function keepPlaces(
     stop();
     watching.clear();
     pending.clear();
+    finishing.clear();
+    earliest.clear();
   });
 
   return {
@@ -176,7 +197,7 @@ export function keepPlaces(
     watch(file: FileKey, show: Show): Stop {
       let entry = watching.get(file);
       if (!entry) {
-        entry = { file, listeners: new Set(), waiting: false, turn: 0 };
+        entry = { file, listeners: new Set(), waiting: false, checking: false, turn: 0 };
         watching.set(file, entry);
       }
       entry.listeners.add(show);
@@ -198,8 +219,12 @@ export function keepPlaces(
         if (!entry.listeners.delete(show) || entry.listeners.size) return;
         watching.delete(file);
         const canon = notes.canonical(file);
-        if (pending.has(canon)) save(canon);
-        if (![...watching.keys()].some(other => notes.same(file, other))) sharing.left(file);
+        if (![...watching.keys()].some(other => notes.same(file, other))) {
+          earliest.delete(canon);
+          if (entry.checking) finishing.add(canon);
+          if (pending.has(canon) || finishing.has(canon)) context.work.once(key(canon), "now", caller => flush(canon, caller, true));
+          sharing.left(file);
+        }
         if (!watching.size) stop();
       };
     },

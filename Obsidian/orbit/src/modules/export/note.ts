@@ -1,4 +1,5 @@
 import type { Block, Heading, Inline, MarkdownTree, Mark, Span } from "../../shared/markdown/tree.ts";
+import { readYaml } from "../../shared/markdown/yaml.ts";
 import {
   stillTextToPlain,
   type Still,
@@ -36,7 +37,6 @@ import {
   markRuns,
   normalizeAnchorKey,
   parsePictureAlias,
-  parseSimpleProperties,
   splitFlow,
   splitTitle,
   stripVaultPath,
@@ -135,11 +135,27 @@ async function resolveNoteEmbed(
       state.omissions.add("embed-missing", 1, stripVaultPath(ref.target) + "#" + ref.heading);
       return [];
     }
-    const sec = resolved.tree.section(found);
-    targetBlocks = resolved.tree.roots.filter(r => {
-      const loc = resolved.tree.locate(r);
-      return loc.from >= sec.from && loc.to <= sec.to;
-    });
+    const foundLoc = resolved.tree.locate(found);
+    if (foundLoc.parent) {
+      const siblings = foundLoc.parent.children;
+      const collected: Block[] = [found];
+      for (let i = foundLoc.index + 1; i < siblings.length; i++) {
+        const sibling = siblings[i]!;
+        if (sibling.kind === "heading" && sibling.level <= found.level) break;
+        collected.push(sibling);
+      }
+      targetBlocks = collected;
+    } else {
+      const sec = resolved.tree.section(found);
+      targetBlocks = resolved.tree.roots.filter(r => {
+        const loc = resolved.tree.locate(r);
+        return loc.from >= sec.from && loc.to <= sec.to;
+      });
+    }
+    if (targetBlocks.length === 0) {
+      state.omissions.add("embed-missing", 1, stripVaultPath(ref.target) + "#" + ref.heading);
+      return [];
+    }
   } else if (ref.block) {
     const matched = resolved.tree.named(ref.block);
     if (matched.length === 0) {
@@ -519,8 +535,8 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
 
   if (tree.properties) {
     const yamlBody = tree.text.slice(tree.properties.body.from, tree.properties.body.to);
-    const custom = ways.parseProperties ? ways.parseProperties(yamlBody) : null;
-    propMap = custom ?? parseSimpleProperties(tree);
+    const parsed = readYaml(yamlBody);
+    propMap = parsed.ok ? parsed.values : {};
     omissions.add("properties", Math.max(1, tree.properties.keys.length));
   }
 
@@ -558,10 +574,10 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
       ancestors: rootAncestors,
     };
     const fnBlocks = await convertAll(fnCtx, state, ref.block.children);
-    state.footnotes.push({
+    state.footnotes[ref.index] = {
       id: ref.id,
       blocks: fnBlocks.length > 0 ? fnBlocks : [{ is: "paragraph", content: "" }],
-    });
+    };
   }
 
   let bodySample = "";

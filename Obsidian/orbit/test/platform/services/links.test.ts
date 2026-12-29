@@ -214,6 +214,28 @@ test("extractCanvasLinks reads file nodes and markdown/reference/HTML links insi
   assert.throws(() => extractCanvasLinks("{ not json"));
 });
 
+test("a link checks headings and block IDs only in notes the reader may know, without scanning the vault", { tags: ["lint.links", "lifecycle.link-marks"] }, () => {
+  const fake = makeFakeApp(), stop = new AbortController(), asked: string[] = [];
+  fake.put("Coast/Harbour.md", "# High tide");
+  fake.put("Private/Log.md", "One ^secret");
+  const ctrl = createObsidianLinks({
+    app: fake.app, signal: stop.signal,
+    hasPlace(path, part) { asked.push(path + part); return part === "#High tide" || part === "#^marker"; },
+    linkText: (path, from) => from.startsWith("Coast/") ? "Harbour" : path,
+  });
+  const may = (path: string) => !path.startsWith("Private/");
+  const check = (name: string) => ctrl.service.follow(name, "Coast/Here.md", may);
+  assert.equal(check("Private/Log#^secret"), null);
+  assert.equal(check("Gone#^secret"), null);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(check("Harbour#High%20tide"), { path: "Coast/Harbour.md", found: true });
+  assert.deepEqual(check("Harbour#^marker"), { path: "Coast/Harbour.md", found: true });
+  assert.deepEqual(check("Harbour#Gone"), { path: "Coast/Harbour.md", found: false });
+  assert.equal(ctrl.service.write("Coast/Harbour.md", "Coast/Here.md"), "Harbour");
+  stop.abort();
+  assert.equal(check("Harbour"), null);
+});
+
 test("vault.links merges Obsidian resolvedLinks with reference, HTML and canvas links and stays incomplete until ready", { tags: ["lifecycle.link-marks"] }, async () => {
   const world = new World(1);
   const device = new Device(world, []);
