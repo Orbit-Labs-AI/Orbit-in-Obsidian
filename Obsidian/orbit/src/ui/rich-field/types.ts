@@ -275,12 +275,10 @@ export interface Trigger<T = unknown> {
 
 export const declarations = [
   { kind: "operation", id: "editor.list-drafts", feature: "editor.find-drafts" },
-  { kind: "operation", id: "editor.open-drafts", feature: "editor.find-drafts" },
   { kind: "operation", id: "editor.delete-draft", feature: "editor.find-drafts" },
   { kind: "operation", id: "editor.status", feature: "editor.live-field-fallback" },
   { kind: "record", id: "editor.drafts", feature: "editor.composer" },
   { kind: "event", id: "editor.draft-changed", feature: "editor.composer" },
-  { kind: "contribution", id: "editor.draft-place", feature: "editor.find-drafts" },
   { kind: "contribution", id: "editor.trigger", feature: "editor.insert-menu" },
   { kind: "suggest", id: "editor.text", feature: "editor.insert-menu" },
 ] as const;
