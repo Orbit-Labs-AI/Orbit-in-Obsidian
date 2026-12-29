@@ -328,12 +328,12 @@ export class Orbit {
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 
-  #envUnmet(when?: When): Exclude<keyof When, "module"> | undefined {
+  #envUnmet(when?: When): Exclude<keyof When, "module" | "alone"> | undefined {
     return (["workspace", "device", "carrier", "role"] as const).find(key => when?.[key] && this.#environment[key] !== when[key]);
   }
   /** The first condition that does not hold here: words for the screen, never a reason to let something through. */
   unmet(when?: When): keyof When | undefined {
-    return this.#envUnmet(when) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : undefined);
+    return this.#envUnmet(when) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : when?.alone && this.#environment.workspace === "solo" && !this.#parts.get(when.alone.id)?.on ? "alone" : undefined);
   }
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
