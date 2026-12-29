@@ -51,6 +51,6 @@ export const examples: readonly Example[] = [
         label: ["船费", "Boat fees"], entries: [],
         passages: [{ key: "fees", text: "Boat\nFee\nAnna…", full: "Boat\nFee\nAnna\n40" }],
       }),
-    })], { width: "100%", open: "c0", head: () => inLanguage(["0 条待处理", "0 open"], ground.host.language.value) }),
+    })], { width: "100%", open: "c0", head: () => createElement("span", { class: "orbit" }, inLanguage(["0 条待处理", "0 open"], ground.host.language.value)) }),
   },
 ];
