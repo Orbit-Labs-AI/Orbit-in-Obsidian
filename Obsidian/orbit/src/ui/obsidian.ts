@@ -5,13 +5,14 @@ import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
 import { keyboardPx, watchInput } from "./layers.ts";
+import { px } from "./place.ts";
 import { deviceHands, joinBack } from "./program.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
-const BARS = ".mobile-navbar, .mobile-toolbar", DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
+const NAVBAR = ".mobile-navbar", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
 /**
@@ -23,9 +24,11 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
+  const mobile = Platform.isMobile || Platform.isPhone || Platform.isTablet;
+  if (mobile && !life.ended) watchNavbar(win, life);
   let typed = false;
   const update = (pressed: boolean) => {
-    if (!Platform.isMobile && !Platform.isPhone && !Platform.isTablet) return;
+    if (!mobile) return;
     const height = keyboardPx(win);
     if (height > 0) typed = Platform.isIosApp && height <= 100;
     else if (pressed) typed = true;
@@ -102,6 +105,27 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   watchInput(host, win, () => update(true));
   for (const type of ["resize", "keyboardDidShow", "keyboardDidHide", "focus"]) life.on(win as EventTarget, type, () => update(false));
   return host;
+}
+
+function watchNavbar(win: Win, life: Life) {
+  const { body, documentElement } = win.document, style = documentElement.style;
+  const clear = () => style.removeProperty("--orbit-navbar");
+  let bar: Element | null = null, stop: End | undefined;
+  const attach = () => {
+    const next = win.document.querySelector(NAVBAR);
+    if (next === bar) return;
+    stop?.();
+    bar = next;
+    if (!next) { clear(); return; }
+    const measure = () => style.setProperty("--orbit-navbar", px(next.getBoundingClientRect().height));
+    measure();
+    stop = life.size(next, measure);
+  };
+  life.own(clear);
+  life.observe(body, { childList: true }, attach);
+  const container = win.document.querySelector(".app-container");
+  if (container) life.observe(container, { childList: true }, attach);
+  attach();
 }
 
 /**

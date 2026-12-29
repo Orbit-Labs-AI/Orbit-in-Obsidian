@@ -63,7 +63,7 @@ function omissionMessage(kind: ExportOmissionKind, count: number, samples: reado
       };
     case "vault-link":
       return {
-        zh: `已将指向库内其他笔记的链接转为纯文字（${count} 处）`,
+        zh: `已将指向仓库内其他笔记的链接转为纯文字（${count} 处）`,
         en: `Links to other notes converted to plain text (${count})`,
       };
     case "embed-missing":

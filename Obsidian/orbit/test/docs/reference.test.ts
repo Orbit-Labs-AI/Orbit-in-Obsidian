@@ -149,7 +149,7 @@ function createFixtureRepo(): string {
       "const runOp = {",
       '  kind: "operation", id: "demo.run", feature: "demo.run", does: "write", agent: "asks", shown: true, inNotes: true, writes: [],',
       '  name: { en: "Run demo", zh: "运行示例" },',
-      '  what: { en: "Runs the demo action once.", zh: "执行一次示例操作。" },',
+      '  what: { en: "Runs the demo with data imported from dev.12.", zh: "使用从旧版导入的数据运行示例。" },',
       '  when: { device: "computer" },',
       '  replaces: ["team/orbit-demo/operation/demo.old-run"],',
       "  input: {",
@@ -360,6 +360,8 @@ describe("reference generator and stale/name checks", () => {
 
       const demoEn = first.files.get("docs/reference/demo.md")!;
       const demoZh = first.files.get("docs/reference/demo.zh-CN.md")!;
+      assert.match(demoEn, /data imported from dev\.12\./);
+      assert.match(demoZh, /使用从旧版（dev\.12）导入的数据运行示例。/);
       assert.match(demoEn, /Mod\+Shift\+D/);
       assert.match(demoEn, /This device runs automatically when a note opens\./);
       assert.match(demoZh, /打开笔记时，这台设备自动运行。/);

@@ -118,7 +118,7 @@ export async function links(tree: MarkdownTree, path: string, around: Surroundin
       const insert = wiki ? proposed : encodeURI(proposed.toWellFormed()).replaceAll("(", "%28").replaceAll(")", "%29");
       repairs.push({ says: { en: `Link to “${short(proposed)}”`, zh: `改为指向“${short(proposed)}”` }, changes: [{ from: at, to: at + target.length, insert }] });
     }
-    const says = !result.missing ? { en: `No heading or block matches “${name}”.`, zh: `找不到“${name}”指向的标题或块。` }
+    const says = !result.missing ? { en: `No heading or block matches “${name}”.`, zh: `找不到“${name}”指向的小标题或块。` }
       : embed ? { en: `There is no file to embed at “${name}”.`, zh: `找不到要嵌入的文件“${name}”。` }
       : { en: `There is no note or file called “${name}”.`, zh: `没有叫“${name}”的笔记或文件。` };
     findings.push({ rule: embed ? "lint.dead-embed" : hint ? "lint.no-note" : "lint.dead-link", from, to,
