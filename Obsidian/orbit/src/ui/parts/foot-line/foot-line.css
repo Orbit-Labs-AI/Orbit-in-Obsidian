@@ -14,6 +14,11 @@
     font-size: var(--orbit-side);
   }
 
+  .orbit-foot-line > .orbit-button {
+    flex: none;
+    white-space: nowrap;
+  }
+
   @media (hover: none) {
     .orbit-foot-line {
       padding-block-end: 8px;

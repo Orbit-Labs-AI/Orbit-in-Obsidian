@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { collection, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
 import { each, flag, key, maybe, one, text } from "../../../src/kernel/store/schema.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
-import { decode, open, type Device } from "./adapter.ts";
+import { decode, logRoot, open, type Device } from "./adapter.ts";
 import { Disk, hash, turn, type File } from "./disk.ts";
 
 const note = collection({ id: "judge.notes", feature: "judge.write", key: { key: key("note") },
@@ -54,7 +54,7 @@ test("what arrives while records are being read from the log is in the records",
   const c = await open(4, { disk: phone.disk.fork() }, false);
   let go = () => {}, held = false;
   const gate = new Promise<void>(resolve => { go = resolve; });
-  c.disk.hook = async (kind, path) => { if (kind === "read" && !held && c.disk.data.has(path) && path.startsWith("log/" + phone.id)) { held = true; await gate; } };
+  c.disk.hook = async (kind, path) => { if (kind === "read" && !held && c.disk.data.has(path) && path.startsWith(logRoot + phone.id)) { held = true; await gate; } };
   const loading = c.loadTasks();
   await until(() => held);
   for (const [path, body] of [...laptop.files(), ...colleague.files()]) c.disk.data.set(path, body);
@@ -76,7 +76,7 @@ test("a file that cannot be read for a moment while records are rebuilt is named
   await a.create("two");
   const c = await open(2, { disk: a.disk.fork() }, false);
   let failed = false;
-  c.disk.hook = (kind, path) => { if (kind === "read" && !failed && path.startsWith("log/")) { failed = true; throw new Error("EBUSY: resource busy or locked"); } };
+  c.disk.hook = (kind, path) => { if (kind === "read" && !failed && path.startsWith(logRoot)) { failed = true; throw new Error("EBUSY: resource busy or locked"); } };
   await c.loadTasks();
   const named = c.store.log.unread.size;
   await c.receive();
@@ -177,7 +177,7 @@ test("a call that was cancelled before it was written is not reported as missing
   const a = await open(1), stop = new AbortController();
   let go = () => {};
   const gate = new Promise<void>(resolve => { go = resolve; });
-  a.disk.hook = async (kind, path) => { if (kind === "write" && path.startsWith("log/")) await gate; };
+  a.disk.hook = async (kind, path) => { if (kind === "write" && path.startsWith(logRoot)) await gate; };
   const first = a.create("one");
   await until(() => a.store.log.waiting === 1);
   await turn();

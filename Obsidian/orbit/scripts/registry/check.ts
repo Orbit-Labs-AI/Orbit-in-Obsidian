@@ -1,8 +1,8 @@
 import type {
   ContractLike, Declaration, Feature, FeatureId, FeatureView, ItemView, Kind,
-  LabelEntry, MergeRow, Module, Name, Old, OldKey, Ref, RegistryInput, Solo, Takeover, TestState,
+  LabelEntry, MergeRow, Module, Name, Old, OldKey, Platforms, Ref, RegistryInput, Solo, Takeover, TestState,
 } from "./types.ts";
-import { kinds } from "./types.ts";
+import { kinds, platforms } from "./types.ts";
 import { taggedFeatures } from "../../test/kit/features.ts";
 import { finder, fold, mismatches, teamOnlyHits } from "./terms.ts";
 
@@ -11,8 +11,10 @@ const idShape = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const kindSet: ReadonlySet<string> = new Set(kinds);
 const uniqueByKind = new Set<Kind>(["operation", "setting", "view"]);
 const freeId = new Set<Kind>(["property", "view", "fence", "link"]);
-const featureFields = new Set(["id", "zh", "en", "what", "solo", "level"]);
-const mergeFields = new Set(["id", "zh", "en", "what", "solo", "level", "from", "fate", "why"]);
+const featureFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms"]);
+const mergeFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "from", "fate", "why"]);
+const platformKeys = new Set<string>([...platforms, "mobile"]);
+const platformNote = /^(?:another way|no): \S.*$/;
 const soloProduct = /^(?:hidden|changed: \S.*)$/;
 const soloMerge = /^(?:(?:same|hidden)(?:: \S.*)?|changed: \S.*)$/;
 
@@ -46,13 +48,66 @@ function operationOf(t: Declaration): Ref | undefined {
   return t.refs?.find(r => r.startsWith("operation:")) ?? (t.kind === "command" ? `operation:${t.id}` : undefined);
 }
 
+export function formatPlatforms(value: Platforms): string {
+  return value === "all" ? "all" : Object.entries(value).map(([k, v]) => `${k}: ${v}`).join("; ");
+}
+
+export function validatePlatforms(value: unknown, at: string, errors: string[]): boolean {
+  if (value === "all") return true;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    errors.push(`${at}: platforms must be "all" or an object of platform exceptions`);
+    return false;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.length) {
+    errors.push(`${at}: platforms cannot be empty; use "all"`);
+    return false;
+  }
+  let ok = true;
+  const record = value as Record<string, unknown>;
+  for (const [key, note] of entries) {
+    if (!platformKeys.has(key)) {
+      errors.push(`${at}: unknown platform "${key}"; use mac, windows, linux, tablet, phone or mobile`);
+      ok = false;
+      continue;
+    }
+    if (typeof note !== "string" || !platformNote.test(note)) {
+      errors.push(`${at}: platforms.${key} must begin with "another way: " or "no: " followed by a reason`);
+      ok = false;
+    }
+  }
+  if ("mobile" in record && ("tablet" in record || "phone" in record)) {
+    errors.push(`${at}: platforms cannot name mobile beside tablet or phone`);
+    ok = false;
+  }
+  if (ok) {
+    const allNo = platforms.every(p => {
+      const note = record[p] ?? (p === "tablet" || p === "phone" ? record["mobile"] : undefined);
+      return typeof note === "string" && note.startsWith("no: ");
+    });
+    if (allNo) {
+      errors.push(`${at}: platforms cannot mark all five platforms as "no"; a feature must work on at least one platform`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 export function splitMerge(rows: readonly MergeRow[]): { features: Feature[]; old: Old[] } {
   const features: Feature[] = [];
   const old: Old[] = [];
   for (const r of rows) {
     if (r.fate !== "drop") {
       const solo: Solo | undefined = r.solo.startsWith("same") ? undefined : r.solo.startsWith("hidden") ? "hidden" : (r.solo as Solo);
-      features.push({ id: r.id, zh: r.zh, en: r.en, what: r.what, ...(solo ? { solo } : {}), ...(r.level === "advanced" ? { level: "advanced" as const } : {}) });
+      features.push({
+        id: r.id,
+        zh: r.zh,
+        en: r.en,
+        what: r.what,
+        ...(solo ? { solo } : {}),
+        ...(r.level === "advanced" ? { level: "advanced" as const } : {}),
+        ...(r.platforms !== undefined ? { platforms: r.platforms } : {}),
+      });
     }
     for (const origin of r.from) {
       old.push(r.fate === "drop" ? { old: origin, why: r.why } : { old: origin, to: r.id, ...(r.why ? { why: r.why } : {}) });
@@ -64,6 +119,7 @@ export function splitMerge(rows: readonly MergeRow[]): { features: Feature[]; ol
 export function validateMergeRows(moduleId: string, rows: readonly MergeRow[], errors: string[]) {
   let prev = "";
   const seen = new Set<string>();
+  const anyPlatforms = rows.some(r => r.fate !== "drop" && r.platforms !== undefined);
   for (const r of rows) {
     const at = `${moduleId}/features#${r.id}`;
     if (prev && r.id < prev) errors.push(`${moduleId}/features: keep rows in the order of their IDs (${r.id} comes before ${prev})`);
@@ -75,6 +131,10 @@ export function validateMergeRows(moduleId: string, rows: readonly MergeRow[], e
     if (!idShape.test(r.id) || !r.id.startsWith(moduleId + ".")) errors.push(`${at}: use ${moduleId}.<short-name>`);
     if (!text(r.what) || !soloMerge.test(r.solo) || (r.level !== "main" && r.level !== "advanced")) {
       errors.push(`${at}: give what, solo (same, hidden, or changed: …) and level (main or advanced)`);
+    }
+    if (r.platforms !== undefined) validatePlatforms(r.platforms, at, errors);
+    else if (r.fate !== "drop" && anyPlatforms) {
+      errors.push(`${at}: give platforms; ${moduleId} already names platforms on another feature, so finish every row of ${moduleId}`);
     }
     if (!["new", "keep", "move", "merge", "drop"].includes(r.fate)
       || (r.fate !== "new" && r.fate !== "keep" && !text(r.why)) || (r.fate === "new" && "why" in r)) {
@@ -348,6 +408,7 @@ export function formatFeature(row: FeatureView): string {
   return [
     `${row.id}  ${row.zh} / ${row.en}  [${meta}]`,
     `  ${row.what}`,
+    ...(row.platforms !== undefined ? [`  platforms: ${formatPlatforms(row.platforms)}`] : []),
     ...(row.from.length ? [`  from: ${row.from.join(", ")}`] : []),
     ...items,
   ].join("\n");
@@ -400,14 +461,21 @@ export function check(input: RegistryInput, release = false) {
     for (const copy of m.labels ?? []) checkName(copy, null, copy.at ?? `${m.id}/labels`);
 
     let prevFeature = "";
+    const anyPlatforms = m.features.some(f => f.platforms !== undefined);
     for (const f of m.features) {
       if (prevFeature && f.id < prevFeature) {
         errors.push(`${m.id}/features: keep features in the order of their IDs (${f.id} comes before ${prevFeature})`);
       }
       prevFeature = f.id;
+      const at = `${m.id}/features#${f.id}`;
       const extra = Object.keys(f).filter(k => !featureFields.has(k));
       if (extra.length || !text(f.what) || (f.solo !== undefined && !soloProduct.test(f.solo)) || (f.level !== undefined && f.level !== "advanced")) {
-        errors.push(`${m.id}/features#${f.id}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …") and level ("advanced")`);
+        errors.push(`${at}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …"), level ("advanced") and platforms`);
+      }
+      if (f.platforms !== undefined) validatePlatforms(f.platforms, at, errors);
+      else if (release) errors.push(`${at}: give platforms ("all" or platform exceptions) before release`);
+      else if (anyPlatforms) {
+        errors.push(`${at}: give platforms; ${m.id} already names platforms on another feature, so finish every row of ${m.id}`);
       }
       checkPrefix("feature", f.id, m.id);
       if (home.has(f.id)) errors.push(`${f.id}: in ${home.get(f.id)} and in ${m.id}; keep one`);
