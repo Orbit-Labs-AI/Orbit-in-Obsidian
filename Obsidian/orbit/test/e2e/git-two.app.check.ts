@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openOrbitApp, type OrbitAppSession } from "./app.ts";
-import { installWith, pastFirstPage } from "./hand.ts";
+import { pastFirstPage } from "./hand.ts";
 
 const run = promisify(execFile), began = Date.now();
 const env = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
@@ -17,10 +17,14 @@ const call = (app: OrbitAppSession, operation: string, input: object): Promise<a
   return JSON.parse(JSON.stringify((await orbit.me.call(orbit.named(operation), input)).out ?? null));
 }, operation, input);
 
-async function reads(app: OrbitAppSession, thread: string, words: string): Promise<void> {
+async function reads(app: OrbitAppSession, thread: string, comment: string, words: string): Promise<void> {
+  const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit/log")).slice(5);
+  assert.ok(file.startsWith("Orbit/log/"));
+  await until(app.name + " confirms the received record", async () => (await call(app, "sync.status", { file })).file.at === "elsewhere");
+  said(app.name + " has the same record as the server");
   await app.host.cdp!.send("Page.bringToFront");
   await until(app.name + " reads " + words, async () => {
-    if (!(await call(app, "comment.open", { thread }).catch(() => null))) return false;
+    if (!(await call(app, "comment.open", { thread, comment }).catch(() => null))) return false;
     return app.host.eval((words: string) => document.body.innerText.includes(words), words);
   });
   const picture = await app.host.cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
@@ -48,7 +52,6 @@ try {
   const [ann, ben] = await Promise.all(["Ann", "Ben"].map(async name => {
     const app = await openOrbitApp({ name: "two-" + name, tmp, deadlineMs: 110_000 });
     apps.push(app);
-    await installWith(app.pluginDir, "../../test/platform/desktop/git-carrier/simple-guard.ts");
     await git(app.vault, "init", "-q", "-b", "main");
     for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
     await git(app.vault, "fetch", "-q", "origin");
@@ -59,13 +62,18 @@ try {
   })) as [OrbitAppSession, OrbitAppSession];
   said("two isolated Obsidians stand");
   assert.equal((await call(ann, "sync.status", {})).phase, "not-set-up");
+  for (const app of [ann, ben]) {
+    const guard = await call(app, "guard.status", {});
+    if (guard.setup) await call(app, guard.setup.operation, guard.setup.input);
+    assert.equal((await call(app, "guard.status", {})).setup, null);
+  }
   await Promise.all([ann, ben].map(app => call(app, "config.update", { set: { "sync.git": true }, for: "device" })));
   for (const app of [ann, ben]) said("switched on: " + JSON.stringify(await until("settled", async () => {
     const now = await call(app, "sync.now", {});
     return now.phase === "settled" && now;
   })));
   const { file: item } = await call(ann, "document.ensure-key", { path: "Plan.md" });
-  const { thread } = await call(ann, "comment.create", { on: { item }, text: "Friday or Saturday?" });
+  const { thread, comment } = await call(ann, "comment.create", { on: { item }, text: "Friday or Saturday?" });
   const place = await until("the act has arrived", async () => {
     const log = await readdir(join(ann.vault, "Orbit/log"), { recursive: true });
     const states = await Promise.all(log.filter(name => name.endsWith(".jsonl")).map(name => call(ann, "sync.status", { file: "Orbit/log/" + name.replaceAll("\\", "/") })));
@@ -73,12 +81,12 @@ try {
   });
   said(place + " record files are elsewhere, without a command");
   await call(ben, "sync.now", {});
-  await reads(ben, thread, "Friday or Saturday?");
+  await reads(ben, thread, comment, "Friday or Saturday?");
   said("Ben reads what Ann wrote");
-  await call(ben, "comment.reply", { thread, text: "Saturday it is." });
+  const reply = await call(ben, "comment.reply", { thread, text: "Saturday it is." });
   await until("the answer has left", async () => (await call(ben, "sync.now", {})).phase === "settled");
   await call(ann, "sync.now", {});
-  await reads(ann, thread, "Saturday it is.");
+  await reads(ann, thread, reply.comment, "Saturday it is.");
   said("Ann reads the answer");
   await writeFile(join(ann.vault, "Page.md"), "from Ann\n");
   await until("the page is elsewhere", async () => (await call(ann, "sync.status", { file: "Page.md" }).catch(() => null))?.file?.at === "elsewhere");
