@@ -53,6 +53,7 @@ export class ModuleCoach {
   readonly #life: Life;
   #active: Active | null = null;
   #pending: { readonly def: ModuleTourDef; readonly place: Place } | null = null;
+  #skipToast: { close: () => void; readonly open: boolean } | null = null;
   #turn = 0;
 
   constructor(deps: CoachDeps) {
@@ -120,6 +121,8 @@ export class ModuleCoach {
     const steps = this.#availableSteps(def, surface);
     if (!steps.length) return false;
     this.stop();
+    this.#skipToast?.close();
+    this.#skipToast = null;
     const life = this.#life.child();
     const active: Active = { def, surface, steps, life, card: null, target: null, stepLife: null, at: 0 };
     life.own(() => {
@@ -145,6 +148,8 @@ export class ModuleCoach {
 
   destroy(): void {
     this.stop();
+    this.#skipToast?.close();
+    this.#skipToast = null;
     this.#life.end();
   }
 
@@ -284,6 +289,7 @@ export class ModuleCoach {
     const turn = ++this.#turn;
     const stands = () => this.#turn === turn && this.#active === active;
     const before = active.card;
+    target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     active.card = popover({
       title,
       aside: () => aside,
@@ -310,8 +316,9 @@ export class ModuleCoach {
           active.life.frame(() => {
             if (!stands()) return;
             const fresh = this.#targetOf(step, active.surface);
-            if (fresh) this.#show(active, index);
-            else this.#advance(active);
+            if (fresh && fresh !== target) this.#show(active, index);
+            else if (!fresh) this.#advance(active);
+            else this.stop();
           });
         } else if (reason === "closed" || reason === "escape" || reason === "back") {
           this.#dismiss(active);
@@ -342,7 +349,7 @@ export class ModuleCoach {
     this.#deps.markSeen(active.def.module);
     this.stop();
     if (notify) {
-      toast(this.#deps.ground, {
+      this.#skipToast = toast(this.#deps.ground, {
         key: "system.module-guide-skipped",
         text: words.skipped,
         action: { label: words.dontAsk, onPress: () => { this.#deps.turnOff(); } },
@@ -355,7 +362,12 @@ export class ModuleCoach {
     const doc = this.#deps.ground.win.peek().document;
     if (doc.querySelector(SHEET_SELECTOR)) return true;
     if ([...doc.querySelectorAll<HTMLElement>(STANDING_SELECTOR)].some(one => this.#shown(one))) return true;
-    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]) .orbit-toast-actions .orbit-button")].some(one => this.#shown(one))) return true;
+    const ownSkipped = this.#skipToast?.open ? (this.#language() === "zh" ? words.skipped[0] : words.skipped[1]) : null;
+    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]) .orbit-toast-actions .orbit-button")].some(one => {
+      if (!this.#shown(one)) return false;
+      if (ownSkipped && one.closest(".orbit-toast-card")?.textContent?.includes(ownSkipped)) return false;
+      return true;
+    })) return true;
     const focused = doc.activeElement as HTMLElement | null;
     if (focused && focused.matches?.(WRITING_SELECTOR)) {
       const emptySettingsFind = kind === "settings" && focused.matches(".orbit-setting-find input") && (focused as HTMLInputElement).value === "";
