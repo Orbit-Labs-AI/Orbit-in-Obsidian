@@ -5,9 +5,14 @@ import { approveReview, checkReview, listReviews, reviews, reviewTexts, submitRe
 import { createTask } from "../../../src/contracts/task.ts";
 import {
   agentEntry, contract, files, filesChanged, implement, offer,
-  type AgentEntry, type FileChange, type Module,
+  type AgentEntry, type FileChange, type Module, type Stay,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { follow } from "../../../src/modules/review/follow.ts";
+import { attachReviewLine } from "../../../src/modules/review/line.ts";
+import { Names } from "../../../src/modules/review/names.ts";
+import { Reviews } from "../../../src/modules/review/read.ts";
+import { state } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
@@ -201,3 +206,90 @@ test("work-48: pre-registered Private note stays private on approve and shared n
   }
 });
 
+test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no extra listeners on module stay", { tags: ["review.line"] }, () => {
+  const onListeners = new Map<unknown, Set<unknown>>();
+  let liveCount = 0, rightsCount = 0, itemsCount = 0;
+  let noteTopCb: any;
+  const fakeUi: any = {
+    noteTop(cb: any) { noteTopCb = cb; return () => {}; },
+    pressed: () => undefined,
+    notes: { text: async () => null },
+  };
+  const fakeStay: any = {
+    me: "me",
+    workspace: { kind: "solo", name: "Solo" },
+    signal: new AbortController().signal,
+    live: () => { liveCount++; return () => { liveCount--; }; },
+    rights: () => { rightsCount++; return () => { rightsCount--; }; },
+    items: () => { itemsCount++; return () => { itemsCount--; }; },
+    on(sig: unknown, fn: unknown) {
+      let set = onListeners.get(sig);
+      if (!set) onListeners.set(sig, set = new Set());
+      set.add(fn);
+    },
+    may: () => ({ yes: false }),
+    say: (w: { en: string }) => w.en,
+    get: () => undefined,
+    all: () => [],
+    async call() { return { out: { exists: false } }; },
+  };
+  const fakeContext: any = {
+    me: "me",
+    device: "d1",
+    workspace: { kind: "solo", name: "Solo" },
+    now: () => 1000,
+    items: () => () => {},
+    defer: () => {},
+    use: () => ({}),
+  };
+  const reads = new Reviews(fakeContext, async () => undefined);
+  const names = new Names(fakeContext);
+
+  const stopLine = attachReviewLine(fakeContext, fakeUi, fakeStay as Stay, reads, names);
+  const countOn = () => [...onListeners.values()].reduce((n, s) => n + s.size, 0);
+  const baseOn = countOn();
+  const baseLive = liveCount;
+
+  for (let i = 0; i < 50; i++) {
+    const cleanups: (() => void)[] = [];
+    const life: any = {
+      ended: false,
+      effect: () => () => {},
+      own: (fn: () => void) => cleanups.push(fn),
+    };
+    noteTopCb(state(`Notes/N${i}.md`), { host: { language: state("en"), report() {} }, win: state({ document: { visibilityState: "visible" } }) }, life);
+    life.ended = true;
+    for (const fn of cleanups) fn();
+  }
+  assert.equal(countOn(), baseOn, "50 note open/close cycles must not add stay.on listeners");
+  assert.equal(liveCount, baseLive, "50 note open/close cycles must not leak stay.live subscriptions");
+  stopLine();
+  assert.equal(liveCount, 0);
+  assert.equal(rightsCount, 0);
+  assert.equal(itemsCount, 0);
+
+  const followStay: any = {
+    signal: new AbortController().signal,
+    live: () => { liveCount++; return () => { liveCount--; }; },
+    rights: () => { rightsCount++; return () => { rightsCount--; }; },
+    items: () => { itemsCount++; return () => { itemsCount--; }; },
+    on(sig: unknown, fn: unknown) {
+      let set = onListeners.get(sig);
+      if (!set) onListeners.set(sig, set = new Set());
+      set.add(fn);
+    },
+  };
+  const beforeFollow = countOn();
+  const firstStop = follow(followStay as Stay, () => {});
+  const afterFirst = countOn();
+  firstStop();
+  for (let i = 0; i < 50; i++) {
+    const stop = follow(followStay as Stay, () => {});
+    stop();
+  }
+  assert.equal(countOn(), afterFirst, "50 follow cycles on one stay must reuse one signal listener per signal, not leak 50 each");
+  assert.ok(afterFirst - beforeFollow <= 3);
+  assert.equal(liveCount, 0);
+  assert.equal(rightsCount, 0);
+  assert.equal(itemsCount, 0);
+});

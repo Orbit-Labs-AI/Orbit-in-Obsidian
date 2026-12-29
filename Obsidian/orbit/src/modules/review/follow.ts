@@ -8,7 +8,28 @@ import { state, type Life, type Live } from "../../ui/index.ts";
 export type News = ReadonlySet<string> | null;
 type Hear = (tell: (news: News) => void) => () => void;
 
-/** Tells once for all that changed in one go. */
+interface SignalHub {
+  readonly files: Set<(paths: readonly string[]) => void>;
+  readonly all: Set<() => void>;
+}
+const hubs = new WeakMap<Stay, SignalHub>();
+
+function hubOf(stay: Stay): SignalHub {
+  let hub = hubs.get(stay);
+  if (hub) return hub;
+  hub = { files: new Set(), all: new Set() };
+  hubs.set(stay, hub);
+  const every = () => { for (const tell of [...hub!.all]) tell(); };
+  stay.on(filesChanged, ({ files, moved }) => {
+    const changed = [...files.map(one => one.path), ...moved.flatMap(one => [one.from, one.to])];
+    for (const tell of [...hub!.files]) tell(changed);
+  });
+  stay.on(registerChanged, every);
+  stay.on(identityChanged, every);
+  return hub;
+}
+
+/** Tells once for all that changed in one go. Shares one signal subscription per stay so closing panes or parts leaks none. */
 export function follow(stay: Stay, tell: (news: News) => void, also: readonly AnyCollection[] = []): () => void {
   let paths: Set<string> | null = new Set(), queued = false, ended = false;
   const hear = (changed: readonly string[] | null) => {
@@ -23,11 +44,12 @@ export function follow(stay: Stay, tell: (news: News) => void, also: readonly An
       if (!ended && !stay.signal.aborted) tell(news);
     });
   };
-  const all = () => { hear(null); }, stops = [...[reviews, registeredFiles, ...also].map(of => stay.live(of, {}, all)), stay.rights(all), stay.items(identityReads, all)];
-  stay.on(filesChanged, ({ files, moved }) => { hear([...files.map(one => one.path), ...moved.flatMap(one => [one.from, one.to])]); });
-  stay.on(registerChanged, all);
-  stay.on(identityChanged, all);
-  return () => { ended = true; for (const stop of stops) stop(); };
+  const all = () => { hear(null); }, onFiles = (changed: readonly string[]) => { hear(changed); };
+  const stops = [...[reviews, registeredFiles, ...also].map(of => stay.live(of, {}, all)), stay.rights(all), stay.items(identityReads, all)];
+  const hub = hubOf(stay);
+  hub.files.add(onFiles);
+  hub.all.add(all);
+  return () => { ended = true; hub.files.delete(onFiles); hub.all.delete(all); for (const stop of stops) stop(); };
 }
 
 type Which = Of<typeof checkReview.input>;
