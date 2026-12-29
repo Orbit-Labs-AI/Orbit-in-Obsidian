@@ -405,7 +405,7 @@
     }
 
     .orbit-dependency-graph-change {
-      padding-block: 0.375em;
+      padding-block: calc((44px - 1.35em) / 2);
     }
 
     .orbit-dependency-graph-explains .orbit-dependency-graph-name {
