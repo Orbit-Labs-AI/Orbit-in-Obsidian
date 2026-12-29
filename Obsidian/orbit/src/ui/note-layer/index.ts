@@ -7,7 +7,7 @@ import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
 
 const KEPT = 10_000;
-const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
+const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror", "orbit.withdraw"];
 
 /**
  * One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts.
