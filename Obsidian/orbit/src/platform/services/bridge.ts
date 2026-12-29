@@ -1,3 +1,4 @@
+import { hostId } from "../../contracts/services.ts";
 import { contract, implement, type Context, type Module, type Signal } from "../../kernel/index.ts";
 
 export interface SignalBridge {
@@ -7,7 +8,7 @@ export interface SignalBridge {
 }
 
 const hostContract = contract({
-  id: "host",
+  id: hostId,
   fixed: true,
   name: { en: "Host services", zh: "宿主服务" },
   what: { en: "Delivers host signals to modules.", zh: "向模块传递宿主信号。" },

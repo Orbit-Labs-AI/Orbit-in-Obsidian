@@ -42,15 +42,15 @@ for (const reverse of [false, true]) for (const state of ["idle", "off", "failed
   });
 }
 
-test("before judging a change the guard can read a collection whose module has never run", { tags: ["ops.check-access"] }, async () => {
+for (const sight of [false, true]) test(`a cold ${sight ? "visibility" : "write-only"} dependency opens at first use without starting its owner`, { tags: ["ops.check-access"] }, async () => {
   const links = collection({ id: "links.records", feature: "links.link", key: { id: text(100) }, fields: { note: text(100) } });
   const source = contract({ id: "links", name: words("links"), collections: [links] });
   const access = contract({ id: "desk-guard", name: words("desk guard"), guards: true });
   let checked = false, started = false;
   const { world, device, orbit } = await start([drive(source, () => { started = true; return {}; }), drive(access, context => ({
     guard: {
-      reads: (of: Collection<any>) => of === notes ? [links] : [],
-      sees: (_: unknown, of: Collection<any>, id: string) => of !== notes || !context.get(links, id),
+      reads: (of: Collection<any>, looking?: true) => of === notes && (!looking || sight) ? [links] : [],
+      sees: (_: unknown, of: Collection<any>, id: string) => !sight || of !== notes || !context.get(links, id),
       may: ({ changes, past }: Asked) => {
         if (past && changes?.length) context.get(notes, changes[0]!.id);
         if (changes?.length) checked = !context.get(links, changes[0]!.id);
@@ -58,7 +58,8 @@ test("before judging a change the guard can read a collection whose module has n
       },
     },
   }))]);
-  assert.equal(orbit.store.has(links), false);
+  assert.equal(orbit.store.has(links), sight);
+  assert.equal(started, false);
   const call = () => world.finish(device.orbit.me.call(add, { title: "one" }, { key: "saved" }));
   const { act, out: { id } } = await call();
   assert.equal(checked, true);
@@ -90,6 +91,35 @@ test("a broken reads declaration refuses writes and saved answers without exposi
   }
   assert.ok(orbit.problems.some(p => p.where === access.id && p.error === broken));
   assert.equal([...me.all(notes)].length, 1);
+});
+
+test("a cold visibility dependency rechecks an open list even when the listed record has not changed", { tags: ["ops.check-access"] }, async t => {
+  const blocked = collection({ id: "links.blocked", feature: "links.link", key: { id: text(100) }, fields: { why: text(80) } });
+  const source = contract({ id: "links", collections: [blocked] });
+  const access = contract({ id: "desk-guard", guards: true });
+  const { world, device, make } = await start([
+    drive(source, () => ({})),
+    drive(access, context => ({ guard: {
+      may: () => ({ yes: true }),
+      reads: (of: Collection<any>) => of === notes ? [blocked] : [],
+      sees: (_: unknown, of: Collection<any>, id: string) => of !== notes || !context.get(blocked, id),
+    } })),
+  ]);
+  const id = await make();
+  await device.close();
+  const again = await device.open();
+  t.after(() => device.close());
+  const counts: number[] = [];
+  again.me.live(notes, {}, rows => { counts.push(rows.length); });
+  await world.finish(again.still());
+  assert.equal(counts.at(-1), 1);
+  assert.equal(again.part("links").state, "idle");
+  await world.finish(again.store.commit({ by: again.me.by, via: "test", op: "links.hide", do: [{
+    in: blocked.id, id, made: true, set: { why: "Not shared" }, seen: [],
+  }] }, again.me.signal));
+  await world.finish(again.still());
+  assert.equal(again.me.get(notes, id), undefined);
+  assert.equal(counts.at(-1), 0);
 });
 
 test("a guard sees the record it is judging once; the second guard can still refuse it", { tags: ["ops.check-access"] }, async t => {

@@ -273,4 +273,21 @@ test("nativeCore tears down a half-made editor if set() throws and sets fresh un
   assert.equal(calls.filter(c => c === "destroyTableCell").length, 2);
   core.close();
   assert.equal(calls.filter(c => c === "destroy").length, 1);
+
+  const pastingMarker = { marker: "orbit-pasting" };
+  let capturedExtensions: unknown[] = [];
+  class InspectingEditor extends FakeObsidianEditor {
+    override load() {
+      super.load();
+      capturedExtensions = this.buildLocalExtensions();
+    }
+  }
+  const coreWithPaste = nativeCore(
+    fakeApp as never,
+    fakeParent as never,
+    { ...coreOptions, pasting: pastingMarker as never },
+    InspectingEditor as never,
+  );
+  assert.equal(capturedExtensions.includes(pastingMarker), true, "nativeCore includes options.pasting in buildLocalExtensions()");
+  coreWithPaste.close();
 });

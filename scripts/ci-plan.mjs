@@ -10,7 +10,8 @@ const uiPageGroups = new Map([
   ["test/ui/page-parts.test.ts", "ui-2"]
 ]);
 const uiGroups = new Set(["ui-1", "ui-2", "ui-3"]);
-const uiPageTest = /^test\/ui\/page-[^/]+\.test\.[cm]?[jt]s$/;
+const uiProofTest = /^test\/ui\/proofs\/([^/]+)\.test\.[cm]?[jt]s$/;
+const uiPageTest = /^test\/ui\/(?:page-[^/]+|proofs\/[^/]+)\.test\.[cm]?[jt]s$/;
 const testFile = /\.test\.[cm]?[jt]s$/;
 const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
@@ -30,7 +31,14 @@ export function packageTestGroupOf(file) {
   if (parts[0] !== "test") throw new Error(`Expected path under test/: ${file}`);
   const folder = parts.length > 2 ? parts[1] : null;
   if (folder === "kernel" || folder === "modules") return folder;
-  if (folder === "ui") return uiPageGroups.get(file) ?? "ui-3";
+  if (folder === "ui") {
+    const proof = uiProofTest.exec(file);
+    if (proof) {
+      const first = proof[1][0]?.toLowerCase() ?? "";
+      return first <= "g" ? "ui-1" : first <= "p" ? "ui-2" : "ui-3";
+    }
+    return uiPageGroups.get(file) ?? "ui-3";
+  }
   return "rest";
 }
 

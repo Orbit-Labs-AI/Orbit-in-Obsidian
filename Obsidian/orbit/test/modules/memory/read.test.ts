@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createEntry, entries, getEntry, listEntries, listSubjects, mergeEntries, renameSubject, updateEntry } from "../../../src/contracts/memory.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import type { Of } from "../../../src/kernel/index.ts";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { inTime } from "../../kit/timing.ts";
 import { asking, desk, filling, memory, refused } from "./fixture.ts";
 
 test("a short form is never enough to replace details that it doesn't show, not with a current revision either; everything else can be changed and the details stay", { tags: ["memory.correct"] }, async () => {
@@ -132,7 +132,7 @@ test("5,000 entries are listed, searched and counted in under 30 ms, and a dimen
   for (const [label, run] of [
     ["memory.list", () => call(listEntries, {})], ["memory.list about a dimension", () => call(listEntries, { about: "Suppliers", only: "all" })],
     ["memory.list with a search", () => call(listEntries, { search: "delivery 4321" })], ["memory.list with a search in the details", () => call(listEntries, { search: "phone 4324" })], ["memory.list-subjects", () => call(listSubjects, {})],
-  ] as const) { const took = await fastest(run); t.diagnostic(`${label}: ${took.toFixed(1)} ms`); assertLocalBudget(t, took, 30, label); }
+  ] as const) { const took = await fastest(run); t.diagnostic(`${label}: ${took.toFixed(1)} ms`); inTime(took, 30, label); }
   const renamed = await call(renameSubject, { from: "Suppliers", to: "Printers" });
   assert.ok(renamed.out.entries > 1_600, String(renamed.out.entries));
   assert.ok(![...me.all(entries)].some(row => row.about.some(about => about.startsWith("Suppliers"))));

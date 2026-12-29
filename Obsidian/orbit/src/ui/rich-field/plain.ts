@@ -529,6 +529,7 @@ export function plainCore(
         ),
         keymap.of([...historyKeymap, ...defaultKeymap]),
         Prec.lowest(keymap.of([{ key: "Escape", run: activeView => !activeView.composing && options.onEscape() }])),
+        ...(options.pasting ? [options.pasting] : []),
         EditorView.domEventHandlers({
           paste: event => take(event.clipboardData),
           drop: event => take(event.dataTransfer),

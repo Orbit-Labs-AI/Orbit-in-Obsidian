@@ -27,14 +27,14 @@ async function until(session: OrbitAppSession, label: string, holds: (now: Seen)
   assert.ok(holds(now), `${label}: ${JSON.stringify(now)}`);
   return now;
 }
-async function press(session: OrbitAppSession, labels: readonly string[], which = 0): Promise<void> {
-  const find = (): Promise<{ readonly x: number; readonly y: number } | null> => session.host.eval((wanted: readonly string[], nth: number) => {
-    const found = [...document.querySelectorAll<HTMLElement>(".orbit button, .orbit [role=link], button.orbit")].filter(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].some(name => name !== null && wanted.includes(name)))[nth];
+async function press(session: OrbitAppSession, labels: readonly string[], which = 0, selector = ".orbit button, .orbit [role=link], button.orbit"): Promise<void> {
+  const find = (): Promise<{ readonly x: number; readonly y: number } | null> => session.host.eval((wanted: readonly string[], nth: number, selector: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].some(name => name !== null && wanted.includes(name)))[nth];
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
-  }, labels, which);
+  }, labels, which, selector);
   let at = await find(), rests = false;
   for (const end = Date.now() + 5_000; !rests && Date.now() < end;) {
     await sleep(60);
@@ -61,8 +61,10 @@ const mode = (session: OrbitAppSession, now: "preview" | "source") => session.ho
   await new Promise(done => setTimeout(done, 400));
 }, now);
 /** Selects as a mouse does: from the first of these words as they are drawn to the end of the last. */
-const drag = (session: OrbitAppSession, first: string, last: string) => session.host.eval((from: string, to: string) => {
-  const root = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view.previewMode.containerEl as HTMLElement, walker = document.createTreeWalker(root, 4), range = document.createRange();
+const drag = (session: OrbitAppSession, first: string, last: string) => session.host.eval(async (from: string, to: string) => {
+  const root = (globalThis as any).app.workspace.activeLeaf.view.previewMode.containerEl as HTMLElement;
+  for (const end = Date.now() + 3_000; Date.now() < end && (!root.textContent?.includes(from) || !root.textContent.includes(to)); ) await new Promise(done => setTimeout(done, 50));
+  const walker = document.createTreeWalker(root, 4), range = document.createRange();
   let begun = false;
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     if (!begun && node.data.includes(from)) { range.setStart(node, node.data.indexOf(from)); begun = true; }
@@ -78,6 +80,7 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
   await mkdir(shots, { recursive: true });
   const { cdp } = session.host;
   const draft = name === "1-writing";
+  await cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
   const sizes = [[1100, 800], [360, 800], ...draft ? [[390, 844], [620, 800], [820, 1180], [1180, 820]] : []] as const;
   for (const [width, height] of sizes) for (const look of ["light", "dark"]) {
     const touch = width === 390 || width === 820 || width === 1180;
@@ -94,7 +97,7 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
       }, ADD);
       assert.ok(reachable, `Add another passage must be reachable at ${width} px`);
     }
-    if (draft || width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of ${width} px`);
+    if (draft || width === 360) await until(session, `${name}: nothing stands outside of ${width} px`, now => !now.sideways);
     const { data } = await cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
     await writeFile(join(shots, `${name}-${width}-${look}.png`), Buffer.from(data, "base64"));
   }
@@ -124,12 +127,23 @@ async function run(): Promise<void> {
     await picture(session, "1-writing");
     await session.host.type("These two belong together");
     await send(session);
+    await until(session, "the first comment", now => now.entries === 1);
+    const atRest = await session.host.eval(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const actions = [...dialog.querySelectorAll<HTMLElement>("button, [role=button]")].filter(el =>
+        !el.closest("[data-entry], .orbit-dialog-head") && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+      return actions.map(el => el.getAttribute("aria-label") ?? el.innerText);
+    });
+    assert.ok(atRest.length <= 4, "at most four discussion actions at rest: " + JSON.stringify(atRest));
+    await picture(session, "2-rest");
+    await press(session, ["2 passages", "2 处原文"]);
     const thread = await until(session, "the thread shows both passages", now => now.entries === 1 && now.passages.length === 2 && now.passages.every(({ note }) => !note));
     assert.equal(thread.sideways, 0);
     await picture(session, "2-thread");
     assert.equal((await session.readVaultFile(NOTE)).sha256, sha256Of(Buffer.from(BODY)), "the note is as it was");
 
-    await press(session, ADD);
+    await press(session, ["更多操作", "More actions"], 0, ".orbit-action-row button");
+    await press(session, ADD, 0, '[role="menu"] [role="menuitem"]');
     await until(session, "the box steps aside", now => !now.open);
     await selectWords(session, ["before *noon*"]);
     await picture(session, "3-select-another");
@@ -153,7 +167,7 @@ async function run(): Promise<void> {
     await sleep(500);
     await command(session);
     await until(session, "the note lists its thread", now => now.text.includes("These two belong together"));
-    await press(session, ["These two belong together"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     const later = await until(session, "each passage tells for itself what became of it", now => now.passages.length === 3 && now.passages[2]!.lost && now.passages[0]!.note !== "");
     assert.equal(later.passages[0]!.lost, false, JSON.stringify(later.passages));
     assert.equal(later.passages[1]!.note, "", "the untouched one says nothing");
@@ -213,8 +227,8 @@ async function run(): Promise<void> {
     await send(session);
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
-    await press(session, ["回到这篇笔记的全部讨论", "All threads on this note"]);
-    await press(session, ["These two belong together"]);
+    await press(session, ["全部讨论", "All threads"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");
   } catch (error) {
@@ -236,12 +250,13 @@ async function recovery(): Promise<void> {
     await selectWords(session, ["The fee"]);
     await command(session);
     await until(session, "empty passage draft", now => now.ready && now.passages.length === 1);
-    await close();
     const selections = () => session.host.eval(() => {
-      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
-      const rows = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.selections");
-      return [...orbit.me.all(rows)].length;
+      const app = (globalThis as any).app;
+      const { orbit } = app.plugins.plugins.orbit.running;
+      return app.loadLocalStorage(`orbit-ui:comment.selections:${orbit.me.me}`)?.length ?? 0;
     });
+    assert.equal(await selections(), 1, "the window keeps the passage on this device");
+    await close();
     for (const end = Date.now() + 3_000; Date.now() < end && await selections(); ) await sleep(50);
     assert.equal(await selections(), 0, "closing without writing leaves no row");
     await mode(session, "preview");
@@ -342,13 +357,18 @@ async function recovery(): Promise<void> {
     await session.launch({ enableOrbit: true });
     await openNote(session);
     assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+    await session.host.eval(async (folder: string) => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } });
+      await orbit.still();
+    }, NOTE.split("/")[0]!);
     await command(session);
     await until(session, "private note still lists old threads", now => now.text.includes("Before the team"));
-    await press(session, ["Before the team"]);
+    await press(session, ["Before the team"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "old thread", now => now.entries === 1 && now.passages.length === 1);
     await picture(session, "private");
     const privatePage = await seen(session);
-    if (!/私密笔记|Private notes/.test(privatePage.text) || await session.host.eval((labels: readonly string[]) => [...document.querySelectorAll('[role="dialog"] button')].some(b => labels.includes(b.getAttribute("aria-label") ?? "") || labels.includes(b.textContent!.trim())), [...AGAIN, ...ADD])) failures.push("private thread still offers changes or gives no reason: " + privatePage.text);
+    if (!/仍在共享记录里.*只保存在这台设备上|still shared.*stay on this device/s.test(privatePage.text) || await session.host.eval((labels: readonly string[]) => [...document.querySelectorAll('[role="dialog"] button')].some(b => labels.includes(b.getAttribute("aria-label") ?? "") || labels.includes(b.textContent!.trim())), [...AGAIN, ...ADD])) failures.push("private thread still offers changes or gives no reason: " + privatePage.text);
     assert.deepEqual(failures, []);
   } catch (error) {
     console.error(await seen(session));

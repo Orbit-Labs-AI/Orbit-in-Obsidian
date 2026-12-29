@@ -30,6 +30,8 @@ The model receives only the question and earlier exchanges from this chat. **New
 
 Other confirmed devices see this device's name (changed with **Rename**), its comparison code, and the agents under **Agents here** that accept requests. Once another confirmed device allows an agent, that agent appears under **Agents on your other devices**.
 
+The first steps above the guide therefore begin with your own name. The others see it beside your tasks and comments. The step after it opens the sync page, where you see whether your changes reach the others.
+
 For earlier records or records written before this device got a new code, **I wrote that**, **Not me**, and **Take it back** change only the displayed name on those records and give no rights.
 
 Every device that syncs the vault holds a copy of the vault's files, so removing a device in Orbit stops agent requests without removing its files. To stop that device from reading or syncing new files, revoke its access in your Obsidian account or GitHub.

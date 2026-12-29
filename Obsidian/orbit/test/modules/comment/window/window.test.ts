@@ -5,10 +5,11 @@ import {
   type ThreadKey,
 } from "../../../../src/contracts/comment.ts";
 import type { FieldsService } from "../../../../src/contracts/editor.ts";
-import { createTask, deleteTask, tasks, type TaskKey } from "../../../../src/contracts/task.ts";
+import { createTask, deleteTask, tasks } from "../../../../src/contracts/task.ts";
 import { Refusal, type Key, type Module } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
-import { readThread, taskBarrier, type CommentIdentity } from "../../../../src/modules/comment/rules.ts";
+import { readThread, type CommentIdentity } from "../../../../src/modules/comment/rules.ts";
+import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import type { TargetPrivacy } from "../../../../src/shared/privacy.ts";
 import { state } from "../../../../src/ui/component.ts";
@@ -97,6 +98,7 @@ function mountWindow(
     choose: async () => {},
     show: async () => {},
     release: () => {},
+    picks: selectionsFor(host.keep, stay, () => "shared", (a, b) => a === b),
     snapshot: async () => null,
     versionOf: async () => null,
     ...overrides,
@@ -204,7 +206,7 @@ test("returned thread shows quiet KeptAfterDelete line with Delete press, deleti
       await settle(world, dom);
       forceChanged = false;
 
-      await win2.clickButton("More actions", win2.root);
+      await win2.clickButton("More actions", win2.root.querySelector(".orbit-action-row")!);
       await win2.clickButton("Delete thread");
       assert.equal(dom.win.document.querySelector('[role="alertdialog"]'), null, "deleting a whole thread asks no confirmation");
       assert.match(dom.win.document.body.textContent!, /Undo/);
@@ -282,19 +284,7 @@ test("read-only task offers no refused exits and Back names the task when opened
   const commentMod: Module = {
     of: commentModule,
     load: async () => ({
-      default: createCommentModule({
-        privacy: (target, eye) => {
-          if (target.startsWith("task:")) {
-            const reason = taskBarrier(device.orbit.me.workspace, target as TaskKey, eye.get(tasks, target as TaskKey));
-            if (reason) throw new Refusal("private", reason);
-          }
-          return "shared" as const;
-        },
-        checkTask: (key, look) => {
-          const reason = taskBarrier(device.orbit.me.workspace, key, look.get(tasks, key));
-          if (reason) throw new Refusal("private", reason);
-        },
-      }),
+      default: createCommentModule(),
     }),
   };
   const device = new Device(world, [...taskModules, commentMod], "me");
@@ -318,10 +308,10 @@ test("read-only task offers no refused exits and Back names the task when opened
     const standalone = mountWindow(world, dom, device, { thread: tLive.thread });
     try {
       await settle(world, dom);
-      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "All threads on Count the boats"));
+      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "All threads"));
       (dom.host.language as ReturnType<typeof state<string>>).value = "zh";
       await settle(world, dom);
-      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "回到“Count the boats”的全部讨论"));
+      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "全部讨论"));
       (dom.host.language as ReturnType<typeof state<string>>).value = "en";
       await settle(world, dom);
     } finally {
@@ -343,8 +333,7 @@ test("read-only task offers no refused exits and Back names the task when opened
     try {
       await settle(world, dom);
       const labels = [...deletedLive.root.querySelectorAll("button")].map(b => b.textContent?.trim() || b.getAttribute("aria-label"));
-      assert.ok(labels.includes("All threads on this task"), "standalone Back on deleted task names the task, not a note");
-      assert.equal(labels.includes("All threads on this note"), false);
+      assert.ok(labels.includes("All threads"), "the way to all threads says the same for a task as for a note");
       for (const forbidden of ["Restore", "Restore thread", "Keep it", "Resolve", "Reopen", "Delete comment", "Delete thread"]) {
         assert.equal(labels.includes(forbidden), false, "read-only task must not offer " + forbidden);
       }

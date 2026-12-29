@@ -3,6 +3,7 @@ import { component } from "../../component.ts";
 import { Icon } from "../../icon.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
+import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import type { Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 
@@ -35,7 +36,7 @@ export const EmptyState = component({
     exits: s.optional(s.own<readonly EmptyExit[]>()),
     announce: s.preset(s.flag(), false),
   },
-  words: {},
+  words: { how: ["怎么用", "How this works"] },
   role: "region",
   keys: [{ press: "Tab", does: ["移到退路按钮", "Moves to the exit buttons"] }],
   states: {
@@ -49,19 +50,29 @@ export const EmptyState = component({
   },
 }, ui => ({ reason, detail, icon, kind, density, primary, exits, announce }) => {
   const glyph = icon ?? FALLBACK_ICON[kind];
-  const quiet = exits?.slice(0, 2) ?? [];
-  const hasActions = Boolean(primary) || quiet.length > 0;
+  const baseQuiet = exits?.slice(0, primary ? 2 : 3) ?? [];
   const note = detail ?? primary?.blocked;
-  return createElement("div", {
-    ...ui.at(undefined, { kind, density }),
-    role: announce ? "status" : "region",
-    "aria-live": announce ? "polite" : undefined,
-    "aria-labelledby": ui.id("reason"),
-  },
-  glyph && createElement("span", ui.at("icon"), createElement(Icon, { name: glyph })),
-  createElement("p", { ...ui.at("reason"), id: ui.id("reason") }, ui.say(reason)),
-  note && createElement("p", ui.at("detail"), ui.say(note)),
-  hasActions && createElement("div", ui.at("exits"),
-    primary && createElement(Button, { label: primary.label, tone: kind === "empty" ? "main" : "quiet", icon: primary.icon, blocked: primary.blocked, onPress: primary.onPress }),
-    quiet.map((exit, index) => createElement(Button, { key: index, label: exit.label, tone: "quiet", icon: exit.icon, blocked: exit.blocked, onPress: exit.onPress }))));
+  return createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
+    const guide = ui.host.guide;
+    const existing = (primary ? 1 : 0) + baseQuiet.length;
+    const help = density === "page" && kind === "empty" && surface?.kind === "view" && existing < 3 && guide
+      ? guide.find(surface.features)
+      : null;
+    const quiet = help
+      ? [...baseQuiet, { label: ui.words("how"), onPress: from => guide!.open({ page: help.page, section: help.section }, from.event) } satisfies EmptyExit]
+      : baseQuiet;
+    const hasActions = Boolean(primary) || quiet.length > 0;
+    return createElement("div", {
+      ...ui.at(undefined, { kind, density }),
+      role: announce ? "status" : "region",
+      "aria-live": announce ? "polite" : undefined,
+      "aria-labelledby": ui.id("reason"),
+    },
+    glyph && createElement("span", ui.at("icon"), createElement(Icon, { name: glyph })),
+    createElement("p", { ...ui.at("reason"), id: ui.id("reason") }, ui.say(reason)),
+    note && createElement("p", ui.at("detail"), ui.say(note)),
+    hasActions && createElement("div", ui.at("exits"),
+      primary && createElement(Button, { label: primary.label, tone: kind === "empty" ? "main" : "quiet", icon: primary.icon, blocked: primary.blocked, onPress: primary.onPress }),
+      quiet.map((exit, index) => createElement(Button, { key: index, label: exit.label, tone: "quiet", icon: exit.icon, blocked: exit.blocked, onPress: exit.onPress }))));
+  });
 });

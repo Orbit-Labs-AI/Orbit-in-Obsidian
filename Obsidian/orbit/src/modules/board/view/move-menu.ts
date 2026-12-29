@@ -10,6 +10,13 @@ const words = {
   swimlane: ["泳道", "Swimlane"],
 } as const satisfies Record<string, Words>
 
+export function moveTargets(board: Board, row: Row, parent: boolean): readonly Row[] {
+  return (board.shown.value?.rows ?? []).filter((one): one is Row =>
+    one.kind === "item" && !one.context && one.id !== row.id && one.item.status !== "archived"
+    && !(parent && !row.item.row.$.private && one.item.row.$.private)
+  )
+}
+
 function choose(board: Board, row: Row, moves: Moves<Row>, parent: boolean): Opens {
   const label = parent ? words.parent : words.place, query = state("")
   return popover({ title: label, head: "heard", draw: close => {
@@ -23,8 +30,7 @@ function choose(board: Board, row: Row, moves: Moves<Row>, parent: boolean): Ope
         const id = String(head.value ?? "")
         add("end:" + id, fill(words.last, { title: head.label }), { at: "group", id, end: true })
       }
-      for (const one of shown?.rows ?? []) {
-        if (one.kind !== "item" || one.context || one.id === row.id || one.item.status === "archived") continue
+      for (const one of moveTargets(board, row, parent)) {
         if (parent) add(one.key, asWritten(one.item.title), { at: "onto", id: one.key })
         else {
           const { title } = one.item

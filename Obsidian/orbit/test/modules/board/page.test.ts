@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict"
 import { after, before, describe, test } from "node:test"
-import { assertLocalBudget } from "../../kit/timing.ts"
+import { assertSteps } from "../../kit/steps.ts"
 import type { BoardView } from "../../../src/contracts/board.ts"
 import { openChrome } from "../../ui/kit/chrome.ts"
 import type { Screen } from "../../ui/kit/screen.ts"
@@ -20,6 +20,15 @@ before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]
 after(() => { chrome?.close(); files?.close() })
 
 const LINE = ".orbit-list-line, .orbit-table-line, .orbit-columns-entry"
+const SEARCHES = ["s", "sh", "shi", "ship", "shi", "sh", "t", "ti", "tid", "tide", ""]
+const typeInSearch = async (searches: readonly string[]) => {
+  const input = document.querySelector("input")!, set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  for (const typed of searches) {
+    set.call(input, typed)
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }))
+    await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
+  }
+}
 const lineOf = (id: string) => `[data-id="${id}"]`
 async function stand({ data = "solo", view, team, guests, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
   const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...guests && { guests: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
@@ -936,19 +945,9 @@ describe("measured alone, when no other page takes the processor", () => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
     await page.search()
-    const took = await page.screen.run(async () => {
-      const input = document.querySelector("input")!, all: number[] = [], set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-      for (const typed of ["s", "sh", "shi", "ship", "shi", "sh", "t", "ti", "tid", "tide", ""]) {
-        const began = performance.now()
-        set.call(input, typed)
-        input.dispatchEvent(new InputEvent("input", { bubbles: true }))
-        await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
-        all.push(performance.now() - began)
-      }
-      return all.sort((a, b) => a - b).map(Math.round)
-    })
-    console.log("a key in the search, until it is drawn, ms:", took.join(" "), "· elements", elements)
-    assertLocalBudget(t, took[5]!, 50, "median search keystroke in 2,000-task list", { inclusive: true })
+    const steps = await page.screen.countSteps()
+    await page.screen.run(typeInSearch, SEARCHES)
+    assertSteps(t, await steps() / SEARCHES.length, 50_000, "a key in the search of a list of 2,000 tasks")
     await page.screen.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     const drawn = await page.screen.run(async () => {
       const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")], present = new Set(rows().map(row => row.dataset["id"]!)), [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === key)![0], touched = new Set<string>()
@@ -967,19 +966,9 @@ describe("measured alone, when no other page takes the processor", () => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
     await page.search()
-    const took = await page.screen.run(async () => {
-      const input = document.querySelector("input")!, all: number[] = [], set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-      for (const typed of ["s", "sh", "shi", "ship", "shi", "sh", "t", "ti", "tid", "tide", ""]) {
-        const began = performance.now()
-        set.call(input, typed)
-        input.dispatchEvent(new InputEvent("input", { bubbles: true }))
-        await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
-        all.push(performance.now() - began)
-      }
-      return all.sort((a, b) => a - b).map(Math.round)
-    })
-    console.log("table search ms (2,000 tasks):", took.join(" "), "· elements", elements)
-    assertLocalBudget(t, took[5]!, 50, "median search keystroke in 2,000-task table", { inclusive: true })
+    const steps = await page.screen.countSteps()
+    await page.screen.run(typeInSearch, SEARCHES)
+    assertSteps(t, await steps() / SEARCHES.length, 55_000, "a key in the search of a table of 2,000 tasks")
     await page.screen.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     const drawn = await page.screen.run(async () => {
       const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")], present = new Set(rows().map(row => row.dataset["id"]!)), [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === key)![0], touched = new Set<string>()

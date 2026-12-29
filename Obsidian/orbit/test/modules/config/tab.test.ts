@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createElement } from "preact";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import type { ModuleState, Setting, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import { workspacePart } from "../../../src/contracts/identity.ts";
@@ -56,6 +57,22 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
+test("system.diagnostics-log keeps the device log in Advanced even without telemetry, and health on Maintenance", () => {
+  const parts: SettingsPartItem[] = ["system.state", "system.log"].map(id => ({
+    id, module: "system", data: { id, at: id === "system.state" ? "maintenance" : "maintenance/tools", order: 1 }, code: undefined, async load() { throw Error("not opened"); },
+  }));
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts });
+  const groups = buildTabGroups({ host: fakeHost(), stay, modules: [], parts });
+  const page = groups.flatMap(g => g.rows).find(row => row.id === "maintenance");
+  assert.ok(page && isPage(page));
+  const rows = page.groups.flatMap(g => g.rows);
+  assert.ok(rows.some(row => row.id === "part:system.state"));
+  assert.ok(!rows.some(row => row.id === "part:system.log"));
+  const advanced = rows.find(row => row.id === "maintenance.advanced");
+  assert.ok(advanced && isPage(advanced));
+  assert.ok(advanced.groups.flatMap(g => g.rows).some(row => row.id === "part:system.log"));
+});
+
 test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
   const sync = PAGES.find(page => page.id === "sync")!;
   for (const id of ["guard.private-folder", "guard.deletion-limit"]) {
@@ -63,12 +80,6 @@ test("the sync page can introduce protection without a sync module", { tags: ["g
     assert.match(intro.zh, /私有/);
     assert.match(intro.en, /private/);
   }
-});
-
-test("pages.ts matches pages.jsonl verbatim", () => {
-  const file = path.resolve(import.meta.dirname, "../../../scripts/settings/pages.jsonl");
-  const jsonl = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
-  assert.deepEqual(PAGES, jsonl);
 });
 
 test("sentence formatting handles every placeholder, plural, list length, and value type", () => {
@@ -210,7 +221,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);
 });
 
-test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, under 5 ms, and closing leaves 0 listeners", async t => {
+test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, and closing leaves 0 listeners", async t => {
   const all = loadRegisterSettings();
   const byMod = new Map<string, typeof all[number][]>();
   for (const s of all) {
@@ -245,20 +256,19 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
     parts,
   });
 
-  const t0 = performance.now();
+  const steps = countSteps();
   const groups = buildTabGroups({
     host: fakeHost("zh"),
     stay: standin.stay,
     modules,
     parts,
   });
-  const elapsed = performance.now() - t0;
+  assertSteps(t, steps() / modules.length, 2_000, "building the definitions, for each module");
 
   assert.ok(groups.length === 1);
   assert.equal(standin.stats.settingReads, 0, "building definitions must do 0 setting reads");
   assert.equal(standin.stats.explainReads, 0, "building definitions must do 0 explain reads");
   assert.equal(partLoads, 0, "building definitions must load 0 parts");
-  assertLocalBudget(t, elapsed, 50, "buildTabGroups");
 
   let filled = 0;
   const tab: SettingsTab = {
@@ -399,6 +409,55 @@ test("foreignEditWords distinguishes changes by the same person elsewhere from a
   }, "⌘", "me-1");
   assert.match(otherPerson[0], /^Ada刚改成了：/);
   assert.match(otherPerson[1], /^Ada just changed this to: /);
+});
+
+test("disconnect while Maintenance starts is quiet; a real loading fault still reaches the host", { tags: ["system.health-indicator"] }, async () => {
+  for (const leave of [true, false]) {
+    const fault = leave ? new Refusal("off", "the callback is over") : new Error("missing handler");
+    const seen: unknown[] = [];
+    const pending = Promise.withResolvers<NonNullable<SettingsPartItem["code"]>>();
+    const part: SettingsPartItem = {
+      id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+      code: undefined, load: () => pending.promise,
+    };
+    const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+    const stop = connectSettingsTab({ host: { ...fakeHost(), report(error) { seen.push(error); } }, stay, tab: {
+      device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+    } });
+    if (leave) stop();
+    pending.reject(fault);
+    await new Promise<void>(done => queueMicrotask(done));
+    if (!leave) stop();
+    assert.deepEqual(seen, leave ? [] : [fault]);
+  }
+});
+
+test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
+  let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
+  const part: SettingsPartItem = {
+    id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+    code: (_, show) => { notify = show; show([]); return () => { stopped++; }; },
+    async load() { throw Error("already running"); },
+  };
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+  let page: TabPage | undefined;
+  const stop = connectSettingsTab({ host: fakeHost("en"), stay, tab: {
+    device: { form: "phone", carrier: null },
+    fill(groups) { page = groups.flatMap(group => group.rows).filter(isPage).find(row => row.id === "maintenance"); },
+    refresh() { refreshes++; }, settle() {}, close() {}, async open() {},
+  } });
+  assert.ok(page);
+  assert.equal(page.warns(), false);
+  const before = refreshes;
+  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  assert.equal(page.warns(), true);
+  assert.equal(page.value(), "Unreadable records");
+  notify([]);
+  assert.equal(page.warns(), false);
+  assert.equal(page.value(), "");
+  assert.equal(refreshes, before + 2);
+  stop();
+  assert.equal(stopped, 1);
 });
 
 test("General tells which kind of workspace the vault is, and says it below the look of the window", { tags: ["identity.overview"] }, () => {

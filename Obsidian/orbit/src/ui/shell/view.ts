@@ -201,6 +201,7 @@ async function show({ workspace }: App, leaf: WorkspaceLeaf, declared: Declared,
 async function bringForward(workspace: App["workspace"], leaf: WorkspaceLeaf) {
   await workspace.revealLeaf(leaf);
   workspace.setActiveLeaf(leaf, { focus: true });
+  leaf.getContainer().win.focus();
   if (splitOf(leaf, workspace)) leaf.view.containerEl.querySelector<HTMLElement>("[data-first]")?.focus();
 }
 
@@ -209,6 +210,10 @@ const revealing = new WeakMap<App, Map<string, Promise<void>>>();
 
 async function revealNow(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
   const { workspace } = app, side = dataOf(declared).place, open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
+  if (declared.what.id === "system.guide-view" && workspace.containerEl?.ownerDocument?.querySelector(".modal.mod-settings")) {
+    const host: App & { setting?: { close?(): void } } = app;
+    host.setting?.close?.();
+  }
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
   const resume = dataOf(declared).localInput && same(input, {});
   const [known] = open.filter(leaf => resume || same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));

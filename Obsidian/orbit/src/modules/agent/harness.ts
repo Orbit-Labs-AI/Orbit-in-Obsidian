@@ -4,7 +4,7 @@ import type { ProcessHandle, ProcessOpenCommand } from "../../contracts/services
 import type { Door } from "./orbit-bridge.ts";
 
 /** `model` and `thinking` are null where the program follows its own settings. `door`: the way into Orbit that was opened for this run alone. */
-export interface Launch { readonly kind: ProgramKind; readonly executable: string; readonly model: string | null; readonly thinking: string | null; readonly door?: Door | undefined }
+export interface Launch { readonly kind: ProgramKind; readonly executable: string; readonly folder?: string; readonly model: string | null; readonly thinking: string | null; readonly door?: Door | undefined }
 
 /** `offers`: the models that the program names itself, for the next question. `text` is the whole answer as far as it has come. `answered` and `failed` are the last word, whatever the process does afterwards. */
 export type Said =

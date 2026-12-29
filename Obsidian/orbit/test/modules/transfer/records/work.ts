@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
+import { projects } from "../../../../src/contracts/project.ts";
 import { tasks } from "../../../../src/contracts/task.ts";
 import { contract, implement, operation, shape, type Setup } from "../../../../src/kernel/index.ts";
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
@@ -19,7 +20,7 @@ export async function setup(store: string, world = new World(), person = "keeper
     const readers = Promise.withResolvers<readonly OldKind[]>();
     context.items(oldKinds, items => readers.resolve(Promise.all(items.map(item => item.load()))));
     return { operations: { read: { async run(_, turn) {
-      const kinds = await readers.promise;
+      const kinds = (await readers.promise).filter(kind => kind.writer.of === tasks || kind.writer.of === projects);
       assert.ok(kinds.some(kind => kind.writer.of === tasks), "the task owner must contribute its reader");
       result = await recordMigrator(host, turn, reverse ? kinds.toReversed() : kinds)(request);
     } } } };

@@ -12,18 +12,18 @@ Open the **Inbox** whenever you want to check what needs your attention.
 - On the board's **Today** view, press the waiting-count button to open the **Inbox**.
 - When an agent calls to open the **Inbox**, Orbit shows **Your agent wants to show you the inbox** with an **Open the inbox** button instead of opening it unasked.
 
-The **Inbox** opens in the right sidebar with two views, **Waiting** and **Put away**. Entries are grouped under collapsible headings; select a heading (or press ArrowLeft and ArrowRight on it) to collapse or expand it.
+The **Inbox** opens in the right sidebar with two views, **Waiting** and **Put away**. All entries stand in one list: what is due first comes first, and what has no date follows by how long it has waited. Each row has its title, below it who asks you for what (for a comment, the note it stands in), and at the right end the day it is due or has waited since. A small dot marks what you have not read yet. Point at a row to see more about it and what you can do with it.
 
 ## What stands there, and when it goes
 
-Each entry belongs to one group and leaves by itself once the underlying matter is done.
+These matters stand in the list, and each leaves by itself once it is done.
 
-- **To accept** lists tasks submitted for your acceptance (for example, by an agent) until you accept them.
-- **To review** lists notes whose review state is **Needs review**, **Revised, ready for re-review**, or **Approved, changed since** until you approve, request changes, or withdraw the review.
-- **To answer** lists unresolved comment threads where someone else (in a personal vault, an agent) wrote the last reply, until you reply or resolve the thread.
-- **Due soon** lists open tasks (neither finished, canceled, nor awaiting acceptance) that are due within three days or overdue. Archived and canceled tasks never appear.
+- To accept: tasks submitted for your acceptance (for example, by an agent) until you accept them.
+- To review: notes whose review state is **Needs review**, **Revised, ready for re-review**, or **Approved, changed since** until you approve, request changes, or withdraw the review.
+- To answer: unresolved comment threads where someone else (in a personal vault, an agent) wrote the last reply, until you reply or resolve the thread.
+- Due soon: open tasks (neither finished, canceled, nor awaiting acceptance) that are due within three days or overdue. Archived and canceled tasks never appear.
 
-The board's waiting count leaves out **Due soon** entries because they already stand on the board. A new reply, another submission, a new review round or edited note, a changed due date, or a due task turning overdue begins a new round and brings the entry back unread, even if you had put it away.
+The board's waiting count leaves out entries that are due soon because they already stand on the board. A new reply, another submission, a new review round or edited note, a changed due date, or a due task turning overdue begins a new round and brings the entry back unread, even if you had put it away.
 
 ## Do it right there
 

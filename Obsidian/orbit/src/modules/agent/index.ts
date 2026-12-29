@@ -15,6 +15,7 @@ import { drawPrograms } from "./programs-view.ts";
 import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
+import { starting } from "./consent.ts";
 import { createAgentEraseCopy } from "./erase-copy.ts";
 import { passageAt, wordsOf } from "./note.ts";
 import { once } from "./once.ts";
@@ -40,11 +41,11 @@ export default implement(agentModule, async context => {
       admit(request, context.me, runs.session, context.now(), eye, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
       return { terms: await runs.terms(request, eye.signal, permit), permit, request };
     },
-    do(tx: Tx, _input: Input, { terms, permit, request }: { terms: Terms; permit?: Permit; request: NewRequest }) {
+    do(tx: Tx, _input: Input, { terms, permit, request }: { terms: Terms; permit?: Permit | undefined; request: NewRequest }, agreed = false) {
       const { ask, until } = request;
       admit(request, context.me, runs.session, Date.parse(tx.now), tx, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
       tx.create(requests, {
-        agent: ask.to.agent, state: "waiting", on: itemsOf(request), to: targetOf(ask), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
+        agent: ask.to.agent, state: "waiting", on: itemsOf(request), to: targetOf(ask), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit, agreed),
         ...permit && { from: permit.from },
       }, { key: ask.request });
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
@@ -70,7 +71,7 @@ export default implement(agentModule, async context => {
   const known = new Programs(context), starts = new Starts(), parts = { programs: known, answers, starts };
   return {
     gives: {
-      "agent.programs": drawPrograms,
+      "agent.programs": drawPrograms(known),
       "agent.erase-copies": createAgentEraseCopy(context),
       "agent.rules": drawBounds,
       "agent.swarm": drawSwarm(() => context.use(screens).host),
@@ -102,7 +103,7 @@ export default implement(agentModule, async context => {
         else if (row?.state === "failed" || row?.state === "publishing") tx.change(requests, request, { state: "answered", why: null, answer });
       },
       listPrograms: (_input, eye) => ({ canRunHere: known.canRunHere, note: known.canRunHere ? null : crewRefusals["desktop-only"], programs: [...known.list(eye)] }),
-      scanPrograms: { look: ({ kinds }, eye) => known.check(kinds, eye), do: (tx, _input, found) => ({ programs: [...known.keep(tx, found)] }) },
+      scanPrograms: { look: ({ kinds, pi }, eye) => known.check(kinds, eye, pi), do: (tx, _input, found) => ({ programs: [...known.keep(tx, found)] }) },
       connectProgram(tx, input) { known.connect(tx, input); },
       disconnectProgram(tx, { kind }) { known.disconnect(tx, kind); },
       askProgram: { run: ({ run }) => starts.begin(run) },
@@ -161,6 +162,7 @@ export default implement(agentModule, async context => {
           },
         };
       })(),
+      startRequest: starting(context, accept(false)),
       stopRequest(tx, { request, next }) {
         if (tx.by.person !== context.me) throw new Refusal("not-trusted", stopRequest.refuses["not-trusted"]);
         const row = tx.get(requests, request);
