@@ -128,7 +128,7 @@ test("export.markdown: a shared attachment in an existing assets folder still ha
   assert.match(out.texts[0]!.text, /assets\/map\.png/);
 });
 
-test("export.markdown: ordinary prose and note names that contain the vault name or a source path leave unchanged", { tags: ["export.markdown"] }, async () => {
+test("export.markdown: ordinary prose and note names that contain the vault name, a source path or a scheme word leave unchanged", { tags: ["export.markdown"] }, async () => {
   const { source, notes } = harbour();
   for (const text of [
     "ForbiddenVault",
@@ -141,6 +141,11 @@ test("export.markdown: ordinary prose and note names that contain the vault name
     "Obsidian: a note about things.",
     "Keep \\\\n as an escape.",
     "See //todo later.",
+    "Set cursor:pointer on the button.",
+    "Label the field app:name in the form.",
+    "Error in file:main.ts line 3.",
+    "Bring the vscode:latest image",
+    "Cite with zotero:key",
   ]) {
     notes.set(root.path, text);
     const out = await makeBundle(source, tools)([root], "Guide", choices, watch);
@@ -155,6 +160,11 @@ test("export.markdown: ordinary prose and note names that contain the vault name
     "file\\:///Users/me/Work",
     "\\\\host\\share",
     "//host/share",
+    "See file:///Users/ann/x.png",
+    "Path is C:/Users/ann",
+    "Run it from /home/ann/work",
+    "obsidian://open?vault=x",
+    "obsidian:open?vault=x",
   ]) {
     notes.set(root.path, text);
     await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch), { code: "unsafe" });

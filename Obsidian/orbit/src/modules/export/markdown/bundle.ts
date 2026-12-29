@@ -78,7 +78,7 @@ interface CheckContext {
 }
 
 const URL_ATTRS_WITH_SET = new Set<string>([...URL_ATTRS, "srcset"]);
-const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>"')\]]/;
+const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>"')\]]*\/|\bobsidian:[^\s<>"')\]]*\?/;
 const BARE_LOCAL_PATH = /(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//m;
 const UNC_PATH = /(?:^|[\s("'=])(?:\\\\|\/\/)[a-z0-9._-]+(?:\\|\/)[^\s\\/"'<>]+/;
 const MD_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_\x60{|}~])/g;
