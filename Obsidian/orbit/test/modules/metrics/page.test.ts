@@ -276,7 +276,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.equal(await page.tile("comments"), null);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector<HTMLElement>('[data-tile="daily"] [role=row]')!.innerText), /评论/);
     assert.match(await page.above(), /暂时无法读取Git历史，已有统计数据保持不变。重试$/);
-    assert.equal(await page.screen.run(() => (document.body.innerText.match(/暂时无法读取Git历史/g) ?? []).length), 1, "it is said once");
+    assert.equal(await page.screen.run(() => (document.body.innerText.replace(/\s+/g, "").match(/暂时无法读取Git历史/g) ?? []).length), 1, "it is said once");
     const words = await page.tile("words");
     await page.screen.run(() => { statistics.breaks(true); });
     await page.until("the error replaces the warning", () => !!document.querySelector('.orbit-alert-bar[role="alert"]'));

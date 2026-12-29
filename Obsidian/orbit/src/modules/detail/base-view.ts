@@ -39,7 +39,7 @@ export const words = {
   anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
   withWords: ["{name}，并写几句…", "{name} with a few words…"], gone: ["现在无法执行这项操作，因为它的状态已有修改。", "This action is no longer available because its state has changed."], moved: ["这一行已有修改，请重新查看。", "This row has changed. Check it again."],
   done: ["{says}，完成 {done} 个", "{says}, {done} done"], allDone: ["{says}，都完成了", "{says}, all done"], counted: ["{name} {n}", "{name} {n}"], more: ["另 {n} 项信息", "{n} more facts"], oneMore: ["另 1 项信息", "1 more fact"], rest: ["其余内容", "Everything else"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
-  advanced: ["更多信息", "More details"], edited: ["编辑完了", "Done editing"], create: ["新建", "Create"], openWhere: ["打开“{title}”", "Open {title}"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
+  advanced: ["更多信息", "More details"], edited: ["编辑完了", "Done editing"], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], where: ["所属位置", "Location"], out: ["移出“{title}”", "Take it out of {title}"],
   unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versionsTitle: ["{name}有两个版本", "Two versions of the {name}"], shownHere: ["这里显示的 · {when}", "Shown here · {when}"], otherOne: ["另一个 · {when}", "The other one · {when}"],
@@ -628,17 +628,15 @@ export abstract class View {
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }
-  addLines(names: readonly string[], parts: readonly Part[], add: (part: Part, close: CloseSlip) => Child, more: readonly MenuLine[] = []): readonly MenuLine[] {
-    return [...names.filter(name => this.offers(name, parts)).map((name): MenuLine => {
-      const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), itemLabel = part?.data.add ? pair(part.data.name) : this.nameOf(name);
-      if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : itemLabel, onPress: () => this.begin(name) };
-      return { id: `detail.${name}`, label: itemLabel, onPress: (from: From) => popover({ title: itemLabel, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
-    }), ...more];
-  }
   adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: CloseSlip) => Child, more: readonly MenuLine[] = []): Child {
     if (names.length + more.length === 0) return null;
     const label = this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add;
-    return h(UnfoldingAction, { key: "add", icon: "plus", label, onPress: menu(() => this.addLines(names, parts, add, more)), ...(this.isPhone() && { words: "icon" }) });
+    const onPress = menu(() => [...names.filter(name => this.offers(name, parts)).map(name => {
+      const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), itemLabel = part?.data.add ? pair(part.data.name) : this.nameOf(name);
+      if (part?.data.edit || this.source.data.fields[name]?.in === "text") return { id: `detail.${name}`, label: part?.data.edit ? pair(part.data.edit) : itemLabel, onPress: () => this.begin(name) };
+      return { id: `detail.${name}`, label: itemLabel, onPress: (from: From) => popover({ title: itemLabel, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
+    }), ...more]);
+    return h(UnfoldingAction, { key: "add", icon: "plus", label, onPress, ...(this.isPhone() && { words: "icon" }) });
   }
   begin(_name?: string): void {}
   offers(name: string, parts: readonly Part[]): boolean {
