@@ -51,11 +51,13 @@ async function open(t: TestContext, store: string) {
 test("historical member and weekly folders need matching maps and markers and grant no membership", { tags: ["identity.member-folders","transfer.import-records"] }, async t => {
   const { files, orbit, run, reports } = await open(t, "team-dev23");
   const member = "团队/成员与分工/林微 (@linwei)", weekly = "团队/进展汇报/周报/林微 (@linwei)";
+  files.set("Agent/collaboration/member-folders/linwei.json", files.get("Collaboration/team/folders/linwei.json")!);
   const other = [...files.keys()].find(path => path.includes("(@chenmo)/orbit-member-folder.json"))!;
   files.set(other, Buffer.from(JSON.stringify({ ...JSON.parse(files.get(other)!.toString()), login: "linwei" })));
   await run();
   const row = orbit.me.get(earlierNames, "linwei")!;
   assert.deepEqual([row.own, row.weekly], [member, weekly]);
+  assert.equal(reports.flatMap(report => report.private?.remarks ?? []).some(issue => issue.is === "folder" && issue.path?.includes("linwei")), false);
   const wrong = orbit.me.get(earlierNames, "chenmo")!;
   assert.ok(wrong.own === null || wrong.weekly === null);
   assert.ok(reports.some(report => [...report.remarks, ...report.private?.remarks ?? []].some(issue => issue.is === "folder")));

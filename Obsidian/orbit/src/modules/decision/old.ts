@@ -167,7 +167,7 @@ export const oldDecisions: OldKind<typeof decisions> = {
       const state = oldVersions(events), first = state?.roots[0], last = state?.heads[0];
       const original = () => problem(events[0]!.path, events.map(e => e.text).join("\n"), id);
       if (!first || !last || !state || !UUID.test(id) || state.roots.length !== 1 || state.conflicts.size ||
-        !first.actor || !source.person(first.actor) || !validTime(first.at)) { yield original(); continue; }
+        !first.actor || !source.person(first.actor) || !validTime(first.at) || !validTime(last.at)) { yield original(); continue; }
       const flagsOf = (marks.get(id) ?? []).sort((a, b) => timeOf(a.at) - timeOf(b.at));
       const archived = flagsOf.some(f => f.flag === "archived");
       const extension = flagsOf.findLast(f => f.flag === "extension" && validTime(f.deadline));

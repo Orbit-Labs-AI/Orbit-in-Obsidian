@@ -1,9 +1,9 @@
-import { equal, ok } from "node:assert/strict";
+import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { places } from "../../../src/contracts/access.ts";
 import { passages } from "../../../src/contracts/anchor.ts";
 import { comments, threadOf, threads } from "../../../src/contracts/comment.ts";
-import { decisions } from "../../../src/contracts/decision.ts";
+import { decisions, vote, wordingOf } from "../../../src/contracts/decision.ts";
 import { registeredFiles } from "../../../src/contracts/document.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import { protectedRules } from "../../../src/contracts/guard-team.ts";
@@ -107,6 +107,7 @@ async function openTeamTransfer(
   vaultFiles: Readonly<Record<string, string>>,
   preconfigurePrivateFolder: string | null,
   storage: Readonly<Record<string, string>> = {},
+  kind: "team" | "solo" = "team",
 ) {
   const world = new World();
   const vault = new MemoryVault(vaultFiles);
@@ -116,13 +117,13 @@ async function openTeamTransfer(
   device.setup = (): Setup => ({
     person: "gh-ada",
     language: () => "en",
-    workspace: { kind: "team", name: "TeamVault" },
+    workspace: { kind, name: "TestVault" },
     environment: { device: "computer", role: "maintainer" },
     services: [
       offer(files, { for: () => vault }),
       offer(surroundings, { ...hostDevice({ isPhone: false }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: "git" }),
       offer(transport, road),
-      ...legacyVault(app, () => ({ me: "gh-ada", team: true })),
+      ...legacyVault(app, () => ({ me: "gh-ada", team: kind === "team" })),
     ],
   });
   const orbit = await device.open();
@@ -268,11 +269,66 @@ test("transfer.start must import protection.json before prepare() and early writ
   );
 });
 
+test("transfer.start keeps a colleague's vote, an administrative close, a different owner's outcome and the owner's purge across retry", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const id = (n: number) => "11111111-1111-4111-8111-" + String(n).padStart(12, "0");
+  const records: Record<string, string> = { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }) };
+  const options = [{ id: "a", label: "Now" }, { id: "b", label: "Later" }];
+  const at = (n: number) => `2026-09-01T12:0${n}:00Z`;
+  const add = (n: number, item: number, actor: string, patch: object, parents: string[] = [], ballot = false) => {
+    records["Collaboration/log/events/" + id(n) + ".json"] = JSON.stringify({
+      schema: 1, id: id(n), actor, at: at(n), parents, patch,
+      entity: ballot ? "ballot" : "decision", entityId: id(item) + (ballot ? "--" + actor : ""),
+    });
+  };
+  add(1, 11, "ada", { owner: "ada", title: "When?", eligible: ["ada", "lin"], options, status: "open" });
+  add(2, 11, "lin", { decisionId: id(11), choices: ["a"] }, [], true);
+  add(3, 11, "ada", { status: "closed", outcome: "a" }, [id(1)]);
+  records["Collaboration/log/admin/" + id(3) + ".json"] = JSON.stringify({ schema: 1, event: id(3), entity: "decision", entityId: id(11), owner: "ada", admin: "carol", at: at(3) });
+  add(4, 12, "lin", { owner: "lin", title: "Next?", options, status: "open" });
+  add(5, 12, "lin", { status: "closed", outcome: "b" }, [id(4)]);
+  add(6, 13, "ada", { owner: "ada", title: "Remove?", options, status: "open" });
+  records["Collaboration/log/purged/" + id(7) + ".json"] = JSON.stringify({ schema: 1, id: id(7), actor: "ada", at: at(7), entities: [["decision", id(13)]] });
+  add(8, 14, "lin", { owner: "lin", title: "Only Lin?", eligible: ["lin"], options, status: "open" });
+  const { orbit, runTransfer, world } = await openTeamTransfer(t, records, "Private");
+  for (let pass = 0; pass < 2; pass++) {
+    await runTransfer();
+    const row = orbit.me.get(decisions, `decision:${id(11)}`)!;
+    deepStrictEqual(row.ballots["gh-lin"]?.[0]?.options, ["a"]);
+    deepStrictEqual(row.outcome?.options, ["a"]);
+    equal(row.$.last.by?.person, "gh-carol");
+    deepStrictEqual(orbit.me.get(decisions, `decision:${id(12)}`)?.outcome?.options, ["b"]);
+    equal(orbit.me.fate(decisions, `decision:${id(13)}`), "deleted");
+  }
+  const decision = `decision:${id(14)}` as const;
+  const restricted = orbit.me.get(decisions, decision)!;
+  const ballot = { decision, wording: wordingOf(restricted), options: ["a"] };
+  await rejects(world.finish(orbit.me.call(vote, ballot, { press: orbit.press(), expect: restricted.$.revision })), { code: "not-a-voter" });
+});
+
+test("transfer.start imports a concluded Personal choice without opening it for a vote", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { value: {}, configurable: true });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else Reflect.deleteProperty(globalThis, "localStorage"); });
+  const id = "33333333-3333-4333-8333-333333333333";
+  const { orbit, runTransfer } = await openTeamTransfer(t, {
+    "Orbit/store.json": JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" }),
+    ["Orbit/data/choices/" + id + ".json"]: JSON.stringify({
+      schema: 1, id, status: "settled", chosenId: "b", title: "When?", options: [{ id: "a", label: "Now" }, { id: "b", label: "Later" }],
+      createdAt: "2026-09-01T12:00:00Z", updatedAt: "2026-09-02T12:00:00Z",
+    }),
+  }, null, {}, "solo");
+  await runTransfer();
+  await runTransfer();
+  deepStrictEqual(orbit.me.get(decisions, `decision:${id}`)?.outcome?.options, ["b"]);
+  equal([...orbit.me.all(decisions)].length, 1);
+});
+
 test("transfer.places legacy stores must not be silently dropped by transfer.retry, legacyVault/source.ts, or hidden behind ready.ts unread=[]", { tags: ["transfer.import-records"] }, async t => {
   const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const bag: Record<string, string> = {
     "risk-vault-orbit-comments-unsent:ada": JSON.stringify([{ id: "u1", text: "Do not lose this unsent comment" }]),
-    "risk-vault-orbit-projects-outbox:ada": JSON.stringify([{ id: "o1", title: "Unsent outbox item" }]),
+    "risk-vault-orbit-projects-outbox:lin:acme/else#14": JSON.stringify([{ title: "Foreign queue" }]),
+    "risk-vault-orbit-projects-outbox:ada:acme/site#12": JSON.stringify([{ id: "o1", title: "Unsent outbox item" }]),
   };
   const fakeStorage = Object.assign(Object.create({
     getItem: (key: string) => Object.hasOwn(bag, key) ? bag[key]! : null,
@@ -314,6 +370,12 @@ test("transfer.places legacy stores must not be silently dropped by transfer.ret
   const retryOut = (await world.finish(orbit.me.call(retry, {}, { press: orbit.press() }))).out;
   const retryTaken = retryOut.things.reduce((sum, item) => sum + item.taken, 0);
   equal(JSON.stringify(retryOut).includes("Do not lose this unsent comment"), false);
+  const saved = () => retryOut.things.flatMap(one => one.left).filter(one => one.what === "orbit-projects-outbox");
+  equal(saved().length, 1);
+  delete bag["risk-vault-orbit-projects-outbox:ada:acme/site#12"];
+  Reflect.deleteProperty(fakeStorage, "risk-vault-orbit-projects-outbox:ada:acme/site#12");
+  const second = (await world.finish(orbit.me.call(retry, {}, { press: orbit.press() }))).out;
+  equal(second.things.flatMap(one => one.left).some(one => one.what === "orbit-projects-outbox"), false);
   const retryLeft = retryOut.things.reduce((sum, item) => sum + item.left.length, 0);
 
   ok(

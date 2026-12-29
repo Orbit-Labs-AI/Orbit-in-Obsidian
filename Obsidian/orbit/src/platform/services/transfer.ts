@@ -78,7 +78,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
         const start = instance.appId + "-";
         if (!key.startsWith(start)) continue;
         const name = key.slice(start.length);
-        const scoped = /^(orbit-comments-unsent|orbit-projects-outbox)(?::([^:]+))?$/.exec(name);
+        const scoped = /^(orbit-comments-unsent|orbit-projects-outbox)(?::([^:]+)(?::.+)?)?$/.exec(name);
         if (scoped) {
           if (scoped[2] === this.login || !this.login && (!scoped[2] || scoped[2] === "me")) found.push({ where: "storage", name: scoped[1]! + ":" });
         } else if (name.startsWith("orbit-projects:" + (this.login ?? "") + ":")) {

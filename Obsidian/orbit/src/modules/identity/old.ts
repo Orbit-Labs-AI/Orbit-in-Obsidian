@@ -30,6 +30,7 @@ export const oldNames: OldKind<typeof earlierNames> = {
       }
     }
     const folders = new Map<string, { own?: string; weekly?: string }>();
+    const matched = new Set<string>();
     const markers = new Map<string, { login: string; token: string; kind: "member" | "weekly" }>();
     for await (const { path, text } of source.files(path => isOldMarker(path) && !source.private(path))) {
       let raw: unknown;
@@ -47,7 +48,7 @@ export const oldNames: OldKind<typeof earlierNames> = {
       if (!plain(raw) || raw.schema !== 1 || raw.login !== login || !GITHUB_LOGIN.test(login) || !plain(raw.folders) || !labels.has(login)) {
         yield folderProblem(path); continue;
       }
-      const found: { own?: string; weekly?: string } = {};
+      const found = folders.get(login) ?? {};
       for (const kind of ["member", "weekly"] as const) {
         const entry = raw.folders[kind];
         if (!plain(entry) || entry.pending || typeof entry.path !== "string" || entry.path.length > 1_000 || !entry.path) {
@@ -57,12 +58,14 @@ export const oldNames: OldKind<typeof earlierNames> = {
         if (!verified || verified.login !== login || verified.kind !== kind || verified.token !== raw.token) {
           yield folderProblem(path); continue;
         }
-        found[kind === "member" ? "own" : "weekly"] = entry.path;
-        markers.delete(marker);
+        const which = kind === "member" ? "own" : "weekly";
+        if (found[which] && found[which] !== entry.path) { yield folderProblem(path); continue; }
+        found[which] = entry.path;
+        matched.add(marker);
       }
       folders.set(login, found);
     }
-    for (const path of markers.keys()) yield folderProblem(path);
+    for (const path of markers.keys()) if (!matched.has(path)) yield folderProblem(path);
     const events = await histories(source, "member");
     for (const id of new Set([...labels.keys(), ...events.keys()])) {
       const record = labels.get(id), group = events.get(id), state = group && oldVersions(group), head = state?.heads[0];
