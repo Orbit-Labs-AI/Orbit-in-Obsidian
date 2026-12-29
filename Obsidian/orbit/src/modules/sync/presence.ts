@@ -1,3 +1,5 @@
+import { recordAccess, type MayChange } from "../../contracts/access.ts";
+import { madeBy } from "../../shared/held.ts";
 import { blocksChanged, noteMoments } from "../../contracts/docmodel.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import type { Guard } from "../../contracts/guard.ts";
@@ -8,6 +10,16 @@ import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { shorten } from "../../shared/old.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { Button, fill, h, screens, state, type Words } from "../../ui/index.ts";
+
+const key = (device: string, agent: string) => digest(JSON.stringify([device, agent]));
+export const mayChangeEditing: MayChange<typeof editing> = (change, by) => {
+  const agent = change.is === "create" ? change.set.agent : change.before.agent;
+  if (agent === undefined || change.key !== key(by.device, agent) || by.agent && agent !== by.agent.id) return recordAccess(false);
+  if (change.is === "create") return recordAccess(true);
+  const { made } = change.before.$;
+  return recordAccess(madeBy(made, by) && made.device === by.device
+    && (change.is !== "change" || change.field !== "agent" || change.new === change.before.agent));
+};
 
 const lifetime = 180_000;
 type Editor = Of<typeof syncPresence.output>["people"][number];
@@ -33,7 +45,6 @@ export function editingPresence(context: Context, guard: () => Guard | null) {
   const pending = new Map<string, Pending>();
   const ui = context.has(screens) ? context.use(screens) : null;
   const visible = (path: string) => /\.md$/i.test(path) && pagePrivacy(context.workspace, path, guard() ?? undefined) === "shared";
-  const key = (device: string, agent: string) => digest(JSON.stringify([device, agent]));
   function refresh() { changed.value = changed.peek() + 1; }
   function expire() {
     context.work.forget("editing");

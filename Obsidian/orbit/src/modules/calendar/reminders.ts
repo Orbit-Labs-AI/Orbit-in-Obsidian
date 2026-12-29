@@ -1,3 +1,5 @@
+import { recordAccess, type MayChange } from "../../contracts/access.ts";
+import { madeBy } from "../../shared/held.ts";
 import { announced, readReminders, sorts, tells, type ReaderKey, type Reminding } from "../../contracts/calendar.ts";
 import { digest, Refusal, type Day, type Eye, type Key, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
@@ -7,6 +9,13 @@ import type { Dates } from "./dates.ts";
 
 const reader = (person: string): ReaderKey => `reader:${digest(person)}`;
 const kind = (one: Reminding) => one.sort === "again" ? "again" : one.stage;
+
+export const mayChangeReminders: MayChange<typeof readReminders> = (change, by) => {
+  const row = change.is === "create" ? change.set : change.before;
+  return recordAccess(row.person === by.person && change.key === reader(by.person)
+    && (change.is === "create" || madeBy(change.before.$.made, by))
+    && (change.is !== "change" || change.field === "read"));
+};
 
 export function totals(rows: readonly Reminding[]) {
   const counts = { overdue: 0, today: 0, soon: 0, again: 0 };

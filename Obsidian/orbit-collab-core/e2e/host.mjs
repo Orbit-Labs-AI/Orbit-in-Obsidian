@@ -560,13 +560,28 @@ export class Host {
     throw new Error(`${this.name}: timed out waiting for ${label} (last: ${JSON.stringify(last)?.slice(0, 300)})`);
   }
   async enablePlugins(ids, { timeout = PLUGIN_LOAD_WAIT_MS } = {}) {
-    const trusted = await this.eval(async () => {
+    const trusted = await this.eval(async waitMs => {
       const plugins = window.app.plugins;
-      const trust = [...document.querySelectorAll('.modal-container button')].find(b => /Trust author/i.test(b.textContent));
-      if (trust) trust.click();
-      else if (!plugins.isEnabled()) await plugins.setEnable(true);
-      return Boolean(trust);
-    });
+      const trustModals = () => [...document.querySelectorAll('.modal-container .modal')]
+        .filter(modal => modal.classList.contains('mod-trust-folder') || [...modal.querySelectorAll('button')].some(button => /Trust author/i.test(button.textContent)));
+      const open = trustModals();
+      for (const modal of open) {
+        const buttons = [...modal.querySelectorAll('button')];
+        const trust = buttons.find(button => /Trust author/i.test(button.textContent) && !button.classList.contains('mod-cancel'))
+          || buttons.find(button => !button.classList.contains('mod-cancel'));
+        if (trust) trust.click();
+      }
+      if (!open.length && !plugins.isEnabled()) await plugins.setEnable(true);
+      if (open.length) {
+        const end = Date.now() + waitMs;
+        while ((trustModals().length > 0 || !plugins.isEnabled()) && Date.now() < end) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (trustModals().length) throw new Error('Trust dialog is still open after clicking its enable button');
+        if (!plugins.isEnabled()) throw new Error('Restricted mode is still on after trusting the vault');
+      }
+      return open.length > 0;
+    }, Math.min(timeout, 15000));
     const settled = await this.waitForPluginLoads(ids, timeout);
     const state = await this.eval(async (ids, settled) => {
       const plugins = window.app.plugins, errors = {};
