@@ -7,14 +7,23 @@ import { modelDoor } from "../../../src/contracts/door.ts";
 import { requests } from "../../../src/contracts/agent.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { workers } from "../../../src/contracts/services.ts";
-import { contract, give, implement, offer, type Key, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, give, implement, offer, pages, type FileInfo, type Files, type Key, type Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import { createFakeWorkers, type FakeWorkerBehavior, type FakeWorkers } from "../../kit/services/workers.ts";
 import { Device } from "../../kit/world/world.ts";
 import { Bench, TASK } from "../agent/bench.ts";
+import type { MemoryPages } from "../docmodel/pages.ts";
 import { doorPart, StandInDoor } from "./door.ts";
 
+function vaultOf(notes: MemoryPages): Files {
+  const info = (path: string): FileInfo => ({ path, bytes: notes.files.get(path)!.length, changed: 1, folder: false });
+  return {
+    all: () => [...notes.files.keys()].map(info), get: path => notes.files.has(path) ? info(path) : undefined,
+    read: async path => notes.files.get(path)!, bytes: async path => new TextEncoder().encode(notes.files.get(path)!),
+    write: async () => false, move: async () => false, trash: async () => {},
+  };
+}
 const packetPart = (packet: () => ContextPacket): Module => {
   const of = contract({ id: "standinpacket", points: [packer], gives: [give(packer, { id: "standinpacket.packet", feature: "context.pack", data: {} })] });
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { "standinpacket.packet": { pack: async () => packet() } } })) }) };
@@ -41,7 +50,7 @@ export class Lab extends Bench {
   crashAt: string | undefined;
   answering!: Answering;
 
-  constructor({ worker, packet, more = [] }: { worker?: FakeWorkerBehavior; packet?: () => ContextPacket; more?: readonly Module[] } = {}) {
+  constructor({ worker, packet, notes, more = [] }: { worker?: FakeWorkerBehavior; packet?: () => ContextPacket; notes?: MemoryPages; more?: readonly Module[] } = {}) {
     const door = new StandInDoor();
     super({ programs: 0, more: [
       { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
@@ -55,7 +64,7 @@ export class Lab extends Bench {
     this.workers.register("alphaino", worker ?? (api => this.#real(api)));
     this.device.setup = () => {
       const base = Device.prototype.setup.call(this.device);
-      return { ...base, services: [...base.services!, offer(workers, this.workers.service)] };
+      return { ...base, services: [...base.services!, offer(workers, this.workers.service), ...notes ? [offer(files, vaultOf(notes)), offer(pages, notes)] : []] };
     };
   }
   #real({ post, onMessage, onTerminate }: Parameters<FakeWorkerBehavior>[0]): void {
