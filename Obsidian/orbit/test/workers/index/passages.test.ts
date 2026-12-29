@@ -376,3 +376,25 @@ test("the bounded top list agrees with an independent full sort across slices an
     assert.deepEqual(last.hits.map(h => h.passageId), ranked.slice(0, 20).map(row => row.id));
   }
 });
+
+test("a list that overflowed narrows a search again once it has shrunk", { tags: ["store.parsed-index"] }, () => {
+  const index = new PassageIndex();
+  const put = (sourceId: string, text: (n: number) => string, count = 100) => index.replace(
+    { sourceId, sequence: 1, revision: "v1", path: `${sourceId}.md` },
+    Array.from({ length: count }, (_, n) => passage(String(n), text(n))),
+  );
+  put("kept", () => "alpha 蓝车", 1);
+  for (let n = 0; n < 41; n++) put(`many-${n}`, () => "alpha 蓝车");
+  for (let n = 0; n < 20; n++) put(`other-${n}`, n => `beta ${n}`);
+  for (let n = 0; n < 41; n++) index.remove(`many-${n}`, 2);
+  for (const literal of ["alpha", "蓝车"]) {
+    const page = finish(index, { literal });
+    assert.equal(page.matched, 1);
+    assert.ok(page.checked <= 256, `${literal}: ${page.checked} rows checked`);
+    assert.deepEqual(page.hits.map(hit => hit.passageId), ["0"]);
+  }
+  put("late", () => "alpha 蓝车", 1);
+  const grown = finish(index, { literal: "alpha" });
+  assert.equal(grown.matched, 2);
+  assert.ok(grown.checked <= 256, `after a new row: ${grown.checked} rows checked`);
+});

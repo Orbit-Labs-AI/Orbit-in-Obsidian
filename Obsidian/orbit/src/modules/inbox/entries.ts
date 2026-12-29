@@ -1,3 +1,4 @@
+import { watchItems } from "../../shared/points.ts";
 import {
   clock, kinds, limits, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
   type Kind, type Listed, type listWaiting, type Waiting, type WaitingSource,
@@ -105,17 +106,13 @@ export const createLeavingFlush = (stay: LeavingStay): LeavingFlush => new Leavi
 
 export class Entries {
   readonly #context: Context;
-  readonly #known = Promise.withResolvers<void>();
-  #sources: readonly Source[] | undefined;
+  readonly #sources;
 
   constructor(context: Context) {
     this.#context = context;
-    context.defer(() => { this.#known.resolve(); });
-    context.items(waiting, (sources, caller) => {
-      const ids = (all: readonly Source[]) => all.map(one => one.id).join(), before = this.#sources;
-      this.#sources = sources;
-      this.#known.resolve();
-      if (before && ids(before) !== ids(sources)) {
+    this.#sources = watchItems<Source, Speaker>(context.signal, tell => context.items(waiting, tell), (sources, before, caller) => {
+      const ids = (all: readonly Source[]) => all.map(one => one.id).join();
+      if (ids(before) !== ids(sources)) {
         context.work.once("inbox.sources", "now", async from => {
           await from.call(ring, { at: new Date(context.now()).toISOString() });
         }, caller);
@@ -131,10 +128,10 @@ export class Entries {
   }
 
   async read(look: Eye) {
-    await this.#known.promise;
+    await this.#sources.ready;
     look.get(clock, theClock);
     const missing: { source: string; why: string }[] = [], here: Listed[] = [], away: Listed[] = [], alone = this.#context.workspace.kind === "solo";
-    const found = await Promise.all((this.#sources ?? []).map(async (source): Promise<readonly [string, Waiting]> => {
+    const found = await Promise.all(this.#sources.now.map(async (source): Promise<readonly [string, Waiting]> => {
       try { return [source.id, await (source.code ?? await source.load()).read(look)]; }
       catch (error) {
         look.signal.throwIfAborted();
