@@ -1100,4 +1100,46 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
     await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
   } },
+  { name: "date field with time or repeat commits a picked day on outside press while Escape still discards it", async run({ screen }) {
+    await screen.run(() => {
+      const due = orbit.state("2026-10-08"), time = orbit.state("09:30"), commits: string[][] = [];
+      Object.assign(window, { df48: { due, time, commits } });
+      orbit.stand("df48", () => orbit.h(orbit.DateField, {
+        label: ["提醒", "Reminder"],
+        value: due,
+        time,
+        today: "2026-10-05",
+        onCommit: (d, t, r) => { commits.push([d, t, r]); },
+      }), "width:360px;padding:16px");
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click(await screen.at('[data-day="2026-10-14"]'));
+    await screen.rest(30);
+    await screen.click({ x: 800, y: 500 });
+    await screen.rest(70);
+    assert.deepEqual(await screen.run(() => {
+      const s = (window as unknown as { df48: { due: { peek(): string }; commits: string[][] } }).df48;
+      return { value: s.due.peek(), commits: s.commits, open: document.querySelectorAll(".orbit-date-field-slip").length };
+    }), { value: "2026-10-14", commits: [["2026-10-14", "09:30", ""]], open: 0 });
+
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click({ x: 800, y: 500 });
+    await screen.rest(70);
+    assert.equal(await screen.run(() => (window as unknown as { df48: { commits: string[][] } }).df48.commits.length), 1, "untouched outside press does not re-commit");
+
+    await screen.click(await screen.at("#df48 .orbit-date-field-trigger"));
+    await screen.rest(70);
+    await screen.click(await screen.at('[data-day="2026-10-20"]'));
+    await screen.rest(30);
+    await screen.key("Escape");
+    await screen.rest(70);
+    assert.deepEqual(await screen.run(() => {
+      const s = (window as unknown as { df48: { due: { peek(): string }; commits: string[][] } }).df48;
+      return { value: s.due.peek(), commits: s.commits.length };
+    }), { value: "2026-10-14", commits: 1 }, "Escape discards the picked day");
+    await screen.run(() => { delete (window as unknown as { df48?: unknown }).df48; });
+  } },
 ];
