@@ -1,10 +1,11 @@
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
-  type CommentPassages, type Said, type Thread,
+  type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
+import type { Place } from "../../contracts/detail.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { countedComments } from "./counted.ts";
@@ -67,6 +68,10 @@ const resolveWindow = (given: CommentOptions["window"]): CommentWindow | undefin
 export function createCommentModule(options: CommentOptions = {}) {
   const same = options.same ?? ((one: Key, other: Key) => one === other);
 
+  const draw: Draw = (screen, stay) => {
+    if (!options.draw) throw new Refusal("off", windowUnavailable);
+    return options.draw(screen, stay);
+  };
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
     const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
@@ -303,9 +308,15 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.counted": countedComments,
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
-      "comment.window": (screen, stay) => {
-        if (!options.draw) throw new Refusal("off", windowUnavailable);
-        return options.draw(screen, stay);
+      "comment.window": draw,
+      comments: {
+        draw(screen, stay) {
+          const { item, at } = screen.input as Place;
+          const comment = at?.startsWith("comments/comment:") ? at.slice("comments/".length) as CommentKey : null;
+          const thread = comment && stay.get(comments, comment)?.thread;
+          const here = thread && stay.get(threads, thread)?.on === item ? { thread, comment } : {};
+          return draw({ ...screen, input: { on: item, embedded: true, ...here } }, stay);
+        },
       },
     },
   };

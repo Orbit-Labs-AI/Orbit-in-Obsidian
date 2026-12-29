@@ -25,7 +25,7 @@ interface Step {
 }
 type Landed = (change: Change) => Span
 
-const unix = (text: string) => text.replace(/\r\n?/g, "\n")
+export const unix = (text: string) => text.replace(/\r\n?/g, "\n")
 /** Without the blank lines around it. Everything else is written as it was given. */
 const bare = (text: string) => text.replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "")
 const pathOf = (tree: MarkdownTree, block: Block | null): string => { let path = ""; for (let at = block; at; at = tree.locate(at).parent) path += `${at.kind}/`; return path }
@@ -396,9 +396,10 @@ function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {
         const { own } = tree.locate(block)
         if (own.from < to && own.to > from) spans.push(own)
       }
-    } else if (!insert.includes("\n")) {
-      const unit = unitAt(tree, from > 0 ? from - 1 : from) ?? unitAt(tree, from)
-      if (unit) { const { own } = tree.locate(unit); if (from >= own.from && from <= own.to) spans.push(own) }
+    } else {
+      const unit = unitAt(tree, from > 0 ? from - 1 : from) ?? unitAt(tree, from), own = unit && tree.locate(unit).own
+      /** Whole lines at the edge of a block are a block of their own. */
+      if (own && (insert.includes("\n") ? from > own.from && from < own.to : from >= own.from && from <= own.to)) spans.push(own)
     }
   }
   return spans

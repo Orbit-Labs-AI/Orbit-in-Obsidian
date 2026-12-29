@@ -3,6 +3,7 @@ export { component, derived, h, state, together, type Child, type Declaration, t
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
 export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
 export { screens, type Host, type Screens } from "./host.ts";
+export { inlay } from "./inlay.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";

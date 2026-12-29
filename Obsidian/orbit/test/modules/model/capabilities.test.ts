@@ -4,7 +4,7 @@ import {
   checkAttachments,
   resolveAnswerLimit,
   validateThinkingLevel,
-} from "../../../src/modules/model/index.ts";
+} from "../../../src/modules/model/capabilities.ts";
 import { projectCatalogue } from "../../../src/shared/model/catalogue.ts";
 import { SAMPLE_MODELS } from "./fixtures.ts";
 
@@ -151,6 +151,17 @@ test("resolveAnswerLimit states host-payload enforcement scope including thinkin
   });
   assert.equal(unverifiedRoute.ok, false);
   assert.equal(unverifiedRoute.code, "hard-output-limit-unsupported");
+
+  const budgetAnthropic = {
+    ...SAMPLE_MODELS.anthropicAlwaysThink,
+    id: "claude-haiku-4-5",
+    supportedThinkingLevels: ["off", "minimal", "low", "medium", "high"] as const,
+  };
+  const budgetTooLow = resolveAnswerLimit(budgetAnthropic, "api-key", "anthropic", { maxOutputTokens: 1_024 }, "high");
+  assert.equal(budgetTooLow.ok, false);
+  assert.equal(budgetTooLow.code, "hard-output-limit-unsupported");
+  assert.equal(resolveAnswerLimit(budgetAnthropic, "api-key", "anthropic", { maxOutputTokens: 1_025 }, "high").ok, true);
+  assert.equal(resolveAnswerLimit(budgetAnthropic, "api-key", "anthropic", { maxOutputTokens: 500 }, "off").ok, true);
 });
 
 test("worker-provided supportedThinkingLevels cross as plain data and transport URLs are stripped from projected snapshots", () => {
