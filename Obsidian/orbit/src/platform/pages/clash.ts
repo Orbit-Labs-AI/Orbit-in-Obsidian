@@ -87,7 +87,7 @@ const passage = text(5_000_000);
 const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
 const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
 export const bothVersions = operation({
-  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "never",
+  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "may",
   name: showName,
   what: {
     en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",

@@ -252,8 +252,8 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
     const hidden = fields.private || await classify(task);
     taskPrivacy.set(task, hidden);
     if (hidden && !own) throw denied();
-    let description = fields.description.text;
-    if (fields.description.more) {
+    let description = fields.description ?? "";
+    if (fields.description === null && fields.descriptionPreview) {
       try {
         const full = (await call(getDescription, { task })).out;
         if (full.revision !== out.revision) throw new Refusal("changed", "Description changed");

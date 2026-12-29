@@ -75,7 +75,7 @@ export const diagramHost: Service<DiagramHost> = service<DiagramHost>("diagram.h
 const readBool = (old: Json) => (typeof old === "boolean" ? old : undefined);
 
 export const diagramOrbitTheme = setting({
-  id: "diagram.orbit-theme", feature: "diagram.theme", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/diagrams", order: 10,
+  id: "diagram.orbit-theme", feature: "diagram.theme", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 10,
   name: { zh: "示意图使用 Orbit 主题", en: "Use Orbit theme for diagrams" },
   what: { zh: "适用于笔记里的 Mermaid 和 Orbit 示意图。", en: "This goes for Mermaid and Orbit diagrams in notes." },
   words: [
@@ -90,7 +90,7 @@ export const diagramOrbitTheme = setting({
 });
 
 export const diagramFitWidth = setting({
-  id: "diagram.fit-width", feature: "diagram.fit", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/diagrams", order: 20,
+  id: "diagram.fit-width", feature: "diagram.fit", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 20,
   name: { zh: "示意图自动适应宽度", en: "Scale diagrams to fit width" },
   what: { zh: "缩小后可以用全尺寸按钮看细节。", en: "The full-size button shows the details of a diagram that was shrunk." },
   words: [
@@ -105,7 +105,7 @@ export const diagramFitWidth = setting({
 });
 
 export const diagramFullSizeButton = setting({
-  id: "diagram.full-size-button", feature: "diagram.full-view", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/diagrams", order: 30,
+  id: "diagram.full-size-button", feature: "diagram.full-view", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 30,
   name: { zh: "示意图全尺寸查看按钮", en: "Diagram full-size button" },
   what: { zh: "在全尺寸视图里可以缩放和拖动。", en: "In full size you can zoom and move the diagram." },
   words: [
