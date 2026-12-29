@@ -146,6 +146,7 @@ class Matter<V extends Values> {
   /** It was open before and is not settled yet: a write still runs, or the device has no room for its words. */
   #resumed = false;
   #allowed = false;
+  #closingDraft = false;
   readonly #restored: State<boolean>;
   /** The last write took what was typed before it, and more was typed since. */
   readonly #newer = state(false);
@@ -178,19 +179,29 @@ class Matter<V extends Values> {
   /** It has left its window. */
   holds(go: () => void) {
     if (this.#allowed) { this.#allowed = false; return false; }
-    if (this.spec.holds?.(go)) return true;
+    if (this.#closingDraft || this.spec.holds?.(go)) return true;
     const { draft } = this, secret = this.spec.secret?.some(key => draft.fields[key]?.edit.peek()) ?? false;
     if (!draft.changed.peek()) return false;
+    const current = this.pane, edits = draft.values.peek();
+    const unchanged = () => current && this.pane === current && draft.values.peek() === edits;
     if (draft.receipt?.state.peek() === "waiting") {
-      const current = this.pane;
-      void draft.receipt.wait().then(() => { if (current && this.pane === current) go(); });
+      this.#closingDraft = true;
+      void draft.receipt.wait().then(() => {
+        this.#closingDraft = false;
+        if (unchanged()) go();
+      });
       return true;
     }
     if (!secret && !draft.unkept.peek()) return false;
-    askBeforeLoss(this.#ground, this.form.layer.element, secret, () => {
+    this.#closingDraft = true;
+    const question = askBeforeLoss(this.#ground, this.form.layer.element, secret, () => {
+      if (!unchanged()) return;
+      draft.discard();
       this.#allowed = true;
       go();
     });
+    if (question) question.life.own(() => { this.#closingDraft = false; });
+    else this.#closingDraft = false;
     return true;
   }
 
