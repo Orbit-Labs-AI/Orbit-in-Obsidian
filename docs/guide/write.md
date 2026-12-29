@@ -45,6 +45,12 @@ A discussion moves only when all its selected words move together and both notes
 
 Show a passage live to keep one editable original. Orbit adds a block ID if needed. A dated copy keeps the text and a source link, but editing it does not change the original.
 
+## Show a task, decision or message in the text
+
+A task, decision, thread or other item in a note appears as a link that shows its present title and state, or as a card with its title, state, one sentence and the next step when the link stands alone with `card` after its address. A task or decision on its own line can become a live block: tick it or answer it there, while its title and ID stay in the note. Paste an item's address to get its title at once and a strip for link, card or live block; change the form from its menu, which offers only what fits the place and kind.
+
+A card's button runs the next step with the same rights and Undo as on its own page. Opening a note never changes it; after a rename, an old title in a note changes only when the note check, an agent or you ask. A message in a note has its own block, described in [Show messages in a note](messages.md#show-messages-in-a-note).
+
 ## When the note changes while you write
 
 When an Orbit text field changes on another of your devices or in another program while you are editing it, Orbit joins non-overlapping edits automatically and stops before overwriting conflicting changes so you never lose your words silently.

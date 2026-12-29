@@ -1,30 +1,67 @@
-# README 素材说明
+# 图片说明
 
 [English](README.md) | 简体中文
 
-[英文首页](../../../README.md)和[简体中文首页](../../../README.zh-CN.md)使用同一组图片。[MIT 许可证](../../../LICENSE)适用于项目代码和文档，不授予商标使用权。详见[商标使用规则](../../../TRADEMARKS.zh-CN.md)和[归属声明](../../../NOTICE.zh-CN.md)。
+[英文首页](../../../README.md)、[简体中文首页](../../../README.zh-CN.md)和 Wiki 章节使用本目录中的图片。[MIT 许可证](../../../LICENSE)适用于项目中的代码和说明，不授予商标使用权。详见[商标使用规则](../../../TRADEMARKS.zh-CN.md)和[归属声明](../../../NOTICE.zh-CN.md)。
 
-## 标志
+## 拼接图
 
-- Orbit Labs 提供的 `orbit-o-icon.svg` 和 `orbit-o-icon-night.svg` 来自 Orbit Brand 的 `01-app-icon` 图标集。俯视正 O 保留原始路径，浅色背景用石板灰填色，深色背景用香槟金渐变。移除应用图标底板并裁切 viewBox 后，背景和圆心均透明。
-- Orbit Labs 还提供了来自 Orbit Brand `03-mark` 标志集的 `orbit-mark-ink.svg` 和 `orbit-mark-paper.svg`，两者均未改动。产品图标 `orbit-mark-product.svg` 来自同一仓库的 `products/orbit-in-obsidian/icons/mark.svg`。
-- Orbit 创始成员 Alphainfix 为 [AlphainO](https://github.com/Alphainfix/AlphainO) 创作了小熊猫美美。矢量图 `alphaino-mark.svg` 取自 `plugin/src/icon.ts` 中的 `alphaino-panda-color`。公开再分发所需的书面授权仍是发布前的待确认事项。
-- Obsidian 的 `obsidian-logo-gradient.svg` 使用未经修改的[原始文件](https://obsidian.md/images/obsidian-logo-gradient.svg)，按照[品牌规范](https://obsidian.md/brand)单独展示，并链接到 [Obsidian](https://obsidian.md/)。Orbit 由 Orbit Labs 独立开发，Obsidian 没有参与，也未为其背书。
+一张拼接图把同一套演示中的几个界面放进一张 2400 px 宽的 PNG，外缘对齐，四角圆角、细边框、阴影和间距保持一致。每张拼接图有两个文件：文件名以 -en.png 结尾的显示英文界面，以 -zh.png 结尾的显示中文界面。界面内的文字在页面使用的 1200 px 宽度下不小于 13 px。
 
-## 截图
-
-截图从开发版的实际运行画面中裁取，界面语言为简体中文，笔记和名称均为虚构的测试数据。每张截图只展示一个界面，控件和文字均保留原样。
-
-| 图片 | 内容 |
+| 拼接图 | 内容 |
 | --- | --- |
-| `field-guide-task.png` | 手册的章节任务及其子任务 |
-| `first-start.png` | 首次使用时的外观选择 |
-| `new-task.png` | 任务标题、截止日期和“新建”按钮 |
-| `board-actions.png` | 宽看板上尚未开始搜索时的放大镜 |
-| `passage-comment.png` | 评论及其对应的原文 |
-| `review-bar.png` | 笔记顶部的审阅栏及“通过”按钮 |
-| `export-preview.png`、`export-page.png` | PDF 预览，以及为窄屏单独裁出的第一页近景 |
+| overview | 带标记原文的笔记、AlphainO 带出处的回答、任务列表和页边的评论 |
+| tasks | 分栏看板、展开子任务的任务详情和目标的依赖图 |
+| writing | 带统计图、数字、链接卡片和引用的笔记 |
+| discuss | 页边讨论串、审阅栏和带选项的决策 |
+| assistant | 带出处的回答、将要发送的内容、按含义搜索和记忆 |
+| everywhere | 设置搜索、首次进入时的引导卡片和手机界面 |
+| board-layouts | 同一批任务的今天、列表和表格视图 |
+| decide-review | 写明理由的决策，以及审阅笔记与已通过文本的对照 |
+| calendar-project | 月历、项目页面和统计 |
+| blocks | 表单、按钮、热力图和 Mermaid 示意图 |
+| references | 链接卡片、引用选择器、参考文献列表和笔记检查 |
+| export | 面向 PDF、Word 和内部链接的导出窗口 |
+| inbox-messages | 收件箱、消息板和提及列表 |
+| sync | 同步页面、冲突卡片和修改记录 |
+| people-access | 成员和文件夹规则 |
+| vault-care | 回收站与归档、检查旧插件和诊断 |
+| models-tools | 账号与费用上限、已连接程序和日志 |
+| layout | 分栏文件列表、保存的窗口布局和外观 |
+| first-steps | 指南页面和正在编写的模块指南 |
 
-## 其他插图
+## 示意图
 
-较早的看板截图（`board-desktop-light.png`、`board-desktop-dark.png`、`board-phone-light.png`、`board-phone-dark.png`）也使用了虚构的仓库数据。架构图（`architecture-en-light.svg`、`architecture-en-dark.svg`、`architecture-zh-light.svg`、`architecture-zh-dark.svg`）为本项目绘制，说明各项操作如何访问存储、同步服务和模型服务商。
+示意图是 1200 px 宽的 SVG。每个名称有四个文件，分别对应两种语言和浅色、深色两种配色，文件名分别以 -en-light.svg、-en-dark.svg、-zh-light.svg 和 -zh-dark.svg 结尾。浅色页面显示浅色文件，深色页面显示深色文件。
+
+| 示意图 | 内容 |
+| --- | --- |
+| architecture-overview | 一次请求怎样到达存储：请求来源、同一条路和四道检查 |
+| store-merge | 两台设备分开修改同一项任务，碰面后按字段合并 |
+| sync-privacy-boundary | 笔记、共享记录、私密记录、搜索索引和密钥各能走多远 |
+| task-lifecycle | 任务的状态以及谁可以推动状态变化；只有人能验收工作 |
+| export-gate | 导出为 PDF、Word 或 Markdown 时什么离开仓库，什么留下 |
+| anchor-follow | 原文经过四种修改后，评论怎样跟随 |
+| agent-collaboration-flow | 从选中一句话提问到得到带出处的回答 |
+| search-pipeline | 按词和按含义搜索，两者都在本机运行 |
+| onboarding-trigger-flow | 首次进入某个位置时出现引导卡片 |
+
+## 横幅、金色 O 与标志
+
+每个首页的开头横幅是 hero-banner-en-light.svg、hero-banner-en-dark.svg、hero-banner-zh-light.svg 或 hero-banner-zh-dark.svg。横幅上有金色 O、名称、一句话介绍以及 AlphainO 和 Obsidian 的标志，背景透明，没有圆环、光晕或底板。单独的金色 O 是浅色背景下的 orbit-o-gold.svg 和深色背景下的 orbit-o-gold-dark.svg。它保留 Orbit Brand 应用图标的原始路径，去掉底板并裁切 viewBox，使背景和圆心保持透明。
+
+- Orbit Labs 提供了 Orbit 的标志：orbit-o-icon.svg 和 orbit-o-icon-night.svg 来自 Orbit Brand 的应用图标集，orbit-mark-ink.svg 和 orbit-mark-paper.svg 来自其标志集，orbit-mark-product.svg 来自 Orbit in Obsidian 的产品图标。O 在浅色背景下使用石板灰填色，在深色背景下使用香槟金渐变。
+- Orbit 创始成员 Alphainfix 为 [AlphainO](https://github.com/Alphainfix/AlphainO) 创作了小熊猫美美。标志 alphaino-mark.svg 取自 AlphainO 图标源码中的 alphaino-panda-color。公开再分发所需的书面授权仍在发布检查清单上。
+- Obsidian 标志 obsidian-logo-gradient.svg 是来自 [Obsidian](https://obsidian.md/images/obsidian-logo-gradient.svg) 的原始文件，未经修改，按[品牌要求](https://obsidian.md/brand)单独展示并附上指向 [Obsidian](https://obsidian.md/) 的链接。Orbit 由 Orbit Labs 独立开发，Obsidian 没有参与，也未为其背书。
+
+## 演示内容
+
+截图和拼接图中的仓库、人物、笔记、任务、评论、回答和数据都是为演示编写的。它们围绕一次潮间带观测站的秋季调查展开；其中的笔记、样方计数、统计图、姓名和数字均为虚构，与真实观测站和真实人物无关。图中 AlphainO 的回答也是为同一演示准备的。中文图片显示中文 Obsidian，英文图片显示英文 Obsidian，两者使用同一个仓库、同一批人物和同一个故事。
+
+## 重新制作图片
+
+示意图由简短的 Python 绘图脚本生成，同一个名称的四个文件共用一套布局。放入页面前，会在 GitHub 的浅色和深色背景上按 1200 px 宽检查重叠、裁切和对比度。横幅和金色 O 依据 Orbit Brand 的路径绘制，文字转为轮廓，因此不同系统显示的形状一致。
+
+拼接图在隔离的 Obsidian 配置中用虚构仓库从开发版截取，再由 Headless Chrome 页面裁切并拼接为 2400 px 宽。屏幕文字和图注来自同一套演示数据。
+
+需要修改图片时，在脚本中修改文字或布局，重新渲染中英文的浅色和深色文件，并在页面显示宽度下再次检查。

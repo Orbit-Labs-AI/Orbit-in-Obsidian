@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -158,13 +158,19 @@ function guideSites(file, lines, plugins) {
   return sites;
 }
 
+const LEGACY_HUMAN = "docs/archive/legacy-dev23/human-orbit-collab";
+const legacyGuideFiles = () => ["en-US", "zh-CN"].flatMap(language =>
+  readdirSync(repoPath(`${LEGACY_HUMAN}/${language}/orbit-collab`))
+    .filter(name => name.endsWith(".md"))
+    .map(name => `${LEGACY_HUMAN}/${language}/orbit-collab/${name}`));
+
 function surfaceSites(actual) {
   const sites = [], guides = new Map();
-  for (const file of documents) {
+  for (const file of [...documents, ...legacyGuideFiles()]) {
     if (file.startsWith("docs/guide/") || file.startsWith("docs/reference/")) continue;
     const lines = markdown(read(file)), language = languageOf(file);
     sites.push(...labelSites(file, lines, actual[language].labels));
-    if (file.startsWith("docs/human/")) guides.set(file, lines);
+    if (file.startsWith(`${LEGACY_HUMAN}/`) && file.includes("/orbit-collab/")) guides.set(file, lines);
   }
   const active = file => guides.get(file)?.some(row => row.heading === titles[languageOf(file)].commands);
   for (const [file, lines] of guides) {
@@ -186,7 +192,7 @@ if (process.argv[2] === "--registered") {
       "## 命令", "| 命令 | 效果 |", "| --- | --- |", "| **打开** | **关闭** |", "| **打开** | 重复 |",
       "## 设置", "| 设置 | 效果 |", "| --- | --- |", "| **Show** | 英文 |", "", "`**sample**`",
     ].join("\n"));
-    const file = "docs/human/zh-CN/test.md";
+    const file = "docs/archive/legacy-dev23/human-orbit-collab/zh-CN/orbit-collab/test.md";
     const plugins = [{ name: "Orbit", commands: ["Orbit: 打开", "Orbit: 关闭"], settings: ["显示"] }];
     assert.deepEqual(guideSites(file, lines, plugins).map(site => site.key), [
       "unexpected 命令: 打开", "missing 命令: 关闭", "unexpected 设置: Show", "missing 设置: 显示",
