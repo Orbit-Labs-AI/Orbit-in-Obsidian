@@ -13,6 +13,8 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
+The [kernel](src/kernel/README.md) checks each agent plan you approve separately. One click in the window can confirm up to 50 plans. A changed plan needs a new review and does not block the others.
+
 ## Older builds
 
 A confirmed import reads old records without changing the source. In a team, only a maintainer may start it. The [reader contract](src/contracts/old-records.ts) lets each module contribute to `oldKinds` and write only its own collection. The [task reader](src/modules/task/old/import.ts) joins pages, task logs and whole-note permissions. A checkbox stays in its note unless a task references it.

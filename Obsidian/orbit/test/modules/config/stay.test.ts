@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { approvals, createApproval, deleteApproval } from "../../../src/contracts/tool.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
@@ -119,4 +120,29 @@ test("the first page holds the settings that are marked for it, in their order, 
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
   assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
   assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
+});
+
+test("settingsStay.invoke preserves the saw-time revision in expect and refuses missing or stale revisions", async () => {
+  const { world, orbit } = await open();
+  const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => orbit.press(), open: async () => {}, note: () => null });
+  await world.finish(orbit.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: "task.create" } }, { press: orbit.press() }));
+  await world.finish(orbit.me.call(createApproval, { agent: "codex", rule: { kind: "ask", operation: "task.create" } }, { press: orbit.press() }));
+  const [first, second] = [...orbit.me.all(approvals)];
+  assert.ok(first && second);
+  await assert.rejects(
+    () => world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval } })),
+    (error: { code?: string }) => error.code === "unseen",
+  );
+  await assert.rejects(
+    () => world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval }, expect: second.$.revision })),
+    (error: { code?: string }) => error.code === "unseen",
+  );
+  const parsed = JSON.parse(first.$.revision) as [string, string, Record<string, string>, string];
+  const stale = JSON.stringify([parsed[0], parsed[1], parsed[2], parsed[3] + "-stale"]) as typeof first.$.revision;
+  await assert.rejects(
+    () => world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval }, expect: stale })),
+    (error: { code?: string }) => error.code === "changed" || error.code === "stale",
+  );
+  await world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval }, expect: first.$.revision }));
+  assert.equal([...orbit.me.all(approvals)].length, 1);
 });

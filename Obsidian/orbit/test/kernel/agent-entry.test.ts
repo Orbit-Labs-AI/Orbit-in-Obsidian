@@ -803,7 +803,7 @@ for (const end of ["run", "session"]) test("a question disappears and refuses ap
   } else device.cut("killed");
   const current = end === "run" ? orbit : await device.open();
   assert.equal([...current.me.all(kernel.questions)].length, 0);
-  await assert.rejects(world.finish(current.me.call(kernel.agree, { question }, { press: current.press() })), { code: "plan-changed" });
+  assert.equal((await world.finish(current.me.call(kernel.agree, { questions: [question] }, { press: current.press() }))).out.answers[0]!.status, "plan-changed");
 });
 
 test("an authorized act’s follower finishes independently of the run, in the agent’s name", { tags: ["ops.check-access"] }, async () => {

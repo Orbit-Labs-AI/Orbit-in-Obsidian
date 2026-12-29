@@ -19,6 +19,7 @@ import {
   whole as count,
   writes,
   give,
+  type Revision,
   type Sample,
   type Type,
 } from "../kernel/index.ts";
@@ -245,7 +246,7 @@ export const shown = <const S extends Setting>(
 ): S & Shown<S extends Setting<infer T> ? T : never> => ({ ...of, ...on });
 
 export type Press =
-  | { readonly by: { readonly id: string }; readonly input?: Json; readonly name?: Name; readonly icon?: string }
+  | { readonly by: { readonly id: string }; readonly input?: Json; readonly expect?: Revision | readonly Revision[]; readonly name?: Name; readonly icon?: string }
   | { readonly opens: { readonly id: string }; readonly input?: Json; readonly name?: Name; readonly icon?: string };
 
 export type Act = Press;
@@ -286,6 +287,8 @@ export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void)
 
 export interface PartData {
   readonly id: string;
+  readonly name?: Name;
+  readonly words?: readonly Name[];
   readonly at: Place | PageId;
   readonly order: number;
   readonly first?: number;
