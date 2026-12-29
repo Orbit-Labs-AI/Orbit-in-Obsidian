@@ -90,8 +90,8 @@ try {
   await capture("list");
   await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-title button")!.click());
   await hand.until("the title offers this repository and project", repo =>
-    document.querySelector('[data-line="forge.repository.0"]')?.textContent?.includes(repo) &&
-    document.querySelector('[data-line="forge.project.0"]')?.textContent?.includes("Reading room"), repo);
+    [...document.querySelectorAll<HTMLElement>('[data-line^="forge."]')].some(one =>
+      (one.dataset["line"] ?? "").endsWith("." + repo) && one.textContent!.includes(repo) && one.textContent!.includes("Reading room")), repo);
   await hand.key("Escape", "Escape", 27);
   await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-more button")!.click());
   await hand.until("search, state, repository and account actions", () => ["page.find", "forge.state.merged", "forge.add", "forge.disconnect"].every(id => document.querySelector(`[data-line="${id}"]`)));

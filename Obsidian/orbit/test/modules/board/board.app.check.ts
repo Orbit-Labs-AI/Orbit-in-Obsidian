@@ -86,9 +86,13 @@ step("done with a real click is taken back by the message, and once more by the 
 step("a parent is done at once together with its open subtask, and one line says so", async () => {
   await word("Print the guide", /Todo|待处理/)
   await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
-  await hand.until("the name of the subtask without another press", () => document.querySelector(".orbit-foot-line [role=note]")?.textContent?.includes("Check the maps"))
+  await hand.until("the name of the subtask in the tooltip of the line", () => document.querySelector('.orbit-toast [role="note"]')?.textContent?.includes("Check the maps"))
   await until("both done", async () => (await one("Print the guide")).status === "done" && (await one("Check the maps")).status === "done")
-  await hand.until("the line", () => /(with 1 subtask|连同 1 个子任务)/.test(document.querySelector(".orbit-foot-line")!.textContent!) && !document.querySelector("[role=alertdialog]"))
+  await hand.until("the line", () => {
+    const toast = document.querySelector(".orbit-toast"), words = toast?.textContent ?? ""
+    return words.includes("Print the guide") && /(with 1 subtask|连同 1 个子任务)/.test(words) &&
+      [...toast!.querySelectorAll("button")].some(one => /^(Undo|撤销)$/.test(one.innerText.trim())) && !document.querySelector("[role=alertdialog]")
+  })
   await hand.picture("done")
 })
 step("after Obsidian was closed everything stands as it was, in the list and in the columns", async () => {
