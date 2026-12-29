@@ -13,7 +13,7 @@ The page shows a person alone his agents and this device, each with its name. Th
 - With a key and a second device it also shows comparison codes. The row of a device names the step that is still missing between the two, and what becomes possible after it. The row of an agent says which devices can ask it now. Agents on other devices appear only when one of them can be asked.
 - A removed device has one row. Below it stands, with both names, each of your devices that still lets it in, until nothing is left to do there.
 - While this device is stopped or waits for your confirmation after a restore, a bar says what one press does and what stays. No step and no switch is offered until then.
-- When this device got a new key, a bar says that it counts as a new device and asks once whether you wrote what was written here before. A yes changes the name shown on it and gives no right.
+- When this device got a new key, a bar says that it counts as a new device and asks once whether you wrote what was written here before. A yes changes the name shown on it and gives no right. A device that you had removed before says so. On your other devices the entry with the former code says that it can go.
 - “Advanced” appears only when it holds something: old records once somebody has been asked about them or has answered, the answer about the time before a new key, a trusted device that was silent for 180 days, and starting this device anew when it has a key. The answer about old records changes the name shown on them, gives no right and can be taken back.
 
 ## What a restored backup can hide
