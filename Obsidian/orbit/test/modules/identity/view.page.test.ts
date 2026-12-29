@@ -149,6 +149,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
           for (const main of view.querySelectorAll<HTMLElement>(".orbit-setting-item-main")) {
             const acts = main.parentElement!.querySelector(".orbit-setting-item-acts"), box = main.getBoundingClientRect(), other = acts?.getBoundingClientRect();
             if (box.width < Math.min(150, main.parentElement!.clientWidth)) found.push(`squeezed to ${Math.round(box.width)}: ${main.innerText.slice(0, 40)}`);
+            for (const note of main.parentElement!.querySelectorAll(".orbit-setting-item-note")) { const { top, left } = note.getBoundingClientRect(); if (top < box.bottom - 1 || Math.abs(left - box.left) > 1) found.push(`not below its row: ${note.textContent!.slice(0, 40)}`); }
             if (other && other.top < box.bottom - 1 && other.bottom > box.top + 1 && other.left < box.right - 1) found.push(`covered: ${main.innerText.slice(0, 40)}`);
           }
           return found.slice(0, 5);

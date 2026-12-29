@@ -232,8 +232,8 @@
 
   .orbit-setting-item-note {
     flex: 0 0 100%;
-    max-inline-size: 44em;
-    padding-block-end: 4px;
+    /* Its lines end like those of an alert bar. A limit of its width would let it stand beside the words. */
+    padding: 0 max(0px, 100% - 44em) 4px 0;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     line-height: 1.6;
