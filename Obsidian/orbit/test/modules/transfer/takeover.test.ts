@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { handback, inspect, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
+import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
@@ -39,7 +39,7 @@ function setup(ids: readonly string[] = team) {
 
 describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeover", "transfer.handoff-journal"] }, () => {
   for (const [name, ids] of [["Team", team], ["Personal", personal], ["both", [...new Set([...team, ...personal])]], ["partial", ["orbit-board"]]] as const) {
-    it(name + ": installation leaves the old plugins alone, one whole replacement goes each way", async () => {
+    it(name + ": installation leaves the old plugins alone, one whole replacement switches to Orbit", async () => {
       const d = setup(ids), old = d.start();
       assert.equal(await old.sleep(), true);
       assert.deepEqual(d.puts, []);
@@ -49,9 +49,7 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       const next = d.start();
       assert.equal(await next.sleep(), false);
       await next.awake();
-      await next.back();
-      assert.deepEqual(d.list(), ["outside", ...ids]);
-      assert.deepEqual(d.puts, [plugins, "reload", plugins, "reload"]);
+      d.files.set(plugins, JSON.stringify(["outside", ...ids, "orbit"]));
       assert.equal(await d.start().sleep(), true);
     });
   }
@@ -67,12 +65,10 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
   it("a quota refusal or a lost proof at the last check leaves the old list authoritative", async () => {
     const d = setup();
     const original = d.files.get(plugins);
-    const store = d.machine.save;
-    d.machine.save = async () => { throw new Error("quota"); };
+    const replace = d.machine.replace;
+    d.machine.replace = async () => { throw new Error("quota"); };
     await assert.rejects(d.start().take(), /quota/);
     assert.equal(d.files.get(plugins), original);
-    d.machine.save = store;
-    const replace = d.machine.replace;
     d.machine.replace = (...args) => {
       d.machine.support.carrierReady = () => false;
       return replace(...args);
@@ -82,9 +78,13 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(d.puts, []);
     assert.equal(await d.start().sleep(), true);
   });
-  it("old Sync gets busy while keeping the list: no forced change and no pause", async () => {
+  it("old Sync gets busy before replacement: no forced change and no pause", async () => {
     const d = setup();
-    d.machine.save = async () => { d.machine.busy = () => "orbit-sync"; };
+    const replace = d.machine.replace;
+    d.machine.replace = (...args) => {
+      d.machine.busy = () => "orbit-sync";
+      return replace(...args);
+    };
     await assert.rejects(d.start().take(), /orbit-sync/i);
     assert.deepEqual(d.puts, []);
     assert.equal(await d.start().sleep(), true);
@@ -103,22 +103,14 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     await assert.rejects(d.start().take());
     assert.deepEqual(d.puts, []);
   });
-  it("a missing device backup returns installed plugins in manifest order without reviving other third-party plugins", async () => {
-    const ids = ["orbit-notify", "orbit-board", "orbit-personal"];
-    const d = setup(ids);
-    d.files.set(plugins, '["other","orbit"]');
-    await d.start().back();
-    assert.deepEqual(d.list(), ["other", ...ids]);
-  });
-  it("Obsidian Git goes with the others, but nobody writes its timers or the old plugin data", async () => {
+  it("Obsidian Git goes with the others at switch time, and nobody writes its timers or the old plugin data", async () => {
     const d = setup([...team, "obsidian-git"]);
     const path = conf + "plugins/obsidian-git/data.json";
     d.files.set(path, '{"autoPullInterval":10,"autoSaveInterval":10}');
     await d.start().take();
     assert.deepEqual(d.list(), ["outside", "orbit"]);
     await d.start().awake();
-    await d.start().back();
-    assert.ok(d.list().includes("obsidian-git"));
+    assert.equal(d.files.get(path), '{"autoPullInterval":10,"autoSaveInterval":10}');
     assert.equal(d.puts.includes(path), false);
   });
   for (const [name, ids] of [["team-dev23", team], ["personal-0.0.12", personal]] as const) {
@@ -138,17 +130,12 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       assert.ok(kept?.sources?.some(path => path.startsWith(conf + "plugins/")));
       d.machine.local = () => { throw new Error("second read"); };
       await d.start().awake();
-      const changes = JSON.parse(d.files.get(keys)!);
-      const id = Object.keys(kept!.added!)[0]!;
-      assert.ok(id?.startsWith("orbit:"));
-      changes[id] = [{ modifiers: ["Alt"], key: "q" }];
-      changes["other:added"] = [];
-      d.files.set(keys, JSON.stringify(changes));
-      await now.back();
-      assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...JSON.parse(initial), [id]: changes[id], "other:added": [] });
+      const translated = JSON.parse(d.files.get(keys)!);
+      assert.deepEqual(translated["orbit:board.open"], []);
+      assert.deepEqual(translated["orbit-board:open-board"], []);
     });
   }
-  it("a crash between shortcut replacement and remembering the read keeps the way back", async () => {
+  it("a crash between shortcut replacement and remembering the read is idempotent on restart", async () => {
     const d = setup();
     const prior = { "orbit-board:open-board": [] };
     d.files.set(keys, JSON.stringify(prior));
@@ -161,38 +148,30 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     await assert.rejects(d.start().awake(), /quit/);
     assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...prior, "orbit:board.open": [] });
     d.machine.save = save;
+    const writesBefore = d.puts.length;
     await d.start().awake();
-    await d.start().back();
-    assert.deepEqual(JSON.parse(d.files.get(keys)!), prior);
+    assert.equal(d.puts.length, writesBefore);
+    assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...prior, "orbit:board.open": [] });
   });
-  it("an old list arriving while the dialog stays open cannot be overwritten by a stale handback", async () => {
-    const d = setup();
-    await d.start().take();
-    const next = d.start();
-    await next.awake();
-    d.files.set(plugins, '["orbit","orbit-personal"]');
-    await assert.rejects(next.back(), { code: "changed" });
-    assert.deepEqual(d.list(), ["orbit", "orbit-personal"]);
-  });
-  it("a real kernel lets an agent inspect but only the person hand back", async () => {
+  it("a real kernel lets an agent inspect and open the review dialog", async () => {
     const d = setup();
     await d.start().take();
     const next = d.start(), world = new World(24);
+    let opened = 0;
     const modules = [{ of: transferModule, load: async () => ({ default: transferImpl }) }];
     const device = new TestDevice(world, modules, "linwei");
     const orbit = await world.finish(Orbit.open(device.host(), modules, {
       workspace: { kind: "team", name: "Synthetic Team" }, person: "linwei", language: "en",
-      services: [offer(transferHost, { inspect: () => next.inspect(), open() {}, handback: () => next.back() })],
+      services: [offer(transferHost, { inspect: () => next.inspect(), open() { opened++; } })],
     }));
     try {
       await world.finish(orbit.still());
       const agent = orbit.as({ person: "linwei", agent: { id: "alphaino" } }, "agent");
       const view = (await world.finish(agent.call(inspect, {}))).out;
       assert.deepEqual(view.installed, team);
-      await assert.rejects(world.finish(agent.call(handback, {})), { code: "person-only" });
-      assert.deepEqual(d.list(), ["outside", "orbit"]);
-      await world.finish(orbit.me.call(handback, {}, { press: orbit.press() }));
-      assert.deepEqual(d.list(), ["outside", ...team]);
+      const shown = (await world.finish(agent.call(openTransfer, {}))).out;
+      assert.equal(shown.shown, true);
+      assert.equal(opened, 1);
     } finally { await world.finish(orbit.close()); }
   });
   it("old and shared manifests use the workspace answer when the edition is ambiguous", () => {

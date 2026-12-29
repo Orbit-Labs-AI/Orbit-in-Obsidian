@@ -1,6 +1,6 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { Refusal } from "../../kernel/index.ts";
-import { restoreHotkeys, translateHotkeys } from "./commands.ts";
+import { translateHotkeys } from "./commands.ts";
 import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
 import { readSources } from "./surface.ts";
 
@@ -66,13 +66,12 @@ export class Switch {
       || await this.device.exists("Orbit/store-v1.json") || await this.device.exists(".orbit-personal-v1");
   }
 
-  check(taking: boolean) {
+  check() {
     const d = this.device, proof = d.support;
     if (!d.current()) throw changed();
     if (!d.desktop) throw new Refusal("desktop", { zh: "请在电脑上切换插件。", en: "Switch plugins on a computer." });
     const busy = d.busy();
     if (busy) throw new Refusal("busy", { zh: busy + " 尚未保存或同步完毕，请稍后重试。", en: busy + " has not finished saving or syncing. Try again shortly." });
-    if (!taking) return;
     if (!proof.carrierReady?.() || !proof.recordsReady?.()) throw new Refusal("preview", {
       zh: "新版同步和旧记录导入尚未全部就绪。旧版将继续运行。", en: "Sync and record import are not both ready. The old plugins will keep running.",
     });
@@ -96,52 +95,29 @@ export class Switch {
     if (kept.sources || !d.desktop || !d.current()) return;
     const [sources, { raw, map }] = await Promise.all([readSources(d, ids), this.shortcuts()]);
     const { next, record } = translateHotkeys(map);
-    const added = { ...kept.added, ...record };
     if (!d.current() || await this.sleep()) throw changed();
     if (raw && Object.keys(record).length) {
-      await d.save({ ...kept, added });
       await d.replace(this.hotkeys, raw, JSON.stringify(next, null, 2), () => {
         if (!d.current() || d.live().some(id => this.owns(id))) throw changed();
       });
       await d.refreshKeys();
     }
-    await d.save({ ...kept, added, sources });
+    await d.save({ ...kept, sources });
   }
 
-  take() { return this.#change(true); }
-  back() { return this.#change(false); }
-
-  async #change(taking: boolean) {
+  async take() {
     if (this.#switching) throw changed();
     this.#switching = true;
     try {
       const d = this.device;
       const raw = await d.read(this.path);
       const list = parseList(raw);
-      const check = () => this.check(taking);
+      const check = () => this.check();
       check();
-      let next: string[];
-      if (taking) {
-        if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
-        if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
-        await this.shortcuts();
-        await d.save({ list: list.filter(id => id !== "orbit") });
-        next = list.filter(id => !legacy(id));
-      } else {
-        if (!list.includes("orbit") || list.some(isLegacyPluginId)) throw changed();
-        const kept = await d.saved();
-        const restored = kept?.list ?? d.installed().filter(legacy);
-        if (!restored.some(isLegacyPluginId)) throw changed();
-        const others = list.filter(id => id !== "orbit" && !legacy(id));
-        next = [...new Set(kept?.list ? [...restored.filter(id => legacy(id) || others.includes(id)), ...others] : [...others, ...restored])];
-        if (kept?.added && Object.keys(kept.added).length) {
-          const { raw: before, map } = await this.shortcuts();
-          const { next: after } = restoreHotkeys(map, kept.added);
-          if (before && Object.keys(after).length < Object.keys(map).length) {
-            await d.replace(this.hotkeys, before, JSON.stringify(after, null, 2), check);
-          }
-        }
-      }
+      if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
+      if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
+      await this.shortcuts();
+      const next = list.filter(id => !legacy(id));
       await d.replace(this.path, raw!, JSON.stringify(next, null, 2), check);
       d.reload();
     } catch (error) {

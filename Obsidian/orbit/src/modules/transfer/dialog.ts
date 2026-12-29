@@ -17,7 +17,7 @@ const EDITION_WORDS: Record<LegacyEdition, Words> = {
   none: ["无旧版插件", "None"],
 };
 
-export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: () => Promise<void>, details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>) {
+export function openSwitch(host: Host, gate: Switch, sleeping: boolean, details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>) {
   const d = gate.device, installed = gate.installed(), live = d.live();
   const problem = state<Words | null>(null), info = state<Property[]>([]), busy = state(false), offered = state(false);
   const report = (error: unknown) => {
@@ -50,14 +50,14 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     if (sleeping) {
       if (await gate.unsupported()) problem.value = ["不支持旧版 0.0.1。", "Version 0.0.1 is not supported."];
       else if (!live.some(id => gate.owns(id))) problem.value = ["插件列表已更改，请重新加载 Obsidian。", "The plugin list changed. Reload Obsidian."];
-      else { gate.check(true); offered.value = true; }
+      else { gate.check(); offered.value = true; }
     }
   };
   void show().catch(report);
   const run = async () => {
     if (busy.peek()) return;
     busy.value = true;
-    try { await (sleeping ? gate.take() : back()); }
+    try { await gate.take(); }
     catch (error) { report(error); }
     finally { busy.value = false; }
   };
@@ -71,8 +71,8 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     key: "transfer.dialog", title: ["切换 Orbit 插件", "Switch Orbit plugins"], width: "medium", start: {},
     draw: form => h(SettingSheet, {
       act: h(ActionRow, { label: ["切换插件", "Switch plugins"] },
-        (sleeping ? offered.value : installed.length > 0) && h(Button, {
-          label: sleeping ? ["切换并重新加载", "Switch and reload"] : ["切回旧版插件", "Switch back to legacy plugins"],
+        sleeping && offered.value && h(Button, {
+          label: ["切换并重新加载", "Switch and reload"],
           tone: "main", onPress: run,
         }),
         h(Button, { label: ["关闭", "Close"], tone: "quiet", onPress: () => form.layer.close("done") })),

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import {
-  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, restoreHotkeys, translateExportedShortcuts, translateHotkeys,
+  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, translateExportedShortcuts, translateHotkeys,
 } from "../../../src/modules/transfer/commands.ts";
 
 describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeover"] }, () => {
@@ -78,35 +78,6 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-identity:unknown-future-cmd" && u.fate === "unknown"));
   });
 
-  it("handback removes only unchanged Orbit additions, not edits made in either edition during the week", () => {
-    const initial = {
-      "orbit-board:open-board": [{ modifiers: ["Mod", "Shift"], key: "b" }],
-      "orbit-comments:comment-selection": [],
-      "orbit-decisions:insert-decision": [{ modifiers: ["Mod", "Alt"], key: "d" }],
-      "orbit-decisions:start-vote": [{ modifiers: ["Mod", "Alt"], key: "v" }],
-      "templater-obsidian:insert-templater": [{ modifiers: ["Alt"], key: "e" }],
-    };
-
-    const translated = translateHotkeys(initial);
-    const afterOneWeek = {
-      ...translated.next,
-      "orbit-board:open-board": [{ modifiers: ["Alt"], key: "x" }],
-      "orbit:board.open": [{ modifiers: ["Mod", "Alt"], key: "b" }],
-      "orbit:decision.create": [{ modifiers: ["Mod", "Shift"], key: "d" }],
-      "quickadd:run-macro": [{ modifiers: ["Ctrl", "Shift"], key: "q" }],
-    };
-
-    const restored = restoreHotkeys(afterOneWeek, translated.record);
-    assert.deepEqual(restored.next["orbit-board:open-board"], [{ modifiers: ["Alt"], key: "x" }]);
-    assert.deepEqual(restored.next["orbit-comments:comment-selection"], []);
-    assert.deepEqual(restored.next["orbit-decisions:insert-decision"], [{ modifiers: ["Mod", "Alt"], key: "d" }]);
-    assert.deepEqual(restored.next["orbit-decisions:start-vote"], [{ modifiers: ["Mod", "Alt"], key: "v" }]);
-    assert.deepEqual(restored.next["templater-obsidian:insert-templater"], [{ modifiers: ["Alt"], key: "e" }]);
-    assert.deepEqual(restored.next["quickadd:run-macro"], [{ modifiers: ["Ctrl", "Shift"], key: "q" }]);
-    assert.deepEqual(restored.next["orbit:board.open"], afterOneWeek["orbit:board.open"]);
-    assert.deepEqual(restored.next["orbit:decision.create"], afterOneWeek["orbit:decision.create"]);
-    assert.equal(restored.next["orbit:comment.open-new"], undefined);
-  });
 
   it("translates exported shortcuts and explicitly reports untranslatable legacy commands", () => {
     const res = translateExportedShortcuts([

@@ -155,11 +155,3 @@ export function translateHotkeys(source: HotkeysMap) {
     untranslatable: untranslatable.map(({ entry, fate, says }) => ({ oldFullId: entry.id, hotkeys: entry.hotkeys!, fate, says })),
   };
 }
-
-export function restoreHotkeys(current: HotkeysMap, added: HotkeysMap) {
-  const next = { ...current };
-  for (const [key, value] of Object.entries(added)) {
-    if (key.startsWith("orbit:") && JSON.stringify(next[key]) === JSON.stringify(value)) delete next[key];
-  }
-  return { next };
-}

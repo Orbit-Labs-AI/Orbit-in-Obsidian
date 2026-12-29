@@ -247,7 +247,7 @@ try {
       await host.waitFor(async () => {
         const { plugins, vault } = (window as any).app;
         return !!plugins.plugins.orbit?.running && JSON.parse(await vault.adapter.read(vault.configDir + "/community-plugins.json")).includes("orbit");
-      }, [], { timeout: 15_000, label: "Orbit back on before the handback" });
+      }, [], { timeout: 15_000, label: "Orbit back on" });
       console.log("manual off, restart and re-enable Orbit");
     }
     if (scenario.endsWith("incoming") || scenario.endsWith("enable")) {
@@ -270,22 +270,10 @@ try {
       }
     } else {
       await open();
-      if (scenario.endsWith("week")) await screen("back");
-      await press("^(Switch back to legacy plugins|切回旧版插件)$");
-      await host.waitFor((ids: string[]) => {
-        const a = (window as any).app;
-        return ids.every(id => a?.plugins?.plugins?.[id]?._loaded) && !a.plugins.plugins.orbit;
-      }, [legacy], { timeout: 18_000, interval: 150, label: "old plugins after handback" });
-      await settled();
-      const restored = await state();
-      console.log("restored", restored);
-      assert.deepEqual(restored.loaded, [...legacy].sort());
-      if (scenario.endsWith("week")) {
-        assert.equal(await readFile(join(device.vault, "Week.md"), "utf8"), "Day 7");
-        if (!personal) await oldPush("After.md");
-      }
-      assert.deepEqual(JSON.parse(await readFile(keysPath, "utf8")), JSON.parse(keys));
-      assert.ok(await host.eval(() => !!(window as any).app.commands.commands["orbit-board:open-board"]));
+      if (scenario.endsWith("week")) await screen("awake");
+      const hasSwitchBack = await host.eval(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(b => /^(Switch back to legacy plugins|切回旧版插件)$/.test(b.innerText.trim())));
+      assert.equal(hasSwitchBack, false);
+      await close();
       assert.ok(!host.consoleErrors.some((error: string) => /existing view type|failed to load plugin/i.test(error)));
     }
   }

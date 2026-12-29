@@ -1,6 +1,6 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
-import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import type { FieldsService } from "./contracts/editor.ts";
@@ -62,16 +62,11 @@ export default class OrbitPlugin extends Plugin {
     const device = transferDevice(this.app, life.signal, this.transferSupport);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
-    const back = async () => {
-      const orbit = this.running?.orbit;
-      if (orbit) await orbit.me.call(handback, {}, { press: orbit.press() });
-      else await gate.back();
-    };
     let dialog: ReturnType<typeof obsidianHost> | undefined;
     const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    }), gate, sleeping, back, device.details);
+    }), gate, sleeping, device.details);
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -102,11 +97,10 @@ export default class OrbitPlugin extends Plugin {
     if (sleeping || life.signal.aborted || this.#closing) return;
     const earlier = gate.installed().length > 0;
     if (earlier) {
-      status({ zh: "切回旧版 Orbit", en: "Switch back to legacy Orbit" });
       try { await gate.awake(); }
       catch (error) {
         console.error(error);
-        tell({ zh: "未能读取旧版设置或添加快捷键，仍可切回旧版。", en: "Could not read old settings or add shortcuts. You can still switch back." });
+        tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
       }
       if (sleeping || life.signal.aborted) return;
       if (await gate.sleep()) return pause();
@@ -160,7 +154,7 @@ export default class OrbitPlugin extends Plugin {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
       });
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect() }), pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;
@@ -189,7 +183,7 @@ export default class OrbitPlugin extends Plugin {
           this.fields = editor.fields;
           this.running = running;
           if (earlier && !this.transferSupport.carrierRunning?.()) {
-            const warning = { zh: "新版同步未运行，点此切回旧版", en: "Orbit sync is not running. Switch back" };
+            const warning = { zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" };
             status(warning);
             tell(warning);
           }
