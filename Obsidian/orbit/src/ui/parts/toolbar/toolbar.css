@@ -37,8 +37,9 @@
   }
 
   @media (hover: none) {
-    .orbit-toolbar[data-along="row"][data-edge="end"] {
-      margin-inline-end: -10px;
+    .orbit-toolbar[data-along="row"][data-edge] {
+      margin-inline: 0;
+      min-inline-size: 0;
     }
   }
 
