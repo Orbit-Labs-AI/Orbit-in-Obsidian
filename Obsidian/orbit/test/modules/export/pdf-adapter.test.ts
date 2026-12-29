@@ -59,7 +59,7 @@ export class TFolder {
 }
 state.TFolder = TFolder;
 export function getFrontMatterInfo() { return { exists: false, frontmatter: "" }; }
-export function getLanguage() { return state.language; }
+export function getLanguage() { return "en"; }
 export async function loadPdfJs() { return {}; }
 export function parseLinktext(text) { return { path: text, subpath: "" }; }
 export function parseYaml() { return null; }

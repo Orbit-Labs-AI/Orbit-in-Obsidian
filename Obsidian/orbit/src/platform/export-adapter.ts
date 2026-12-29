@@ -6,7 +6,6 @@ import {
   TFile,
   TFolder,
   getFrontMatterInfo,
-  getLanguage,
   finishRenderMath,
   loadMathJax,
   loadPdfJs,
@@ -155,6 +154,7 @@ export interface ExportHostAdapter {
   readonly isMacOS: boolean;
   availability(): ExportAvailability;
   desktop(): Promise<PdfDesktopBackend | null>;
+  /** The language of Orbit. */
   getLanguage(): string;
   getVaultName(): string;
   getVaultConfig(key: string): unknown;
@@ -226,7 +226,7 @@ class LifetimeBridge implements ExportRenderLifetime {
   }
 }
 
-export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
+export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdapter, "getLanguage"> {
   const app = plugin.app;
   const vault = app.vault as unknown as App["vault"] & VaultInternals;
   const appInternals = app as unknown as AppInternals;
@@ -270,7 +270,6 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
     isMacOS: Boolean(Platform.isMacOS),
     availability,
     desktop: loadDesktop,
-    getLanguage,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {

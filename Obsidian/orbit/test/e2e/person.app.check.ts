@@ -20,7 +20,7 @@ const call = (name: string, input: unknown): Promise<any> => hand.run(async (nam
 const command = (id: string) => hand.run(id => { if (!(window as any).app.commands.executeCommandById(id)) throw new Error("no command " + id); }, id);
 const until = async (label: string, test: () => Promise<unknown>) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await test()) return; throw new Error("never came: " + label); };
 
-const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid]";
+const OPEN = ".orbit-dialog, .modal-container .modal, [role=grid]";
 const shows = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within)].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 /** The innermost thing in view with these words. */
 const words = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within + " *")].filter(one => one.getClientRects().length && one.innerText?.includes(words)).at(-1);
@@ -145,10 +145,10 @@ const css = () => again("the field of my setting", () => hand.reach("the word of
 const exported = async (file: string) => {
   await hand.run(file => {
     (window as any).require("@electron/remote").require("vm").runInThisContext(`process.mainModule.require("electron").dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(file)} }); 0`);
-    for (const one of (window as any).app.plugins.plugins.orbit.exportModule.dialogs) one.s.openAfterExport = false;
+    document.querySelector<HTMLElement>(".orbit-dialog [role=switch][aria-checked=true]")?.click();
   }, file);
-  const over = await press("Export", ".orbit-pdf-dialog");
-  await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-pdf-dialog"));
+  const over = await press("Export");
+  await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-dialog"));
   assert.ok(existsSync(file) && (await stat(file)).size > 0, "no file was written");
   if (over) wrong.push("Export could not be pressed at first: " + over);
 };
@@ -252,9 +252,9 @@ try {
   });
   await step("export to PDF", { needs: ["write a note"] }, async () => {
     await openNote(path);
-    await command("orbit:export.run");
-    await hand.until("the preview", () => document.querySelector(".orbit-pdf-dialog .sc canvas"));
-    await look("7-export", ".orbit-pdf-dialog");
+    await command("orbit:export.open");
+    await hand.until("the preview", () => document.querySelector(".orbit-dialog .orbit-export-page canvas"));
+    await look("7-export", ".orbit-dialog");
     const file = join(session.root, "note.pdf");
     await exported(file);
     complete(await hand.run(async file => {
@@ -267,10 +267,10 @@ try {
   });
   await step("export to Word", { needs: ["write a note"] }, async () => {
     await openNote(path);
-    await command("orbit:export.run");
-    await hand.reach("Word", () => document.querySelector(".orbit-pdf-dialog .orbit-export-format button[data-id=docx]"));
+    await command("orbit:export.open");
+    await hand.reach("Word", () => [...document.querySelectorAll(".orbit-dialog [role=radio]")].find(one => one.textContent!.trim() === "Word"));
     const file = join(session.root, "note.docx");
-    await hand.until("what the file will hold", () => { const pane = document.querySelector<HTMLElement>(".orbit-pdf-dialog .orbit-word-pane"); return pane && !pane.hidden && !document.querySelector(".orbit-word-loading"); });
+    await hand.until("what the file will hold", () => document.querySelector(".orbit-dialog .orbit-export-sheet"));
     await exported(file);
     const { errors, xml } = validateDocxPackage(new Uint8Array(await readFile(file)));
     assert.deepEqual(errors, []);
@@ -285,7 +285,7 @@ try {
     kept = await holds();
     await leave();
     await hand.until("the notice with Undo", button, "body", "Undo");
-    await command("orbit:export.run");
+    await command("orbit:export.open");
     await exported(join(session.root, "at-once.pdf"));
   });
 

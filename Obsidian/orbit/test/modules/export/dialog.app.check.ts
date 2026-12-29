@@ -13,13 +13,12 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportModule && (window as any).app.commands.commands["orbit:export.run-word"]);
 const drawn = () => hand.until("the pages stand", () => document.querySelector(".orbit-dialog .orbit-export-page canvas") && !document.querySelector(".orbit-dialog .orbit-loading-state"));
 const gone = () => hand.until("the dialog is gone", () => !document.querySelector(".orbit-dialog"));
-const says = (words: string) => hand.until(`it says ${words}`, (words: string) => document.querySelector(".orbit-dialog")?.textContent?.includes(words), words);
+const says = (words: string) => hand.until(`it says ${words}`, (words: string) => document.querySelector(".orbit-dialog")?.textContent?.replace(/[\u200b\u2060]/g, "").includes(words), words);
 const note = (path: string) => hand.run(async (path: string) => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(path)); }, path);
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById(id); }, id);
 const windows = () => hand.run(() => (window as any).require("@electron/remote").BrowserWindow.getAllWindows().length);
 const answer = (file: string | null, folder: string | null = null) => hand.run((file, folder) => { (window as any).require("@electron/remote").require("vm").runInThisContext(`(() => {
-  const { dialog, shell } = process.mainModule.require("electron");
-  shell.openPath = async () => "";
+  const { dialog } = process.mainModule.require("electron");
   dialog.showSaveDialog = async () => (${JSON.stringify(file ? { canceled: false, filePath: file } : { canceled: true })});
   dialog.showOpenDialog = async () => (${JSON.stringify(folder ? { canceled: false, filePaths: [folder] } : { canceled: true })});
 })()`); }, file, folder);
@@ -54,6 +53,8 @@ await walk(session, hand, "export-dialog", ready, [
     await says("148 × 210");
     await hand.press("pages", "All pages");
     await hand.press("some of them", "Some pages");
+    await hand.clickOn(".orbit-dialog [role=switch]");
+    await hand.until("nothing is opened on this computer", () => document.querySelector(".orbit-dialog [role=switch]")!.getAttribute("aria-checked") === "false");
     await hand.run(() => { document.querySelector('.orbit-dialog [data-page="2"]')!.scrollIntoView({ block: "center" }); });
     await hand.clickOn('.orbit-dialog [data-page="2"]');
     await says("Exports 2-");
@@ -72,7 +73,7 @@ await walk(session, hand, "export-dialog", ready, [
     await says("differences in Word");
     await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
     await hand.picture("3-word-en");
-    await hand.press("export", "Export");
+    await hand.key("Enter", "Enter", 13, 4);
     await gone();
     const { errors, xml } = validateDocxPackage(new Uint8Array(await readFile(join(out, "Harbour.docx")))), text = collectText(xml.get("word/document.xml")!);
     assert.deepEqual(errors, []);
@@ -92,7 +93,7 @@ await walk(session, hand, "export-dialog", ready, [
   }],
   ["closing it while pages are printed leaves no window behind", async () => {
     for (const wait of [0, 80, 200]) {
-      await command("orbit:export.run-pdf");
+      await command("orbit:export.open");
       await new Promise(done => setTimeout(done, wait));
       await hand.key("Escape", "Escape", 27);
       await gone();
@@ -105,7 +106,7 @@ await walk(session, hand, "export-dialog", ready, [
     await ready();
     await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
     await note("Harbour.md");
-    await command("orbit:export.run");
+    await command("orbit:export.open");
     await drawn();
     await says("148 × 210 毫米");
     await hand.picture("4-pdf-zh-dark");
@@ -118,9 +119,9 @@ await walk(session, hand, "export-dialog", ready, [
     await new Promise(done => setTimeout(done, 2500));
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
-    assert.deepEqual(await hand.run(() => Object.keys((window as any).app.commands.commands).filter(id => id.startsWith("orbit:export")).sort()), ["orbit:export.run", "orbit:export.run-word"]);
+    assert.deepEqual(await hand.run(() => Object.keys((window as any).app.commands.commands).filter(id => id.startsWith("orbit:export")).sort()), ["orbit:export.open", "orbit:export.run-word"]);
     await note("Harbour.md");
-    await command("orbit:export.run");
+    await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
     await says("要在电脑上的");
     await hand.picture("5-phone-zh-dark");

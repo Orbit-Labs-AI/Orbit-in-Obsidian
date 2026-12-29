@@ -11,21 +11,18 @@ const session = await openOrbitApp({
   seedFiles: { "Alpha.md": "# Alpha\n\nA note.\n", ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ replaceBuiltin: false, customCss: oldCss, pageSize: "A5" }) },
 });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, ""));
-const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportPdf && (window as any).app.commands.commands["orbit:export.run"]);
+const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportPdf && (window as any).app.commands.commands["orbit:export.run-word"]);
 const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 const found = (words: string) => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " ").includes(words);
 const close = () => hand.run(() => { (window as any).app.setting.close(); });
 const values = () => hand.run(() => { const { replaceBuiltin, customCss, pageSize } = (window as any).app.plugins.plugins.orbit.exportPdf.settings; return [replaceBuiltin, customCss, pageSize]; });
-const start = async (language: "en" | "zh") => {
-  await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
-  await hand.press("the first page", language === "zh" ? "开始使用" : "Start");
-  await hand.until("the first page is gone", () => !document.querySelector(".orbit-dialog"));
-};
 const open = (page?: string) => hand.run(async page => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), page ? { page } : {}); }, page ?? null);
 const search = async (words: string) => {
   await hand.run(() => { const field = document.querySelector<HTMLInputElement>(".orbit-setting-find input")!; field.focus(); field.select(); });
   await hand.type(words);
 };
+/** A choice in the slip carries a line of its own when it is the default. */
+const other = async (words: string) => { await hand.until("the slip stands", (words: string) => [...document.querySelectorAll("[role=radio]")].some(one => one.textContent!.startsWith(words)), words); await hand.press("the other choice", await hand.run((words: string) => [...document.querySelectorAll<HTMLElement>("[role=radio]")].find(one => one.textContent!.startsWith(words))!.innerText.trim(), words)); };
 const menu = async () => {
   await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Alpha.md")); });
   await hand.until("the note stands", () => document.querySelector(".workspace-leaf.mod-active .view-action[aria-label='More options'], .workspace-leaf.mod-active .view-action[aria-label='更多选项']"));
@@ -52,7 +49,8 @@ const builtin = async (orbit: boolean) => {
 
 await walk(session, hand, "export-settings", ready, [
   ["what orbit-pdf had stored is taken over", async () => {
-    await start("en");
+    await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
+    await hand.until("the choices are taken over", (css: string) => (window as any).app.plugins.plugins.orbit.exportPdf.settings.customCss === css, oldCss);
     assert.deepEqual(await values(), [false, oldCss, "A5"]);
   }],
   ["Orbit has one entry under Community plugins", async () => {
@@ -81,7 +79,7 @@ await walk(session, hand, "export-settings", ready, [
     await open("writing");
     await hand.until("the sentence stands", said, "“Export to PDF” opens Obsidian's own export.");
     await hand.press("the word", "Obsidian's own export");
-    await hand.press("the other choice", "Orbit's export");
+    await other("Orbit's export");
     await hand.until("the sentence follows", said, "“Export to PDF” opens Orbit's export.");
     await hand.picture("6-page-on-en");
     await close();
@@ -97,7 +95,7 @@ await walk(session, hand, "export-settings", ready, [
     await hand.picture("8-css-field-en");
     await hand.run(() => { const field = document.querySelector<HTMLElement>(".orbit-layer textarea, .orbit-layer [contenteditable=true], .orbit-layer .cm-content")!; field.focus(); if (field instanceof HTMLTextAreaElement) field.select(); else getSelection()!.selectAllChildren(field); });
     await hand.type(css);
-    await hand.key("Enter", "Enter", 13, 4);
+    await hand.run(() => { (document.activeElement as HTMLElement).blur(); });
     await hand.until("the export has it", (css: string) => (window as any).app.plugins.plugins.orbit.exportPdf.settings.customCss === css, css);
     await close();
   }],
@@ -119,7 +117,7 @@ await walk(session, hand, "export-settings", ready, [
   ["switched back in the results, Obsidian has its own export again", async () => {
     await search("替换自带 PDF 导出");
     await hand.press("the word", "Orbit 的导出");
-    await hand.press("the other choice", "Obsidian 自带的导出");
+    await other("Obsidian 自带的导出");
     await hand.until("the export has it", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.replaceBuiltin === false);
     await close();
     const entries = await menu();

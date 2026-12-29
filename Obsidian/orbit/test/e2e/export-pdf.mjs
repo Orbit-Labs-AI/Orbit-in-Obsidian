@@ -338,7 +338,7 @@ try {
   await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 960, deviceScaleFactor: 1, mobile: false });
   const enNew = await hostNew.enablePlugins(["orbit"]);
   assert.deepEqual(enNew.errors, {}, JSON.stringify(enNew));
-  await hostNew.waitFor(() => Boolean(window.app?.plugins?.plugins?.orbit?.exportPdf && window.app.commands.commands["orbit:export.run"]), [], { timeout: 30_000, label: "orbit loaded" });
+  await hostNew.waitFor(() => Boolean(window.app?.plugins?.plugins?.orbit?.exportPdf && window.app.commands.commands["orbit:export.open"]), [], { timeout: 30_000, label: "orbit loaded" });
 
   const startRemains = await remains(hostNew);
 
@@ -666,7 +666,7 @@ try {
   });
   check(
     "On phone emulation, PDF export reports unavailable and refuses, and only the commands for Word are registered",
-    phoneState.mobile === true && phoneState.avail.available === false && phoneState.cmds.sort().join("|") === "orbit:export.run|orbit:export.run-word" && phoneState.rejected.length > 0,
+    phoneState.mobile === true && phoneState.avail.available === false && phoneState.cmds.sort().join("|") === "orbit:export.open|orbit:export.run-word" && phoneState.rejected.length > 0,
     phoneState,
   );
 

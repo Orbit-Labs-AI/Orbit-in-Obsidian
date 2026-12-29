@@ -56,7 +56,7 @@ export const exportHost = service<ExportHost>("export.host", { zh: "这里不能
 export const noNotes = { zh: "没有可导出的笔记。", en: "There are no notes to export." };
 export const openExport = operation({
   id: "export.open", feature: "export.pdf-dialog", does: "read", agent: "may",
-  name: { zh: "导出…", en: "Export…" },
+  name: { zh: "导出这篇笔记", en: "Export this note" },
   what: { zh: "打开导出弹窗，选择格式、页面和纸张；这时还没有写入任何文件。", en: "Opens the export dialog to choose format, pages and paper; no file is written yet." },
   input: shape({
     path: maybe(text(4_000, { zh: "一篇笔记或一个文件夹", en: "A note or a folder" })),
@@ -80,7 +80,7 @@ export const rememberExport = operation({
   writes: [writes(exportMemory, { create: true, fields: ["options"] })],
 });
 
-const icon = "file-down", computer = { device: "computer" } as const;
+const icon = "file-down", entry = { zh: "导出…", en: "Export…" }, computer = { device: "computer" } as const;
 export const exportModule = contract({
   id: "export",
   fixed: true,
@@ -89,13 +89,13 @@ export const exportModule = contract({
   settings: [pdfCustomCss, replaceBuiltinPdf],
   collections: [exportMemory],
   operations: { openExport, rememberExport },
-  gives: [    way("menu", openExport, { id: "export.file", at: "file", only: ["note", "folder"], icon, group: "copy" }),
-    way("menu", openExport, { id: "export.files", at: "files", only: ["note", "folder"], icon, group: "copy" }),
-    command(openExport, { id: "export.quick-pdf", name: { zh: "按上次的选项将当前笔记导出为 PDF", en: "Export the current note to PDF with the last options" }, input: { quick: true }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/quick-export"] }),
+  gives: [
+    way("menu", openExport, { id: "export.file", name: entry, at: "file", only: ["note", "folder"], icon, group: "copy" }),
+    way("menu", openExport, { id: "export.files", name: entry, at: "files", only: ["note", "folder"], icon, group: "copy" }),
+    command(openExport, { icon, needs: "note", replaces: ["personal/orbit-pdf/command/export"] }),
     way("ribbon", openExport, { id: "export.ribbon", icon, needs: "note" }),
-    command(openExport, { id: "export.run", name: { zh: "导出当前笔记", en: "Export the current note" }, input: {}, icon, needs: "note" }),
-    command(openExport, { id: "export.run-pdf", name: { zh: "将当前笔记导出为 PDF", en: "Export the current note to PDF" }, input: { format: "pdf" }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/export"] }),
-    command(openExport, { id: "export.run-word", name: { zh: "将当前笔记导出为 Word", en: "Export the current note to Word" }, input: { format: "docx" }, icon, needs: "note" }),
+    command(openExport, { id: "export.run", name: { zh: "按上次的选项导出这篇笔记", en: "Export this note as last time" }, input: { quick: true }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/quick-export"] }),
+    command(openExport, { id: "export.run-word", name: { zh: "将这篇笔记导出为 Word", en: "Export this note to Word" }, input: { format: "docx" }, icon, needs: "note" }),
     give(startsWithOrbit, { id: "export.start", feature: "export.pdf-replace", data: null }),
   ],
 });

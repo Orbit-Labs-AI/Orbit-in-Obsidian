@@ -14,11 +14,11 @@ export class ExportModule {
   readonly ui: Pick<Screens, "host" | "here">;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
-    this.adapter = adapter;
+  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
+    this.adapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
     this.wordAdapter = wordAdapter;
     this.ui = ui;
-    this.pdf = new ExportPdfModule(adapter, memory);
+    this.pdf = new ExportPdfModule(this.adapter, memory);
   }
 
   get settings(): PdfSettings { return this.pdf.settings; }

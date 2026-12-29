@@ -70,12 +70,24 @@ describe("the export as a module", () => {
     } finally { await one.end(); }
   });
 
+  it("runs while every other module is off, and speaks Orbit's language, not that of the program", { tags: ["export.pdf-standalone"] }, async () => {
+    const one = await running({ language: "en" });
+    try {
+      assert.deepEqual([modules.length, one.module!.canPrint], [1, true]);
+      const { host } = one.pdf.exports.ui;
+      (host.language as { value: "zh" | "en" }).value = "zh";
+      assert.deepEqual([one.module!.pdf.engineHost.t("Properties"), one.module!.inLanguage(["是", "yes"])], ["属性", "是"]);
+      (host.language as { value: "zh" | "en" }).value = "en";
+      assert.deepEqual([one.module!.pdf.engineHost.t("Properties"), one.module!.inLanguage(["是", "yes"])], ["Properties", "yes"]);
+    } finally { await one.end(); }
+  });
+
   it("leaves the command of a phone to Word", async () => {
     const one = await running({ available: { available: false, reason: { zh: "手机", en: "phone" } } });
     try {
       assert.deepEqual([one.module!.canPrint, one.pdf.builtinState.proto.printToPdf(one.pdf.note("Other.md")), one.pdf.builtinState.calls], [false, undefined, 1]);
       const declared = (exportModule.gives ?? []).filter(gift => gift.to === ways).map(({ id, when }) => [id, when?.device]);
-      assert.deepEqual(declared.filter(([, device]) => device === "computer").map(([id]) => id), ["export.quick-pdf", "export.run-pdf"]);
+      assert.deepEqual(declared.filter(([, device]) => device === "computer").map(([id]) => id), ["export.run"]);
     } finally { await one.end(); }
   });
 });
