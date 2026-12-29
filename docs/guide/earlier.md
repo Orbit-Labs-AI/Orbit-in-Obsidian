@@ -24,7 +24,7 @@ PDF export reads existing `orbit-pdf` settings (`replaceBuiltin` and `customCss`
 
 In **Switch to the new Orbit**, open the line that counts the shortcuts to set again. It lists the entries that cannot be moved automatically. Each row names the earlier command and explains where its action lives now or warns when two commands share the same shortcut.
 
-When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette and expand **Advanced**. Under **Records from the earlier Personal version** or **Records from before this device counted as a new one**, choose **I wrote that**, **Not me**, or **Take it back**. That choice changes the display name only and grants no rights.
+When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette and expand **Advanced**. Under **Records from the earlier Personal version** or **Records from before this device was treated as a new one**, choose **I wrote that**, **Not me**, or **Take it back**. That choice changes the display name only and grants no rights.
 
 ## The copy from before
 
