@@ -1,9 +1,10 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { personChangeUnavailable } from "../../contracts/identity.ts";
+import { anonymous, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
-import { kernel, localDisk, type Host } from "./kernel.ts";
+import { deviceServices, kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
@@ -39,7 +40,7 @@ interface Options {
   readonly desktop?: boolean;
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
-  restart(): void;
+  restart(newAuthor?: boolean): void;
 }
 
 async function askSync(app: App, { language }: Options, signal: AbortSignal) {
@@ -143,7 +144,7 @@ export interface Running {
 async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
   const place = await location(app, tell, options.desktop);
-  const memory = await owner(place, signal, tell);
+  const memory = await owner(place, signal, tell, (app as App & { appId?: string }).appId);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined;
   async function close() {
@@ -182,17 +183,25 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     catch { userName = undefined; }
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
+    if (id !== who.id && (!anonymous(who.id) || anonymous(id))) throw new Refusal("forbidden", personChangeUnavailable);
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const identity = await device(local, async (id, why) => {
-      await memory.registration?.remember(id);
-      if (why === "copied" && !signal.aborted) {
-        tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
-        options.restart();
+      try { await memory.registration?.remember(id); }
+      finally {
+        if (why !== "team" && !signal.aborted) {
+          options.restart(why === "person");
+          tell(why === "copied"
+            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+            : why === "person"
+              ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
+              : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+        }
       }
-    });
+    }, { root: memory.local, account });
+    if (id !== who.id) await memory.local.write(new Map([["person", id]]));
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
@@ -214,10 +223,21 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       disk, carrier: forRecords(carrier, sync),
       local, device: identity, clock: time,
       privacy: { tell },
+      ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    const form = place.mobile && Platform.isTablet ? "tablet" : host.form;
+    const name = place.mobile
+      ? Platform.isIosApp ? (form === "tablet" ? "iPad" : "iPhone") : "Android"
+      : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
+    const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
+    const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    orbit = await Orbit.open(kernel(host), modules, {
+      ...setup, workspace: space, person: host.person.id, language: options.language,
+      environment: { ...setup.environment, device: host.form },
+      services: [...setup.services ?? [], ...services],
+    });
     await orbit.settled;
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {

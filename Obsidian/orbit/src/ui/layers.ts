@@ -37,6 +37,7 @@ const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex],
 const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
 const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled="true"]), :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled)';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
+const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || kind === "menu";
 
 const modalities = new WeakMap<Host, WeakMap<Win, { byKey: boolean }>>();
 /** Tracks whether the most recent user act in this window was by keyboard or pointer, ending its listeners with the window. */
@@ -60,10 +61,264 @@ export function watchInput(host: Host, win: Win): { byKey: boolean } {
 /** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
 export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
 
-/** What can be seen of a window: on a phone the keyboard takes its part away. */
+const PLAIN_PX = /^\s*(-?\d+(?:\.\d+)?)(?:px)?\s*$/i;
+const roomProbes = new WeakMap<Document, HTMLElement>();
+
+function parsePx(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const match = PLAIN_PX.exec(raw);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? Math.max(0, value) : null;
+}
+
+function readVar(win: Win, name: string): string {
+  const { documentElement, body } = win.document;
+  for (const el of [body, documentElement]) {
+    const inline = el?.style?.getPropertyValue(name)?.trim();
+    if (inline) return inline;
+  }
+  for (const el of [body, documentElement]) {
+    if (!el) continue;
+    try {
+      const computed = win.getComputedStyle(el).getPropertyValue(name).trim();
+      if (computed) return computed;
+    } catch {}
+  }
+  return "";
+}
+
+function probeStyle(win: Win): CSSStyleDeclaration | null {
+  const doc = win.document;
+  if (!doc.body) return null;
+  let el = roomProbes.get(doc);
+  if (!el || !el.isConnected) {
+    el = doc.createElement("div");
+    el.setAttribute("aria-hidden", "true");
+    el.inert = true;
+    el.style.cssText = [
+      "position:fixed",
+      "inset:0 auto auto 0",
+      "width:0",
+      "height:0",
+      "visibility:hidden",
+      "pointer-events:none",
+      "padding-top:var(--safe-area-inset-top, env(safe-area-inset-top, 0px))",
+      "padding-right:var(--safe-area-inset-right, env(safe-area-inset-right, 0px))",
+      "padding-bottom:var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))",
+      "padding-left:var(--safe-area-inset-left, env(safe-area-inset-left, 0px))",
+      "margin-top:var(--window-inset-top, 0px)",
+      "margin-bottom:var(--keyboard-height, 0px)",
+      "margin-left:var(--mobile-toolbar-height, 0px)",
+    ].join(";");
+    doc.body.append(el);
+    roomProbes.set(doc, el);
+  }
+  try { return win.getComputedStyle(el); } catch { return null; }
+}
+
+function insetPx(
+  win: Win,
+  name: string,
+  field: "paddingTop" | "paddingRight" | "paddingBottom" | "paddingLeft" | "marginTop" | "marginBottom" | "marginLeft",
+  fallbackEnv: boolean,
+): number {
+  const raw = readVar(win, name);
+  const direct = parsePx(raw);
+  if (direct !== null) return direct;
+  if (!raw && !fallbackEnv) return 0;
+  const cs = probeStyle(win);
+  if (!cs) return 0;
+  const value = parseFloat(cs[field]);
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+function mobileToolbarTop(win: Win, baseBottom: number, vBottom: number, winH: number, keyboard: number): number {
+  const bar = win.document.querySelector<HTMLElement>(".mobile-toolbar");
+  if (!bar) return baseBottom;
+  let cs: CSSStyleDeclaration | null = null;
+  try { cs = win.getComputedStyle(bar); } catch { cs = null; }
+  if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0)) return baseBottom;
+  const rect = bar.getBoundingClientRect();
+  const height = rect.height > 0 ? rect.height : insetPx(win, "--mobile-toolbar-height", "marginLeft", false);
+  if (height <= 0) return baseBottom;
+  return Math.min(baseBottom, Math.min(vBottom, winH - keyboard) - height);
+}
+
+function keyboardPx(win: Win): number {
+  return insetPx(win, "--keyboard-height", "marginBottom", false);
+}
+
+/** What can be seen of a window: safe areas on all four sides, the keyboard, and Obsidian's mobile toolbar. */
 export function roomOf(win: Win): Box {
+  const winW = win.innerWidth, winH = win.innerHeight;
   const seen = win.visualViewport;
-  return seen ? { left: seen.offsetLeft, top: seen.offsetTop, width: seen.width, height: seen.height } : { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight };
+  const vLeft = seen ? seen.offsetLeft : 0;
+  const vTop = seen ? seen.offsetTop : 0;
+  const vRight = seen ? seen.offsetLeft + seen.width : winW;
+  const vBottom = seen ? seen.offsetTop + seen.height : winH;
+  const body = win.document.body;
+  const mobile = Boolean(body?.classList.contains("is-mobile") || body?.classList.contains("is-phone") || body?.classList.contains("is-tablet"));
+  const safeTop = readVar(win, "--window-inset-top") !== ""
+    ? insetPx(win, "--window-inset-top", "marginTop", false)
+    : insetPx(win, "--safe-area-inset-top", "paddingTop", mobile);
+  const safeRight = insetPx(win, "--safe-area-inset-right", "paddingRight", mobile);
+  const safeBottom = insetPx(win, "--safe-area-inset-bottom", "paddingBottom", mobile);
+  const safeLeft = insetPx(win, "--safe-area-inset-left", "paddingLeft", mobile);
+  const keyboard = keyboardPx(win);
+  const left = Math.max(vLeft, safeLeft);
+  const top = Math.max(vTop, safeTop);
+  const right = Math.min(vRight, winW - safeRight);
+  const baseBottom = Math.min(vBottom, winH - safeBottom, winH - keyboard);
+  const bottom = mobileToolbarTop(win, baseBottom, vBottom, winH, keyboard);
+  return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+function sameBox(a: Box, b: Box): boolean {
+  return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
+}
+
+/** Calls `onChange` whenever `roomOf(win)` changes due to resize, viewport scroll, keyboard, safe-area vars, or .mobile-toolbar. */
+export function watchRoom(win: Win, life: Life, onChange: () => void): End {
+  let last = roomOf(win);
+  const check = () => {
+    const next = roomOf(win);
+    if (sameBox(last, next)) return;
+    last = next;
+    onChange();
+  };
+  const roomLife = life.child();
+  for (const type of ["resize", "keyboardWillShow", "keyboardDidShow", "keyboardWillHide", "keyboardDidHide"]) {
+    roomLife.on(win as EventTarget, type, check);
+  }
+  if (win.visualViewport) {
+    for (const type of ["resize", "scroll"]) roomLife.on(win.visualViewport as EventTarget, type, check);
+  }
+  const { documentElement, body } = win.document;
+  let barEl: Element | null = null;
+  let barLife: Life | null = null;
+  const watchBar = () => {
+    const nextBar = win.document.querySelector(".mobile-toolbar");
+    if (nextBar === barEl) return;
+    barLife?.end();
+    barLife = null;
+    barEl = nextBar;
+    if (!barEl) return;
+    barLife = roomLife.child();
+    barLife.observe(barEl, { attributes: true, attributeFilter: ["style", "class"] }, check);
+    barLife.size(barEl, check);
+    barLife.on(barEl, "transitionend", check);
+  };
+  if (documentElement) roomLife.observe(documentElement, { attributes: true, attributeFilter: ["style", "class"] }, check);
+  if (body) {
+    roomLife.observe(body, { attributes: true, attributeFilter: ["style", "class"] }, check);
+    const hasToolbar = (list: NodeList) => [...list].some(node => node.nodeType === 1 && ((node as Element).matches?.(".mobile-toolbar") || Boolean((node as Element).querySelector?.(".mobile-toolbar"))));
+    roomLife.observe(body, { childList: true }, records => {
+      if (records.some(r => hasToolbar(r.addedNodes) || hasToolbar(r.removedNodes))) {
+        watchBar();
+        check();
+      }
+    });
+  }
+  watchBar();
+  return () => roomLife.end();
+}
+
+function applyRoomVars(element: HTMLElement, win: Win, room: Box) {
+  const right = Math.max(0, win.innerWidth - room.left - room.width);
+  const bottom = Math.max(0, win.innerHeight - room.top - room.height);
+  element.style.setProperty("--orbit-room-top", px(room.top));
+  element.style.setProperty("--orbit-room-right", px(right));
+  element.style.setProperty("--orbit-room-bottom", px(bottom));
+  element.style.setProperty("--orbit-room-left", px(room.left));
+}
+
+function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
+  if (active.isContentEditable) {
+    const sel = win.getSelection?.();
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (active.contains(range.startContainer)) {
+        const rects = range.getClientRects?.();
+        const first = rects && rects.length > 0 ? rects[0]! : range.getBoundingClientRect?.();
+        if (first && (first.height > 0 || first.top > 0 || first.bottom > 0)) {
+          const h = first.height || parseFloat(win.getComputedStyle(active).lineHeight) || 20;
+          return { top: first.top, bottom: first.height > 0 ? first.bottom : first.top + h };
+        }
+        const node = range.startContainer.nodeType === 1 ? range.startContainer as Element : range.startContainer.parentElement;
+        if (node && active.contains(node)) {
+          const r = node.getBoundingClientRect();
+          if (r.height > 0) return { top: r.top, bottom: r.bottom };
+        }
+      }
+    }
+  }
+  if (active.tagName === "TEXTAREA") {
+    const ta = active as HTMLTextAreaElement;
+    const r = ta.getBoundingClientRect();
+    const cs = win.getComputedStyle(ta);
+    const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.4;
+    if (r.height > lh * 3 && typeof ta.selectionStart === "number") {
+      const pt = parseFloat(cs.paddingTop) || 0;
+      const lines = ta.value.slice(0, ta.selectionStart).split("\n").length - 1;
+      const lineTop = r.top + pt + lines * lh - ta.scrollTop;
+      const lineBottom = lineTop + lh;
+      if (lineTop >= r.top && lineBottom <= r.bottom) return { top: lineTop, bottom: lineBottom };
+    }
+    return { top: r.top, bottom: r.bottom };
+  }
+  const r = active.getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom };
+}
+
+function isScrollableY(win: Win, el: HTMLElement): boolean {
+  if (el.scrollHeight <= el.clientHeight + 1) return false;
+  try {
+    const cs = win.getComputedStyle(el);
+    const oy = cs.overflowY || cs.overflow;
+    return oy === "auto" || oy === "scroll" || oy === "overlay";
+  } catch {
+    const oy = el.style?.overflowY || el.style?.overflow;
+    return oy === "auto" || oy === "scroll" || oy === "overlay";
+  }
+}
+
+function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (let el: Element | null = from.parentElement; el; el = el.parentElement) {
+    const html = el as HTMLElement;
+    if (typeof html.scrollHeight === "number" && isScrollableY(win, html)) out.push(html);
+    if (el === limit) break;
+  }
+  return out;
+}
+
+function primaryScrollerOf(win: Win, layer: Layer, target: Element | null): HTMLElement | null {
+  if (target && layer.element.contains(target)) {
+    const hit = scrollableAncestors(win, target, layer.element)[0];
+    if (hit) return hit;
+  }
+  for (const sel of [".orbit-dialog-body:not([inert])", ".orbit-dialog-inside", ".orbit-confirm"]) {
+    const el = layer.element.querySelector<HTMLElement>(sel);
+    if (el && isScrollableY(win, el)) return el;
+  }
+  return isScrollableY(win, layer.element) ? layer.element : null;
+}
+
+function scrollElementIntoRoom(win: Win, layer: Layer, active: HTMLElement, room: Box) {
+  for (const scroller of scrollableAncestors(win, active, layer.element)) {
+    const caret = caretRectOf(win, active);
+    const sRect = scroller.getBoundingClientRect();
+    const visTop = Math.max(sRect.top, room.top);
+    const visBottom = Math.min(sRect.bottom, room.top + room.height);
+    if (visBottom <= visTop) continue;
+    const pad = Math.min(12, Math.max(0, (visBottom - visTop - (caret.bottom - caret.top)) / 2));
+    if (caret.bottom > visBottom - pad) {
+      scroller.scrollTop += caret.bottom - (visBottom - pad);
+    } else if (caret.top < visTop + pad) {
+      scroller.scrollTop -= (visTop + pad) - caret.top;
+    }
+  }
 }
 
 const visible = (element: Element) => element.isConnected && element.getClientRects().length > 0 && element.ownerDocument.defaultView?.getComputedStyle(element).visibility === "visible";
@@ -79,19 +334,26 @@ class Stack {
   readonly win: Win;
   readonly #life: Life;
   #keys: { alone: boolean; end: End } | null = null;
+  #lift: HTMLElement | null = null;
   #held = 0;
+  #room: Box;
+  #saved = new WeakMap<Layer, { readonly scroller: HTMLElement; readonly before: number; readonly baseHeight: number; userScrolled: boolean }>();
+  #restores: Array<{ readonly layer: Layer; readonly scroller: HTMLElement; readonly before: number }> = [];
+  #sightWait: End | null = null;
 
   constructor(host: Host, win: Win) {
     this.host = host;
     this.win = win;
+    this.#room = roomOf(win);
     this.#life = new Life({ win: signal(win), clock: host.clock, report: error => host.report(error) });
     this.#life.on(win, "pointerdown", event => this.#press(event), { capture: true });
     this.#life.on(win, "scroll", event => this.#lay(event.target), { capture: true, passive: true });
-    this.#life.on(win, "resize", () => this.#lay(null));
+    this.#life.on(win, "wheel", event => this.#markUserScroll(event.target as Element | null), { capture: true, passive: true });
+    this.#life.on(win, "touchmove", event => this.#markUserScroll(event.target as Element | null), { capture: true, passive: true });
     this.#life.on(win, "pagehide", () => { for (const layer of [...this.layers].reverse()) layer.close("window"); });
     this.#life.on(win, "blur", () => { if (win.document.activeElement?.tagName === "IFRAME") this.#outside(win.document.activeElement); });
-    this.#life.on(win.document, "focusin", event => this.#keepFocus(event.target as Element));
-    if (win.visualViewport) for (const type of ["resize", "scroll"]) this.#life.on(win.visualViewport as EventTarget, type, () => this.#lay(null));
+    this.#life.on(win.document, "focusin", event => this.#onFocusIn(event.target as Element));
+    watchRoom(win, this.#life, () => this.#onRoom());
   }
 
   /** Keeps the stack alive across atomic replacements so closing the last layer does not tear down listeners before its replacement joins. */
@@ -102,8 +364,23 @@ class Stack {
 
   /** Listens only while there is something to listen for. */
   settle() {
+    if (this.#held > 0) return;
+    const needsLift = this.win.document.body.classList.contains("is-sidebar-web-view")
+      && this.layers.some(layer => layer.kind === "dialog");
+    if (needsLift && !this.#lift) {
+      const lift = this.win.document.createElement("div");
+      lift.className = "modal-container";
+      lift.setAttribute("aria-hidden", "true");
+      lift.inert = true;
+      lift.style.display = "none";
+      lift.style.pointerEvents = "none";
+      this.win.document.body.append(lift);
+      this.#lift = lift;
+    } else if (!needsLift && this.#lift) {
+      this.#lift.remove();
+      this.#lift = null;
+    }
     if (!this.layers.length && !this.claims.length) {
-      if (this.#held > 0) return;
       this.#keys?.end();
       this.#keys = null;
       this.#life.end();
@@ -170,6 +447,90 @@ class Stack {
     return true;
   }
 
+  #onFocusIn(target: Element) {
+    this.#keepFocus(target);
+    const holder = [...this.layers].reverse().find(layer => coversChrome(layer.kind) && layer.element.contains(target));
+    if (!holder || !target.matches?.(FIELD)) return;
+    const room = roomOf(this.win);
+    const kb = keyboardPx(this.win);
+    const vv = this.win.visualViewport;
+    const reduced = kb > 0 || Boolean(vv && vv.offsetTop + vv.height < this.win.innerHeight - 2) || Boolean(this.win.document.querySelector(".mobile-toolbar"));
+    if (!reduced) return;
+    if (!this.#saved.has(holder)) {
+      const scroller = primaryScrollerOf(this.win, holder, target);
+      if (scroller) {
+        const baseHeight = Math.max(this.#room.height, this.win.innerHeight - room.top);
+        this.#saved.set(holder, { scroller, before: scroller.scrollTop, baseHeight, userScrolled: false });
+      }
+    }
+    this.#scheduleSight();
+  }
+
+  #markUserScroll(target: Element | null) {
+    if (!target) return;
+    for (const layer of this.layers) {
+      const entry = this.#saved.get(layer);
+      if (entry && layer.element.contains(target)) entry.userScrolled = true;
+    }
+  }
+
+  #onRoom() {
+    const prev = this.#room, next = roomOf(this.win);
+    this.#room = next;
+    for (const layer of this.layers) applyRoomVars(layer.element, this.win, next);
+    this.#lay(null);
+    const active = this.win.document.activeElement as HTMLElement | null;
+    const kb = keyboardPx(this.win);
+    let needsSight = false;
+    for (const layer of this.layers) {
+      if (!coversChrome(layer.kind)) continue;
+      const saved = this.#saved.get(layer);
+      if (next.height < prev.height) {
+        if (!saved) {
+          const scroller = primaryScrollerOf(this.win, layer, active);
+          if (scroller) this.#saved.set(layer, { scroller, before: scroller.scrollTop, baseHeight: prev.height, userScrolled: false });
+        }
+        needsSight = true;
+      } else if (next.height > prev.height && saved) {
+        if (kb === 0 && next.height >= saved.baseHeight - 2) {
+          this.#saved.delete(layer);
+          if (!saved.userScrolled) {
+            this.#restores.push({ layer, scroller: saved.scroller, before: saved.before });
+            needsSight = true;
+          }
+        } else {
+          needsSight = true;
+        }
+      }
+    }
+    if (needsSight) this.#scheduleSight();
+  }
+
+  #scheduleSight() {
+    this.#sightWait ??= this.#life.frame(() => {
+      this.#sightWait = null;
+      const room = roomOf(this.win);
+      const restores = this.#restores.splice(0);
+      for (const { layer, scroller, before } of restores) {
+        if (!layer.open) continue;
+        if (scroller.isConnected) scroller.scrollTop = before;
+        const current = primaryScrollerOf(this.win, layer, this.win.document.activeElement);
+        if (current && current !== scroller) current.scrollTop = before;
+      }
+      const active = this.win.document.activeElement as HTMLElement | null;
+      if (!active || active === this.win.document.body) return;
+      for (const layer of [...this.layers].reverse()) {
+        if (!coversChrome(layer.kind) || !layer.element.contains(active)) continue;
+        if (this.#saved.has(layer)) scrollElementIntoRoom(this.win, layer, active, room);
+        break;
+      }
+    });
+  }
+
+  forgetScroll(layer: Layer) {
+    this.#saved.delete(layer);
+  }
+
   #keepFocus(target: Element) {
     const dialog = this.#top("popover", "menu", "hint", "message");
     if (!dialog || target === this.win.document.body || this.host.above(target, dialog.element)) return;
@@ -225,6 +586,8 @@ export class Layer {
   #waits: End | null = null;
   #moved: { rearm(): void; readonly end: End } | null = null;
   #remove: End | null = null;
+  /** What had the focus last in here. */
+  #had: HTMLElement | null = null;
 
   constructor(stack: Stack, ground: Ground, owner: Life, options: LayerOptions) {
     const { win } = stack, view = win.document;
@@ -240,14 +603,21 @@ export class Layer {
     this.element = view.createElement("div");
     this.element.className = "orbit orbit-layer";
     this.element.dataset.kind = this.kind;
+    if (coversChrome(this.kind)) this.element.dataset.coversNativeChrome = "true";
     this.element.setAttribute("role", ROLES[this.kind]);
     if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
     if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
+    this.life.on(this.element, "focusin", event => { this.#had = event.target as HTMLElement; });
     stack.hold(() => {
       const holders = stack.holding(options.anchor ?? (this.kind === "dialog" ? view.activeElement : null));
       this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.map(layer => layer.anchor as HTMLElement | null)];
       this.#replace(holders);
       if (owner.ended) { this.life.end(); return; }
+      if (this.kind === "dialog") {
+        stack.host.clearDrawers?.(win);
+        if (owner.ended) { this.life.end(); return; }
+      }
+      applyRoomVars(this.element, win, roomOf(win));
       stack.layers.push(this);
       view.body.append(this.element);
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
@@ -296,9 +666,12 @@ export class Layer {
     return this.element.contains(target) || Boolean(this.anchor?.contains(target));
   }
 
-  /** Puts the focus into the layer: where the drawing asks for it, else on the first stop, else on the layer. */
+  /** Puts the focus into the layer: back to where it was, else where the drawing asks for it, else on the first stop, else on the layer. */
   focus() {
-    if (!this.element.contains(this.element.ownerDocument.activeElement)) (this.element.querySelector<HTMLElement>("[data-first]") ?? tabbable(this.element)[0] ?? this.element).focus({ preventScroll: true });
+    const { element } = this;
+    if (element.contains(element.ownerDocument.activeElement)) return;
+    const had = this.#had && element.contains(this.#had) && canFocus(this.#had) ? this.#had : null;
+    (had ?? element.querySelector<HTMLElement>("[data-first]") ?? tabbable(element)[0] ?? element).focus({ preventScroll: true });
   }
 
   /** Finds its place before the next picture. */
@@ -313,6 +686,7 @@ export class Layer {
     for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
+    stack.forgetScroll(this);
     layers.splice(layers.indexOf(this), 1);
     const { partner } = this;
     if (partner) partner.#pair(null);
@@ -339,6 +713,8 @@ export class Layer {
     if (at >= 0) prev.layers.splice(at, 1);
     prev.settle();
     next.document.body.append(this.element);
+    prev.forgetScroll(this);
+    applyRoomVars(this.element, next, roomOf(next));
     const target = stackOf(prev.host, next);
     this.#stack = target;
     target.layers.push(this);
@@ -386,6 +762,7 @@ export class Layer {
     this.#moved = null;
     element.inert = true;
     element.dataset.leaving = "";
+    if (coversChrome(this.kind)) delete element.dataset.coversNativeChrome;
     const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => !("transitionProperty" in animation) && animation.effect?.getComputedTiming().iterations !== Infinity);
     if (!fading.length) {
       render(null, element);
@@ -393,6 +770,7 @@ export class Layer {
       this.#release();
       return;
     }
+    if (coversChrome(this.kind)) element.classList.add("is-closing");
     const win = this.#stack.win, { clock, report } = this.#stack.host;
     const fade = new Life({ win: signal(win), clock, report: error => report(error) });
     const remove = () => {
@@ -429,14 +807,13 @@ function firstIn(scopes: readonly (Element | null | undefined)[], pick: (scope: 
   return null;
 }
 
-/** Places initial dialog focus by one rule: explicit or named first target, else first field, else filled main button, else first tabbable control. */
+/** Places initial dialog focus by one rule: named first target, else explicit fallback target, else first field, else filled main button, else first tabbable control. */
 export function focusDialog(layer: Layer, scopes: readonly (Element | null | undefined)[], options?: { readonly target?: HTMLElement | null | undefined; readonly skipOnTouch?: boolean | undefined }): void {
   const win = layer.element.ownerDocument.defaultView as Win | null;
   const touch = Boolean(win?.matchMedia("(hover: none)").matches);
-  const chosen = options?.target && canFocus(options.target)
-    ? options.target
-    : firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
-      ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))
+  const chosen = firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
+    ?? (options?.target && canFocus(options.target) ? options.target : null)
+    ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))
       ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FILLED)].find(canFocus))
       ?? firstIn(scopes, scope => tabbable(scope)[0]);
   const target = (touch && options?.skipOnTouch) || !chosen ? layer.element : chosen;

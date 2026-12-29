@@ -36,7 +36,7 @@ test("Only unpublished months with Chinese holidays enabled warn by the month ti
         savedDate, chineseHolidays, today: savedDate, label: ["日期", "Date"], savedTime: "", savedRepeat: "weekdays",
         withTime: false, withRepeat: true, clearable: false, cues: [], onClear() {}, onCommit() {}, onClose() {},
       };
-      const win = Object.assign(new EventTarget(), { document: new EventTarget(), matchMedia: () => ({ matches: false }) });
+      const win = Object.assign(new EventTarget(), { document: Object.assign(new EventTarget(), { querySelector: () => null, body: { classList: { contains: () => false } } }), matchMedia: () => ({ matches: false }) });
       const slip = new DateSlip({ spec }, {
         win: { value: win, peek: () => win }, host: { language: { value: language }, keys: () => () => {} },
         report(error: unknown) { throw error; },
