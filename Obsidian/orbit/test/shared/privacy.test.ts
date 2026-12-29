@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FileKey, FileRegister, FileState } from "../../src/contracts/document.ts";
+import { pagePrivacy, type FileKey, type FileRegister, type FileState } from "../../src/contracts/document.ts";
 import { classifyTarget } from "../../src/shared/privacy.ts";
 
 function fakeRegister(states: Record<string, FileState>): Pick<FileRegister, "about"> {
@@ -46,8 +46,9 @@ test("classifyTarget allows shared only with confirmed solo workspace and regist
   const solo = { kind: "solo" as const };
   const team = { kind: "team" as const };
 
-  assert.equal(classifyTarget(solo, reg, hereKey), "shared");
-  assert.equal(classifyTarget(team, reg, hereKey), "unknown");
+  assert.equal(classifyTarget(solo, reg, hereKey), "unknown");
+  assert.equal(classifyTarget(solo, reg, hereKey, undefined, pagePrivacy), "shared");
+  assert.equal(classifyTarget(team, reg, hereKey, undefined, pagePrivacy), "unknown");
   assert.equal(classifyTarget(undefined, reg, hereKey), "unknown");
   assert.equal(classifyTarget(solo, undefined, hereKey), "unknown");
   assert.equal(classifyTarget(solo, reg, taskKey), "unknown");
@@ -56,8 +57,8 @@ test("classifyTarget allows shared only with confirmed solo workspace and regist
   assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
   for (const path of ["Private/Pier.md", "Notes/私有/Pier.md", "Notes/私人/Pier.md"]) {
     const local = fakeRegister({ [hereKey]: { is: "here", key: hereKey, path, keys: [hereKey], file: { path, bytes: 1, changed: 1000, folder: false } } });
-    assert.equal(classifyTarget(solo, local, hereKey), "private");
-    assert.equal(classifyTarget(team, local, hereKey), "unknown");
+    assert.equal(classifyTarget(solo, local, hereKey, undefined, pagePrivacy), "private");
+    assert.equal(classifyTarget(team, local, hereKey, undefined, pagePrivacy), "unknown");
   }
 
   assert.equal(classifyTarget(solo, reg, taskKey, hasRecord), "shared");
