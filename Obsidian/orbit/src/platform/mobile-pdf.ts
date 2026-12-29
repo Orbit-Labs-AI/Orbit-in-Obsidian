@@ -64,8 +64,8 @@ interface WindowWithCapacitor {
 }
 
 export interface ProbeMobilePdfDeps {
-  readonly platform?: { readonly canExportPdf?: boolean };
-  readonly win?: WindowWithCapacitor | null;
+  readonly platform?: { readonly canExportPdf?: boolean | undefined } | undefined;
+  readonly win?: WindowWithCapacitor | null | undefined;
 }
 
 const NATIVE_PAGE_SIZES: ReadonlySet<NativePdfPageSize> = new Set([
@@ -315,7 +315,7 @@ export function probeMobilePdf(deps: ProbeMobilePdfDeps = {}): MobilePdfPort | n
 
   if (Array.isArray(cap.PluginHeaders)) {
     const appHeader = cap.PluginHeaders.find(entry => entry.name === "App");
-    const hasPrint = Boolean(appHeader?.methods?.some(method => method.name === "printToPdf"));
+    const hasPrint = Boolean(appHeader?.methods?.some((method: { readonly name?: string }) => method.name === "printToPdf"));
     if (!hasPrint) return null;
   }
 

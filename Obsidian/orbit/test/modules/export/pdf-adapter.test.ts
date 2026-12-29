@@ -12,7 +12,7 @@ interface MockObsidianControl {
   TFile: new (path: string) => { path: string; basename: string; extension: string };
   TFolder: new (path: string) => { path: string; name: string; children: unknown[]; isRoot(): boolean };
   MarkdownView: { prototype: { printToPdf?: () => string }; new (file?: unknown): { file: unknown } };
-  Platform: { isMobile: boolean; isMacOS: boolean; canExportPdf?: boolean };
+  Platform: { isMobile: boolean; isMacOS: boolean; canExportPdf?: boolean | undefined };
 }
 
 const mockObsidianSource = `
