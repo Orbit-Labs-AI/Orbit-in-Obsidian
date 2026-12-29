@@ -144,7 +144,8 @@
 
     .orbit-switch[data-on] .orbit-switch-track,
     .orbit-switch[aria-checked="true"] .orbit-switch-track,
-    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box {
+    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box,
+    .orbit-checkbox[data-tone="quiet"][data-checked] .orbit-checkbox-box {
       border-color: Highlight;
       background-color: Highlight;
       color: HighlightText;
