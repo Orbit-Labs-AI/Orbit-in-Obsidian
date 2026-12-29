@@ -87,6 +87,7 @@ export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: R
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
+  excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
@@ -199,7 +200,7 @@ export const setupFolder = {
 } as const;
 
 export const guardModule = contract({
-  id: "guard", name: { zh: "保护", en: "Protection" },
+  id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
   operations: { decideDeletions, guardStatus, listKept, restoreKept, showKept },
   reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, filesHeld, policyChanged], points: [transferGuard],

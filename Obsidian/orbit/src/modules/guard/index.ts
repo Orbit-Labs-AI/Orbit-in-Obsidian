@@ -2,6 +2,7 @@ import {
   decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
+import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 
 type Direction = "going" | "coming";
@@ -32,27 +33,36 @@ async function preserved(context: Context, { removed, kept }: LogPieces, signal:
 }
 
 function policy(context: Context) {
-  const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
-  const solo = team && context.keptSoloSettings && context.get(settings, "guard@me");
-  const base = context.get(settings, "guard"), folders = new Set<string>();
+  const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
+  const base = context.get(settings, "guard");
+  const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+  if (context.get(settings, "document")?.values[excludedFolders.id] == null)
+    for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
   let known = !team || base?.values[privateFolder.id] != null, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
-    if (key === privateFolder.id) {
+    if (key === excludedFolders.id && Array.isArray(value)) {
+      for (const folder of value) if (typeof folder === "string") excluded.add(normalize(folder));
+    } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) excluded.add(normalize(value));
+    else if (key === privateFolder.id) {
       const name = oldFolder(value);
       if (name === undefined) known = false;
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  for (const row of [base, solo, me && context.get(settings, me), context.get(deviceSettings, "guard")]) {
-    if (!row) continue;
-    for (const [key, value] of Object.entries(row.values)) add(key, value);
-    for (const rival of row.$.open) {
-      if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
-      else known = false;
+  for (const module of ["guard", "document", "lifecycle"]) {
+    const me = personSettings(module, !team, context.me);
+    const solo = team && context.keptSoloSettings && context.get(settings, module + "@me");
+    for (const row of [context.get(settings, module), solo, me && context.get(settings, me), context.get(deviceSettings, module)]) {
+      if (!row) continue;
+      for (const [key, value] of Object.entries(row.values)) add(key, value);
+      for (const rival of row.$.open) {
+        if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
+        else if (module === "guard") known = false;
+      }
     }
   }
-  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit };
+  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit, excluded: [...excluded].sort() };
 }
 
 export default implement(guardModule, context => {
@@ -70,7 +80,7 @@ export default implement(guardModule, context => {
     rules = updated;
     changed();
   };
-  for (const table of [settings, deviceSettings]) context.live(table, { where: row => row.id.split("@")[0] === "guard" }, refresh);
+  for (const table of [settings, deviceSettings]) context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh);
   changed();
   const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...rules, ignored });
 
@@ -145,6 +155,12 @@ export default implement(guardModule, context => {
   return {
     gives: { "guard.check": {
       get generation() { return generation; }, privacy,
+      excluded(path) {
+        const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+        return context.signal.aborted || privacy(clean, false) === "private" ||
+          clean.split("/").some(part => !part || part.startsWith(".") || /^(?:archive|archived|archives|归档)$/.test(part)) ||
+          rules.excluded.some(folder => clean.startsWith(folder + "/"));
+      },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
       ignoresChanged(read) { lookup = read; changed(); },
       delivered(direction) {

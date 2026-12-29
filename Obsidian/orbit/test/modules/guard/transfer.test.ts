@@ -33,6 +33,30 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
   return { guard, device, orbit, set, world, status, decide };
 }
 
+test("hidden, private, archived and chosen paths are read-only for Orbit, not excluded from receipt", { tags: ["guard.excluded-folders"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["guard", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  ok(guard);
+  for (const path of ["A/.meta/Q.md", "A/ARCHIVED/Q.md", "A/Archives/Q.md", "归档/Q.md", "Private/Q.md", "A/私有/Q.md", "Templates/Q.md"])
+    strictEqual(guard.excluded(path), true, path);
+  strictEqual(guard.excluded("A/Archive report.md"), false);
+  const set = (layer: "device" | "team", names: string[]) => world.finish(orbit.me.call(updateSettings, {
+    for: layer, set: { "document.excluded-folders": names },
+  }));
+  await set("team", ["Work/Été"]);
+  await set("device", ["旧稿"]);
+  strictEqual(guard.excluded("WORK\\e\u0301te\u0301\\X.MD"), true);
+  strictEqual(guard.excluded("Work/Été 2/X.md"), false);
+  strictEqual(guard.excluded("旧稿/X.md"), true);
+  strictEqual(guard.excluded("Templates/Q.md"), false);
+  strictEqual((await guard.coming([file("旧稿/X.md"), file("Archive/Q.md")], signal)).size, 0);
+  await rejects(set("team", ["../outside"]));
+});
+
 test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {
   const world = new World(), path = "Archive/旧.md", calls: string[] = [];
   const info = { id: "sample", at: new Date(world.now).toISOString(), bytes: 1, path, reason: "carrier" as const };

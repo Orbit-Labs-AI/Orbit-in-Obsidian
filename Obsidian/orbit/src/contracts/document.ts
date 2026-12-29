@@ -1,4 +1,5 @@
 import {
+  checked,
   collection,
   contract,
   either,
@@ -12,6 +13,8 @@ import {
   operation,
   orNull,
   point,
+  Refusal,
+  setting,
   shape,
   signal,
   text,
@@ -208,6 +211,26 @@ export const saveSnapshot = operation({
   writes: [writes(fileSnapshot, { create: true, fields: ["entries"] })],
 });
 
+const folders = list(text(200), 100);
+const folderHint = { en: "Enter folder paths relative to the vault.", zh: "请输入相对于仓库根目录的文件夹路径。" };
+export const excludedFolders = setting({
+  id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", at: "files/folders", order: 20,
+  type: checked(folders.json, (raw, path) => {
+    const names = folders.check(raw, path).map(name => name.replaceAll("\\", "/").replace(/\/$/, ""));
+    if (names.some(name => name.split("/").some(part => !part || part === "." || part === ".." || /[\0:]/.test(part)))) throw new Refusal("invalid", folderHint);
+    return [...new Set(names)];
+  }, folderHint),
+  normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
+  name: { zh: "排除的文件夹", en: "Excluded folders" },
+  what: { zh: "Orbit 不在这些文件夹里创建或修改笔记。仍可阅读和评论。", en: "Orbit does not create or change notes here. You can still read and comment." },
+  says: {
+    none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
+    one: { zh: "Orbit 不写入{<first>}里的笔记。", en: "Orbit leaves notes in {<first>} unchanged." },
+    some: { zh: "Orbit 不写入{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit leaves notes in {<first> and <more|other folder|other folders>} unchanged." },
+  },
+  replaces: [{ key: "personal/orbit-personal/setting/excludedFolders" }, { key: "team/orbit-board/setting/excludedFolders" }, { key: "team/orbit-identity/setting/excludedFolders" }],
+});
+
 export const documentModule = contract({
   id: "document",
   fixed: true,
@@ -217,6 +240,7 @@ export const documentModule = contract({
     zh: "为仓库中的每个文件提供跨改名、移动、重启与多设备保持不变的持久编号。",
   },
   collections: [registeredFiles, fileSnapshot],
+  settings: [excludedFolders],
   operations: { ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister],
