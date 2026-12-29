@@ -27,6 +27,34 @@ export const deviceAccess = {
   agent: { processes: "agent.programs" },
 } as const;
 
+export interface LocalInventory {
+  readonly supported: boolean;
+  readonly storageBlocked?: boolean;
+  readonly free: number;
+  readonly bytes: number;
+  readonly sha: string;
+}
+
+export interface LocalOffer {
+  readonly bytes: number;
+  readonly reserve: number;
+  readonly free: number;
+  readonly ticket: string;
+}
+
+export interface LocalEmbeddings {
+  inspect(): Promise<LocalInventory>;
+  review(): Promise<LocalOffer>;
+  install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
+  remove(sha: string): Promise<void>;
+  embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
+}
+
+export const localEmbeddings = service<LocalEmbeddings>("localEmbeddings", {
+  en: "Local search by meaning needs llama-embedding on a computer. Search by words still works.",
+  zh: "本地按意思查找需要电脑上的 llama-embedding。仍然可以按文字查找。",
+}, "named", ["install"]);
+
 export interface NetRequest {
   readonly url: string;
   readonly redirect?: "manual";

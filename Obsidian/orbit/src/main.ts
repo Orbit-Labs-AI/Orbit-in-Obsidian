@@ -12,7 +12,7 @@ import { takeOutside } from "./ui/shell/external.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { guideHost } from "./contracts/system-guide.ts";
 import { storeInspection } from "./contracts/store.ts";
-import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
+import { checkDiagrams, diagramHost } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
@@ -511,6 +511,8 @@ export default class OrbitPlugin extends Plugin {
             this.#refreshWarning(shell);
             shell.detach();
             shell.setPictures(null);
+            this.#diagramStop?.();
+            this.#diagramStop = undefined;
             this.running = undefined;
             if (!this.#pendingRestart) {
               this.#pendingRestart = Promise.withResolvers<void>();
@@ -583,13 +585,7 @@ export default class OrbitPlugin extends Plugin {
           this.running = running;
           if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
-          const syncDiagrams = () => diagrams.host.applySettings({
-            orbitTheme: running.orbit.me.setting(diagramOrbitTheme),
-            fitWidth: running.orbit.me.setting(diagramFitWidth),
-            fullSizeButton: running.orbit.me.setting(diagramFullSizeButton),
-          });
-          syncDiagrams();
-          this.#diagramStop = running.orbit.me.settings([diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton], syncDiagrams);
+          this.#diagramStop = diagrams.connect(running.orbit);
           if (earlier && !this.transferSupport.carrierRunning?.()) {
             status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
             tell(

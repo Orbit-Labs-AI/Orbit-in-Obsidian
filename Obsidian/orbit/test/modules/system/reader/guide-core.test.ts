@@ -3,9 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import type { PagesBook } from "../../../../scripts/docs/types.ts";
-import { packBytes } from "../../../../scripts/pack-text.ts";
 import { guideUnpackCounts, loadGuideBody, loadGuideMeta, packedGuideOwners, setGuidePackForTest } from "../../../../src/ui/guide-pack.ts";
-import { packGuide } from "../../../../scripts/guide-pack.ts";
+import { packBytes, packGuide } from "../../../../scripts/guide-pack.ts";
 import {
   adaptGuideMarkdown,
   audienceWhen,

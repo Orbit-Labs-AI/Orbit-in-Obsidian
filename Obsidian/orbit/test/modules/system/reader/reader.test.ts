@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { emptyPackedGuide, packGuide, packGuideOwners } from "../../../../scripts/guide-pack.ts";
-import { packBytes } from "../../../../scripts/pack-text.ts";
+import { emptyPackedGuide, packBytes, packGuide, packGuideOwners } from "../../../../scripts/guide-pack.ts";
 import { packedGuideOwners } from "../../../../src/ui/guide-pack.ts";
 import {
   guideCommand,

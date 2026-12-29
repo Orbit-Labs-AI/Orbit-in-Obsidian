@@ -78,17 +78,14 @@ test("--usage keeps its map outside the plugin and describes every operation inc
   strictEqual(mapProblem(JSON.parse(readFileSync(join(folder, version + ".map"), "utf8"))), undefined);
 });
 
-test("a planted error points back to its source even with Obsidian text before line one and packed text tables", { tags: ["telemetry.community-build"] }, async t => {
+test("a planted error points back to its source even with Obsidian text before line one", { tags: ["telemetry.community-build"] }, async t => {
   const root = fixture(t, {
     "manifest.json": JSON.stringify({ version: "0.1.0-dev.71" }),
     "src/main.ts": [
-      'export const banner = { zh: "这是会被打包进压缩字符串表的长文本，用来验证列号重映射。", en: "A long packed string literal before the throw so column offsets shift." };',
+      'export const banner = { zh: "用于验证源码位置映射的文本。", en: "A string literal before the throw." };',
       'const title = "private";',
       'throw new Error(title + banner.en.slice(0, 0));',
     ].join("\n"),
-    "src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
-    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });
   linkDependencies(root);
   const { files, usage } = await compileBundle(root, true);
@@ -99,7 +96,6 @@ test("a planted error points back to its source even with Obsidian text before l
   await places.open("0.1.0-dev.71");
   let stack = "";
   const mainJs = files.get("main.js")!.toString();
-  ok(!mainJs.includes("A long packed string literal before the throw"), "banner string should be packed into text table");
   const mod = { exports: {} };
   try {
     runInNewContext(
