@@ -238,6 +238,7 @@ export const agentModule = contract({
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
+    give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),
     give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),
     give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex", sends: askProgram } }),
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),

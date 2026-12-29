@@ -396,7 +396,7 @@ export const startPart = operation({
   id: "agent.start-part",
   feature: "agent.swarm",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "分出一个子任务", en: "Start a swarm part" },
   what: {
     zh: "从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多两层、同时四个、总共十二个。",
@@ -441,7 +441,7 @@ export const updatePart = operation({
   feature: "agent.progress",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "更新子任务进度", en: "Update swarm part progress" },
   what: {
     zh: "只由执行该子任务的运行记录当前活动、费用、结果或结束状态。",
@@ -468,7 +468,7 @@ export const stopPart = operation({
   id: "agent.stop-part",
   feature: "agent.stop",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "停止子任务", en: "Stop a swarm part" },
   what: {
     zh: "停止一个正在运行的子任务及其下级子任务；其余子任务继续。",

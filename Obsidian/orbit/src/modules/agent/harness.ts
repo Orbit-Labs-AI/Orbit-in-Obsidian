@@ -59,15 +59,31 @@ function parsed(line: string): Fields | null {
 export class Line {
   readonly #handle: ProcessHandle;
   readonly #stop = new AbortController();
+  /** What the program is told when it is ended in the middle, so that it also stops what it has under way with its provider. */
+  farewell: readonly Fields[] = [];
 
-  constructor(open: (signal: AbortSignal) => ProcessHandle, signal: AbortSignal) {
-    this.#handle = open(AbortSignal.any([signal, this.#stop.signal]));
+  /** `later` runs after the moment that a program has to take leave. */
+  constructor(open: (signal: AbortSignal) => ProcessHandle, signal: AbortSignal, later: (run: () => void) => void) {
+    this.#handle = open(this.#stop.signal);
     this.#handle.ended.catch(() => undefined);
+    const leave = (): void => {
+      if (!this.farewell.length) return this.close();
+      Promise.all(this.farewell.map(message => this.tell(message))).then(() => later(() => this.close()), () => this.close());
+    };
+    if (signal.aborted) this.close();
+    else signal.addEventListener("abort", leave, { once: true, signal: this.#stop.signal });
   }
 
   /** Settles once the program runs, and refuses if it can't be started. */
   async started(): Promise<void> { await this.#handle.write(""); }
+  /** The empty folder in which it runs. */
+  async folder(): Promise<string> {
+    const folder = await this.#handle.folder;
+    if (!folder) throw new Error("A program runs in a folder of its own");
+    return folder;
+  }
   send(text: string): Promise<void> { return this.#handle.write(text); }
+  tell(message: Fields): Promise<void> { return this.send(`${JSON.stringify(message)}\n`); }
   async endInput(): Promise<void> { await this.#handle.closeInput?.(); }
   close(): void { this.#stop.abort(); }
 
