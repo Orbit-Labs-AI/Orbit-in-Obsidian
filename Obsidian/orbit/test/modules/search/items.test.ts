@@ -81,7 +81,7 @@ async function setup() {
   return { world, orbit, create, run, items, sent, sets, device };
 }
 
-test("the default agent search gives no hint of a private task and leaves an own-chat run free to write for everyone", async () => {
+test("the default agent search gives no hint of a private task and leaves an own-chat run free to write for everyone", { tags: ["search.agent-find"] }, async () => {
   const v = await setup();
   const run = v.run(true), other = v.run(false);
   const outside = v.orbit.as({ person: "bea", agent: { id: "reader", session: "second" } }, "tool");
@@ -107,7 +107,7 @@ test("the default agent search gives no hint of a private task and leaves an own
   await v.device.close();
 });
 
-test("a warm private set belongs to its owner and scope, never an agent or another person", async () => {
+test("a warm private set belongs to its owner and scope, never an agent or another person", { tags: ["search.agent-find"] }, async () => {
   const v = await setup(), view = new AbortController();
   const item = await v.create("secret", true);
   await v.create("public");
