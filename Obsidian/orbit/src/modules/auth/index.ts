@@ -3,12 +3,15 @@ import {
 } from "../../contracts/auth.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
+import { screens } from "../../ui/host.ts";
+import { drawKeyEntry, drawRemove, drawRename } from "./dialogs.ts";
 import { keyEntryFor } from "./entry.ts";
 import { keychain } from "./keychain.ts";
 import { ask, looksLikeKey, providerAt, waysOf, type Answer, type Provider } from "./providers.ts";
 import { keyGuardFor } from "./use.ts";
 import { nameOf, noKeychain, standingOf, troubleWith, type Account } from "./words.ts";
 
+const once = <T>(make: () => T) => { let made: T | undefined; return () => made ??= make(); };
 const MOST = 100;
 const PATIENCE = 20_000;
 type Found = Answer | "missing" | "another" | "keychain";
@@ -18,6 +21,7 @@ export default implement(authModule, context => {
   const blocked = () => context.has(secrets) ? null : noKeychain;
   const staying = (look: Look) => [...look.all(accounts)].filter(({ state }) => state !== "leaving");
   const gone = (): never => { throw new Refusal("gone", checkAccount.refuses.gone); };
+  const neverUsed = (revision: number, now: string) => Math.max(revision + 1, Date.parse(now));
   const present = (look: Look, account: AccountKey) => {
     const row = look.get(accounts, account);
     return row && row.state !== "leaving" ? row : gone();
@@ -60,6 +64,7 @@ export default implement(authModule, context => {
     if (row) await caller.call(finishRemoval, { account }, { expect: row.$.revision });
     if (!context.get(accounts, account)) latest.delete(account);
   });
+  const entry = keyEntryFor(context, chain), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person);
   let begun = false;
   context.live(accounts, { where: ({ state }) => state === "leaving" }, rows => {
     for (const { key, trouble } of rows) if (!begun || !trouble) leave(key);
@@ -88,7 +93,7 @@ export default implement(authModule, context => {
         const row = present(tx, account);
         tx.change(accounts, account, {
           ...(label !== undefined && { label: named(tx, row.provider, label, account) }),
-          ...(newKey && { state: "missing", revision: row.revision + 1, checked: null, trouble: null }),
+          ...(newKey && { state: "missing", revision: neverUsed(row.revision, tx.now), checked: null, trouble: null }),
         });
       },
       checkAccount: {
@@ -102,7 +107,7 @@ export default implement(authModule, context => {
           if (found === "changed" || row.revision !== revision || latest.get(account) !== ticket) return now();
           if (found === "ready" || found === "refused") tx.change(accounts, account, { state: found, checked: tx.now, trouble: null });
           else if (found === "missing" || found === "another") {
-            tx.change(accounts, account, { state: "missing", checked: null, trouble: null, ...(row.state !== "missing" && { revision: revision + 1 }) });
+            tx.change(accounts, account, { state: "missing", checked: null, trouble: null, ...(row.state !== "missing" && { revision: neverUsed(revision, tx.now) }) });
           } else if (found !== "keychain" && (row.state === "ready" || row.state === "refused")) return { state: row.state, blocked: troubleWith(row, found) };
           else tx.change(accounts, account, { state: "unchecked", trouble: found });
           return now();
@@ -123,9 +128,10 @@ export default implement(authModule, context => {
     },
     gives: {
       "auth.model-accounts": {
+        accountsBlocked: blocked(),
         accounts: look => staying(look).map(({ key: account, provider, label, method, state, revision }) => ({ account, provider, label, method, state: state as Exclude<typeof state, "leaving">, revision })),
       },
-      "auth.keychain": keyEntryFor(context, chain),
+      "auth.keychain": entry, "auth.connect": drawEntry, "auth.new-key": drawEntry, "auth.rename": drawRename, "auth.remove": drawRemove,
     },
   };
 });

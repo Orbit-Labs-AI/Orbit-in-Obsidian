@@ -3,12 +3,15 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { Orbit, settings, switchModule } from "../../../src/kernel/index.ts";
+import { getIdentity, identityModule, identitySeed, listDevices, renewDevice, thisDevice, type SigningPurpose } from "../../../src/contracts/identity.ts";
+import { drive, words } from "../../kernel/review/desk.ts";
+import { Orbit, settings, switchModule, type Context } from "../../../src/kernel/index.ts";
 import { clock } from "../../../src/platform/host/clock.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
-import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
-import { device, hash, random } from "../../../src/platform/host/device.ts";
-import { offline, projection } from "../../../src/platform/host/storage.ts";
+import { deviceServices, kernel, type Host } from "../../../src/platform/host/kernel.ts";
+import { device, hash, person, random } from "../../../src/platform/host/device.ts";
+import { offline } from "../../../src/platform/host/storage.ts";
+import { memoryProfile } from "./profile.ts";
 import { Time } from "../../kernel/store/disk.ts";
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -19,7 +22,7 @@ async function vault(t: TestContext) {
   t.after(() => rm(root, { force: true, recursive: true }));
   let scans = 0;
   async function computerHost(): Promise<Host> {
-    const local = projection(), files = computer(root);
+    const local = memoryProfile()("vault"), files = computer(root);
     const disk = { ...files, async list(...args: Parameters<typeof files.list>) { scans++; return files.list(...args); }, watch() {} };
     return { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "computer" };
   }
@@ -54,6 +57,120 @@ test("two windows use one image; another profile reconstructs its view from real
   assert.deepEqual((await three.health()).aside, []);
   assert.equal(await three.store.log.proven(done.act), false);
   await three.close();
+});
+
+test("only identity and delivery can sign for themselves, not for the log or beyond their lifetime", { tags: ["identity.trust"] }, async t => {
+  const { computerHost } = await vault(t), host = await computerHost();
+  const first = { name: "Mac", form: "computer", called: "乔" } as const;
+  const previous = host.device.key;
+  await host.device.renew("removed");
+  const contexts = new Map<string, Context>();
+  const clients = ["identity", "delivery", "other"].map(id => drive({ id, name: words(id) }, ctx => {
+    contexts.set(id, ctx);
+    return {};
+  }));
+  const orbit = await Orbit.open(kernel(host), clients, { ...solo, services: deviceServices(host.device, first) });
+  t.after(async () => { await orbit.close(); });
+  for (const { of } of clients) await orbit.part(of.id).start();
+  const other = contexts.get("other")!, identity = contexts.get("identity")!, delivery = contexts.get("delivery")!;
+  assert.equal(other.has(thisDevice), false);
+  assert.throws(() => other.use(thisDevice), { code: "off" });
+  assert.equal(delivery.has(identitySeed), false);
+  assert.deepEqual(identity.use(identitySeed), first);
+  const mine = identity.use(thisDevice), send = delivery.use(thisDevice);
+  assert.ok(Object.isFrozen(mine));
+  assert.deepEqual([mine.id, mine.key, mine.name, mine.form], [host.device.id, host.device.key, "Mac", "computer"]);
+  assert.ok(!("privateKey" in mine));
+  assert.equal(Reflect.get(mine, "previous"), previous);
+  assert.ok(!("previous" in send));
+  const key = await crypto.subtle.importKey("raw", Buffer.from(mine.key!, "base64url"), "Ed25519", false, ["verify"]);
+  for (const [handle, purpose] of [[mine, "identity"], [send, "delivery"]] as const) {
+    const signed = await handle.sign(purpose, "乔");
+    assert.equal(signed.key, mine.key);
+    assert.equal(signed.line, "乔");
+    assert.ok(await crypto.subtle.verify("Ed25519", key, Buffer.from(signed.signature, "base64url"), Buffer.from("orbit/" + purpose + "/1\n乔")));
+    for (const bad of ["log", "other", "identity\nlog", purpose === "identity" ? "delivery" : "identity"]) {
+      await assert.rejects(handle.sign(bad as SigningPurpose, "private"), { code: "forbidden" });
+    }
+  }
+  await assert.rejects(send.renew("person"), { code: "forbidden" });
+  await assert.rejects(mine.renew("person"), {
+    code: "forbidden",
+    says: { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" },
+  });
+  assert.equal(mine.key, host.device.key);
+  await assert.rejects(mine.renew("copied"), { code: "forbidden" });
+  await assert.rejects(mine.renew("team"), { code: "forbidden" });
+  const stop = new AbortController(), scoped = delivery.use(thisDevice, orbit.as({ person: "me" }, "window", stop.signal));
+  const pending = scoped.sign("delivery", "leaving");
+  stop.abort();
+  await assert.rejects(pending, { code: "over" });
+  const broken = t.mock.method(host.device, "sign", async () => {
+    throw Object.assign(new Error("private material"), { privateKey: "private material" });
+  });
+  await assert.rejects(mine.sign("identity", "private material"), error =>
+    error instanceof Error && !("privateKey" in error) && !String(error).includes("private material"));
+  broken.mock.restore();
+  await orbit.part("delivery").stop();
+  await assert.rejects(send.sign("delivery", "stopped"), { code: "over" });
+  await orbit.part("delivery").start();
+  const resumed = contexts.get("delivery")!.use(thisDevice);
+  assert.equal((await resumed.sign("delivery", "next")).key, mine.key);
+  await host.device.renew("copied");
+  assert.equal(mine.key, null);
+  assert.notEqual(mine.id, host.device.id);
+  assert.equal(Reflect.get(mine, "previous"), undefined);
+  assert.notEqual(resumed.key, mine.key);
+  await assert.rejects(resumed.sign("delivery", "stale"), { code: "over" });
+  await assert.rejects(mine.renew("person"), { code: "over" });
+  await orbit.close();
+  await assert.rejects(send.sign("delivery", "later"), { code: "over" });
+  await assert.rejects(mine.renew("person"), { code: "over" });
+});
+
+test("two profiles over one folder have distinct people, signed cards and comparison codes; each renewal retires the old address for the same person", { tags: ["identity.devices", "identity.trust"] }, async t => {
+  const { computerHost } = await vault(t);
+  const [mac, pad] = await Promise.all([computerHost(), computerHost()]);
+  const open = async (base: Host, name: string) => {
+    const deviceHere = await device(base.local), author = await person(base.local, "", "en");
+    const services = deviceServices(deviceHere, { name, form: base === mac ? "computer" : "tablet", called: "" });
+    const orbit = await Orbit.open(kernel({ ...base, device: deviceHere, person: author }), [
+      { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    ], { ...solo, person: author.id, services });
+    t.after(async () => { await orbit.close(); });
+    await orbit.settled;
+    await orbit.part("identity").start();
+    await orbit.still();
+    const { out } = await orbit.me.call(getIdentity, {});
+    assert.equal(out.key, deviceHere.key);
+    assert.equal(out.name, name);
+    assert.equal(out.person, author.id);
+    assert.ok(out.code);
+    return { orbit, out };
+  };
+  const one = await open(mac, "Mac");
+  let two = await open(pad, "iPad");
+  assert.notEqual(one.out.person, two.out.person);
+  assert.notEqual(one.out.code, two.out.code);
+  await assert.rejects(Promise.resolve(two.orbit.me.call(renewDevice, { before: "other" }, { press: two.orbit.press() })), { code: "forbidden" });
+  await two.orbit.still();
+  assert.equal((await two.orbit.me.call(getIdentity, {})).out.key, two.out.key);
+  for (let round = 0; round < 2; round++) {
+    await one.orbit.caughtUp();
+    await one.orbit.still();
+    const peer = (await one.orbit.me.call(listDevices, {})).out.find(row => row.source === two.out.key);
+    assert.deepEqual([peer?.code, peer?.form, peer?.is], [two.out.code, "tablet", "waiting"]);
+    const prior = two.out;
+    await two.orbit.me.call(renewDevice, { before: "me" }, { press: two.orbit.press() });
+    await two.orbit.still();
+    await two.orbit.close();
+    two = await open(pad, "iPad");
+    assert.notEqual(two.out.key, prior.key);
+    assert.notEqual(two.out.device, prior.device);
+    assert.notEqual(two.out.code, prior.code);
+    assert.equal(two.out.person, prior.person);
+  }
+  assert.deepEqual(one.orbit.problems.map(problem => problem.where), []);
 });
 
 test("the real host clock makes no new waits or scans in the quiet hour after a save", async t => {
