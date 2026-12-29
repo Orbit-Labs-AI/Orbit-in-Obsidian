@@ -82,6 +82,7 @@ export const platformSupport = {
       zh: "如果无法选择文件位置，请将副本保存到仓库，再从那里分享。",
     } } },
   },
+  pdf: { feature: "search.files", name: { en: "Read a PDF", zh: "读取 PDF" }, platforms: "all" },
   printing: {
     feature: "export.pdf-engine", name: { en: "Print to PDF", zh: "打印为 PDF" },
     platforms: { mobile: { kind: "another way", says: {

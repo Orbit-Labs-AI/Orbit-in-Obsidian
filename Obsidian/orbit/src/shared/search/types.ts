@@ -1,4 +1,6 @@
-import type { Answer, Findable, FindInput, limits, Place } from "../../contracts/search.ts";
+import type { Answer, Findable, FindInput, LeftOut, limits, Place } from "../../contracts/search.ts";
+
+export const isNote = (path: string) => /\.md$/i.test(path);
 
 /** A file that can be found by its name. Its words count only as long as `changed` and `bytes` are the same. */
 export interface NamedFile {
@@ -18,6 +20,9 @@ export interface Blocks {
   readonly level: Uint8Array;
 }
 
+/** Where one part of a file's words begins in its text, how a place names it, and its page where it has pages. */
+export interface WordPart { readonly from: number; readonly at: string; readonly page: number | null }
+
 /** What a question is held against: a note, the words of an attachment, or an item of another module, all in this one form. */
 export interface Sheet {
   readonly title: string;
@@ -30,6 +35,8 @@ export interface Sheet {
   readonly properties: Readonly<Record<string, readonly string[] | null>>;
   /** Paths, or the words of the link where no file has that name. */
   readonly links: readonly string[];
+  /** The parts of the words of an attachment, in order; absent for notes and items. */
+  readonly parts?: readonly WordPart[];
 }
 
 export interface Span { readonly from: number; readonly to: number }
@@ -88,9 +95,9 @@ export type ToIndex =
     readonly whole?: boolean;
   }
   /** The words of a file, because the worker asked for them; null if they can't be read now. */
-  | { readonly do: "text"; readonly path: string; readonly changed: number; readonly bytes: number; readonly text: string | null }
+  | { readonly do: "text"; readonly path: string; readonly changed: number; readonly bytes: number; readonly text: string | null; readonly parts?: readonly WordPart[]; readonly left?: LeftOut }
   /** The room in characters, and whether all notes are to be read before anybody asks. */
-  | { readonly do: "hold"; readonly room: number; readonly ahead: boolean }
+  | { readonly do: "hold"; readonly room: number; readonly ahead: boolean; readonly inside?: boolean }
   | { readonly do: "ask"; readonly ask: number; readonly input: FindInput; readonly limits: typeof limits; readonly today: string; readonly set: string | null; /** The vector of the question, to find also by meaning. */ readonly sense?: Int8Array }
   /** Finds by meaning from now on, with vectors of this fingerprint and passages of at most so many characters. Null: no longer; with `forget` the kept vectors go too. */
   | { readonly do: "meaning"; readonly home: string; readonly by: { readonly fingerprint: string; readonly most: number } | null; readonly forget?: boolean }
