@@ -1,4 +1,5 @@
 import type { KindCode, KindRow, Value } from "../../contracts/board.ts";
+import type { Mark } from "../../contracts/detail.ts";
 import { decisions, decisionStates, standing, turned, type Decision, type DecisionState } from "../../contracts/decision.ts";
 import { priorities } from "../../contracts/task.ts";
 import type { Context, Look, Stay } from "../../kernel/index.ts";
@@ -11,13 +12,12 @@ const SOLO_ORDER: readonly DecisionState[] = ["open", "decided", "replaced"];
 const CLOSED_STATES = new Set<DecisionState>(["decided", "applied", "replaced"]);
 const RECENT_DAYS = -30;
 
-function markOf(state: DecisionState, archived: boolean): KindRow["mark"] {
-  if (archived) return { state: "archived", words: "none" };
-  if (state === "decided" || state === "applied") return { state: "done", words: "none" };
-  if (state === "replaced") return { state: "canceled", words: "none" };
-  if (state === "tie" || state === "unanswered" || state === "incomplete") return { state: "waiting", words: "none" };
-  if (state === "counting") return { state: "in-review", words: "none" };
-  return { state: state === "draft" ? "backlog" : "in-progress", words: "none" };
+function markOf(state: DecisionState, archived: boolean): Mark {
+  if (archived || state === "replaced") return "canceled";
+  if (state === "decided" || state === "applied") return "done";
+  if (state === "tie" || state === "unanswered" || state === "incomplete") return "waiting";
+  if (state === "counting") return "in-review";
+  return state === "draft" ? "backlog" : "in-progress";
 }
 
 function decisionRow(row: Decision, replaced: boolean, look: Look, context: Context, today: string): KindRow {
@@ -69,9 +69,8 @@ export function decisionBoardCode(context: Context): KindCode {
       return all.map(row => decisionRow(row, Boolean(next.get(row.key)?.length), look, context, today));
     },
     watch(stay: Stay, again: () => void) {
-      const s1 = stay.live(decisions, {}, () => again());
-      const s2 = stay.on(turned, () => again());
-      return () => { s1(); s2(); };
+      stay.on(turned, () => again());
+      return stay.live(decisions, {}, () => again());
     },
     values(field: string) {
       if (field === "state") {

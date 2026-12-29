@@ -3,7 +3,8 @@ import { items as itemPages, openItem, openNew, type ItemData } from "../../cont
 import { countWaiting as inboxCountWaiting, openInbox } from "../../contracts/inbox.ts"
 import { Refusal, type Item as Contributed, type Json, type Look, type Screen, type Stay } from "../../kernel/index.ts"
 import { localDay } from "../../shared/day.ts"
-import { asWritten, columns, component, derived, EmptyState, FilterChip, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Line, type Sort, type Surface, type Words } from "../../ui/index.ts"
+import { asWritten, columns, component, derived, EmptyState, h, list, LoadingState, Page, PlainField, s, sentence, state, StateMark, table, type Child, type Entries, type Fact, type Group, type Lane, type Line, type Sort, type Surface, type Words } from "../../ui/index.ts"
+import { Toggle } from "./view/find.ts"
 import { boardRows, tally } from "./rows/rows.ts"
 import { startOf, type ViewContext } from "./views.ts"
 
@@ -39,12 +40,13 @@ export function askedOfKind(data: KindData, view: BoardView, workspace: "solo" |
   const teamOnly = (field: string) => data.fields[field]?.for === "team"
   const filters: Record<string, Filter> = {}
   for (const [k, v] of Object.entries(merged.filters ?? {})) if (!teamOnly(k)) filters[k] = v
+  const { filters: _drop, ...rest } = merged
   return {
-    ...merged,
+    ...rest,
     ...(typeof merged.group === "string" && teamOnly(merged.group) ? { group: null } : {}),
     ...(merged.fields ? { fields: merged.fields.filter(f => !teamOnly(f)) } : {}),
     ...(merged.order ? { order: merged.order.filter(o => !teamOnly(o.field)) } : {}),
-    ...(Object.keys(filters).length ? { filters } : { filters: undefined }),
+    ...(Object.keys(filters).length ? { filters } : {}),
   }
 }
 
@@ -111,9 +113,10 @@ export function listKindBoardRows(
 
 function formatValue(value: Value | readonly Value[] | undefined, labels?: ReadonlyMap<Value, string>): string {
   if (value === undefined || value === null) return ""
-  if (Array.isArray(value)) return value.map(one => formatValue(one, labels)).filter(Boolean).join(", ")
-  const mapped = labels?.get(value)
-  return mapped !== undefined ? mapped : String(value)
+  if (Array.isArray(value)) return (value as readonly Value[]).map(one => formatValue(one, labels)).filter(Boolean).join(", ")
+  const scalar = value as Value
+  const mapped = labels?.get(scalar)
+  return mapped !== undefined ? mapped : String(scalar)
 }
 
 export function kindSwitchLines(
@@ -201,7 +204,6 @@ const KindBoard = component({
     const allKinds = loaded.value
     const switchTo = (target: string) => {
       if (onSelectKind) onSelectKind(target)
-      else if (target === "task") void stay.call(listBoard, { of: "task", limit: 1 }).catch(() => {})
     }
     if (!entry) {
       return h(Page, { title: words.tasks }, loaded.value.length === 0 ? h(LoadingState, { shape: "rows", count: 6, delay: 150 }) : h(EmptyState, { reason: words.missing, ...(onSelectKind ? { primary: { label: words.backTasks, onPress: () => onSelectKind("task") } } : {}) }))
@@ -249,16 +251,14 @@ const KindBoard = component({
       facts,
       id: row => row.key,
       name: row => row.item.title,
-      sign: row => row.item.mark ? h(StateMark, row.item.mark) : null,
+      sign: row => row.item.mark ? h(StateMark, { state: row.item.mark, words: "none" }) : null,
       onOpen: row => stay.call(openItem, { item: row.item.key }),
       ...(asked.group ? { group: row => String(row.group ?? ""), groups } : {}),
     }
     const layoutOptions = (Object.keys(data.views) as Exclude<Layout, "today">[]).map(id => ({ id, label: pair(layouts[id]), icon: SIGNS[id] ?? "list" }))
     const creates = itemInfo.value.get(data.of)?.creates
-    const counts = visibleChips.map(([id, c]) => {
-      const on = state(chipOn.value === id)
-      return h(FilterChip, { key: id, label: pair(c.name), count: tallies.chips[id] ?? 0, tone: c.tone ?? "ink", on, onChange: (next: boolean) => { chipOn.value = next ? id : null } })
-    })
+    const counts = visibleChips.map(([id, c]) =>
+      h(Toggle, { key: id, label: pair(c.name), count: tallies.chips[id] ?? 0, tone: c.tone, on: derived(() => chipOn.value === id), press: () => { chipOn.value = chipOn.peek() === id ? null : id } }))
     const more = (): Line[] => {
       const lines: Line[] = []
       if (data.states?.done) lines.push({ id: "kind.older", label: words.older, checked: showOlder.value, section: "change", order: 1, onPress: () => { showOlder.value = !showOlder.value } })
@@ -284,7 +284,7 @@ const KindBoard = component({
             const trimmed = typed.trim()
             if (!trimmed) return
             const field = creates.needs[0] ?? "question"
-            const action = creates.act({ [field]: trimmed })
+            const action = creates.act({ [field]: trimmed } as never)
             await stay.call(action.by, action.input)
           },
         })

@@ -1,4 +1,5 @@
 import type { KindCode, KindRow, Value } from "../../contracts/board.ts";
+import type { Mark } from "../../contracts/detail.ts";
 import { registeredFiles, type FileRegister } from "../../contracts/document.ts";
 import { reviews, reviewStates, type ReviewAction, type ReviewState } from "../../contracts/review.ts";
 import type { Context, Look, Name, Stay } from "../../kernel/index.ts";
@@ -17,11 +18,11 @@ const ACTION_NAMES: Readonly<Record<ReviewAction, Name>> = {
   withdraw: { zh: "撤回", en: "Withdraw" },
 };
 
-function markOf(state: ReviewState): KindRow["mark"] {
-  if (state === "approved") return { state: "done", words: "none" };
-  if (state === "withdrawn") return { state: "canceled", words: "none" };
-  if (state === "sent-back") return { state: "waiting", words: "none" };
-  return { state: "in-review", words: "none" };
+function markOf(state: ReviewState): Mark {
+  if (state === "approved") return "done";
+  if (state === "withdrawn") return "canceled";
+  if (state === "sent-back") return "waiting";
+  return "in-review";
 }
 
 function reviewRow(one: ReviewNow, look: Look, context: Context, cutoff: string): KindRow {
