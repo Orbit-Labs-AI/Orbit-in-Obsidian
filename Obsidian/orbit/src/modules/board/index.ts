@@ -5,6 +5,7 @@ import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
 import { localDay } from "../../shared/day.ts"
 import { listBoardRows } from "./list.ts"
+import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
 import { Tasks } from "./tasks.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
@@ -24,7 +25,8 @@ export default implement(boardModule, context => {
     operations: {
       async openBoard(input, { by }) {
         ofTasks(input.of)
-        const ui = context.use(screens), open = () => ui.open(boardMain, input as unknown as Json)
+        const shown = input.view ? { ...input, view: forWorkspace(input.view, context.workspace.kind) } : input
+        const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
         if (!by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
         return { shown: "offered" }

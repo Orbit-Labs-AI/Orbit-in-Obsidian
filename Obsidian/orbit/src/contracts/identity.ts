@@ -5,6 +5,8 @@ import type { By, Of, Stamp } from "../kernel/index.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
+export const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+export const personOfLogin = (login: string): PersonId => `gh-${login.trim().replace(/^@/, "").toLowerCase()}`;
 export type AgentId = NonNullable<By["agent"]>["id"];
 export type SessionId = NonNullable<NonNullable<By["agent"]>["session"]>;
 export type DeviceId = NonNullable<Stamp["device"]>;

@@ -1,6 +1,7 @@
 import { collection, command, contract, either, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
+import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
@@ -478,22 +479,23 @@ export const toBuild = {
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
 
+const oldBoardKeys = new Set(["task", "decision", "choice", "review", "member", "panel", "tab"])
+const oldUnsafe = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\u00AD\u180E\u200B\u2060-\u2064\u206A-\u206F\uFEFF\uFFF9-\uFFFB\uFFFD<>\\]/u
 export const boardLink = way("link", openBoard, {
   id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"],
   readOld(p: Readonly<Record<string, string>>, workspace: "solo" | "team"): Readonly<Record<string, string>> | null {
     const keys = Object.keys(p)
-    if (keys.some(key => !p[key])) return null
-    if (keys.length === 1) {
-      if (p.task) return { open: "item", item: `task:${p.task}` }
-      if (p.decision || p.choice) return { open: "item", item: `decision:${p.decision ?? p.choice}` }
-      if (p.review) return { note: p.review }
-    }
-    if (keys.some(key => !["member", "panel", "tab"].includes(key)) || p.panel && p.tab) return null
+    if (keys.some(key => !oldBoardKeys.has(key) || !p[key] || oldUnsafe.test(p[key]!))) return null
+    if (p.task) return { open: "item", item: `task:${p.task}` }
+    if (p.decision) return { open: "item", item: `decision:${p.decision}` }
+    if (p.choice) return { open: "item", item: `decision:${p.choice}` }
+    if (p.review) return { open: "review", path: p.review }
+    if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
     const panel = p.panel ?? p.tab ?? "tasks"
-    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [p.member] } }) } : { open: "board" }
+    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [personOfLogin(p.member)] } }) } : { open: "board" }
     if (panel === "decisions" || panel === "choices") return { open: "decision" }
     if (panel === "reviews") return { open: "review" }
-    if (["mentions", "posts", "notices", "comments"].includes(panel)) return { open: "inbox" }
+    if (["mentions", "posts", "notices", "comments", "discussions"].includes(panel)) return { open: "inbox" }
     return null
   },
 })

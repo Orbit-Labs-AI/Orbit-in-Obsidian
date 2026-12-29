@@ -2,10 +2,16 @@ import {
   evaluateReview, reviewKeyOf, reviewModule, reviews, versionOf,
   type Review, type ReviewDecision, type ReviewKey, type ReviewRequest, type ReviewRow, type ReviewState,
 } from "../../contracts/review.ts";
-import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { ensureFile, pagePrivacy, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { digest, files, type Context, type Eye, type Files, type Implementation, type Tx } from "../../kernel/index.ts";
+import { screens, toast, type Words } from "../../ui/index.ts";
+
+const offered = {
+  text: ["Agent 想让你查看这篇待审阅的笔记", "Your agent wants to show you this note for review"],
+  show: ["打开笔记", "Open note"],
+} as const satisfies Record<string, Words>;
 import {
-  canonicalFileKey, describeDecision, evaluateMerged, findReviewsForFile, mergeReviews,
+  canonicalFileKey, cleanPath, describeDecision, evaluateMerged, findReviewsForFile, mergeReviews,
   noteTitle, readApprovedSnapshot, readCurrentNote, refuse, resolveTarget, type ReadNote, type TargetInput,
 } from "./state.ts";
 
@@ -121,6 +127,17 @@ export function operations(context: Context, getRegister: () => Promise<FileRegi
     reviseReview: {
       look: (input, eye) => prepareWrite(input, eye, getRegister, vault(), true),
       do: (tx, { note }, seen) => stepRound(tx, seen, "revise", note?.trim() ?? ""),
+    },
+    async openReview(input, { by }) {
+      const path = cleanPath(input.path);
+      if (!input.path || input.path !== path || !path.toLowerCase().endsWith(".md") || pagePrivacy(context.workspace, path) !== "shared") refuse("no-note");
+      const info = vault().get(path);
+      if (!info) refuse("no-note");
+      if (info.folder) refuse("folder");
+      const ui = context.use(screens), open = () => ui.notes.show(info.path);
+      if (!by.agent) { await open(); return { shown: "here" }; }
+      toast(ui.here, { key: "review.open", text: offered.text, action: { label: offered.show, onPress: open }, lasting: true });
+      return { shown: "offered" };
     },
     reopenReview: {
       look: (input, eye) => prepareWrite(input, eye, getRegister, vault(), true),
