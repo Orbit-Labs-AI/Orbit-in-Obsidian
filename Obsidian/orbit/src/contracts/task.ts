@@ -764,6 +764,10 @@ export class TieSources {
     const stop = () => {
       stopRegister();
       stopTies();
+      this.#entry = undefined;
+      this.#register = undefined;
+      this.#sources.clear();
+      this.#changes.clear();
       this.#listed.resolve();
     };
     if (watch.signal.aborted) stop();
