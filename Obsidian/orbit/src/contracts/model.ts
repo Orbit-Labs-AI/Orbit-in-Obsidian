@@ -14,11 +14,15 @@ export const accountFacts = shape({
 });
 export type AccountFacts = Of<typeof accountFacts>;
 
+export interface SupplyRole {
+  readonly accounts?: true;
+  readonly used?: true;
+}
 export interface Supply {
   accounts?(look: Look): readonly AccountFacts[];
   used?(look: Look): number;
 }
-export const supplies = point<Record<never, never>, Supply>({
+export const supplies = point<SupplyRole, Supply>({
   id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
 });
 
@@ -30,19 +34,22 @@ export const theChoice = "choice:answers";
 
 export const payers = collection({
   id: "model.payers", feature: "model.account-in-use", name: { zh: "使用中的账号", en: "Account in use" }, key: { key: key("payer") }, place: "device", shownAs: "label",
-  fields: { provider, account: maybe(account), label: text(60) },
+  fields: { provider, account: maybe(account), label: text(60), turn: maybe(whole(0, most)) },
 });
 
 export const consents = collection({
   id: "model.consents", feature: "model.disclosure", name: { zh: "同意发送", en: "Consent to send" }, key: { key: key("consent") }, place: "device",
-  fields: { account: maybe(account), model: modelName, notice: text(80) },
+  fields: { account: maybe(account), model: modelName, notice: text(80), turn: maybe(whole(0, most)) },
 });
 
 export const longestAnswer = setting({
-  id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 0, for: "person", level: "advanced", when: { device: "computer" },
+  id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 16_000, for: "person", level: "advanced", when: { device: "computer" },
   at: "agents/runs", order: 5,
   name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
-  what: { zh: "思考也算在内，0 表示由模型决定。", en: "Thinking counts too, and 0 leaves the length to the model." },
+  what: {
+    zh: "Token 是一小段文字，思考也算在内：超出上限的回答会在此截断并标明未写完，中途停止或中断的回答按达到此上限计入费用，设为 0 则由模型决定。",
+    en: "A token is a small piece of text, and thinking counts too: an answer that runs past this limit is cut there and marked as cut, a stopped or broken answer counts as if it had reached this length, and 0 lets the model decide.",
+  },
   words: [
     { zh: "输出长度 最大输出 token 限制", en: "output length max tokens limit" },
     { zh: "回答写到一半就断了", en: "answer is cut off in the middle" },
@@ -140,15 +147,15 @@ export const chooseAccount = operation({
   name: { zh: "选择付费的账号", en: "Choose the account that pays" },
   what: { zh: "选定这台设备在一家服务商用哪个账号。别的账号不会自动顶替。", en: "Sets which account this device uses at a provider. Another one never steps in by itself." },
   input: shape({ account }),
-  writes: [writes(payers, { create: true, fields: ["account", "label"] })],
+  writes: [writes(payers, { create: true, fields: ["account", "label", "turn"] })],
   refuses: { gone: { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." } },
 });
 export const createConsent = operation({
-  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never", when: computer, uses: [workers],
+  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, shown: true, agent: "never", when: computer, uses: [workers],
   name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
   what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
   input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
-  writes: [writes(consents, { create: true, fields: ["notice"] })],
+  writes: [writes(consents, { create: true, fields: ["notice", "turn"] })],
   refuses: { unready, changed: { zh: "去向、账号、密钥或价格刚刚变了，请再看一遍。", en: "The recipient, account, key or price has just changed. Please read it again." } },
 });
 export const deleteConsent = operation({
@@ -163,7 +170,7 @@ export const forgetGone = operation({
   name: { zh: "清理已移除账号的记录", en: "Clear records of removed accounts" },
   what: { zh: "账号从这台设备移除后，去掉它的付费选择和同意记录，避免重新添加时沿用旧同意。", en: "Clears payer choices and consents of accounts no longer on this device, so nothing revives if the same account returns." },
   input: shape({ what: one(["payers", "consents"]) }),
-  writes: [writes(payers, { fields: ["account"] }), writes(consents, { fields: ["notice"] })],
+  writes: [writes(payers, { fields: ["account"] }), writes(consents, { create: true, fields: ["account", "model", "notice"] })],
 });
 
 export const modelModule = contract({

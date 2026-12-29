@@ -118,7 +118,30 @@ test("changing destination, route api, cached read price or tier step invalidate
 test("the words name recipient, address, payer and the highest price in both languages", { tags: ["model.disclosure"] }, () => {
   const { disclosure, dearest } = terms();
   for (const text of [disclosure.zh, disclosure.en]) for (const part of ["Anthropic", "api.anthropic.com/v1/messages", "Claude Opus 5.6", "Work key", String(dearest.written)]) ok(text.includes(part), part);
+  match(disclosure.en, /small pieces? of text/i);
+  match(disclosure.zh, /一小段文字/);
   const google = { accounts: [{ ...work, provider: "google" }], payers: [{ provider: "google", account: work.account, label: work.label }] };
   match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /knows no price/);
   match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /improve its products/);
+});
+
+test("changed and unreadable usage messages give plain next steps in both languages", { tags: ["model.disclosure", "model.cost-limit"] }, () => {
+  const changed = withheld(terms(), yes(), "old-seal");
+  strictEqual(changed?.why, "changed");
+  match(changed!.says.en, /review the new terms/i);
+  strictEqual(/look at what holds now/i.test(changed!.says.en), false);
+  match(changed!.says.zh, /查看新的条件/);
+
+  const unreadable = withheld(terms({}, {}, { limit: 20, used: null }), yes());
+  strictEqual(unreadable?.why, "usage-off");
+  match(unreadable!.says.en, /try again/i);
+  strictEqual(/what this month has used/i.test(unreadable!.says.en), false);
+  strictEqual(/this version/i.test(unreadable!.says.en), false);
+  match(unreadable!.says.zh, /再试/);
+  strictEqual(/这个版本/.test(unreadable!.says.zh), false);
+
+  const absent = withheld(terms({}, {}, { limit: 20, used: null }), yes(), undefined, "absent");
+  strictEqual(absent?.why, "usage-off");
+  match(absent!.says.en, /this version/i);
+  match(absent!.says.zh, /这个版本/);
 });
