@@ -137,7 +137,7 @@ const clearMarksEffect = StateEffect.define<string>();
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
 export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
-export function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
+function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   if (!attrs) return out;
   for (const [key, value] of Object.entries(attrs)) {
@@ -204,8 +204,8 @@ export class MarkBadgeWidget extends WidgetType {
     return button;
   }
 
-  override ignoreEvent(): boolean {
-    return false;
+  override ignoreEvent(event: Event): boolean {
+    return event.type === "keydown" || event.type === "keyup";
   }
 }
 
@@ -287,16 +287,38 @@ export function findMarkElement(root: HTMLElement, ownerId: string, markId: stri
   return null;
 }
 
+export function textNodesOf(root: HTMLElement): Text[] {
+  const out: Text[] = [];
+  const walk = (node: Node): void => {
+    if (node.nodeType === 3) {
+      out.push(node as Text);
+      return;
+    }
+    if (node.nodeType === 1) {
+      const el = node as HTMLElement;
+      if (el.classList?.contains("orbit-note-mark-badge")) return;
+      for (let child = el.firstChild; child; child = child.nextSibling) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return out;
+}
+
 export function overWords(el: HTMLElement, event: MouseEvent): boolean {
-  let bounds: Element | Range = el;
-  if (el.classList.contains("orbit-note-mark-line")) {
-    bounds = el.ownerDocument.createRange();
-    bounds.selectNodeContents(el);
-  }
-  for (const r of bounds.getClientRects()) {
-    if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;
-  }
-  return false;
+  const contains = (rects: DOMRectList) => {
+    for (const r of rects) {
+      if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;
+    }
+    return false;
+  };
+  if (!el.classList.contains("orbit-note-mark-line")) return contains(el.getClientRects());
+  const range = el.ownerDocument.createRange();
+  return textNodesOf(el).some(node => {
+    range.selectNodeContents(node);
+    return contains(range.getClientRects());
+  });
 }
 
 export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
@@ -319,7 +341,8 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
     let el = (target as Element | null)?.closest?.<HTMLElement>(markSelector);
     while (el && view.dom.contains(el)) {
       const found = resolve(el);
-      if (found && (!pointer || overWords(el, pointer))) return found;
+      const keyboard = pointer?.detail === 0 && el.classList.contains("orbit-note-mark-badge");
+      if (found && (!pointer || keyboard || overWords(el, pointer))) return found;
       el = (el.parentNode as Element | null)?.closest?.<HTMLElement>(markSelector);
     }
     if (!pointer || typeof view.posAtCoords !== "function") return null;
@@ -440,16 +463,6 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
       const found = lookup(view, event.target, "onClick", event);
       if (found) runtime.calls.run(found.contributor.id, "onClick", () => found.contributor.code.onClick?.(found.payload(event)));
       return false;
-    },
-    keydown(event, view) {
-      if (event.key !== "Enter" && event.key !== " ") return false;
-      if (!(event.target as HTMLElement | null)?.classList?.contains("orbit-note-mark-badge")) return false;
-      const found = lookup(view, event.target, "onClick");
-      if (!found) return false;
-      event.preventDefault();
-      event.stopPropagation();
-      runtime.calls.run(found.contributor.id, "onClick", () => found.contributor.code.onClick?.(found.payload(event)));
-      return true;
     },
     mouseover(event, view) {
       const found = lookup(view, event.target, "onHover");

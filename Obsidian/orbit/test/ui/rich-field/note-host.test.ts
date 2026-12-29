@@ -251,6 +251,7 @@ class MiniEvent {
   shiftKey = false;
   isComposing = false;
   keyCode = 0;
+  detail = 1;
   clientX = 25;
   clientY = 32;
 
@@ -810,6 +811,40 @@ test("Reading view counts occurrences inside the source block and warns on ambig
   assert.equal(replaced.getAttribute("data-orbit-tone"), null);
 });
 
+test("Reading view counts unstyled and styled copies together, never a hidden destination", { tags: ["editor.live-field"] }, () => {
+  const { render, host } = readingFixture([{
+    id: "reading", data: {}, code: { watch(h) {
+      h.set([{ id: "second", from: 5, to: 11 }, { id: "url", from: 26, to: 30 }], h.version);
+      return () => {};
+    } },
+  }]);
+  const source = "plan *plan* plan\n[hidden](plan) plan";
+  const styled = render(source, "plan plan plan");
+  const hidden = render(source, "hidden plan", 1);
+  assert.equal((styled.firstChild as MiniText).textContent, "plan ");
+  assert.equal(styled.querySelector(".orbit-note-mark")?.textContent, "plan");
+  assert.equal(hidden.querySelectorAll(".orbit-note-mark").length, 0);
+  assert.equal(hidden.getAttribute("data-orbit-tone"), "warn");
+  host.deactivate();
+});
+
+test("one click in a Reading block reaches just one listening owner", { tags: ["editor.live-field"] }, () => {
+  const clicks: string[] = [];
+  const { render, host } = readingFixture(["a", "b"].map(id => ({
+    id, data: {}, code: {
+      watch(h) {
+        h.set([{ id, from: 0, to: 4, kind: "block" }], h.version);
+        return () => {};
+      },
+      onClick() { clicks.push(id); },
+    },
+  })));
+  const block = render("plan", "plan");
+  block.dispatchEvent(new MiniEvent("click", { detail: 0 }));
+  assert.equal(clicks.length, 1);
+  host.deactivate();
+});
+
 test("Reading view invalidates old positions before notification and rejects late answers", { tags: ["editor.live-field"] }, () => {
   const faults: string[] = [];
   let seen!: NoteMarkHost;
@@ -1046,6 +1081,14 @@ test(
     assert.equal(clicks.length, 2);
     assert.equal(clicks[1]?.pane, seenHosts[1]!.pane, "click in popout identifies popout pane");
 
+    for (const key of ["Enter", " "]) {
+      const down = new MiniEvent("keydown", { key, target: popoutBadge.el });
+      assert.ok(popoutBadge.widget.ignoreEvent(down as unknown as Event), "leave badge keys to the native button");
+      const activation = new MiniEvent("click", { target: popoutBadge.el, detail: 0, clientX: 0, clientY: 0 });
+      assert.equal(popoutBadge.widget.ignoreEvent(activation as unknown as Event), false);
+      pane2.fireDom("click", activation);
+    }
+    assert.equal(clicks.length, 4);
     assert.ok(seenHosts[0]!.rectOf("anchor:1"));
     seenHosts[0]!.scrollTo(13, 18);
     assert.ok(pane1.scrolled.length >= 1);

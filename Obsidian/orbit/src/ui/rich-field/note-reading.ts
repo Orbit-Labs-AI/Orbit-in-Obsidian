@@ -5,7 +5,7 @@ import type { Life } from "../life.ts";
 import type { EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { MarkdownRenderChild, type MarkdownPostProcessor, type MarkdownPostProcessorContext } from "./internals.ts";
-import { findMarkElement, markAttrs, MarkBadgeWidget, MarkWatchers, overWords, SAFE_CLASS } from "./note-marks.ts";
+import { findMarkElement, markAttrs, MarkBadgeWidget, MarkWatchers, overWords, SAFE_CLASS, textNodesOf } from "./note-marks.ts";
 import { fieldLife } from "./ports.ts";
 
 interface ReadingSection extends NoteSpan {
@@ -22,25 +22,6 @@ function unwrapElement(span: HTMLElement): void {
     parent.insertBefore(span.firstChild, span);
   }
   parent.removeChild(span);
-}
-
-function textNodesOf(root: HTMLElement): Text[] {
-  const out: Text[] = [];
-  const walk = (node: Node): void => {
-    if (node.nodeType === 3) {
-      out.push(node as Text);
-      return;
-    }
-    if (node.nodeType === 1) {
-      const el = node as HTMLElement;
-      if (el.classList?.contains("orbit-note-mark-badge")) return;
-      for (let child = el.firstChild; child; child = child.nextSibling) {
-        walk(child);
-      }
-    }
-  };
-  walk(root);
-  return out;
 }
 
 function plain(source: string): string {
@@ -65,8 +46,9 @@ function wrapMatchRanges(
   const word = combined.includes(raw) ? raw : plain(raw);
   if (!word) return [];
   const visible = occurrences(combined, word);
-  const inSource = occurrences(source, raw);
-  const index = inSource.indexOf(from + excerpt.indexOf(raw));
+  const part = raw.includes(word) ? word : raw;
+  const inSource = occurrences(source, part);
+  const index = inSource.indexOf(from + excerpt.indexOf(part));
   const matchAt = visible[index];
   if (matchAt === undefined || visible.length !== inSource.length) return [];
   const matchEnd = matchAt + word.length;
@@ -125,6 +107,7 @@ class ReadingPane {
     let life: Life | undefined;
     let block: Record<string, string> | undefined;
     let doubtful = false;
+    let blockListens = false;
     for (const { contributor, marks } of this.#marks.values()) {
       const { id, code } = contributor;
       for (const mark of marks) {
@@ -136,11 +119,14 @@ class ReadingPane {
             mark, note: this.#note, pane: this.#id, mode: "reading" as const, event,
             target, rect: target.getBoundingClientRect(),
           });
-          if (code.onClick) binding.on(target, "click", event => {
-            if (doc.getSelection?.()?.isCollapsed === false || (event.detail && !overWords(target, event))) return;
-            event.stopPropagation();
-            this.#calls.run(id, "onClick", () => code.onClick?.(payload(event)));
-          });
+          if (code.onClick && (target !== el || !blockListens)) {
+            if (target === el) blockListens = true;
+            binding.on(target, "click", event => {
+              if (doc.getSelection?.()?.isCollapsed === false || (event.detail && !overWords(target, event))) return;
+              event.stopPropagation();
+              this.#calls.run(id, "onClick", () => code.onClick?.(payload(event)));
+            });
+          }
           if (code.onHover) {
             binding.on(target, "mouseenter", event => this.#calls.run(id, "onHover", () => code.onHover?.(payload(event))));
             binding.on(target, "mouseleave", () => this.#calls.run(id, "onHover", () => code.onHover?.(null)));
