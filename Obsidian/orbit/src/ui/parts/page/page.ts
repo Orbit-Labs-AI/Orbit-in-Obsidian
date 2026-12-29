@@ -296,7 +296,7 @@ export const Page = component({
             createElement(UnfoldingAction, { label: ui.words("close"), icon: "x", words: "icon", onPress: close })),
           find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),
           all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
-            createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress }), count ? createElement("span", ui.at("count"), count) : null)),
+            createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress, action: id }), count ? createElement("span", ui.at("count"), count) : null)),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
             createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: choices })),
           act && createElement(Button, act))),
