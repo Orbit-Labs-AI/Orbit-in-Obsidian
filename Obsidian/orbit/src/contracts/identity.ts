@@ -178,6 +178,7 @@ export type Place = Of<typeof place>;
 const refreshed = ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] as const;
 const refreshList = writes(known, { create: true, fields: refreshed });
 const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
+const withdrawn = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] }, takes: { answer: ["yes"] } });
 const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
@@ -363,7 +364,7 @@ export const updateKnown = operation({
   name: { zh: "读取设备记录", en: "Read the device records" },
   what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
   input: shape({}),
-  writes: [refreshList],
+  writes: [withdrawn],
 });
 
 export type Verdict =

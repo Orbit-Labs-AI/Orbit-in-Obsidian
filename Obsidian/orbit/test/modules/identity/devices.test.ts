@@ -1063,3 +1063,18 @@ test("automatic device name follows the window language until explicitly renamed
   await supplied.open();
   assert.equal(supplied.identity.here().name, "This computer", "supplied name stays fixed across language changes");
 });
+test("a device that was unlinked here stays outside after the memory of this device was put back and confirmed", { tags: ["identity.trust"] }, async t => {
+  const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
+  await mac.press(updateAgent, agent);
+  await pair(mac, pad);
+  assert.equal(await mayStart(mac, await pad.ask(mac)), "start");
+  const localBackup = new Map(mac.local.data);
+  await mac.press(unlinkRecords, { source: pad.host.key! });
+  assert.equal(await mayStart(mac, await pad.ask(mac)), "waiting");
+  await meet(mac, pad);
+  await mac.orbit.close();
+  mac.local.data = new Map(localBackup);
+  await mac.open();
+  await mac.press(confirmDevice, { seen: mac.identity.here().stoppedKeys });
+  assert.notEqual(await mayStart(mac, await pad.ask(mac)), "start");
+});

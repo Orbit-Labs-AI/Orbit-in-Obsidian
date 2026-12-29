@@ -170,7 +170,7 @@ export function standing(list: List, me: Me, key: KeyText): "alive" | "waiting" 
 export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyText> = found.keys()): Map<Source, Row> {
   const own = list.get(me.key)!;
   const next = new Map(list), heard = new Map(Object.entries(own.heard));
-  let { conflict } = own, agents = agentsOf(own);
+  let { conflict } = own, agents = agentsOf(own), newer: Card | null = null;
   for (const speaker of speakers) {
     const heads = found.get(speaker), row = list.get(speaker);
     if (!heads || !row) continue;
@@ -185,6 +185,7 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
       agents = agreed(before, others);
       conflict ||= !isSame(agents, before)
         || others.some(one => one.n >= own.card!.n || one.gone.some(key => !isGone(list, me, key) && !heardOf(list, me, key).length));
+      if (heads.card.n > own.card!.n) newer = heads.card;
     } else if (row.card?.device === heads.card.device && row.card.person === heads.card.person) {
       const isNewer = heads.card.n > row.card.n;
       next.set(speaker, { ...row, card: isNewer ? heads.card : { ...row.card, agents: agreed(row.card.agents, [heads.card]) } });
@@ -195,6 +196,11 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
       const isKnown = by !== null && (row.self || ((list.has(by) || found.has(by)) && !list.get(by)?.self));
       const hasRoom = before.length ? before.length < heardRoom.by : heard.size < heardRoom.keys - (about ? 0 : list.size);
       if (hasRoom) heard.set(key, join(before, [isKnown ? by : speaker]));
+    }
+  }
+  for (const [source, row] of newer ? next : []) {
+    if (source !== me.key && standing(list, me, source) === "alive" && !newer!.knows.includes(source) && !newer!.gone.includes(source)) {
+      next.set(source, { ...row, answer: "no", whose: null });
     }
   }
   return next.set(me.key, { ...own, agents, conflict, heard: Object.fromEntries([...heard].sort(([a], [b]) => (a < b ? -1 : 1))) });
