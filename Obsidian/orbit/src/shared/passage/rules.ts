@@ -154,6 +154,10 @@ export function createPassageEngine<
     spot: Spot<TBlock>,
     sure: boolean,
   ): Step<TPlace, TVersion> {
+    if (spot.words && spot.blocks.length > 1) {
+      const owner = spotAt(tree, spot.words);
+      if (owner?.blocks.length === 1) spot = spotOf(owner.blocks, false, spot.words);
+    }
     const span = spanOf(tree, spot);
     return {
       of: nameOf(basis),
@@ -389,9 +393,23 @@ export function createPassageEngine<
     const basis = kept.chosen ?? kept.read;
     if (!basis) return kept.old ? standOld(tree, kept.old) : { is: "gone", near: null };
     const basisName = nameOf(basis);
-    const stepStandings = [kept.seen, kept.step]
-      .filter((step): step is Step<TPlace, TVersion> => step !== null && step.of === basisName)
-      .map(step => ({ step, standing: locate(tree, version, step, basis, sameFile) }));
+    const stepStandings: { step: Step<TPlace, TVersion>; standing: Standing<TBlock> }[] = [];
+    for (const [source, step] of [["local", kept.seen], ["shared", kept.step]] as const) {
+      if (!step || step.of !== basisName) continue;
+      const shared = source === "shared";
+      if (shared && step.version !== version && basis.version === version) continue;
+      let standing = locate(tree, version, step, basis, sameFile);
+      if (shared && standing.is === "here") {
+        const { at } = standing;
+        if (!at || !step.span || !verifySameVersionSpot(tree, at, step, basis)) continue;
+        if (step.version === version) {
+          if (!sameRawSpan(tree, at, step.span) || placeOf(tree, fileOfPlace(step.place), at) !== step.place) continue;
+        } else {
+          standing = { ...standing, proven: false };
+        }
+      }
+      stepStandings.push({ step, standing });
+    }
     const hereSteps = stepStandings.filter(
       (one): one is { readonly step: Step<TPlace, TVersion>; readonly standing: Extract<Standing<TBlock>, { readonly is: "here" }> } =>
         one.standing.is === "here",
@@ -411,7 +429,7 @@ export function createPassageEngine<
     }
 
     const start = locate(tree, version, basis, basis, sameFile);
-    if (start.is === "here") return stepStandings.length > 0 ? { ...start, proven: false } : start;
+    if (start.is === "here") return stepStandings.length > 0 || kept.step?.of === basisName ? { ...start, proven: false } : start;
     const all = [...stepStandings.map(one => one.standing), start];
     return all.find(one => one.is === "rewritten") ?? all.find(one => one.is === "unsure") ?? all[0]!;
   }

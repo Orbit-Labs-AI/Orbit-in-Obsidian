@@ -25,7 +25,7 @@ Obsidian Sync 不会询问 Orbit。即使用 Git 备份仓库，也要在 Obsidi
 
 ## Orbit 不改动的笔记
 
-在“文件”的“排除的文件夹”（`document.excluded-folders`）中，填写相对于仓库根目录的路径。例如，`Work/Drafts` 包含其子文件夹，不包含 `Work/Drafts 2`。初始列表为 `Templates`、`Attachments`、`Tools`、`Memory`、`Guides` 和 `Collaboration`。隐藏文件夹、私有文件夹、归档目录、名为 `Archive`、`Archives`、`Archived` 或 `归档` 的文件夹，以及 Obsidian 忽略的笔记也受保护。Orbit 不在这些位置创建或修改笔记。你仍可阅读、输入和评论。这条规则不拦截来自其他设备的更改。
+在“文件”的“排除的文件夹”（`document.excluded-folders`）中，填写相对于仓库根目录的路径。例如，`Work/Drafts` 包含其子文件夹，不包含 `Work/Drafts 2`。初始列表为 `Templates`、`Attachments`、`Tools`、`Memory`、`Guides` 和 `Collaboration`。隐藏文件夹、私有文件夹、归档目录、名为 `Archive`、`Archives`、`Archived` 或 `归档` 的文件夹，以及 Obsidian 忽略的笔记也受保护。Orbit 跳过这些文件夹中的自动修改。你仍可输入文字、勾选任务，或在私密对话中请自己的智能体修改笔记。共享对话不能读取或修改私有笔记。你要求的移动可以将笔记移入或移出归档。Orbit 仍不能改动隐藏文件夹。排除文件夹不会关闭传入的同步。
 
 ## 取回文件
 
