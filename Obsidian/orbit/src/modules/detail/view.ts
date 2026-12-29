@@ -558,7 +558,12 @@ abstract class View {
 
 function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
-  const filled = new Set(page.parts.filter(part => drafts?.has(`add:${part.name}`) || (page.rows[part.name] ? (page.rows[part.name]!.value?.length ?? 0) > 0 : part.data.as === "own" && page.says[part.name]?.value !== null)).map(part => part.name));
+  const filled = new Set(page.parts.filter(({ name, data }) => {
+    if (drafts?.has(`add:${name}`)) return true;
+    if (data.as === "text") return Boolean(page.text(name)?.text);
+    const rows = page.rows[name];
+    return rows ? (rows.value?.length ?? 0) > 0 : data.as === "own" && page.says[name]?.value !== null;
+  }).map(part => part.name));
   const out = arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind, (shownOf(page.now.value)?.path.length ?? 0) > 0);
   if (!drafts?.size && !focused?.size) return out;
   const hasFieldDraft = (name: string) => Boolean(drafts?.has(name) || drafts?.has(`add:${name}`) || focused?.has(name));

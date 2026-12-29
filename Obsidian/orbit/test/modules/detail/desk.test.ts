@@ -666,6 +666,20 @@ test("a kept page belongs to who wrote it and to the workspace: nobody else is o
   deepStrictEqual(back.desk.waiting.peek().map(one => one.title), ["Ada's plan"]);
 });
 
+test("a read-only text part without an empty hint appears only while it has words", async () => {
+  const here = await alone(), { make, open, change, desk, world } = here, [key] = await make({ title: "One", description: "Message body" }), source = await open(key!);
+  const { empty: _empty, ...part } = source.data.parts["description"]!, { write: _write, ...field } = source.data.fields["description"]!;
+  const page = new Page(desk.ports, key!, { ...source.data, fields: { ...source.data.fields, description: field }, parts: { description: part } }, source.code, []);
+  await world.finish(page.ready());
+  const view = viewOf(here, page);
+  strictEqual(page.text("description")?.text, "Message body");
+  deepStrictEqual(view.arranged.value.centre, ["description"]);
+  await change(key!, { description: "" });
+  await world.run();
+  deepStrictEqual(view.arranged.value.centre, []);
+  await world.finish(page.leave());
+});
+
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page), folds = () => view.folds().map(({ id, says, waits }) => [id, says[1], waits === true]);
   deepStrictEqual(folds(), []);
