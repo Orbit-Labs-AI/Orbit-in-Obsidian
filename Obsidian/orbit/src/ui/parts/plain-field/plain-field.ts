@@ -2,12 +2,14 @@ import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
 import { isDraftField, type Keep } from "../../draft.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
+import { modOf } from "../../host.ts";
 import { Icon } from "../../icon.ts";
 import { claimKeys, composing } from "../../layers.ts";
 import { clamp } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { Writer, type Unsaved } from "../../writer.ts";
+import { keysOn } from "../key-hint/key-hint.ts";
 import { toast, untoast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
@@ -84,7 +86,7 @@ export const PlainField = component({
     nowrap: ["不换行", "No line wrap"],
     copy: ["复制", "Copy"],
     copied: ["已复制", "Copied"],
-    copyFallback: ["已选中文本，请按 Cmd/Ctrl+C 复制", "Selected; press Cmd/Ctrl+C to copy"],
+    copyFallback: ["已选中文本，请按 {key} 复制", "Selected; press {key} to copy"],
     saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
     noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
     refused: ["没能保存“{label}”，输入的“{typed}”还没有存下。", "“{label}” could not be saved; “{typed}” is not stored yet."],
@@ -279,7 +281,7 @@ export const PlainField = component({
     const done = () => toast(ui.ground, { text: ui.words("copied") });
     const fallback = () => {
       areaRef.current?.select();
-      toast(ui.ground, { text: ui.words("copyFallback") });
+      toast(ui.ground, { text: fill(ui.words("copyFallback"), { key: keysOn(modOf(ui.host) === "⌘", "Mod+C") }) });
     };
     if (win.navigator.clipboard?.writeText) {
       void win.navigator.clipboard.writeText(text).then(done, fallback);

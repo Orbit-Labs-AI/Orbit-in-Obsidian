@@ -3,6 +3,7 @@ import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
+export const absentNote: Words = { en: "There is no such note.", zh: "没有这篇笔记。" };
 
 const noteAt = text(1_100, {
   en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)",
@@ -19,7 +20,7 @@ export const noteEdit = shape({
     insert: { en: "Put `text` beside the block; without `at` at the end of the note", zh: "在块旁边加入 text；不写 at 就加在笔记末尾" },
     move: { en: "Move the block beside the block `to`", zh: "把这个块移到 to 旁边" },
   }, { en: "What happens", zh: "做什么" }),
-  at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. A place of a heading from the outline means its whole section", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；大纲中标题的位置代表整个章节" })),
+  at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. To replace or remove a section, use section from a complete read", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；替换或删除整节时，用完整读取后返回的 section" })),
   text: maybe(text(TEXT, { en: "Markdown as if the block stood alone: no `> ` of a quote around it, no indent of a list around it", zh: "按这个块单独存在来写 Markdown，不带外层引用的 > 和外层列表的缩进" })),
   find: maybe(text(TEXT, { en: "For `words`: letters that stand in the block exactly once", zh: "用于 words：在块中恰好出现一次的原文" })),
   to: maybe(place({ en: "For `move`: the block beside which it goes", zh: "用于 move：移到哪个块旁边" })),
@@ -57,6 +58,7 @@ export const getOutline = operation({
     characters: whole(0, 100_000_000, { en: "Characters of the whole note", zh: "整篇字数" }),
     headings: list(heading, 100_000, { en: "Headings in order", zh: "按顺序排列的标题" }),
   }),
+  refuses: { "no-note": absentNote },
   example: { input: { file: "Projects/Delta.md" } },
 });
 
@@ -82,6 +84,7 @@ export const getBlocks = operation({
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
     version: version(),
+    section: maybe(place({ en: "Use this place for the whole section. Only given when all of it was shown.", zh: "修改整个章节时用这个位置。只在完整显示该章节时提供。" })),
     blocks: list(shape({
       at: place({ en: "The place of the block in this version", zh: "块在这个版本中的位置" }),
       kind: text(40, { en: "Kind of block, such as paragraph, item, table", zh: "块的类型，如 paragraph、item、table" }),
@@ -95,7 +98,7 @@ export const getBlocks = operation({
     next: orNull(text(PLACE + 80, { en: "Pass it as `after` to read on; null at the end", zh: "作为 after 传入以继续读取；读完时为 null" })),
   }),
   refuses: {
-    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    "no-note": absentNote,
     stale: { en: "The note has changed since the first page of this reading.", zh: "读第一页之后笔记已有修改。" },
     unsure: { en: "The place can no longer be told apart from others.", zh: "无法确定是哪个位置。" },
     gone: { en: "The place is no longer in the note.", zh: "笔记中已没有这个位置。" },
@@ -109,6 +112,11 @@ const receipt = one({
   pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
   saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
 }, { en: "How far it got", zh: "写到哪一步" });
+
+export const incompleteRead = {
+  en: "only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen.",
+  zh: "只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。",
+};
 
 export const patchNote = operation({
   id: "docmodel.patch",
@@ -143,6 +151,7 @@ export const patchNote = operation({
   },
   refuses: {
     invalid: { en: "An edit lacks something or says too much.", zh: "有一处修改缺少内容或写错。" },
+    cut: incompleteRead,
     changed: { en: "The block was changed after it was read.", zh: "读取之后这个块已有修改。" },
     unsure: { en: "It is not certain which block is meant.", zh: "无法确定是哪个块。" },
     gone: { en: "The block is no longer in the note.", zh: "笔记中已没有这个块。" },
@@ -154,7 +163,8 @@ export const patchNote = operation({
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
     reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
-    "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
+    private: { en: "This run has read something private, so it can only write into notes that the same person alone reads.", zh: "本次运行读取过私密内容，只能写入仅本人可见的笔记。" },
+    "no-note": absentNote,
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });
@@ -212,7 +222,7 @@ export const dropIntent = operation({
 });
 
 export type NoteWhy =
-  | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
+  | "cut" | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
   | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
 export interface NoteCandidate { readonly at: string; readonly text: string }
 export interface NoteRefusal {
@@ -244,11 +254,11 @@ export interface GrowingRequest {
 /** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
 export interface GrowingAnswer {
   readonly text: string;
-  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. */
+  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. `dropped` also tells that its caller may no longer know the note. */
   readonly state: "open" | "homeless" | "written" | "dropped";
   /** Takes the next piece of Markdown. It is drawn once a frame, however many pieces come. */
   push(more: string): void;
-  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. */
+  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. Throws `private` if its run has read something private and others read the note. */
   finish(): Promise<NoteWritten | NoteRefused>;
   /** Takes it away; the note stays as it is. */
   drop(): void;
@@ -298,6 +308,7 @@ export interface ManagedCreate {
 /**
  * Notes for one module, which works out by itself what to write. Each call is refused with a Refusal, as docmodel.patch is.
  * The caller has to be alive, may read the note, and may call the operation: this is asked before a text is handed out and again when it is written.
+ * A run that has read something private writes only into notes that the same person alone reads, and is refused with `private` otherwise.
  * Within the module's own regions that is enough. What it changes outside them is asked for as the same edits of docmodel.patch, and refused if they can't say it.
  * Regions of other modules can be neither changed nor made.
  */
@@ -338,6 +349,7 @@ export const noteMoments = point<Record<never, never>, NoteMoments>({
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
+  guards: "shared",
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],

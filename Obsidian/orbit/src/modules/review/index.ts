@@ -7,6 +7,7 @@ import { attachReviewLine } from "./line.ts";
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
 import { listing } from "./list.ts";
+import { Names } from "./names.ts";
 import { page } from "./page.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
@@ -22,11 +23,11 @@ export default implement(reviewModule, context => {
     if (!first) return undefined;
     return first.code ?? await first.load();
   };
-  const reads = new Reviews(context, getRegister);
+  const reads = new Reviews(context, getRegister), names = new Names(context);
 
   if (context.has(screens)) {
     const ui = context.use(screens);
-    const stopLine = attachReviewLine(ui, ui.stay(context.signal));
+    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads, names);
     context.defer(stopLine);
   }
 
@@ -34,7 +35,7 @@ export default implement(reviewModule, context => {
     operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
     gives: {
       "review.counted": countedReviews(reads),
-      "review.item": page(context, reads),
+      "review.item": page(context, reads, names),
       "review.waiting": waitingReviews(context, reads),
     },
   };

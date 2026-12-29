@@ -152,11 +152,10 @@ test("a form in a card of a canvas keeps its words as long as the canvas is ther
 test("a draft goes along when its note is moved, and is offered again when that happened while Orbit was closed", drafts, async () => {
   const one = await bench();
   await one.type(await one.form());
-  const move = (from: string, to: string) => { const text = one.pages.files.get(from)!; one.pages.files.delete(from); one.pages.files.set(to, text); };
-  move(PAGE, "Log/Birds.md");
-  await one.fileChanged("Log/Birds.md", PAGE);
+  await one.move(PAGE, "Log/Birds.md");
   assert.deepEqual((await one.form(0, {}, "Log/Birds.md")).draft.values, row);
-  move("Log/Birds.md", "Log/Waders.md");
+  one.pages.files.set("Log/Waders.md", one.pages.files.get("Log/Birds.md")!);
+  one.pages.files.delete("Log/Birds.md");
   await one.reopen();
   const { draft } = await one.form(0, {}, "Log/Waders.md");
   assert.deepEqual([draft.values, draft.lost?.values], [{}, row]);
