@@ -516,6 +516,7 @@ export class PagesEngine {
         outcome.is = "changed";
         return null;
       }
+      step.check?.();
       outcome.is = "written";
       return write;
     }, expected, () => { outcome.is = "changed"; });
@@ -549,6 +550,7 @@ export class PagesEngine {
       }
       const write = step.write === null ? null : bare(step.write);
       target = write === null ? panes[0]!.text() : plain(write);
+      if (write !== null) step.check?.();
       if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
         await this.#undo(page, before, own, written, origin);
         return { answer: () => null };
@@ -578,6 +580,7 @@ export class PagesEngine {
             outcome.is = "changed";
             return null;
           }
+          step.check?.();
           outcome.is = "written";
           return write;
         }, expected, () => { outcome.is = "changed"; });
