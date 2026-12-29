@@ -210,6 +210,33 @@ function createCrashEnv(): CrashEnv {
 }
 
 describe("Pages crash-safe recovery journal", () => {
+  it("never moves a confirmed note from the last profile into the current one", async () => {
+    const first = new MemoryLocal(), second = new MemoryLocal();
+    let active = first;
+    const journal = deviceJournal(() => active);
+    const id = await journal.begin({ at: 1, path: "secret.md", kind: "text", was: "before", wanted: "private" });
+    await journal.complete(id, { ctime: 1, mtime: 2 });
+    active = second;
+    assert.deepEqual(await journal.all(), []);
+    await journal.move("secret.md", "renamed.md");
+    assert.equal(second.data.size, 0);
+    active = first;
+    assert.deepEqual((await journal.all()).map(entry => [entry.path, entry.was]), [["secret.md", "private"]]);
+  });
+
+  it("rolls a failed verification back on the device where the write began", async t => {
+    const first = new MemoryLocal(), second = new MemoryLocal();
+    let active = first;
+    const journal = deviceJournal(() => active);
+    t.mock.method(first, "read", async () => {
+      active = second;
+      return new Map();
+    });
+    await assert.rejects(journal.begin({ at: 1, path: "secret.md", kind: "text", was: "a", wanted: "b" }), /verify/);
+    assert.deepEqual(first.recoveryKeys(), []);
+    assert.equal(second.data.size, 0);
+  });
+
   it("restores full original text and clears recovery record after a 0-byte mid-write crash", async () => {
     const env = createCrashEnv();
     const path = "Notes/closed.md";

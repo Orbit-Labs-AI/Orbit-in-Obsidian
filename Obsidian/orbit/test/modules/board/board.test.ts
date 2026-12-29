@@ -314,6 +314,33 @@ test("a task says its project where neither heading, column nor the row above it
   deepEqual(named("U-005", { layout: "list" }, true), ["task:U-001", "task:U-002", "task:U-003", "task:U-004"])
 })
 
+test("clamped nested rows beyond DEEPEST show parent Path in list and table for wide and phone widths", { tags: ["board.layout-list"] }, () => {
+  const { items, source } = reading(data("ugly")), base = items[0]!
+  const chain = ["L1", "L2", "L3", "L4", "L5", "L6", "L7"].map((id, index) => {
+    const parent = index === 0 ? null : (`task:L${index}` as TaskKey)
+    const path = Array.from({ length: index }, (_, at) => ({ key: `task:L${at + 1}` as TaskKey, title: `Level ${at + 1}`, project: base.project }))
+    return { ...base, key: `task:${id}` as TaskKey, title: `Level ${index + 1}`, parent, path, status: "todo" as const, row: { ...base.row, key: `task:${id}` as TaskKey, title: `Level ${index + 1}`, parent, status: "todo" as const } }
+  })
+  const check = (id: string, view: BoardView, opts: { phone?: boolean; slim?: boolean }) => {
+    const asked = askedOf(view)
+    const rows = new Rows({ shown: { value: null }, asked: { value: asked }, fields: { value: asked.fields }, projects: { value: [] }, ...(opts.phone !== undefined ? { phone: { value: opts.phone } } : {}), ...(opts.slim !== undefined ? { slim: { value: opts.slim } } : {}) } as never)
+    const row = boardRows(chain, source, asked).rows.find(one => one.kind === "item" && one.id === `task:${id}`)
+    const path = rows.belongs(row as never, false) as { props: { steps: { id: string }[]; most?: number; line?: boolean } } | false
+    return path ? { steps: path.props.steps.map(step => step.id), most: path.props.most, line: path.props.line } : null
+  }
+  for (const layout of ["list", "table"] as const) {
+    deepEqual(["L1", "L2", "L3", "L4", "L5", "L6"].map(id => check(id, { layout, group: "project" }, { phone: false, slim: false })), [null, null, null, null, null, null])
+    deepEqual(check("L7", { layout, group: "project" }, { phone: false, slim: false }), { steps: ["task:L6"], most: 1, line: true })
+    for (const narrow of [{ phone: true }, { phone: false, slim: true }]) {
+      deepEqual(["L1", "L2", "L3", "L4"].map(id => check(id, { layout, group: "project" }, narrow)), [null, null, null, null])
+      deepEqual(check("L5", { layout, group: "project" }, narrow), { steps: ["task:L4"], most: 1, line: true })
+      deepEqual(check("L6", { layout, group: "project" }, narrow), { steps: ["task:L5"], most: 1, line: true })
+      deepEqual(check("L7", { layout, group: "project" }, narrow), { steps: ["task:L6"], most: 1, line: true })
+    }
+  }
+  equal(check("L7", { layout: "columns", group: "status" }, { phone: true }), null)
+})
+
 test("the trash asks for older ones up to what the operation gives, and offers no more than that", () => {
   const asked = [200]
   for (let next; (next = older(asked.at(-1)!, true)) !== null;) asked.push(next)
