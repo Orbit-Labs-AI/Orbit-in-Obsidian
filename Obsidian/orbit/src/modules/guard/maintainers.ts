@@ -6,7 +6,7 @@ import {
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
   TEAM_ROSTER_KEY, applyHandover, normalizeLogin, normalizePerson, resolveRoster,
-  type ResolvedRoster,
+  type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
 
@@ -21,10 +21,8 @@ export interface MaintainersPart {
   readonly refreshGit: () => Promise<void>;
 }
 
-interface ObservedTransition {
-  readonly at: string;
-  readonly roles: Readonly<Record<string, boolean>>;
-}
+const OID_RE = /^[0-9a-f]{40,64}$/i;
+const MAX_TERMS = 200;
 
 function legacyLoginFromOld(wrote: Stamp): string | null {
   const byPerson = wrote.by?.person;
@@ -35,14 +33,65 @@ function legacyLoginFromOld(wrote: Stamp): string | null {
 }
 
 /**
- * Builds the single source of truth for `guard.maintainers` (G1).
+ * Three-valued evaluation of a person maintainer status at wrote.at against persisted Orbit roster transitions.
+ * Survives cold restarts because transitions live in maintainerRoster.terms, and fails closed (null) on
+ * missing timestamps across a role change, exact boundary ties, or conflicting concurrent transitions.
+ */
+function judgeStoreTerms(
+  terms: readonly RosterTerm[],
+  currentMaintainers: readonly string[],
+  disputed: ReadonlySet<string>,
+  person: string,
+  wroteAt: string | undefined,
+): boolean | null {
+  const currentlyMaintains = currentMaintainers.includes(person);
+  const roleChanged = terms.some(
+    t => t.before.includes(person) !== currentlyMaintains || t.after.includes(person) !== currentlyMaintains,
+  );
+
+  if (!roleChanged) {
+    return disputed.has(person) ? null : currentlyMaintains;
+  }
+
+  if (!wroteAt) return null;
+  const wroteMs = Date.parse(wroteAt);
+  if (!Number.isFinite(wroteMs)) return null;
+
+  if (terms.some(t => t.atMs === wroteMs)) return null;
+
+  const beforeWrote = terms.filter(t => t.atMs < wroteMs);
+  const afterWrote = terms.filter(t => t.atMs > wroteMs);
+  const candidates: boolean[] = [];
+
+  if (beforeWrote.length > 0) {
+    const maxBeforeAt = beforeWrote[beforeWrote.length - 1]!.atMs;
+    for (const t of beforeWrote) {
+      if (t.atMs === maxBeforeAt) candidates.push(t.after.includes(person));
+    }
+  }
+  if (afterWrote.length > 0) {
+    const minAfterAt = afterWrote[0]!.atMs;
+    for (const t of afterWrote) {
+      if (t.atMs === minAfterAt) candidates.push(t.before.includes(person));
+    }
+  } else {
+    if (disputed.has(person)) return null;
+    candidates.push(currentlyMaintains);
+  }
+
+  if (!candidates.length) return null;
+  return candidates.every(v => v === candidates[0]) ? candidates[0]! : null;
+}
+
+/**
+ * Builds the single source of truth for guard.maintainers (G1).
  *
  * Invariants:
- * - `maintains(person)` and `maintained(wrote)` are strictly synchronous and read from the last committed
- *   verified snapshot, so callers inside a write `tx` see the exact same answer as before `tx` began (#7055).
- * - Unknown / unverified state returns `null` and never counts as `true`.
- * - Alone (`workspace.kind === "solo"`), returns `true` for `identity.mine()` (falling back to `context.me`),
- *   `false` for everyone else, and spawns zero Git processes.
+ * - maintains(person) and maintained(wrote) are strictly synchronous and read from the last committed
+ *   verified snapshot, so callers inside a write tx see the exact same answer as before tx began (#7055).
+ * - Unknown / unverified state returns null and never counts as true.
+ * - Alone (workspace.kind === "solo"), returns true for identity.mine() (falling back to context.me),
+ *   false for everyone else, and spawns zero Git processes.
  */
 export function createMaintainersPart(
   context: Context,
@@ -57,7 +106,7 @@ export function createMaintainersPart(
   let gitTerms: readonly MaintainerTermChange[] | null = null;
   let gitLines = new Map<string, Map<string, boolean | null>>();
   let gitTermsRead = false;
-  const observedTransitions: ObservedTransition[] = [];
+  let termSeq = 0;
 
   const getSoloMine = (): readonly string[] => {
     const mine = identity?.mine();
@@ -66,11 +115,11 @@ export function createMaintainersPart(
   };
 
   let state: ResolvedRoster = solo
-    ? { verified: true, maintainers: getSoloMine(), logins: {}, diverged: false, genesis: null, source: "store" }
+    ? { verified: true, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
     : resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY), gitSnapshot);
 
   const fingerprint = (s: ResolvedRoster): string => JSON.stringify([
-    s.verified, s.maintainers, s.logins, s.diverged, s.genesis, s.source,
+    s.verified, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
   ]);
 
   let lastFingerprint = fingerprint(state);
@@ -85,25 +134,9 @@ export function createMaintainersPart(
   };
 
   const recompute = (): void => {
-    const previous = state;
     const next: ResolvedRoster = solo
-      ? { verified: true, maintainers: getSoloMine(), logins: {}, diverged: false, genesis: null, source: "store" }
+      ? { verified: true, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
       : resolveRoster(currentRecord, gitSnapshot);
-
-    if (!solo && previous.verified === true && next.verified === true && !samePeople(previous.maintainers, next.maintainers)) {
-      const roles: Record<string, boolean> = {};
-      for (const person of new Set([...previous.maintainers, ...next.maintainers])) {
-        const was = previous.maintainers.includes(person);
-        const now = next.maintainers.includes(person);
-        if (was !== now) roles[person] = was;
-      }
-      if (Object.keys(roles).length) {
-        observedTransitions.push({
-          at: new Date(context.now()).toISOString(),
-          roles,
-        });
-      }
-    }
 
     state = next;
     const fp = fingerprint(next);
@@ -113,7 +146,6 @@ export function createMaintainersPart(
     }
   };
 
-  // Watch identityReads point (needed both solo for identity.mine() and team for identity.author(wrote))
   context.items(identityReads, items => {
     const item = items[0];
     if (!item) {
@@ -205,28 +237,21 @@ export function createMaintainersPart(
     }
     if (!person) return null;
 
-    const currentlyMaintains = state.maintainers.includes(person);
-
-    // 1. If Git term history is verified, consult exact historical terms first.
-    if (gitTerms !== null) {
-      return judgeTermRole(gitTerms, gitLines, state.maintainers, gitTermsRead, person, wrote.act);
+    const isLegacyOrGit = Boolean(wrote.old) || OID_RE.test(wrote.act) || state.source === "git";
+    if (isLegacyOrGit) {
+      if (gitTerms !== null) {
+        return judgeTermRole(gitTerms, gitLines, state.maintainers, gitTermsRead, person, wrote.act);
+      }
+      if (wrote.old && state.terms.length > 0) {
+        const earliestAt = state.terms[0]!.atMs;
+        const atFirst = state.terms.filter(t => t.atMs === earliestAt);
+        const vals = atFirst.map(t => t.before.includes(person));
+        return vals.every(v => v === vals[0]) ? vals[0]! : null;
+      }
+      return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    // 2. If transitions were observed in the Orbit store, never guess across a transition boundary.
-    const personTransitions = observedTransitions.filter(t => Object.hasOwn(t.roles, person));
-    if (personTransitions.length > 0) {
-      if (!wrote.at) return null;
-      const wroteMs = Date.parse(wrote.at);
-      if (!Number.isFinite(wroteMs)) return null;
-      const last = personTransitions[personTransitions.length - 1]!;
-      const lastMs = Date.parse(last.at);
-      if (wroteMs > lastMs) return currentlyMaintains;
-      // Earlier than the last observed transition: without full historical act proofs, fail closed (null).
-      return null;
-    }
-
-    // 3. No observed transitions and verified store roster -> current membership applies.
-    return currentlyMaintains;
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, wrote.at);
   };
 
   const people = (): readonly string[] => (state.verified === true ? state.maintainers : []);
@@ -241,6 +266,23 @@ export function createMaintainersPart(
   const handOver = (tx: Tx, input: Of<typeof handOverMaintainers.input>): Of<typeof handOverMaintainers.output> => {
     const plan = applyHandover(state, input, tx.by.person, options.knownPerson);
     const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
+    const at = new Date(context.now()).toISOString();
+    const changedMembers = !samePeople(state.maintainers, plan.members);
+
+    let termsPatch: Record<string, { at: string; before: string[]; after: string[] } | null> | undefined;
+    if (changedMembers) {
+      const currentTerms = existing?.terms ?? {};
+      const entries = Object.entries(currentTerms);
+      const patch: Record<string, { at: string; before: string[]; after: string[] } | null> = {};
+      if (entries.length >= MAX_TERMS) {
+        entries.sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1));
+        for (const [oldKey] of entries.slice(0, entries.length - (MAX_TERMS - 1))) patch[oldKey] = null;
+      }
+      const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
+      patch[key] = { at, before: [...state.maintainers], after: [...plan.members] };
+      termsPatch = patch;
+    }
+
     if (existing) {
       if (existing.$.open.some(item => item.is === "other-value")) {
         tx.expect(existing.$.revision);
@@ -250,12 +292,17 @@ export function createMaintainersPart(
       tx.change(maintainerRoster, TEAM_ROSTER_KEY, {
         members: { add, remove, order: [...plan.members] },
         written: [...plan.written],
+        ...(termsPatch ? { terms: termsPatch } : {}),
         source: "store",
       });
     } else {
+      const initialTerms = termsPatch
+        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, { at: string; before: string[]; after: string[] }] => entry[1] !== null))
+        : {};
       tx.create(maintainerRoster, {
         members: [...plan.members],
         written: [...plan.written],
+        terms: initialTerms,
         logins: { ...state.logins },
         genesis: state.genesis,
         source: "store",

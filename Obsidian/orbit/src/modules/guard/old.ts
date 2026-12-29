@@ -1,8 +1,9 @@
 import { digest, type Key, type Words } from "../../kernel/index.ts";
 import {
-  approvedBuilds, maintainerRoster, protectedRules, signerPin, teamSigners,
+  approvedBuilds, guardOldOperations, importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners,
+  maintainerRoster, protectedRules, signerPin, teamSigners,
 } from "../../contracts/guard-team.ts";
-import { oldWriter, type OldKind } from "../../contracts/old-records.ts";
+import type { OldKind } from "../../contracts/old-records.ts";
 import { TEAM_ROSTER_KEY } from "./authority.ts";
 import {
   parseLegacyAllowedSigners, parseLegacyPluginManifest, parseLegacyProtectionJson,
@@ -33,18 +34,14 @@ function remarkWords(path: string, kind: "newer" | "damaged"): Words {
     };
 }
 
-export const importMaintainers = oldWriter(maintainerRoster, "guard.maintainer-chain");
-export const importProtected = oldWriter(protectedRules, "guard.protected-paths");
-export const importSigners = oldWriter(teamSigners, "guard.maintainer-signatures");
-export const importSignerPin = oldWriter(signerPin, "guard.maintainer-signatures");
-export const importApprovedBuilds = oldWriter(approvedBuilds, "guard.unapproved-plugins");
+export { importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners, guardOldOperations };
 
 /**
  * One-shot legacy readers for dev.23 guard/protection files (no-old-beside.md, 12:02).
  * Each file is read once at the device's switch into Orbit's collections and is never watched or written back.
  */
 export const oldMaintainersKind: OldKind<typeof maintainerRoster> = {
-  feature: "guard.maintainer-chain",
+  feature: "guard.hand-over-maintainers",
   writer: importMaintainers,
   accepts: path => SYNC_PATH_RE.test(path),
   async *read(source) {
@@ -265,17 +262,12 @@ export const guardOldKinds: readonly OldKind[] = [
   oldApprovedBuildsKind,
 ];
 
-export const guardOldOperations = {
-  importMaintainersTeam: importMaintainers.team,
-  importMaintainersSolo: importMaintainers.solo,
-  importProtectedTeam: importProtected.team,
-  importProtectedSolo: importProtected.solo,
-  importSignersTeam: importSigners.team,
-  importSignersSolo: importSigners.solo,
-  importSignerPinTeam: importSignerPin.team,
-  importSignerPinSolo: importSignerPin.solo,
-  importApprovedBuildsTeam: importApprovedBuilds.team,
-  importApprovedBuildsSolo: importApprovedBuilds.solo,
+export const guardOldKindGifts = {
+  "guard.old": oldMaintainersKind,
+  "guard.old-protected": oldProtectedKind,
+  "guard.old-signers": oldSignersKind,
+  "guard.old-signer-pin": oldSignerPinKind,
+  "guard.old-approved-builds": oldApprovedBuildsKind,
 } as const;
 
 export const guardOldTakeHandlers = {

@@ -2,8 +2,8 @@ import {
   collection, dialog, each, flag, give, key, list, maybe, moment, named, one, operation, orNull, service, setting, settingsPart, shape, signal, text, whole, writes,
   type Name, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
-import { guardReasons, type GuardReason } from "./guard.ts";
 import { maintainers, type Maintainers } from "./maintainers.ts";
+import { oldWriter } from "./old-records.ts";
 
 export { maintainers, type Maintainers };
 
@@ -41,7 +41,19 @@ export const guardTeamPlatforms = {
   "guard.unverified-device": "all",
 } as const;
 
-/* ---- Transfer hold reasons extending guardReasons (includes "rights" for talk/access #7744, #7786) ---- */
+/* ---- Base and team transfer hold reasons (includes "rights" for talk/access #7744, #7786) ---- */
+
+export const guardReasons = {
+  private: { zh: "此文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
+  excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
+  "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
+  unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
+  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Review the files and confirm or restore." },
+  unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
+  restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
+} as const satisfies Record<string, Name>;
+
+export type GuardReason = keyof typeof guardReasons;
 
 export const guardTeamReasons = {
   ...guardReasons,
@@ -76,7 +88,6 @@ export const guardTeamReasons = {
 } as const satisfies Record<string, Name>;
 
 export type GuardTeamReason = keyof typeof guardTeamReasons;
-export type { GuardReason };
 
 /* ---- Shared validation & fail-closed fallback protection (dev.23 team-rules.js parity) ---- */
 
@@ -124,19 +135,26 @@ const oidText = text(80, { zh: "Git 对象编号", en: "Git object ID" });
 const fingerprintText = text(120, { zh: "SSH 密钥指纹（SHA256:...）", en: "SSH key fingerprint (SHA256:...)" });
 const wordsShape = shape({ zh: text(600), en: text(600) });
 const count = whole(0, Number.MAX_SAFE_INTEGER);
+const termId = text(120, { zh: "维护者变更记录编号", en: "Maintainer transition ID" });
+const termEntry = shape({
+  at: moment(),
+  before: list(personId, MOST_MAINTAINERS),
+  after: list(personId, MOST_MAINTAINERS),
+});
 
 /**
  * The team's maintainer roster. One record ("team") holds the active maintainers and confirmed dev.23 login bindings.
  * Authority and handover resolution live in one file (authority.ts) so the user's choice in identity/team.md #1 stays isolated.
  */
 export const maintainerRoster = collection({
-  id: "guard.maintainers", feature: "guard.maintainer-chain",
+  id: "guard.maintainers", feature: "guard.hand-over-maintainers",
   name: { zh: "团队维护者名单", en: "Team maintainer list" },
   oldRights: guardTeamOldRights["guard.maintainers"],
   key: { roster: key("roster") },
   fields: {
     members: each(personId, MOST_MAINTAINERS, { zh: "当前维护者", en: "Current maintainers" }),
     written: list(personId, MOST_MAINTAINERS, { zh: "最近一次保存的维护者名单快照（用于发现并发分歧与防止双方互删后变空）", en: "Last saved maintainer list snapshot (detects concurrent divergence and prevents empty mutual removals)" }),
+    terms: named(termEntry, 200, termId, { zh: "维护者名单历史变更记录（用于确认离任维护者在任时写下的规则）", en: "Historical maintainer list transitions (verifies rules written by former maintainers while in charge)" }),
     logins: named(personId, MOST_MAINTAINERS, loginName, { zh: "旧版 GitHub 登录名与成员编号的对应", en: "Mapping from legacy GitHub login to person ID" }),
     genesis: maybe(oidText),
     source: one({
@@ -294,7 +312,7 @@ export const autoSortPrivate = setting({
 /* ---- Signals ---- */
 
 export const maintainersChanged = signal<null>({
-  id: "guard.maintainers-changed", feature: "guard.maintainer-chain",
+  id: "guard.maintainers-changed", feature: "guard.hand-over-maintainers",
   name: { zh: "团队维护者名单已变化", en: "Team maintainers changed" },
 });
 export const signersChanged = signal<null>({
@@ -491,7 +509,7 @@ export const handOverMaintainers = operation({
     confirmDiverged: maybe(flag({ zh: "确认将当前有效维护者名单重新写齐", en: "Confirm saving the resolved maintainer list as canonical" })),
   }),
   output: shape({ maintainers: list(personId, MOST_MAINTAINERS), diverged: flag() }),
-  writes: [writes(maintainerRoster, { create: true, fields: ["members", "written", "logins", "source"] })],
+  writes: [writes(maintainerRoster, { create: true, fields: ["members", "written", "terms", "logins", "source"] })],
   refuses: {
     empty: { zh: "维护者名单不能为空，至少保留一位维护者。", en: "The maintainer list cannot be empty. Keep at least one maintainer." },
     unverified: { zh: "此设备尚未验证当前维护者名单，请先完成验证。", en: "This device has not verified the current maintainers yet." },
@@ -669,16 +687,36 @@ export const signersDialog = dialog({
   input: shape({}),
 });
 
-/* ---- Staged additions that G1-G8 move into guardModule as each piece lands ---- */
+/* ---- One-shot dev.23 legacy import writers (G2, wired into guardModule) ---- */
+
+export const importApprovedBuilds = oldWriter(approvedBuilds, "guard.unapproved-plugins");
+export const importMaintainers = oldWriter(maintainerRoster, "guard.hand-over-maintainers");
+export const importProtected = oldWriter(protectedRules, "guard.protected-paths");
+export const importSignerPin = oldWriter(signerPin, "guard.maintainer-signatures");
+export const importSigners = oldWriter(teamSigners, "guard.maintainer-signatures");
+
+export const guardOldOperations = {
+  importApprovedBuildsTeam: importApprovedBuilds.team,
+  importApprovedBuildsSolo: importApprovedBuilds.solo,
+  importMaintainersTeam: importMaintainers.team,
+  importMaintainersSolo: importMaintainers.solo,
+  importProtectedTeam: importProtected.team,
+  importProtectedSolo: importProtected.solo,
+  importSignerPinTeam: importSignerPin.team,
+  importSignerPinSolo: importSignerPin.solo,
+  importSignersTeam: importSigners.team,
+  importSignersSolo: importSigners.solo,
+} as const;
+
+/* ---- Staged additions that G3-G8 move into guardModule as each piece lands (G1+G2 are already wired in guard.ts) ---- */
 
 export const guardTeamToBuild = {
-  collections: [maintainerRoster, protectedRules, teamSigners, signerPin, approvedBuilds, heldConfig, privateMoves],
+  collections: [heldConfig, privateMoves],
   settings: [autoSortPrivate],
-  signals: [maintainersChanged, signersChanged, heldConfigChanged],
-  points: [maintainers],
+  signals: [signersChanged, heldConfigChanged],
+  points: [],
   operations: {
     teamGuardStatus,
-    handOverMaintainers,
     updateProtectedPaths,
     signerStatusOp,
     pinSignersOp,
@@ -687,7 +725,6 @@ export const guardTeamToBuild = {
     runInstallPreflight,
   },
   gives: [
-    give(maintainers, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }),
     teamProtectionPart,
     handOverDialog,
     signersDialog,

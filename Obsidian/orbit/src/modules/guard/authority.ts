@@ -27,10 +27,20 @@ export function isValidPersonId(value: unknown): value is string {
 const uniqueSorted = (values: readonly string[]): readonly string[] =>
   Object.freeze([...new Set(values.map(normalizePerson).filter(isValidPersonId))].sort());
 
+export interface RosterTerm {
+  readonly id: string;
+  readonly at: string;
+  readonly atMs: number;
+  readonly before: readonly string[];
+  readonly after: readonly string[];
+}
+
 export interface ResolvedRoster {
   readonly verified: boolean | null;
   readonly maintainers: readonly string[];
   readonly logins: Readonly<Record<string, string>>;
+  readonly terms: readonly RosterTerm[];
+  readonly disputed: ReadonlySet<string>;
   readonly diverged: boolean;
   readonly genesis: string | null;
   readonly source: "store" | "git" | "old" | null;
@@ -52,14 +62,57 @@ export interface HandoverPlan {
 const parseWrittenList = (value: unknown): readonly string[] =>
   Array.isArray(value) ? uniqueSorted(value.filter((x): x is string => typeof x === "string")) : [];
 
+function parseTermEntry(id: string, value: unknown): RosterTerm | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.at !== "string") return null;
+  const atMs = Date.parse(raw.at);
+  if (!Number.isFinite(atMs)) return null;
+  const before = parseWrittenList(raw.before);
+  const after = parseWrittenList(raw.after);
+  if (!before.length && !after.length) return null;
+  return { id, at: raw.at, atMs, before, after };
+}
+
+function extractTerms(record: MaintainerRoster): readonly RosterTerm[] {
+  const out: RosterTerm[] = [];
+  const seen = new Set<string>();
+  const push = (id: string, value: unknown): void => {
+    const parsed = parseTermEntry(id, value);
+    if (!parsed) return;
+    const dedup = `${parsed.atMs}|${parsed.before.join(",")}=>${parsed.after.join(",")}`;
+    if (seen.has(dedup)) return;
+    seen.add(dedup);
+    out.push(parsed);
+  };
+  for (const [id, entry] of Object.entries(record.terms ?? {})) push(id, entry);
+  for (const open of record.$.open) {
+    if (open.is === "other-value" && open.field.startsWith("terms/")) {
+      push(open.field.slice("terms/".length), open.value);
+    }
+  }
+  out.sort((a, b) => (a.atMs - b.atMs) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return Object.freeze(out);
+}
+
+function computeDisputed(sides: readonly (readonly string[])[]): ReadonlySet<string> {
+  if (sides.length < 2) return new Set();
+  const all = new Set(sides.flat());
+  const disputed = new Set<string>();
+  for (const person of all) {
+    if (!sides.every(side => side.includes(person))) disputed.add(person);
+  }
+  return disputed;
+}
+
 /**
  * Resolves effective team maintainers synchronously from the persisted Orbit store record and optional
  * verified Git snapshot.
  *
  * Fail-closed rules:
  * - Missing, incomplete, unreadable or empty unrecoverable roster -> verified: null (never counts as yes).
- * - Concurrent mutual removals in Orbit's CRDT store (where members becomes [] while concurrent written
- *   snapshots hold each side's remaining maintainers) union all non-empty written sides and flag diverged: true,
+ * - Concurrent mutual removals in Orbit CRDT store (where members becomes [] while concurrent written
+ *   snapshots hold each side remaining maintainers) union all non-empty written sides and flag diverged: true,
  *   so the list is never empty even on a cold device after restart.
  */
 export function resolveRoster(
@@ -75,6 +128,8 @@ export function resolveRoster(
         verified: null,
         maintainers: [],
         logins: {},
+        terms: [],
+        disputed: new Set(),
         diverged: false,
         genesis: record.genesis ?? null,
         source: null,
@@ -92,6 +147,7 @@ export function resolveRoster(
       if (login && isValidPersonId(person)) logins[login] = person;
     }
 
+    const terms = extractTerms(record);
     const members = uniqueSorted(record.members ?? []);
     const writtenHead = parseWrittenList(record.written);
     const writtenConflicts = record.$.open
@@ -103,13 +159,13 @@ export function resolveRoster(
       item => item.is === "other-value" && (item.field === "members" || item.field.startsWith("members/")),
     );
 
+    const writtenSides = [writtenHead, ...writtenConflicts].filter(side => side.length > 0);
     let effective = members;
     let diverged = false;
 
     if (effective.length === 0) {
-      const sides = [writtenHead, ...writtenConflicts].filter(side => side.length > 0);
-      if (sides.length > 0) {
-        effective = uniqueSorted(sides.flat());
+      if (writtenSides.length > 0) {
+        effective = uniqueSorted(writtenSides.flat());
         diverged = true;
       } else if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length > 0) {
         effective = uniqueSorted(gitSnapshot.maintainers);
@@ -126,6 +182,8 @@ export function resolveRoster(
         verified: true,
         maintainers: effective,
         logins,
+        terms,
+        disputed: diverged ? computeDisputed(writtenSides) : new Set(),
         diverged,
         genesis: record.genesis ?? gitSnapshot?.genesis ?? null,
         source: record.source,
@@ -138,6 +196,8 @@ export function resolveRoster(
       verified: true,
       maintainers: uniqueSorted(gitSnapshot.maintainers),
       logins: {},
+      terms: [],
+      disputed: new Set(),
       diverged: gitSnapshot.diverged,
       genesis: gitSnapshot.genesis,
       source: "git",
@@ -148,6 +208,8 @@ export function resolveRoster(
     verified: null,
     maintainers: [],
     logins: {},
+    terms: [],
+    disputed: new Set(),
     diverged: false,
     genesis: gitSnapshot?.genesis ?? null,
     source: null,
@@ -214,7 +276,7 @@ export interface MaintainerRecordActor {
 }
 
 export type MaintainerRecordChange =
-  | { readonly is: "create"; readonly key: Key<"roster">; readonly set: Partial<Pick<MaintainerRoster, "members" | "written" | "logins" | "genesis" | "source">> }
+  | { readonly is: "create"; readonly key: Key<"roster">; readonly set: Partial<Pick<MaintainerRoster, "members" | "written" | "terms" | "logins" | "genesis" | "source">> }
   | { readonly is: "delete" | "restore"; readonly key: Key<"roster">; readonly before: MaintainerRoster }
   | { readonly is: "change"; readonly key: Key<"roster">; readonly field: string; readonly old: unknown; readonly new: unknown; readonly before: MaintainerRoster };
 
@@ -242,9 +304,12 @@ export function checkMaintainerRecord(change: MaintainerRecordChange, by: Mainta
     if (members.length === 0) {
       return { yes: false, code: "empty", says: handOverMaintainers.refuses.empty };
     }
+    if (change.set.written !== undefined && uniqueSorted(change.set.written).length === 0) {
+      return { yes: false, code: "empty", says: handOverMaintainers.refuses.empty };
+    }
     return { yes: true };
   }
-  if (change.is === "change" && change.field === "members") {
+  if (change.is === "change" && (change.field === "members" || change.field === "written")) {
     const next = Array.isArray(change.new) ? uniqueSorted(change.new.filter((x): x is string => typeof x === "string")) : [];
     if (next.length === 0) {
       return { yes: false, code: "empty", says: handOverMaintainers.refuses.empty };
