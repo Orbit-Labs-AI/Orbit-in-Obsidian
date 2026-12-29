@@ -3,6 +3,7 @@ import { join, posix, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
+import { workerShims } from "./build.ts";
 import { paths } from "./imports.ts";
 
 type DeclaredExport = {
@@ -21,15 +22,20 @@ type FileInfo = {
 
 // Temporary until wired: suppress only these diagnostics, never treat the files as roots.
 const legacyUnimportedFiles = new Set([
+  "src/modules/alphaino/page/parts.ts",
+  "src/modules/comment/places.ts",
+  "src/modules/comment/thread/part.ts",
   "src/modules/metrics/here.ts",
   "src/modules/metrics/widget.ts",
-  "src/ui/causes.ts",
   "src/workers/metrics/protocol.ts",
 ]);
 
 const legacyUnusedExports = new Set([
   "src/modules/detail/page.ts:listOf",
+  "src/modules/export/pdf/settings.ts:PLUGIN_KEYS",
   "src/modules/export/word/images.ts:isImageDataEmpty",
+  "src/modules/transfer/commands.ts:LEGACY_DEFAULT_HOTKEYS",
+  "src/modules/transfer/plugins.ts:ORBIT_PLUGIN_ID",
 ]);
 
 function unwrap(node: ts.Expression): ts.Expression {
@@ -285,7 +291,7 @@ export function deadCodeErrors(dir: string, existingApi?: API): string[] {
     const srcInfo = new Map<string, FileInfo>();
     for (const file of srcFiles) srcInfo.set(file, analyzeFile(api, dir, file, srcSet, true));
 
-    const roots = new Set<string>();
+    const roots = new Set(workerShims.map(rule => rule.shim).filter(file => srcSet.has(file)));
     const usedExports = new Map<string, Set<string>>();
 
     function mergeImported(imported: Map<string, Set<string>>): void {

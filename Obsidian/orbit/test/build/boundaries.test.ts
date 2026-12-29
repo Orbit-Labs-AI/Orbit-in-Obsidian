@@ -182,6 +182,15 @@ test("unimported non-entry source files fail before import and pass once importe
   assert.deepEqual(boundaryErrors(root), []);
 });
 
+test("only configured worker shims root their dependencies", t => {
+  const root = fixture(t, {
+    "src/workers/alphaino/shims/openai-sdk.ts": 'import "./http.ts";',
+    "src/workers/alphaino/shims/http.ts": "export {};",
+    "src/workers/alphaino/shims/unused.ts": "export {};",
+  });
+  assert.deepEqual(deadCodeErrors(root), ["src/workers/alphaino/shims/unused.ts: unimported source file"]);
+});
+
 test("a temporarily unimported file neither roots its dependencies nor exempts its exports once wired", t => {
   const root = fixture(t, {
     "src/main.ts": 'import "./modules/index.ts";',
