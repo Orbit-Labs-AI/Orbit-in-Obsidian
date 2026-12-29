@@ -562,7 +562,7 @@ export class Store {
     await this.log.settle();
     await this.log.tidy();
     if (this.log.waiting || this.#late) return;
-    const local = this.#host.local, order = this.#order, fresh = new Map<string, string>();
+    const local = this.#host.local, order = this.#order, fresh = new Map<string, string | Table>();
     for (const [name, table] of this.#tables) {
       if (table.of.place === "device" || this.#retry.has(name)) continue;
       const image = this.#images.get(name);
@@ -570,7 +570,7 @@ export class Store {
         if (image) this.#obsolete.add(image.file);
         const file = table.rows.size ? this.#imageName(name) : "";
         this.#images.set(name, { print: table.print, file, since: [] });
-        if (file) fresh.set(file, table.toText());
+        if (file) fresh.set(file, table.rows.size > DELTA ? table : table.toText());
         table.dirty.clear();
       } else if (table.dirty.size || image.since.length) {
         this.#images.set(name, { ...image, delta: table.toText(table.dirty), since: [] });
@@ -603,8 +603,9 @@ export class Store {
       images: [...this.#images], more: this.#more(),
     };
     const text = JSON.stringify(head);
+    const images = [...fresh].map(([name, rows]) => [name, typeof rows === "string" ? rows : rows.capture()] as const);
     try {
-      for (const [name, rows] of fresh) await writeWhole(local, name, rows);
+      for (const [name, rows] of images) await writeWhole(local, name, typeof rows === "string" ? rows : await rows.text(() => this.#host.clock.frame()));
       if (text !== this.#previous) await writeWhole(local, HEAD, text);
       this.#previous = text;
     } catch (error) {
@@ -615,6 +616,8 @@ export class Store {
         for (const name of this.log.files.keys()) changes.add(name);
       }
       throw error;
+    } finally {
+      for (const [, rows] of images) if (typeof rows !== "string") rows.release();
     }
     await this.log.retire(captured);
     for (const name of this.#obsolete) { if (name) await local.remove(name); this.#obsolete.delete(name); }

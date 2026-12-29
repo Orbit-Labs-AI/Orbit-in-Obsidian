@@ -7,6 +7,9 @@ import { created, Order, stampOf } from "./seen.ts";
 export { created };
 export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
 interface Snapshot { origin: Origin; stamp: Stamp; values: Record<string, Head> }
+type PackedHead = [number, Omit<Head, "stamp">];
+type PackedSnapshot = [Omit<Snapshot, "stamp" | "values">, number, [string, number | PackedHead][]];
+type PackedRow = [string, number | null, number, number[], [string, PackedHead[]][], [string, number][] | null, string[] | null, (Snapshot | PackedSnapshot)[] | null];
 export interface Row {
   snapshots?: Snapshot[];
   id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
@@ -35,6 +38,7 @@ export class Table {
   readonly answers = new Map<string, DeviceAnswer>();
   readonly dirty = new Set<string>();
   readonly #order: Order;
+  #captured: Map<string, Row> | undefined;
   readonly #fields: Map<string, Type<any>>;
   #ordered: string[] | undefined;
   #last: (Stamp & { read: number }) | undefined;
@@ -45,7 +49,7 @@ export class Table {
     this.of = of;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify(["packed-snapshots", of.key, of.countsFor, of.furthest, of.quiet, [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -125,6 +129,7 @@ export class Table {
     const chosen = this.#order.stamp(stamp);
     let row = this.rows.get(id);
     if (!row) this.rows.set(id, row = { id, heads: new Map(), tips: [], last: chosen });
+    else if (this.#captured?.get(id) === row) this.#captured.set(id, structuredClone({ ...row, shown: undefined }));
     if (made) row.made = row.made ? this.#earlier(row.made, chosen) : chosen;
     if (made || twin || !row.made) this.#ordered = undefined;
     this.dirty.add(id);
@@ -324,24 +329,66 @@ export class Table {
     return this.get(id)?.$.open.flatMap(o => o.is === "other-value" ? [{ field: o.field, value: o.value, stamp: o.wrote }] : []) ?? [];
   }
 
-  toText(ids?: ReadonlySet<string>): string {
+  *#pieces(rows: Iterable<Row>, batch: number): Generator<string> {
     const stamps: Stamp[] = [], at = new Map<string, number>();
     const index = (s: Stamp) => { if (!at.has(s.act)) at.set(s.act, stamps.push(s) - 1); return at.get(s.act)!; };
-    const rows = [...ids ?? this.rows.keys()].flatMap(id => {
-      const r = this.rows.get(id);
-      return r ? [[id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(({ stamp, ...h }) => [index(stamp), h])]),
-        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes], r.snapshots]] : [];
-    });
-    return JSON.stringify({ rows, stamps, ...(this.answers.size && { answers: [...this.answers] }) });
+    const pack = ({ stamp, ...head }: Head): PackedHead => [index(stamp), head];
+    let prefix = '{"rows":[', chunk: unknown[] = [];
+    for (const r of rows) {
+      const snapshots = r.snapshots?.map(({ stamp, values, ...source }): PackedSnapshot => [source, index(stamp), Object.entries(values).map(([path, head]) => {
+        const position = r.heads.get(path)?.indexOf(head) ?? -1;
+        return [path, position < 0 ? pack(head) : position];
+      })]);
+      chunk.push([r.id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(pack)]),
+        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes], snapshots]);
+      if (chunk.length === batch) {
+        yield prefix + JSON.stringify(chunk).slice(1, -1);
+        prefix = ",";
+        chunk = [];
+      }
+    }
+    if (prefix !== "," || chunk.length) yield prefix + JSON.stringify(chunk).slice(1, -1);
+    yield '],"stamps":[';
+    for (let i = 0; i < stamps.length; i += batch * 8) yield (i ? "," : "") + JSON.stringify(stamps.slice(i, i + batch * 8)).slice(1, -1);
+    yield this.answers.size ? '],"answers":' + JSON.stringify([...this.answers]) + "}" : "]}";
   }
+
+  toText(ids?: ReadonlySet<string>): string {
+    const rows = ids ? [...ids].flatMap(id => this.rows.get(id) ?? []) : this.rows.values();
+    return [...this.#pieces(rows, Infinity)].join("");
+  }
+
+  capture() {
+    const rows = this.#captured = new Map(this.rows);
+    return {
+      text: async (breathe: () => Promise<void>) => {
+        const pieces = [];
+        for (const piece of this.#pieces(rows.values(), 128)) {
+          pieces.push(piece);
+          await breathe();
+        }
+        return pieces.join("");
+      },
+      release: () => { this.#captured = undefined; },
+    };
+  }
+
   overlay(text: string, delta = false): void {
-    const { stamps, rows, answers } = JSON.parse(text) as { answers?: [string, DeviceAnswer][]; stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null, Snapshot[] | null][] };
-    for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) this.rows.set(id, {
-      ...(snapshots && { snapshots }),
-      id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!),
-      heads: new Map(heads.map(([p, hs]) => [p, hs.map(([i, h]) => ({ ...h, stamp: stamps[i]! }))])),
-      ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
-    });
+    const { stamps, rows, answers } = JSON.parse(text) as { answers?: [string, DeviceAnswer][]; stamps: Stamp[]; rows: PackedRow[] };
+    const unpack = ([i, head]: PackedHead): Head => ({ ...head, stamp: stamps[i]! });
+    for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) {
+      const fields = new Map(heads.map(([p, hs]) => [p, hs.map(unpack)]));
+      const restore = (snapshot: Snapshot | PackedSnapshot): Snapshot => {
+        if (!Array.isArray(snapshot)) return snapshot;
+        const [source, i, values] = snapshot;
+        return { ...source, stamp: stamps[i]!, values: Object.fromEntries(values.map(([p, h]) => [p, typeof h === "number" ? fields.get(p)![h]! : unpack(h)])) };
+      };
+      this.rows.set(id, {
+        ...(snapshots && { snapshots: snapshots.map(restore) }),
+        id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!), heads: fields,
+        ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
+      });
+    }
     if (answers) for (const [key, answer] of answers) this.answers.set(key, answer);
     if (delta) for (const [id] of rows) this.dirty.add(id);
     for (const [id] of rows) {
