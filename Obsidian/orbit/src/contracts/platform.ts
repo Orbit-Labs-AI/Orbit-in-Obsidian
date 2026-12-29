@@ -52,9 +52,11 @@ export const platformSupport = {
     feature: "host.atomic-write", name: { en: "Save records", zh: "保存记录" },
     platforms: { windows: appSave, mobile: appSave },
   },
+  privateFiles: { feature: "guard.private-folder", name: { en: "Private files", zh: "私密文件" }, platforms: "all" },
   local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "本机草稿" }, platforms: "all" },
   wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查更改" }, platforms: "all" },
   surroundings: { feature: "ui.language", name: { en: "Window preferences", zh: "窗口偏好" }, platforms: "all" },
+  themes: { feature: "ui.look", name: { en: "Obsidian themes", zh: "Obsidian 主题" }, platforms: "all" },
   secrets: { feature: "config.no-secrets", name: { en: "Secure key storage", zh: "安全密钥存储" }, platforms: "all" },
   workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台任务" }, platforms: "all" },
   clipboard: {

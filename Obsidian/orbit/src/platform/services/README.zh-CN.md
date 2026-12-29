@@ -5,7 +5,7 @@
 > [!CAUTION]
 > 本开发指南由智能体编写，尚待人工审阅。
 
-服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
+服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在契约或操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
 
 ## 服务可用性与缺失提示
 
@@ -21,6 +21,7 @@
 | `clipboard` | 支持（Electron 剪贴板并回退至 Web Clipboard） | 支持（WebView 支持时使用 Web Clipboard） | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | 支持（通过 `borrowed` 调用 Electron 保存对话框并原子写入） | 仅在 WebView 提供保存文件选择器时支持，否则缺失 | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
 | `printing` | 支持（隐藏 Electron 窗口渲染 PDF，仅桌面端） | 不支持 | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `privateFiles` | 支持（与私密日志同位，原子写入 `.bin`，读取校验 SHA-256） | 支持（经 Obsidian `DataAdapter` 二进制写入或按用户隔离的本机存储） | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## 信号与保证
 
@@ -38,7 +39,7 @@
 - 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。始终无人开始读取的响应，也会在这 5 分钟后关闭。
 - `surroundings.platform` 决定当前设备可用的方式。`system` 和 `macKeys` 区分 iPad 与 Android 平板；分屏不会改变 `form`。内核将两类移动设备都归为 `phone`。页面、服务与存储共用一个时钟。恢复运行、获得焦点、恢复可见和重新联网等事件接连发生时，时钟在窗口可见后只唤醒一次。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
-- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 2 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
+- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 3 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
 - 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。接口缺失或调用时抛错都只影响对应功能。如果读取字号偏好失败，就从窗口样式获取字号。
 
