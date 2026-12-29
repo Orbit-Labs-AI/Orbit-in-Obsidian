@@ -79,7 +79,6 @@ await walk(session, hand, "identity-team", ready, [
     await hand.press("create it", "Create");
     await says("Nobody yet");
     await hand.reach("the group", () => [...document.querySelectorAll<HTMLElement>(".orbit-page [role=row]")].find(row => row.innerText.includes("Design")) ?? null);
-    await hand.press("what one can do with it", "More");
     await hand.press("who is in it", "Who is in it");
     await hand.reach("Cem", () => [...document.querySelectorAll<HTMLElement>(".orbit-popover [role=option]")].find(one => one.innerText.includes("Cem")) ?? null);
     await says("1 person");
