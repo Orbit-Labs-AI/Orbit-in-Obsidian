@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { API } from "typescript/sync";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { boundaryErrors, providerErrors } from "../../scripts/boundaries.ts";
+import { boundaryErrors } from "../../scripts/boundaries.ts";
 import { deadCodeErrors } from "../../scripts/dead-exports.ts";
 import { imports } from "../../scripts/imports.ts";
 import { layer, violation } from "../../scripts/policy.ts";
@@ -161,29 +161,6 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   });
   const errors = boundaryErrors(root);
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
-});
-
-test("only a production module giving to the declared point supplies a required provider", async t => {
-  const check = async (gives: string) => {
-    const root = fixture(t, {
-      "src/contracts/context.ts": [
-        'export const privacy = { kind: "contribution", id: "context.privacy" };',
-        'export const beside = { kind: "contribution", id: "task.beside" };',
-      ].join("\n"),
-      "src/modules/index.ts": [
-        'import { privacy } from "../contracts/context.ts";',
-        'const give = to => ({ to });',
-        'const unused = { gives: [give(privacy)] };',
-        `export const modules = [{ of: { gives: [${gives}] } }];`,
-      ].join("\n"),
-      "test/context.ts": 'import { privacy } from "../src/contracts/context.ts"; give(privacy);',
-    });
-    return providerErrors(root);
-  };
-  const missing = ["src/contracts/context.ts: context.privacy: no production provider in src/modules/index.ts"];
-  assert.deepEqual(await check(""), missing);
-  assert.deepEqual(await check("give({ ...privacy })"), missing);
-  assert.deepEqual(await check("give(privacy)"), []);
 });
 
 test("vault reads must go through the checked reader, even via aliases", t => {

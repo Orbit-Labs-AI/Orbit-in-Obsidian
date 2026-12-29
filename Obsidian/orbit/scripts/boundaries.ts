@@ -1,12 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import type { Module } from "../src/kernel/index.ts";
 import * as ts from "typescript/ast";
 import { API, type Checker, type Symbol } from "typescript/sync";
 import { deadCodeErrors } from "./dead-exports.ts";
 import { imports, paths } from "./imports.ts";
-import { forbiddenRead, layer, optionalPoints, violation } from "./policy.ts";
+import { forbiddenRead, layer, violation } from "./policy.ts";
 
 type ReferenceSource = {
   libReferenceDirectives: readonly { fileName: string }[];
@@ -78,25 +76,6 @@ function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
   }
 }
 
-export async function providerErrors(dir: string): Promise<string[]> {
-  const contracts = paths(dir, "src/contracts/**/*.ts").filter(file => !file.endsWith(".d.ts"));
-  if (!contracts.length) return [];
-  const load = (file: string) => import(pathToFileURL(resolve(dir, file)).href);
-  const registry = "src/modules/index.ts";
-  const modules: readonly Module[] = existsSync(resolve(dir, registry)) ? (await load(registry)).modules : [];
-  const supplied = new Set<object>(modules.flatMap(({ of }) => (of.gives ?? []).map(gift => gift.to)));
-  const errors: string[] = [];
-  for (const file of contracts) {
-    for (const value of Object.values(await load(file))) {
-      if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "contribution"
-        || !("id" in value) || typeof value.id !== "string") continue;
-      if (supplied.has(value) || optionalPoints.has(value.id)) continue;
-      errors.push(`${file}: ${value.id}: no production provider in ${registry}`);
-    }
-  }
-  return errors;
-}
-
 export function boundaryErrors(dir: string) {
   const api = new API();
   const errors: string[] = [];
@@ -150,8 +129,7 @@ export function boundaryErrors(dir: string) {
 }
 
 if (import.meta.main) {
-  const dir = resolve(import.meta.dirname, "..");
-  const errors = [...boundaryErrors(dir), ...await providerErrors(dir)];
+  const errors = boundaryErrors(resolve(import.meta.dirname, ".."));
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;

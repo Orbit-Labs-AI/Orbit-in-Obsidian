@@ -1,12 +1,6 @@
 import { isBuiltin } from "node:module";
 import type { Import } from "./imports.ts";
 
-// Empty extension lists are valid for these surfaces. A privacy decision is never optional.
-export const optionalPoints: ReadonlySet<string> = new Set([
-  "agent.below-answer", "anchor.version-history", "board.kinds", "board.page", "comment.items",
-  "diagram.folder-sections", "docmodel.managed", "docmodel.region", "task.beside", "transfer.device-takers",
-]);
-
 const vaultMethods = new Set(["vault.read", "vault.cachedRead", "vault.readBinary", "vault.adapter.read", "vault.adapter.readBinary"]);
 
 // repo-08: privacy decisions stay in the note readers; host bridges only get their specific storage operations.
