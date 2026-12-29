@@ -6,7 +6,7 @@ This page documents the unified `orbit` package (version in [`manifest.json`](ma
 
 The `orbit` plugin loads on desktop and phone from Obsidian `1.15.0`. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Identity and devices](src/modules/identity/README.md) lets you compare device codes and start anew without losing drafts. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The npm registry has no `1.15` typings, so the type check uses the preceding release, `1.14.4`, to exclude newer APIs.
 
-When a legacy Orbit plugin is enabled, the unified package shows only a status line and the [switch dialog](src/modules/transfer/README.md). It will not start a second board or sync service. The old switches are in “Settings → Community plugins”. If you turned Orbit off, turn it on there and choose “Switch back to legacy plugins”.
+When an installed legacy Orbit plugin is enabled, the unified package stays asleep and shows only a status line (or a lasting toast on phones) and the [switch dialog](src/modules/transfer/README.md). It will not start a second board or sync service. After switching, old plugins stay installed and off in Settings → Community plugins; turning any of them on pauses Orbit automatically.
 
 [Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
 
@@ -88,6 +88,10 @@ Open Settings, then Orbit in Obsidian and General. Select the underlined languag
 ## Getting around
 
 Press the page title for the places in Orbit and its settings. The current page has a check mark. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the title and the commands lead to the same places. On list pages, “More” holds search and the view switch when it does not fit. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.
+
+## Send a request from a computer
+
+From this package in the source checkout, run `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`. Use the same Node version as the build. Obsidian’s CLI must be enabled. The [host](src/platform/host/README.md#requests-from-outside) checks both copies of the vault path. If Orbit asks you to decide, answer in that vault. A timeout does not mean a change failed. Use the returned ticket with `--became` instead of sending it again.
 
 ## Build and test
 

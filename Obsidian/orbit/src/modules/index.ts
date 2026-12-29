@@ -19,6 +19,7 @@ import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { flowModule } from "../contracts/flow.ts";
 import { forgeModule } from "../contracts/forge.ts";
+import { gitModule } from "../contracts/git.ts";
 import { genuiModule } from "../contracts/genui.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
@@ -73,6 +74,7 @@ export const modules: readonly Module[] = [
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: flowModule, load: () => import("./flow/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
+  { of: gitModule, load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
@@ -97,5 +99,15 @@ export const modules: readonly Module[] = [
 ];
 
 export type { ExportModule } from "./export/module.ts";
+export function declaredCommands(): readonly string[] {
+  const ids = new Set<string>();
+  for (const { of } of modules) {
+    for (const gift of of.gives ?? []) {
+      if ("kind" in gift && gift.kind === "command") ids.add("orbit:" + gift.id);
+    }
+  }
+  return [...ids];
+}
 export const loadTransfer = () => import("./transfer/dialog.ts");
+export const loadTransferReady = () => import("./transfer/ready.ts");
 export { inspectOrbitStore } from "./store/status.ts";
