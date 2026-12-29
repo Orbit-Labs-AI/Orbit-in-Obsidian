@@ -1,0 +1,98 @@
+// The way of a person who works alone, in the real Obsidian with the real store, in an isolated profile and vault: node test/modules/board/board.app.check.ts [folder for pictures]
+import assert from "node:assert/strict"
+import { join } from "node:path"
+import { openOrbitApp } from "../../e2e/app.ts"
+import { Hand, shows, walk } from "../../e2e/hand.ts"
+
+const [shots] = process.argv.slice(2), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work])
+const session = await openOrbitApp({ name: "board", deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } })
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "obsidian-board-"))
+const ENTER = ["Enter", "Enter", 13] as const
+
+const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:board.open"])
+const call = (name: string, input: unknown) => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out }, name, input)
+const all = async () => ((await call("task.list", { in: "all" })) as { tasks: { key: string; title: string; status: string; due: string | null; parents: string[] }[] }).tasks
+const one = async (title: string) => (await all()).find(task => task.title === title)!
+const until = async (what: string, test: () => Promise<boolean>) => { for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 80))) if (await test()) return; throw new Error("never came: " + what) }
+const open = async () => { await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:board.open") }); await hand.until("the board", () => document.querySelector(".orbit-page")) }
+const word = async (title: string, said: RegExp) => {
+  const at = (title: string, said: string) => {
+    const line = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title)), found = [...line?.querySelectorAll<HTMLElement>(".orbit-editable-word") ?? []].find(one => new RegExp(said).test(one.innerText))
+    if (!found) return null
+    const box = found.getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+  }
+  await hand.until(`${said.source} of ${title}`, at, title, said.source)
+  const { x, y } = (await hand.run(at, title, said.source))!
+  await hand.click(x, y)
+}
+
+step("the command opens the board in a tab, and the first task is one line and Enter", async () => {
+  await open()
+  await hand.picture("empty")
+  await hand.run(() => { document.querySelector<HTMLElement>(".orbit-page-body input")!.focus() })
+  await hand.type("Print the guide")
+  await hand.key(...ENTER)
+  await until("the first task", async () => (await all()).length === 1)
+  await hand.until("it stands on the page", shows, "Print the guide")
+})
+step("a subtask and a task that waits stand in the list with their place and what they wait for", async () => {
+  const { key } = await one("Print the guide")
+  await call("task.create", { title: "Check the maps", parent: key })
+  const { tasks } = await call("task.create", { title: "Send it out" }) as { tasks: string[] }
+  await call("task.update", { tasks, set: { prerequisites: { add: [key] } } })
+  await hand.press("the list", "List").catch(() => hand.press("the list", "列表"))
+  await hand.until("all three", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 3)
+  assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Check the maps"))!.getAttribute("aria-level")), "3")
+  await hand.picture("list")
+})
+step("the state changes at the word in the row, and Undo in the last line takes it back", async () => {
+  await word("Check the maps", /Todo|待处理/)
+  await hand.press("start", "Start").catch(() => hand.press("start", "开始"))
+  await until("in progress", async () => (await one("Check the maps")).status === "in-progress")
+  await hand.press("undo", "Undo").catch(() => hand.press("undo", "撤销"))
+  await until("todo again", async () => (await one("Check the maps")).status === "todo")
+})
+step("done with a real click is taken back by the message, and once more by the keys", async () => {
+  const status = async (wanted: string) => until(wanted, async () => (await one("Check the maps")).status === wanted), done = async () => {
+    await word("Check the maps", /Todo|待处理/)
+    await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
+    await status("done")
+  }
+  await done()
+  await hand.press("undo", "Undo").catch(() => hand.press("undo", "撤销"))
+  await status("todo")
+  await done()
+  await hand.run(() => { document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
+  await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
+  await status("todo")
+})
+step("a parent is done together with the open subtask that was named", async () => {
+  await word("Print the guide", /Todo|待处理/)
+  await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
+  await hand.until("the name of the subtask", () => document.querySelector(".orbit-layer")?.textContent?.includes("Check the maps"))
+  await hand.picture("done")
+  await hand.press("all", "Finish all 2").catch(() => hand.press("all", "全部完成（2 项）"))
+  await until("both done", async () => (await one("Print the guide")).status === "done" && (await one("Check the maps")).status === "done")
+})
+step("after Obsidian was closed everything stands as it was, in the list and in the columns", async () => {
+  const before = await all()
+  await session.relaunch()
+  await ready()
+  await open()
+  assert.deepEqual(await all(), before)
+  await hand.until("the list as it was left", () => document.querySelector(".orbit-list"))
+  await hand.press("the table", "Table").catch(() => hand.press("the table", "表格"))
+  await hand.until("the table", () => Boolean(document.querySelector(".orbit-table-view")))
+  await hand.picture("table")
+  await hand.press("display", "Display").catch(() => hand.press("display", "显示"))
+  await hand.until("display popover", () => Boolean(document.querySelector(".orbit-layer")))
+  await hand.picture("display")
+  await hand.key("Escape", "Escape", 27)
+  await hand.until("display closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
+  await hand.press("the columns", "Columns").catch(() => hand.press("the columns", "分列"))
+  await hand.until("the columns", () => Boolean(document.querySelector(".orbit-columns")))
+  await hand.picture("columns")
+})
+
+await walk(session, hand, "board", ready, steps)

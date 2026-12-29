@@ -1,0 +1,278 @@
+import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
+import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
+import { ensureFile, fileRegister, pagePrivacy, registeredFiles, type FileKey } from "../../contracts/document.ts";
+import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stamp, type Stay, type Stop } from "../../kernel/index.ts";
+import { screens, type Screens } from "../../ui/host.ts";
+import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
+import { state, toast, type Words } from "../../ui/index.ts";
+import { createCommentModule } from "./index.ts";
+import { noteMarksOf } from "./marks/index.ts";
+import { draftSelections, watchPassages } from "./passages.ts";
+import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
+import { unsentOn } from "./window/sending.ts";
+import { words } from "./window/words.ts";
+
+const noteNameOf = (path: string): string => {
+  const file = path.split("/").at(-1) ?? path;
+  return file.endsWith(".md") ? file.slice(0, -3) : file;
+};
+
+const dialogInput = (input: WindowInput): Record<string, Json> =>
+  Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;
+
+export function agentNameFrom(trigger: TriggerCode | undefined, wrote: Stamp, signal: AbortSignal): string | null {
+  const id = wrote.by?.agent?.id;
+  if (!id || !trigger) return null;
+  const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal };
+  try {
+    const found = trigger.find(asking);
+    if (!Array.isArray(found)) return null;
+    for (const row of found as readonly Record<string, unknown>[]) {
+      const raw = trigger.value?.(row);
+      if (!raw) continue;
+      try {
+        const target = (JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string; readonly owner?: string; readonly person?: string } }).target;
+        const owner = target?.owner ?? target?.person;
+        if (target?.to === "agent" && target.agent === id && (!owner || !wrote.by?.person || owner === wrote.by.person)) {
+          return (typeof row.name === "string" && row.name.trim()) || trigger.text(row, asking)?.replace(/^@/, "").trim() || null;
+        }
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+const nameOf = ([zh, en]: Words) => ({ zh, en });
+const alike = (one: Evidence, other: Evidence) => one.version === other.version && one.span?.from === other.span?.from && one.span?.to === other.span?.to && one.sum === other.sum;
+
+/** The one code that a point has now. `ready` settles once it is known whether there is any. */
+function latest<Data, Code>(context: Context, point: Point<Data, Code>, changed: (code: Code | undefined) => void, matches: (data: Data) => boolean = () => true) {
+  let now: Code | undefined, turn = 0, known = false, tell = () => {};
+  const ready = new Promise<void>(resolve => { tell = resolve; });
+  const set = (code: Code | undefined) => {
+    known = true;
+    if (now !== code) { now = code; changed(code); }
+    tell();
+  };
+  const stop = context.items(point, items => {
+    const mine = ++turn, item = items.find(item => matches(item.data));
+    if (!item || item.code) return set(item?.code);
+    if (now) { now = undefined; changed(undefined); }
+    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); else tell(); }, () => { if (mine === turn) set(undefined); });
+  });
+  if (context.signal.aborted) tell();
+  context.defer(() => { turn += 1; stop(); tell(); });
+  return { ready, get now() { return now; }, get known() { return known || context.signal.aborted; } };
+}
+
+export const wireCommentModule = (context: Context, caller: Speaker) => {
+  let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
+  const readers = new Set<() => void>();
+  const registerTick = state(0);
+  const triggerTick = state(0);
+  const mention = latest(context, triggers, () => { triggerTick.value += 1; }, data => data.opens === "@");
+  const register = latest(context, fileRegister, code => {
+    stopWatch?.();
+    stopWatch = code?.watch(() => { registerTick.value += 1; });
+    registerTick.value += 1;
+  }), anchors = latest(context, anchorsPoint, () => {
+    registerTick.value += 1;
+    for (const restart of readers) restart();
+  });
+  const anchorsNow = async (): Promise<Anchors | undefined> => { await anchors.ready; return anchors.now; };
+
+  const stopMeaning = () => { meant = null; asking?.close(); asking = null; };
+  context.defer(() => {
+    stopWatch?.();
+    stopWatch = undefined;
+    readers.clear();
+    moduleStay = undefined;
+    stopMeaning();
+  });
+
+  const getScreens = (): Screens => context.use(screens);
+  const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
+
+  const currentPrivacy = (target: Key): TargetPrivacy => {
+    void registerTick.value;
+    const scope = classifyTarget(context.workspace, register.now, target, undefined, pagePrivacy);
+    if (scope === "unknown" || !target.startsWith("file:")) return scope;
+    const row = context.get(registeredFiles, target as FileKey);
+    return row?.$.private === (scope === "private") ? scope : "unknown";
+  };
+  const privacy = (target: Key) => register.known ? currentPrivacy(target) : register.ready.then(() => currentPrivacy(target));
+
+  const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
+    await register.ready;
+    if (!register.now || context.workspace.kind !== "solo" || pagePrivacy(context.workspace, path) === "unknown") throw new Refusal("private", commentRefusals.private);
+    const existing = register.now.keyOf(path);
+    if (existing) return existing;
+    return (await getStay(ui).call(ensureFile, { path })).out.file;
+  };
+
+  const about = (on: Key): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[] } | null => {
+    void registerTick.value;
+    if (!register.now || !on.startsWith("file:")) return null;
+    const info = register.now.about(on as FileKey);
+    if (info.is === "unknown" || !info.path) return null;
+    return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys };
+  };
+
+  const same = (one: Key, other: Key): boolean => {
+    void registerTick.value;
+    if (one === other) return true;
+    if (!register.now || !one.startsWith("file:") || !other.startsWith("file:")) return false;
+    return register.now.same(one as FileKey, other as FileKey);
+  };
+
+  const textOf = async (on: Key): Promise<string | null> => {
+    const path = about(on)?.path;
+    return path === undefined ? null : getScreens().notes.text(path);
+  };
+
+  /** The text is read, and told to anchor, only for a note that has passages. */
+  const watchSeen: (engine: Anchors, ...of: Parameters<Anchors["watch"]>) => Stop = (engine, file, show) => {
+    let stop: Stop | undefined, ended = false;
+    void (context.has(screens) ? textOf(file) : Promise.resolve(null)).then(text => {
+      if (ended || context.signal.aborted) return;
+      if (text !== null) engine.see(file, text);
+      stop = engine.watch(file, show);
+    });
+    return () => { ended = true; stop?.(); };
+  };
+
+  const passages: CommentPassages = {
+    watch(file, show) {
+      let stop: (() => void) | undefined, turn = 0;
+      const restart = () => {
+        stop?.();
+        const mine = ++turn;
+        void anchorsNow().then(engine => {
+          if (mine !== turn || context.signal.aborted) return;
+          if (!engine) return show([]);
+          stop = watchPassages(context, { watch: (note, tell) => watchSeen(engine, note, tell) }, same, file, show);
+        });
+      };
+      readers.add(restart);
+      restart();
+      return () => { readers.delete(restart); turn++; stop?.(); };
+    },
+  };
+
+  const marks = noteMarksOf(context, {
+    passages,
+    keyOf: path => register.now?.keyOf(path),
+    onKeys: run => registerTick.subscribe(run),
+    see: (file, text, edits) => anchors.now?.see(file, text, edits).version ?? null,
+    open: thread => void getStay(getScreens()).call(openThread, { thread }),
+  });
+
+  const release = (selection: SelectionKey) => {
+    if (context.signal.aborted || meant && "selection" in meant && meant.selection === selection) return;
+    const row = context.get(selections, selection);
+    if (row && !draftSelections(context, context.me).has(selection)) {
+      void getStay(getScreens()).call(forgetSelection, { selection }, { expect: row.$.revision });
+    }
+  };
+  context.live(selections, { where: row => row.$.made.by?.person === context.me }, (rows, _, run) => {
+    if (rows.length <= DRAFTS_KEPT) return;
+    const writing = draftSelections(context, context.me);
+    const unused = rows.slice(0, -1).find(row => !writing.has(row.selection));
+    if (unused) void run.call(forgetSelection, { selection: unused.selection }, { expect: unused.$.revision });
+  });
+
+  /** What was selected becomes what the person said it was for; otherwise a comment of its own, or the draft that he has begun on just this passage. */
+  const placed = async (on: FileKey, reads: readonly Evidence[], stay: Stay, wanted: Meant | null): Promise<WindowInput> => {
+    const keep = async (all: readonly Evidence[], selection?: SelectionKey) =>
+      (await stay.call(setSelection, { file: on, reads: all.slice(0, mostPassages), ...selection ? { selection } : {} })).out.selection;
+    if (wanted && "thread" in wanted) return { on: wanted.on, thread: wanted.thread, selection: await keep(reads), ...wanted.anchor ? { anchor: wanted.anchor } : {} };
+    if (wanted) {
+      const previous = stay.get(selections, wanted.selection)?.reads ?? [];
+      return { on: wanted.on, selection: await keep([...previous, ...reads.filter(read => !previous.some(one => alike(one, read)))], wanted.selection) };
+    }
+    const begun = unsentOn(stay, on, same).find(({ row }) => row?.reads.length === reads.length && row.reads.every((read, at) => alike(read, reads[at]!)));
+    return { on, selection: begun?.selection ?? await keep(reads) };
+  };
+
+  const pane = commentWindow({
+    about,
+    async here() {
+      const ui = getScreens(), current = ui.note.value;
+      if (!current) return null;
+      const picked = ui.notes.picked(), on = await keyFor(current.path, ui), wanted = meant && asking?.open && same(meant.on, on) ? meant : null;
+      if (!picked || await privacy(on) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
+      const engine = await anchorsNow();
+      if (!engine || !picked.spans.length) return { on, selected: true };
+      const { version } = engine.see(on, picked.text);
+      const reads = await Promise.all(picked.spans.slice(0, mostPassages).map(async span => (await engine.read(on, version, span)).read));
+      const input = await placed(on, reads, getStay(ui), wanted);
+      stopMeaning();
+      return input;
+    },
+    async open(input) {
+      await getScreens().open(commentWindowDialog, dialogInput(input));
+    },
+  });
+
+  const agentName = (wrote: Stamp): string | null => {
+    void triggerTick.value;
+    return agentNameFrom(mention.now, wrote, context.signal);
+  };
+
+  const trash = {
+    comments: () => [...context.deletedOf(comments)],
+  };
+
+  const show = async (on: Key, span: Evidence["span"], version?: string | null) => {
+    const path = about(on)?.path;
+    if (path === undefined) throw new Refusal("no-note", nameOf(words.noteUnknown));
+    await getScreens().notes.show(path, span ?? undefined, text => !!version && anchors.now?.versionOf(text) === version);
+  };
+  const choose = async (next: Meant) => {
+    if (await privacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);
+    await show(next.on, null);
+    stopMeaning();
+    meant = next;
+    asking = toast(getScreens().here, {
+      key: "comment.choose", text: words.select, lasting: true,
+      action: { label: words.thisOne, onPress: async () => {
+        if (!getScreens().notes.picked()) throw new Refusal("nothing", nameOf(words.nothing));
+        await getStay(getScreens()).call(openNew, {});
+      } },
+    });
+  };
+
+  const draw: Draw = (screen, stay) => {
+    const ui = getScreens();
+    const boundFields = context.use(fields);
+    return drawWindow({
+      host: screen.host ?? ui.host,
+      fields: boundFields,
+      about,
+      same,
+      device: context.device,
+      trash,
+      agentName,
+      passages,
+      choose,
+      show,
+      privacy: currentPrivacy,
+      release,
+      versionOf: async file => {
+        const text = await textOf(file);
+        return text === null ? null : anchors.now?.versionOf(text) ?? null;
+      },
+      snapshot: async file => {
+        const [engine, text] = await Promise.all([anchorsNow(), textOf(file)]);
+        if (!engine || text === null) return null;
+        const { version } = engine.see(file, text);
+        return { version, locate: (read: Evidence) => engine.locate(file, version, read) };
+      },
+    })(screen, stay);
+  };
+
+  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same, anchors: anchorsNow, passages, marks, async nameOf(on) { await register.ready; return about(on)?.name ?? null; } })(context, caller);
+};
+
+export default wireCommentModule;

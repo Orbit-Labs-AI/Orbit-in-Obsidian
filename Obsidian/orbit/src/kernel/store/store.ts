@@ -1,0 +1,728 @@
+import { canonical, digest, LAST_N, namedAuthor, parents, splitId, type Act, type ActId } from "./act.ts";
+import type { Rec, Stamp } from "../declare.ts";
+import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
+import { decoded, writeWhole, type Host } from "./host.ts";
+import { Log } from "./log.ts";
+import { personal, refers, separate } from "./private.ts";
+import { Refusal } from "./schema.ts";
+import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
+import { Table, type DeviceAnswer } from "./table.ts";
+import type { Work } from "../work.ts";
+
+export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
+export type News = (act: Act, past: boolean, local?: boolean) => void;
+type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
+interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
+type File = [name: string, holds: string | null, length: number, joined?: number];
+export interface Head {
+  v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
+  personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
+  catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean][];
+  since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
+}
+const HEAD = "kernel/head.json";
+export const IMAGES = "kernel:images";
+const DELTA = 200;
+const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
+
+export async function memory(host: Host): Promise<Head | undefined> {
+  const head = decoded(await host.local.read(HEAD));
+  if (head?.v === 1 && typeof head.device === "string" && Array.isArray(head.files) && Array.isArray(head.images)) return head;
+}
+
+class Live {
+  readonly #query: Query<any>;
+  readonly #show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void;
+  #cause: Act | undefined;
+  readonly #dirty = new Set<string>();
+  readonly #byId = new Map<string, Rec<any>>();
+  #rows: Rec<any>[] = [];
+  #page: readonly Rec<any>[] | undefined;
+  #table: Table | undefined;
+  #reset = false;
+  constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
+
+  attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
+  touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
+  #key = (row: Rec<any>): string => row.id as string;
+  #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || Number(a.$.private) - Number(b.$.private) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
+  #at(row: Rec<any>): number {
+    let lo = 0, hi = this.#rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.#order(this.#rows[mid]!, row) < 0) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+  show(): void {
+    if (this.#reset) {
+      this.#byId.clear();
+      for (const row of this.#table?.all() ?? []) if (this.#query.where?.(row) ?? true) this.#byId.set(this.#key(row), row);
+      this.#rows = [...this.#byId.values()].sort(this.#order);
+      this.#reset = false;
+    } else for (const id of this.#dirty) {
+      const before = this.#byId.get(id), now = this.#table?.get(id);
+      if (before) { this.#rows.splice(this.#at(before), 1); this.#byId.delete(id); }
+      if (now && (this.#query.where?.(now) ?? true)) {
+        this.#byId.set(id, now);
+        this.#rows.splice(this.#at(now), 0, now);
+      }
+    }
+    this.#dirty.clear();
+    const page = this.#rows.slice(0, this.#query.limit);
+    const cause = this.#cause;
+    this.#cause = undefined;
+    if (this.#page?.length === page.length && page.every((row, i) => row === this.#page![i])) return;
+    let change: Difference<string> = { all: true };
+    if (this.#page) {
+      const was = new Map(this.#page.map(row => [this.#key(row), row])), now = new Set(page.map(row => this.#key(row)));
+      const came = page.filter(row => !was.has(this.#key(row))).map(row => this.#key(row));
+      const went = [...was.keys()].filter(id => !now.has(id));
+      const changed = page.filter(row => was.has(this.#key(row)) && was.get(this.#key(row)) !== row).map(row => this.#key(row));
+      if (came.length + went.length + changed.length <= 200) change = { came, went, changed };
+    }
+    return this.#show(this.#page = Object.freeze(page), cause, change);
+  }
+}
+
+export class Unopened extends Refusal {
+  readonly collection: string;
+  constructor(collection: string) {
+    super("failed", `the records "${collection}" are not open here; name them in "reads"`);
+    this.collection = collection;
+  }
+}
+
+export class Store {
+  readonly #host: Host;
+  readonly #work: Work;
+  readonly #news: News;
+  readonly device: string;
+  readonly log: Log;
+  readonly lookUp: Omit<Look, "by"> = {
+    nameOf: key => this.nameOf(key),
+    get: (of, id) => this.table(of).get(id) as any,
+    deleted: (of, id) => this.table(of).deleted(id) as any,
+    deletedOf: of => this.table(of).deletedOf() as any,
+    all: (of, scope) => this.table(of).all(scope) as any,
+    fate: (of, id) => {
+      const table = this.table(of), fate = table.fate(id);
+      return fate !== "travelling" ? fate : table.missing(id).length ? "on-its-way" : "unknown";
+    },
+    wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
+  };
+  readonly archive: Archive = {
+    asOf: async (of, id, at) => {
+      const log = await this.history(of, id), wanted = new Set([this.#order.name(at)]), table = new Table(of, this.#order);
+      for (const act of [...this.#order.replay(log)].reverse()) if (wanted.has(this.#order.name(act.act))) {
+        for (const c of act.do) if (c.in === of.id && c.id === id) for (const parent of parents(c)) wanted.add(this.#order.name(parent));
+      }
+      table.replay(log.filter(act => wanted.has(this.#order.name(act.act))));
+      return table.get(id) as any;
+    },
+    travel: async act => this.log.travel(act),
+    text: async (of, id, field) => {
+      const table = this.table(of), heads = table.heads(id, field), revision = table.revision(id);
+      if (of.place === "device") return { text: String(heads[0]?.value ?? ""), revision, clashes: [] };
+      const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
+      const values = heads.map(head => {
+        const value = all.get(head.stamp.act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
+        return String(value ?? "");
+      });
+      const text = values[0] ?? "";
+      return { text, revision, clashes: heads.slice(1).flatMap((h, i) => values[i + 1] === text ? [] : [{ mine: text, theirs: values[i + 1]!, wrote: h.stamp }]) };
+    },
+    texts: async (of, ids, field) => {
+      const table = this.table(of), heads = ids.flatMap(id => table.heads(id, field).slice(0, 1).map(head => [id, head.stamp.act] as const));
+      if (of.place === "device") return new Map(heads.map(([id]) => [id, String(table.heads(id, field)[0]?.value ?? "")]));
+      const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
+      return new Map(heads.map(([id, act]) => {
+        const value = acts.get(act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
+        return [id, String(value ?? "")];
+      }));
+    },
+  };
+  #order = new Order();
+  get keys() { return this.#order.keys; }
+  readonly deviceAnswers = new Map<string, DeviceAnswer>();
+  #answersIndexed = false;
+  async indexAnswers(): Promise<void> {
+    if (this.#answersIndexed) return;
+    await this.#work.do([IMAGES], "now", async () => {
+      if (this.#answersIndexed) return;
+      const local = this.#host.local, prefix = "kernel/device.";
+      for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !this.#tables.has(path.slice(prefix.length))) {
+        const text = await local.read(path);
+        if (text?.includes('"answers":')) for (const [key, answer] of JSON.parse(text).answers ?? []) this.deviceAnswers.set(key, answer);
+      }
+      this.#answersIndexed = true;
+    });
+  }
+  #n = 0;
+  #personalN = 0;
+  #linked = false;
+  #index = "";
+  #indexed = 0;
+  get #privateIds() { return this.#order.privateIds; }
+  readonly #pendingIds = new Set<string>();
+  readonly person: string;
+  get privateFiles() { return this.log.privacy; }
+  privateAct(id?: string): boolean { return !!id && this.#order.personal.has(id); }
+  privateEvent(act?: Act): boolean { return !!act && (this.privateAct(act.act) || act.do.some(c => this.privateRecord(c.id))); }
+  privateRecord(id: string): boolean { return this.#privateIds.has(id) || this.#pendingIds.has(id); }
+  visible(by: Act["by"], id: string): boolean { return by.person === this.person || !this.privateRecord(id); }
+  #began = false;
+  ready = false;
+  #unsaved = false;
+  #catalog: string | undefined;
+  #previous = "";
+  readonly #paths = new Set<string>();
+  readonly #reserved = new Map<string, Promise<Act>>();
+  readonly #incoming: [Act, boolean][] = [];
+  readonly #since = new Map<ActId, string>();
+  readonly #partial = new Map<string, Set<ActId>>();
+  #scan = false;
+  #audit = false;
+  #late = false;
+  #during: Act[] | undefined;
+  readonly #missing = new Set<ActId>();
+  readonly #retry = new Set<string>();
+  readonly #tables = new Map<string, Table>();
+  readonly #images = new Map<string, Image>();
+  readonly #obsolete = new Set<string>();
+  readonly #lives = new Map<string, Set<Live>>();
+  #more: () => unknown = () => undefined;
+
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean) {
+    this.person = person;
+    this.#host = host;
+    this.#work = work;
+    this.#news = news;
+    this.device = device;
+    this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined);
+  }
+
+  #base: File[] = [];
+  async verified(head: Head | undefined): Promise<Head | undefined> {
+    if (!head) return;
+    const base = head.catalog ? decoded(await this.#host.local.read(head.catalog)) : [];
+    const ids = head.personal ? decoded(await this.#host.local.read(head.personal.ids)) : [];
+    if (!Array.isArray(base) || !base.every(row => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string")) return;
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) return;
+    this.#base = base;
+    this.#order.privateIds = new Set(ids);
+    return head;
+  }
+
+  async open(head: Head | undefined, more: () => unknown): Promise<void> {
+    this.#more = more;
+    if (!head) return this.saveNow();
+    this.#began = head.began;
+    const order = this.#order;
+    this.log.origins = Seen.from(head.origins);
+    this.#n = head.n;
+    this.log.shared.mine = head.mine;
+    if (head.personal) {
+      for (const group of head.personal.groups ?? []) this.log.groups.add(group);
+      order.personal = Seen.from(head.personal.acts);
+      this.log.personal.mine = head.personal.mine;
+      this.#personalN = head.personal.n;
+      this.#linked = !!head.personal.linked;
+      this.#index = head.personal.ids;
+      this.#indexed = this.#privateIds.size;
+    }
+    order.seen = Seen.from(head.seen);
+    this.#catalog = head.catalog;
+    for (const id of head.missing) this.#missing.add(id);
+    for (const [name, holds, length, joined] of [...this.#base, ...head.files]) {
+      if (holds === null) this.log.files.delete(name);
+      else this.log.files.set(name, { holds: Seen.from(holds), length, ...(joined !== undefined && { joined }) });
+    }
+    this.#base = [];
+    for (const [name] of head.files) this.log.changed.add(name);
+    for (const [name, reason] of head.unread) this.log.unread.set(name, reason);
+    for (const one of head.incoming) this.#incoming.push(one);
+    for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
+    for (const [name, image] of head.images) this.#images.set(name, image);
+    for (const [id, since] of head.since) this.#since.set(id, since);
+    for (const [name, root] of head.names) order.names.set(name, root);
+    for (const [name, stamp] of head.first) order.first.set(name, stamp);
+    for (const id of head.skips) order.skipped.add(id);
+    for (const [act, past] of head.blocked) this.#receive(act, past);
+    this.#previous = JSON.stringify(head);
+  }
+  origin(act: Act): boolean { return this.log.owns(act); }
+  async hash(value: unknown): Promise<string> { return (await this.#host.hash(canonical(value))).slice(0, 20); }
+
+  look(path?: string, audit = false): Promise<void> {
+    if (path === undefined) this.#scan = true;
+    else if (path.startsWith("log/") || path.startsWith("private/log/")) this.#paths.add(path);
+    else return Promise.resolve();
+    this.#audit ||= audit;
+    return this.#work.once("kernel:look", "now", async () => {
+      if (!this.ready) await this.log.clean();
+      const first = !this.#began, paths = !this.ready || this.#scan ? undefined : [...this.#paths], verify = this.#audit;
+      this.#scan = this.#audit = false;
+      this.#paths.clear();
+      for await (const [name, acts] of this.log.look(paths, verify)) {
+        for (const act of acts) try { this.#receive(act, first && !this.origin(act), name.startsWith("private/")); }
+        catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
+        await this.#work.breathe();
+      }
+      if (!this.ready && (this.log.shared.mine || this.log.personal.mine)) {
+        const held = this.#held();
+        this.#late ||= [...this.log.origins.runs()].some(run => this.#order.seen.covers(...run) && !held.covers(...run));
+      }
+      if (this.#late || this.#retry.size) await this.#rebuild();
+      if (!this.ready && !this.#linked && this.log.linked && this.log.groups.size) {
+        try {
+          await this.commit({ by: { person: this.person }, via: "automatic", op: "identity.link", do: [],
+            link: { author: this.log.linked, groups: [...this.log.groups] } }, undefined, undefined, true);
+          this.#linked = true;
+        } catch (error) {
+          if (!(error instanceof Refusal && error.code === "private")) throw error;
+          this.#host.privacy?.tell?.(error.says);
+        }
+      }
+      this.#began = this.ready = true;
+      this.#tell();
+      if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
+    });
+  }
+  #tell(): void {
+    for (const [act, past] of this.#incoming.splice(0)) try { this.#news(act, past); } catch (error) { this.#work.report(act.op, error); }
+  }
+  #mark = (act: Act, need: string[]): void => {
+    for (const id of need) if (!this.#since.has(id)) this.#since.set(id, when(this.#host.clock.now()));
+    for (const { in: name, id } of act.do) {
+      const key = name + "/" + id, waiting = this.#partial.get(key) ?? new Set<string>();
+      if (need.length) this.#partial.set(key, waiting.add(act.act));
+      else if (waiting.delete(act.act) && !waiting.size) this.#partial.delete(key);
+      const row = this.#tables.get(name)?.rows.get(id);
+      if (row) { row.shown = undefined; this.#touch(name, id, act); }
+    }
+  };
+  #receive(line: Act, history: boolean, mine = this.privateAct(line.act)): void {
+    const order = this.#order;
+    if (order.seen.has(line.act) || order.blocked.has(line.act)) return;
+    if (mine) order.notePrivate(line);
+    for (const { act, past, twin } of order.take(line, history, this.#mark)) {
+      if (this.privateAct(act.act)) this.#personalN = Math.max(this.#personalN, act.n);
+      else this.#n = Math.max(this.#n, act.n);
+      this.#since.delete(act.act);
+      this.#missing.delete(act.act);
+      if (act.after && order.absent(act.after)) this.#missing.add(act.after);
+      if (order.skipped.has(act.act)) this.#late = true;
+      this.#during?.push(act);
+      const stamp = stampOf(act);
+      for (const change of act.do) {
+        const table = this.#tables.get(change.in);
+        if (table && table.of.place !== "device") { table.fold(stamp, change, twin); this.#touch(change.in, change.id, act); }
+        const tail = this.#images.get(change.in)?.since;
+        if (!table && tail && tail.at(-1) !== act.act) tail.push(act.act);
+      }
+      if (!twin) this.#incoming.push([act, past]);
+    }
+    if (this.ready) this.keep();
+  }
+  missing(of: string, id: string): string[] {
+    const waiting = [...this.#partial.get(of + "/" + id) ?? []];
+    return [...new Set(waiting.flatMap(key => this.#order.blocked.get(key)![0].do.flatMap(parents).filter(id => this.#order.absent(id) && !this.#order.blocked.has(id))))];
+  }
+  busy(changes: Act["do"]): Promise<void> | undefined {
+    const pending = changes.map(c => this.#reserved.get(c.in + "/" + c.id)).filter(p => p !== undefined);
+    return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
+  }
+  commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false): Promise<Act> {
+    if (!namedAuthor(what.by) || what.do.some(({ old }) => old && [old.by, old.made?.by].some(author => author !== undefined && !namedAuthor(author))))
+      throw new Refusal("invalid", "an author needs a person and, for an agent, its ID");
+    const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device")?.in ?? device;
+    if (local && (this.#tables.get(local)?.of.place !== "device" || what.do.some(c => c.in !== local))) throw new Refusal("invalid", "a device change must stay in one device collection");
+    if (this.busy(what.do)) throw new Refusal("stale", "an earlier change is being saved");
+    const mine = !local && (privateOnly || this.privateAct(what.cause) || this.privateAct(what.undoes) || what.do.some(c => personal.has(c) || this.privateRecord(c.id)));
+    if (mine) {
+      if (what.by.person !== this.person || what.do.some(c => !c.made && !this.privateRecord(c.id))) separate();
+      for (const c of what.do) this.#pendingIds.add(c.id);
+    } else if (!local && refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
+    const n = mine ? this.#personalN = Math.min(LAST_N, this.#personalN + 1) : this.#n = Math.min(LAST_N, this.#n + 1);
+    const solo = mine && this.log.privacy.owner === undefined;
+    const draft = { v: 1 as const, n, at: when(this.#host.clock.now()), device: this.device, ...what, ...(solo && { solo: this.log.soloGroup() }),
+      ...(solo && this.log.groups.size > 1 && { link: { author: this.person, groups: [...this.log.groups] } }) };
+    const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
+    const saved = write.then(act => {
+      if (!local) { this.#receive(act, false, mine); this.#tell(); }
+      else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
+      return act;
+    }).finally(() => {
+      for (const c of what.do) { this.#reserved.delete(c.in + "/" + c.id); if (mine) this.#pendingIds.delete(c.id); }
+    });
+    for (const c of what.do) this.#reserved.set(c.in + "/" + c.id, saved);
+    return saved;
+  }
+  async #draft(act: Act, name: string, signal?: AbortSignal): Promise<Act> {
+    await this.#work.do([IMAGES], "now", async () => {
+      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
+      for (const change of act.do) next.fold(stampOf(act), change);
+      for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
+      if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
+      if (act.req) next.answers.set(act.req, { op: act.op, sum: act.sum!, out: act.out, targets: act.do.map(({ in: of, id }) => ({ in: of, id })) });
+      await writeWhole(this.#host.local, "kernel/device." + name, next.toText());
+      if (act.req) this.deviceAnswers.set(act.req, next.answers.get(act.req)!);
+      this.#tables.set(name, next);
+      this.#attach(name, next, act);
+    }, signal);
+    return act;
+  }
+
+  nameOf(key: string, sees?: (of: AnyCollection, id: string) => boolean): string {
+    for (const table of this.#tables.values()) {
+      const of = table.of, field = of.shownAs, prefix = Object.values(of.key ?? {})[0]?.prefix;
+      if (typeof field !== "string" || !prefix || !key.startsWith(prefix + ":") || (sees && !sees(of, key))) continue;
+      const label = table.get(key)?.[field];
+      if (typeof label === "string" && label) return label;
+    }
+    return this.#host.person?.id === key ? this.#host.person.name : key;
+  }
+
+  table(of: AnyCollection): Table {
+    const table = this.#tables.get(of.id);
+    if (!table) {
+      const error = new Unopened(of.id);
+      this.#work.report(of.id, error);
+      throw error;
+    }
+    return table;
+  }
+
+  has(of: AnyCollection): boolean { return this.#tables.has(of.id); }
+  knows(id: ActId): boolean { return this.#order.seen.has(id); }
+  get known(): string { return this.#order.seen.toString(); }
+
+  #publish(table: Table): void {
+    const name = table.of.id;
+    table.missing = id => [...this.#partial.get(name + "/" + id) ?? []].map(key => {
+      const [act] = this.#order.blocked.get(key)!;
+      const since = act.do.flatMap(parents).filter(this.#order.absent).map(one => this.#since.get(one)!).sort()[0]!;
+      return { device: act.device, since };
+    });
+    this.#tables.set(name, table);
+    this.#attach(name, table);
+  }
+  #held(): Seen {
+    const held = new Seen();
+    for (const file of this.log.files.values()) for (const run of file.holds.runs()) held.add(...run);
+    return held;
+  }
+  #restore(acts: Act[]): void {
+    const { personal, privateIds } = this.#order;
+    this.#order = Object.assign(new Order(), { personal, privateIds });
+    this.#partial.clear();
+    this.#since.clear();
+    this.#missing.clear();
+    let shared: Act | undefined, mine: Act | undefined;
+    for (const line of acts) for (const { act } of this.#order.take(line, true, this.#mark)) {
+      if (act.after && this.#order.absent(act.after)) this.#missing.add(act.after);
+      this.#missing.delete(act.act);
+      this.#since.delete(act.act);
+      if (!this.origin(act)) continue;
+      if (this.privateAct(act.act)) { if (!mine || created(mine, act) < 0) mine = act; }
+      else if (!shared || created(shared, act) < 0) shared = act;
+    }
+    this.log.shared.mine = shared?.act;
+    this.log.personal.mine = mine?.act;
+  }
+
+  #pause = 1000;
+  #again(): void {
+    this.#work.after(this.#pause, "kernel:retry-load", () => this.#rebuild());
+    this.#pause = Math.min(300_000, this.#pause * 4);
+  }
+  async prepareIndexRebuild(signal: AbortSignal) {
+    const stale = () => new Refusal("stale", "the device indexes changed");
+    const inspect = async (stop: AbortSignal) => {
+      const known = this.known, files = new Map<string, string>(), names: string[] = [];
+      const encoder = new TextEncoder();
+      let bytes = 0;
+      for (const [name, table] of this.#tables) {
+        if (table.of.place === "device") continue;
+        names.push(name);
+        const path = this.#images.get(name)?.file;
+        if (!path) continue;
+        const prefix = "kernel/" + name + ".";
+        if (!path.startsWith(prefix) || !/^[a-z0-9]{8}\.json$/.test(path.slice(prefix.length)) || path.startsWith("kernel/device.")) throw stale();
+        const data = await this.#host.local.read(path);
+        if (!data?.startsWith('{"rows":[')) throw stale();
+        files.set(path, await this.#host.hash(data));
+        bytes += encoder.encode(data).length;
+        await this.#work.breathe();
+        stop.throwIfAborted();
+      }
+      if (known !== this.known) throw stale();
+      return { indexes: names.length, bytes, files, known, generation: JSON.stringify([names, [...files]]) };
+    };
+    const plan = await this.#work.do([IMAGES], "now", () => inspect(signal), signal);
+    return { indexes: plan.indexes, bytes: plan.bytes, rebuild: async (stop: AbortSignal) => {
+      stop.throwIfAborted();
+      if (plan.known !== this.known) throw stale();
+      const status = await this.check();
+      if (status.unread.length || status.missing.length || status.unwritten) throw stale();
+      let read = 0;
+      await this.#rebuild({ stop, known: plan.known, approved: new Set(plan.files.keys()), verify: async acts => {
+        const seen = new Seen();
+        for (const act of acts) seen.add(...splitId(act.act));
+        if (!this.#order.seen.within(seen) || (await inspect(stop)).generation !== plan.generation) throw stale();
+        read = acts.length;
+      } });
+      return read;
+    } };
+  }
+
+  async #rebuild(request?: { stop: AbortSignal; known: string; approved: ReadonlySet<string>; verify(acts: readonly Act[]): Promise<void> }): Promise<void> {
+    await this.#work.do([IMAGES], "now", async () => {
+      const acts: Act[] = this.#during = [];
+      let failed = false;
+      try {
+        for await (const batch of this.log.all(() => { failed = true; })) {
+          request?.stop.throwIfAborted();
+          acts.push(...batch);
+          await this.#work.breathe();
+        }
+      } finally { this.#during = undefined; }
+      if (request) {
+        await request.verify(acts);
+        request.stop.throwIfAborted();
+        if (failed || this.#late || this.#retry.size || this.log.waiting || request.known !== this.known) throw new Refusal("stale", "record replay is incomplete");
+      }
+      if (failed) return this.#again();
+      if (this.#late) {
+        if (!this.ready) this.#restore(acts);
+        this.#order.repair(acts);
+        for (const image of this.#images.values()) this.#obsolete.add(image.file);
+        this.#images.clear();
+      }
+      const ready: Table[] = [];
+      for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
+        const table = new Table(old.of, this.#order);
+        table.replay(acts);
+        ready.push(table);
+      }
+      for (const table of ready) this.#publish(table);
+      if (request) return this.#save(request.approved);
+      this.#work.forget("kernel:retry-load");
+      this.#pause = 1000;
+      this.#retry.clear();
+      this.#late = false;
+      this.keep();
+    }, request?.stop);
+  }
+
+  load(of: AnyCollection): Promise<void> {
+    if (this.has(of)) return Promise.resolve();
+    return this.#work.do([IMAGES], "now", async () => {
+      if (this.has(of)) return;
+      const name = of.id, local = this.#host.local;
+      if (of.place === "device") {
+        const path = "kernel/device." + name, text = (await local.list("kernel")).includes(path) ? await local.read(path) : undefined;
+        const table = text === undefined ? new Table(of) : Table.from(of, text);
+        for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
+        this.#publish(table);
+        if (table.last) this.#n = Math.max(this.#n, table.last.n);
+        return;
+      }
+      const image = this.#images.get(name);
+      let table = new Table(of, this.#order), restored = false;
+      if (image && image.print === table.print) try {
+        const text = image.file ? await local.read(image.file) : "";
+        if (text !== undefined) {
+          if (text) table.overlay(text);
+          if (image.delta) table.overlay(image.delta, true);
+          for (let i = 0; i < image.since.length;) {
+            const ids = image.since.slice(i), tail = await this.log.findAll(new Set(ids));
+            if (ids.some(id => !tail.has(id))) throw new Error("missing image tail");
+            for (const id of ids) {
+              const act = tail.get(id)!;
+              for (const c of act.do) if (c.in === name) table.fold(stampOf(act), c, this.#order.name(id) !== id);
+            }
+            i += ids.length;
+          }
+          restored = true;
+        }
+      } catch (error) { this.#work.report(image.file, error); }
+      if (!restored) {
+        if (image?.file) this.#obsolete.add(image.file);
+        this.#images.delete(name);
+        table = new Table(of, this.#order);
+        const acts: Act[] = this.#during = [];
+        try {
+          for await (const batch of this.log.all(() => this.#retry.add(name))) {
+            for (const act of batch) if (act.do.some(c => c.in === name)) acts.push(act);
+            await this.#work.breathe();
+          }
+        } finally { this.#during = undefined; }
+        table.replay(acts);
+        if (this.#retry.has(name)) this.#again();
+      }
+      this.#publish(table);
+    });
+  }
+
+  /** `isHeld` is asked when the turn comes: whoever holds the records again by then found them open and won't load them. */
+  unload(of: AnyCollection, isHeld = () => false): Promise<void> {
+    return this.#work.do([IMAGES], "now", async () => {
+      const table = this.#tables.get(of.id), prior = this.#images.get(of.id);
+      if (!table || isHeld()) return;
+      if (of.place !== "device" && !this.#retry.has(of.id) && (!prior || table.dirty.size || prior.since.length)) {
+        const file = this.#imageName(of.id);
+        this.#images.set(of.id, { print: table.print, file, since: [] });
+        const text = table.toText();
+        this.#tables.delete(of.id);
+        try { await writeWhole(this.#host.local, file, text); }
+        catch (error) { this.#images.delete(of.id); throw error; }
+        if (prior) this.#obsolete.add(prior.file);
+      }
+      this.#tables.delete(of.id);
+      this.#attach(of.id, undefined);
+    });
+  }
+
+  live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act: Act | undefined, change: Difference<string>) => void, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    const live = new Live(query, show);
+    const lives = this.#lives.get(of.id) ?? new Set();
+    this.#lives.set(of.id, lives.add(live));
+    signal.addEventListener("abort", () => { lives.delete(live); if (!lives.size) this.#lives.delete(of.id); }, { once: true });
+    const table = this.#tables.get(of.id);
+    if (table) { live.attach(table); this.#show(of.id, live); }
+  }
+
+  get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
+
+  #attach(name: string, table: Table | undefined, act?: Act): void {
+    for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
+  }
+  refresh(only?: string): void { for (const name of only ? [only] : this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
+  #touch(name: string, id: string, act: Act): void {
+    for (const live of this.#lives.get(name) ?? []) { live.touch(id, act); this.#show(name, live); }
+  }
+  #show(name: string, live: Live): void {
+    this.#work.frame(live, () => {
+      void Promise.resolve().then(() => this.#lives.get(name)?.has(live) && live.show()).catch(error => {
+        this.#lives.get(name)?.delete(live);
+        this.#work.report(name, error);
+      });
+    });
+  }
+
+  keep(): void {
+    if (this.#unsaved) return;
+    this.#unsaved = true;
+    this.#work.after(300_000, "kernel:save", () => void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]));
+  }
+  #imageName(name: string): string { return `kernel/${name}.${this.#host.random(8)}.json`; }
+  async #save(replace?: ReadonlySet<string>): Promise<void> {
+    this.#unsaved = false;
+    this.#work.forget("kernel:save");
+    await this.log.settle();
+    if (!replace) await this.log.tidy();
+    if (this.log.waiting || this.#late) {
+      if (replace) throw new Refusal("stale", "a write is pending");
+      return;
+    }
+    const local = this.#host.local, order = this.#order, fresh = new Map<string, string>();
+    for (const [name, table] of this.#tables) {
+      if (table.of.place === "device" || this.#retry.has(name)) continue;
+      const image = this.#images.get(name);
+      if (replace || !image || table.dirty.size > DELTA) {
+        if (image) this.#obsolete.add(image.file);
+        const file = table.rows.size ? this.#imageName(name) : "";
+        this.#images.set(name, { print: table.print, file, since: [] });
+        if (file) fresh.set(file, table.toText());
+        table.dirty.clear();
+      } else if (table.dirty.size || image.since.length) {
+        this.#images.set(name, { ...image, delta: table.toText(table.dirty), since: [] });
+      }
+    }
+    const captured = [...this.log.captured], changes = this.log.changed;
+    const file = (name: string): File => {
+      const one = this.log.files.get(name);
+      const entry: File = [name, one?.holds.toString() ?? null, one?.length ?? 0];
+      if (one?.joined !== undefined) entry.push(one.joined);
+      return entry;
+    };
+    if (changes.size > DELTA) {
+      if (this.#catalog) this.#obsolete.add(this.#catalog);
+      this.#catalog = this.#imageName("files");
+      fresh.set(this.#catalog, JSON.stringify([...this.log.files.keys()].map(file)));
+      changes.clear();
+    }
+    if (this.#indexed !== this.#privateIds.size || (!this.#index && this.#personalN)) {
+      if (this.#index) this.#obsolete.add(this.#index);
+      this.#index = this.#imageName("private");
+      fresh.set(this.#index, JSON.stringify([...this.#privateIds]));
+      this.#indexed = this.#privateIds.size;
+    }
+    const head: Head = {
+      v: 1, owner: this.person, ...(this.log.linked && { author: this.log.linked }), device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
+      ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
+      missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
+      since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
+      images: [...this.#images], more: this.#more(),
+    };
+    const text = JSON.stringify(head);
+    try {
+      for (const [name, rows] of fresh) await writeWhole(local, name, rows);
+      if (text !== this.#previous) await writeWhole(local, HEAD, text);
+      this.#previous = text;
+    } catch (error) {
+      for (const [name, img] of this.#images) if (fresh.has(img.file)) this.#images.delete(name);
+      if (fresh.has(this.#index)) { this.#index = ""; this.#indexed = 0; }
+      if (this.#catalog && fresh.has(this.#catalog)) {
+        this.#catalog = undefined;
+        for (const name of this.log.files.keys()) changes.add(name);
+      }
+      throw error;
+    }
+    if (!replace) await this.log.retire(captured);
+    for (const name of this.#obsolete) if (!replace || replace.has(name)) {
+      if (name) await local.remove(name);
+      this.#obsolete.delete(name);
+    }
+  }
+  async saveNow(): Promise<void> { await this.#work.do([IMAGES], "now", () => this.#save()); }
+
+  async history(of: AnyCollection, id: string): Promise<Act[]> {
+    const acts: Act[] = [];
+    for await (const batch of this.log.all()) for (const act of batch) if (act.do.some(c => c.in === of.id && c.id === id)) acts.push(act);
+    return [...this.#order.replay(acts)].sort(this.#order.compare);
+  }
+  state(): string {
+    return digest([...this.#tables].sort(([a], [b]) => a < b ? -1 : 1).map(([name, table]) => JSON.stringify([name, [...table.all()]])).join());
+  }
+  async health(): Promise<Health> {
+    const { unread, missing, unwritten } = await this.check();
+    const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
+      const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      const mine = path.startsWith("private/");
+      const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
+      const says = mine ? { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } : { en: reason, zh: "记录无法读取，已单独保留。" };
+      return lines.map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
+    });
+    const absent = [...new Set(missing)].map(act => {
+      const waiting = this.#order.waiting.get(act);
+      const child = waiting && this.#order.blocked.get(waiting.values().next().value!)?.[0];
+      const mine = this.#order.personal.hasWriter(act) || this.privateAct(child?.act);
+      return { act: mine ? "private" : act, device: mine ? null : child?.device ?? null, waiting: waiting?.size ?? 0, since: this.#since.get(act) ?? when(this.#host.clock.now()) };
+    });
+    return { aside, missing: absent, unwritten, held: this.log.held() };
+  }
+
+  async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number }> {
+    await this.look(undefined, true);
+    const held = this.#held(), seen = this.#order.seen;
+    const lost = [...seen.runs(), ...this.log.origins.runs()].filter(run => !held.covers(...run)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
+    const missing = [...new Set([...seen.gaps(), ...this.#missing, ...this.#order.waiting.keys(), ...lost])];
+    return { unread: this.log.reported, missing, unwritten: this.log.waiting };
+  }
+}

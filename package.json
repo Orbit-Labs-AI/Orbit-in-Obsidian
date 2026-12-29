@@ -1,0 +1,48 @@
+{
+  "name": "@orbit-labs-ai/orbit-in-obsidian",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p Obsidian/orbit && node Obsidian/orbit/scripts/mobile.ts",
+    "check:boundaries": "node Obsidian/orbit/scripts/boundaries.ts",
+    "check:settings": "node Obsidian/orbit/scripts/check-settings.ts",
+    "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
+    "check:notices": "node Obsidian/orbit/scripts/notices.ts --check",
+    "notices": "node Obsidian/orbit/scripts/notices.ts",
+    "build": "node Obsidian/orbit/scripts/build.ts",
+    "test": "node Obsidian/orbit/scripts/test.ts",
+    "test:apps": "node Obsidian/orbit/scripts/test.ts --apps",
+    "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
+    "check:docs": "node --test --test-concurrency=2 \"Obsidian/orbit-collab-core/test/rule-docs-*.test.mjs\"",
+    "check:registry": "node Obsidian/orbit/scripts/registry.ts"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.13",
+    "@lezer/highlight": "1.2.5",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "obsidian": "1.14.4",
+    "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0",
+    "@preact/signals": "2.12.0",
+    "docx": "9.21.0",
+    "preact": "11.3.0",
+    "yaml": "2.9.1"
+  }
+}

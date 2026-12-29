@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { hash } from "node:crypto";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { parseArgs } from "node:util";
+import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
+import { checkRange, checkTitle } from "./repo-check.mjs";
+import { checkLicenses, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
+
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
+const names = value => value.split("\0").filter(Boolean);
+
+function run(program, ...args) {
+  console.log(">", program, ...args);
+  execFileSync(program, args, { stdio: "inherit", timeout: 300000 });
+}
+
+function npm(...args) {
+  if (process.platform === "win32") {
+    const cli = join(process.execPath, "../node_modules/npm/bin/npm-cli.js");
+    run(process.execPath, cli, ...args);
+  } else run("npm", ...args);
+}
+
+export function fingerprints(dir) {
+  const result = {};
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    if (!entry.isFile()) throw new Error(`Not a regular output file: ${entry.name}`);
+    const path = join(entry.parentPath, entry.name);
+    result[relative(dir, path)] = hash("sha256", readFileSync(path));
+  }
+  if (!Object.keys(result).length) throw new Error("Build produced no files");
+  return result;
+}
+
+export function reproduce(build) {
+  const dir = mkdtempSync(join(tmpdir(), "orbit-reproduce-"));
+  try {
+    const outputs = ["first", "second"].map(name => {
+      const out = join(dir, name);
+      build(out);
+      return fingerprints(out);
+    });
+    assert.deepEqual(outputs[0], outputs[1], "Build output changed between clean directories");
+    console.log("Reproduced", Object.keys(outputs[0]).length, "files");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function discoverPackageTests(dir = "Obsidian/orbit") {
+  return discoverTestFiles(dir);
+}
+
+export function packageTestArgs(job, base) {
+  return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
+}
+
+export function packageGroupArgs(group, packageTests) {
+  if (!PACKAGE_TEST_GROUPS.includes(group)) {
+    throw new Error(`Unknown package test group: ${group} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
+  }
+  const files = partitionPackageTests(packageTests)[group];
+  return files.length ? ["test", "--", ...files] : null;
+}
+
+export function parseCli(argv, env = process.env) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: { phase: { type: "string" } },
+    allowPositionals: true
+  });
+  if (positionals.length > 1) {
+    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|group:<name>|group] [ref]");
+  }
+  const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
+  const raw = values.phase ?? "all";
+  if (raw === "all" || raw === "fast" || raw === "changed") {
+    return { ref, phase: raw, group: null };
+  }
+  if (raw === "group" || raw.startsWith("group:")) {
+    const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
+    if (!PACKAGE_TEST_GROUPS.includes(group)) {
+      throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
+    }
+    return { ref, phase: "group", group };
+  }
+  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, or group:<name>)`);
+}
+
+export function verify(ref, io = {}) {
+  const execGit = io.git ?? git;
+  const read = io.read ?? (file => readFileSync(file, "utf8"));
+  const readJson = file => JSON.parse(read(file));
+  const execRun = io.run ?? run;
+  const execNpm = io.npm ?? npm;
+  const execReproduce = io.reproduce ?? reproduce;
+  const verifyTitle = io.checkTitle ?? checkTitle;
+  const verifyRange = io.checkRange ?? checkRange;
+  const verifyLicenses = io.checkLicenses ?? checkLicenses;
+  const readPackageTests = io.discoverPackageTests ?? (() => discoverPackageTests("Obsidian/orbit"));
+  const env = io.env ?? process.env;
+  const log = io.log ?? console.log;
+  const execPath = io.execPath ?? process.execPath;
+  const phase = io.phase ?? "all";
+  const group = io.group ?? null;
+  const writeOutput = io.writeOutput ?? ((key, value) => {
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
+  });
+
+  if (!["all", "fast", "changed", "group"].includes(phase)) {
+    throw new Error(`Unknown phase: ${phase}`);
+  }
+
+  if (phase === "group") {
+    if (!PACKAGE_TEST_GROUPS.includes(group)) {
+      throw new Error(`Unknown package test group: ${group} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
+    }
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    const allPackageTests = readPackageTests();
+    if (!allPackageTests.length) throw new Error("No package tests discovered in Obsidian/orbit");
+    const args = packageGroupArgs(group, allPackageTests);
+    if (args) {
+      log(`Package test group ${group}: ${args.length - 2} files`);
+      execNpm(...args);
+    } else {
+      log(`Package test group ${group}: 0 files`);
+    }
+    return;
+  }
+
+  const base = execGit("merge-base", ref, "HEAD").trim();
+  const files = names(execGit("ls-files", "-z"));
+  const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+
+  if (phase === "changed") {
+    const job = plan(files, changed, read);
+    if (job.scripts) {
+      if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+      execNpm("run", "test:changed", "--", "--base", base);
+      if (job.registryTests) execNpm("test", "--", "test/registry/");
+    }
+    return;
+  }
+
+  const headRef = env.PR_HEAD || "HEAD";
+  const rangeBase = headRef === "HEAD" ? base : execGit("merge-base", ref, headRef).trim();
+  verifyTitle(env.PR_TITLE ?? execGit("log", "-1", "--no-merges", "--format=%s").trim());
+  verifyRange(rangeBase, headRef);
+  const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
+  verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
+  const job = plan(files, changed, read);
+  log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
+  if (job.docs) log("Documentation: npm run check:docs");
+  if (job.registry) log("Registry: npm run check:registry");
+  if (job.scripts) {
+    log(
+      job.fullTests
+        ? (phase === "fast"
+          ? "Package scripts, manifests, lockfile or TypeScript config changed: type, boundary, build and budget checks (full tests run in parallel groups)"
+          : "Package scripts, manifests, lockfile or TypeScript config changed: type, boundary, build, budget and full package test groups")
+        : "Package source or CI changed: type, boundary, build, budget and affected-test scripts"
+    );
+  }
+  for (const file of changed.filter(file => files.includes(file) && /\.[cm]?js$/.test(file))) {
+    execRun(execPath, "--check", file);
+  }
+  if (job.oldBuild) {
+    execRun(execPath, job.oldBuild, "--check");
+    execReproduce(out => execRun(execPath, job.oldBuild, "--out", out));
+  }
+  if (job.scripts || job.docs || job.registry) {
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    if (job.docs) execNpm("run", "check:docs");
+    if (job.registry) execNpm("run", "check:registry");
+    if (job.scripts) {
+      execNpm("run", "typecheck");
+      execNpm("run", "check:boundaries");
+      execReproduce(out => execNpm("run", "build", "--", "--out", out));
+      execNpm("run", "check:budgets");
+      if (!job.fullTests) {
+        execNpm("run", "test:changed", "--", "--base", base);
+        if (job.registryTests) execNpm("test", "--", "test/registry/");
+      } else if (phase === "all") {
+        const allPackageTests = readPackageTests();
+        if (!allPackageTests.length) throw new Error("No package tests discovered in Obsidian/orbit");
+        for (const name of PACKAGE_TEST_GROUPS) {
+          const args = packageGroupArgs(name, allPackageTests);
+          if (args) execNpm(...args);
+        }
+      }
+    }
+  }
+  for (let i = 0; i < job.tests.length; i += 64) {
+    execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
+  }
+  if (phase === "fast") {
+    writeOutput("full_tests", job.fullTests ? "true" : "false");
+  }
+}
+
+if (import.meta.main) {
+  try {
+    const cli = parseCli(process.argv.slice(2), process.env);
+    verify(cli.ref, { phase: cli.phase, group: cli.group });
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

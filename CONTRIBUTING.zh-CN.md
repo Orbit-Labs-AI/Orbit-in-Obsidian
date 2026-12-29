@@ -6,7 +6,7 @@
 
 ## 报告问题
 
-在 GitHub 上新建议题，用[问题报告](.github/ISSUE_TEMPLATE/bug_report.md)或[功能建议](.github/ISSUE_TEMPLATE/feature_request.md)的表单，英文或中文都可以。问题报告要写明：你期望什么、实际发生了什么、怎样重现；用的是哪个版本、版本号是多少（在 Obsidian 的“设置 → 第三方插件”里能看到每个插件的版本号）；操作系统和 Obsidian 的版本。不要粘贴凭据、私人知识库的笔记内容或个人配置，改用文字描述，或者先遮掉。
+在 GitHub 上新建议题，用[问题报告](.github/ISSUE_TEMPLATE/bug_report.yml)或[功能建议](.github/ISSUE_TEMPLATE/feature_request.yml)的表单，英文或中文都可以。问题报告要写明：你期望什么、实际发生了什么、怎样重现；用的是哪个版本、版本号是多少（在 Obsidian 的“设置 → 第三方插件”里能看到每个插件的版本号）；操作系统和 Obsidian 的版本。不要粘贴凭据、私人知识库的笔记内容或个人配置，改用文字描述，或者先遮掉。
 
 ## 开发环境
 
@@ -29,6 +29,24 @@ npm test
 ```
 
 插件在 Obsidian 里的表现，只在隔离的端到端测试环境里检查：它自己启动 Obsidian，用虚构的知识库（[测试指南](Obsidian/orbit-collab-core/docs/testing.zh-CN.md)）；绝不在共享或个人的知识库里检查。[开发约定](Obsidian/orbit-collab-core/docs/development.zh-CN.md)说明各台设备先后更新时怎样保持兼容、哪些规则由测试把关，以及各项上限。
+
+## 检查面向 next 的改动
+
+获取最新的 `next` 后，在工作区干净的主题分支上用 Node.js 26 运行 `node scripts/ci.mjs origin/next`。该命令检查已提交的改动。通过 `PR_TITLE` 指定拟用的标题；否则检查最后一次非合并提交的标题。只读的 `Verify` 任务运行相同命令。新提交会取消旧任务。维护者可添加 `ci: cross-platform` 标签，额外检查 Windows 和 macOS。
+
+日志列出合并基点和选中的检查。只改指南时检查文档，不重新构建。现有套件的源码改动会检查 JavaScript 语法、模块边界、字节上限、已提交的插件包、两次全新构建、受影响包的测试以及静态导入涉及改动文件的所有现有测试。用 `npm ci --ignore-scripts --no-audit --no-fund` 安装根目录 npm 包锁定的依赖。CI 使用其类型、边界、预算、构建和选测脚本；如果改动涉及脚本、包清单、锁文件或 TypeScript 配置，则运行完整的 `npm test`。未知的依赖许可证须经审查。
+
+截至 2026-12-29，免费组织每月共享的 [GitHub 计算额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)是 12 美元。标准 Linux、Windows 和 macOS 运行器每分钟分别计 0.006、0.010 和 0.062 美元。按每个任务 6 分钟的上限计算，200 个 Linux 任务用去 7.20 美元，另加 5 对 Windows 和 macOS 任务用去 2.16 美元。其余工作可用 2.64 美元，但不保证额度仍有结余。组织应维持 Actions 零付费预算并禁止超额支出。
+
+## 本地检查和分支保护
+
+在新克隆中从已审阅的版本运行一次 `node scripts/repo-check.mjs install`。它将检查脚本、`pre-commit` 和 `commit-msg` 复制到共享的 Git 钩子目录。所有工作树都会使用这些副本，即便所在分支没有这个脚本。已自定义 `core.hooksPath` 或存在冲突文件时，安装程序会停止。更新前请先将已安装的副本与审阅过的版本比较，再进行替换。
+
+在主题分支提交。用纯 ASCII 写 `type(scope): summary`，最多 120 个字符，作用域全小写，类型从 `feat`、`fix`、`perf`、`refactor`、`docs`、`test`、`chore`、`build`、`ci`、`style` 或 `revert` 中选择，例如 `fix(core): preserve the original file`。提交钩子和拉取请求标题严格执行这一格式，而提交范围检查对分支历史中不合格式的标题只发出警告。Git 自动生成的撤销和重新应用标题可以包裹符合规范的原始标题或合并标题。钩子拒绝向 `main`、`next`、`orbit-collab` 和 `orbit-personal` 直接提交，检查暂存区中疑似凭据、空白字符问题及新生成的构建产物。测试中的 URL 密码可以使用占位符 `pass`、`password`、`secret`、`token`、`$NAME` 或 `${...}`，或使用保留主机名，如 `example.invalid`、`example.com`、`example.net`、`example.org`、`*.test` 和 `localhost`。故意损坏、包含冲突标记或行尾空格的测试样本，可在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。已纳入版本控制的插件包仍须与源码一致。
+
+以 `HEAD` 的祖先提交为 `BASE`，运行 `node scripts/repo-check.mjs range BASE HEAD`。任何一次提交中有疑似凭据、新生成的文件或子模块，包括后续已删除的文件，或者提交说明中有疑似凭据，该命令都会拒绝。空白字符问题和冲突标记只在 `BASE` 到 `HEAD` 的差异上检查一次，后续提交已修复的问题不计。提交范围检查需要 Git 2.41 或更高版本。已推送的改动被拒绝时不要改写历史，请从目标分支另建干净的主题分支，只重新应用修正过的改动。如果泄露了凭据，第一步是撤销凭据。钩子不会拦截撤销、拣选和无冲突的合并，也看不到未跟踪的文件、其他克隆或直接推送，请亲自审阅改动。
+
+本地钩子无法保护远端。公开前请安排另一位维护者审阅，并确认所有向 `next` 提交的拉取请求都运行 `Verify` 任务。用 `node scripts/rulesets.mjs` 预览规则。仓库公开后，管理员可运行 `node scripts/rulesets.mjs --apply`，要求经审阅后使用合并提交，禁止删除分支和强制推送，并要求 `next` 通过上述检查。
 
 ## 语言与文档规则
 
@@ -77,6 +95,8 @@ npm test
 
 个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
 
+在 `Obsidian/orbit/` 中新增或修改功能时，更新 `Obsidian/orbit/src/modules/<module>/features.ts` 中的功能行、`Obsidian/orbit/src/contracts/<module>.ts` 中的契约以及测试标签，然后在仓库根目录运行 `npm run check:registry`。
+
 ## 设计与迭代准则
 
 ### 设计
@@ -89,9 +109,15 @@ npm test
 
 ### 迭代与发布
 
-- `orbit-collab` 和 `orbit-personal` 是两个长期开发分支。从要修改的开发线建立主题分支，经常提交完整的改进，再合回这条开发线；合并后删除主题分支。
+- 统一插件在 `next` 上开发。只有修复现有团队协作版或个人效率版时，才以 `orbit-collab` 或 `orbit-personal` 为目标。从目标分支建立主题分支，经常提交小范围改动，合并后删除主题分支。
 - 凡是改动行为、命令、配置或文档的拉取请求，都要在所属版本更新日志的 `## Unreleased` 下加上自己的条目，只记录一次，中英文都写（[更新日志的结构](docs/releases.zh-CN.md#更新日志)）。
 - 只有测试过的版本发布拉取请求才能进入 `main`，每次只发布一个版本。版本号、维护者对里程碑的批准、检查、标签和发布说明，见[发布流程](docs/releases.zh-CN.md)。
+
+## 在 next 上跟踪工作
+
+`next` 将团队协作版和个人效率版整合为同一个插件，供个人库和团队库使用。每个改动分别向 `next` 提交拉取请求。用 `Refs #123` 关联[开发里程碑](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)中的上级议题，完成其中一部分时不关闭整个议题。维护者用标签标明分区、类型、风险、规模和审阅状态。规模由新增和删除的行数合计，不计生成的 `main.js` 包和依赖锁文件。
+
+维护者用 `node scripts/labels.mjs` 预览[标签](.github/labels.json)的改动，用 `node scripts/labels.mjs --apply` 通过 GitHub CLI 应用。其他标签不受影响。用 `node --test scripts/labels.test.mjs` 离线测试这两种模式。
 
 ## 提交之前
 
@@ -101,7 +127,7 @@ npm test
 - 检查差异里有没有密钥、个人数据和临时文件。
 - 运行适用的检查，如实报告结果，包括跳过的和没有验证的行为。
 
-[拉取请求模板](.github/pull_request_template.md)里有同样的清单。
+请按[拉取请求模板](.github/pull_request_template.md)用双语写明摘要、风险、验证命令和验证结果。
 
 ## 许可证
 

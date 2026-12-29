@@ -1,0 +1,21 @@
+{"old":"discuss/board.shared-activity","to":"ui.places"}
+{"old":"discuss/ui.comment-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}
+{"old":"discuss/ui.comment-safe-markdown","to":"ui.safe-markdown"}
+{"old":"discuss/ui.notify-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}
+{"old":"identity/ui.member-picker","to":"ui.member-picker"}
+{"old":"identity/ui.members-picker","to":"ui.members-picker"}
+{"old":"inventory/CORE-010","to":"ui.components","why":"Extracted from Orbit Core into the shared UI kit module."}
+{"old":"inventory/CORE-011","to":"ui.date-picker","why":"Extracted from Orbit Core into the shared UI kit module."}
+{"old":"inventory/CORE-012","to":"ui.field-pickers","why":"Extracted from Orbit Core into the shared UI kit module."}
+{"old":"inventory/CORE-019","to":"ui.chunked-lists","why":"Extracted from Orbit Core into the shared UI kit module."}
+{"old":"inventory/IDN-057","why":"Already superseded in dev.23 and replaced by the unified UI kit stylesheet (ui.components and ui.window-styles)."}
+{"old":"kernel/ui.initial-view","to":"ui.initial-view"}
+{"old":"kernel/ui.owner-overlays","to":"ui.owner-overlays"}
+{"old":"kernel/ui.window-styles","to":"ui.window-styles"}
+{"old":"settings/ui.solo-copy-guard","to":"ui.solo-copy-guard"}
+{"old":"settings/ui.suite-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}
+{"old":"work/board.late-refusal","to":"ui.late-refusal","why":"Shared operation-refusal guarantee across all modules."}
+{"old":"work/board.move-window","to":"ui.move-window","why":"Shared view-host guarantee across all modules."}
+{"old":"work/board.render-guard","to":"ui.render-guard","why":"Shared UI component error-boundary guarantee across all modules."}
+{"old":"work/board.shared-tab","to":"ui.places"}
+{"old":"work/ui.projects-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}

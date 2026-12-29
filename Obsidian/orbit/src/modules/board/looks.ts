@@ -1,0 +1,59 @@
+import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Layout, type LayoutData, type Order, type ShownField } from "../../contracts/board.ts"
+
+export type Guests = readonly LayoutData[]
+
+const TODAY: BoardView = {
+  layout: "today", group: "today", levels: false, done: "all", order: [{ field: "due" }, { field: "priority" }, { field: "rank" }],
+  filters: { today: Object.keys(todayParts).filter(part => part !== "later") },
+}
+
+export function lookOf(kept: unknown): BoardView {
+  if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return {}
+  return Object.fromEntries(Object.entries(kept).filter(([name, value]) => value !== undefined && boardView.check({ [name]: value }).ok))
+}
+
+const parts = { group: ["group"], order: ["order"], levels: ["levels"], closed: ["done", "showCanceled", "showArchived"], fields: ["fields"] } as const satisfies Record<LayoutData["takes"][number], readonly (keyof BoardView)[]>
+/** What a layout of another module doesn't take has no effect in it; the view keeps it for the others. */
+function takenBy({ takes }: LayoutData, view: BoardView): BoardView {
+  const left = Object.entries(parts).filter(([part]) => !takes.includes(part as keyof typeof parts)).flatMap(([, names]) => names as readonly string[])
+  return Object.fromEntries(Object.entries(view).filter(([name]) => !left.includes(name)))
+}
+
+const isOwn = (layout: string): layout is Layout => Object.hasOwn(layouts, layout)
+const beginsOf = (layout: string, guests: Guests): BoardView => isOwn(layout) ? taskKind.views[layout] : guests.find(one => one.layout === layout)!.begins
+
+/** One of the board's own or of another module; what nobody here draws is shown as the list. */
+export const layoutOf = (view: BoardView, guests: Guests = []): string => {
+  const raw = view.layout ?? "today"
+  return isOwn(raw) || guests.some(one => one.layout === raw) ? raw : "list"
+}
+
+export const askedOf = (view: BoardView, guests: Guests = []): BoardView => {
+  const layout = layoutOf(view, guests)
+  if (layout === "today") return TODAY
+  const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : rest, layout }
+  return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
+}
+
+export const orderBy = (field: string, down: boolean): readonly Order[] => field === "rank" ? [{ field }] : [{ field, direction: down ? "desc" : "asc" }, { field: "rank" }]
+
+export function canUse(field: BoardField, kind: "column" | "group" | "order" | "filter", workspace: "solo" | "team", people: boolean): boolean {
+  const meta: ShownField = taskKind.fields[field]
+  if (!meta.can?.includes(kind)) return false
+  if (workspace === "solo" && meta.for === "team") return false
+  if (field === "assignees" && !people) return false
+  return true
+}
+
+export function fieldsOf(view: BoardView, workspace: "solo" | "team", people: boolean, guests: Guests = []): readonly BoardField[] {
+  const raw = (layoutOf(view, guests) === "today" ? view.fields ?? taskKind.views.list.fields : askedOf(view, guests).fields) ?? []
+  const seen = new Set<BoardField>(), out: BoardField[] = []
+  for (const id of raw) {
+    if (!(id in taskKind.fields)) continue
+    const field = id as BoardField
+    if (seen.has(field) || !canUse(field, "column", workspace, people)) continue
+    seen.add(field)
+    out.push(field)
+  }
+  return out
+}

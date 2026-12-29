@@ -1,0 +1,81 @@
+{"old":"discuss/board.discussions","to":"comment.all-threads","why":"The vault-wide discussions list moves from Board to the comment module."}
+{"old":"discuss/comment.agent-author","to":"comment.authorship","why":"The author is that of the act and no field that a caller fills in."}
+{"old":"discuss/comment.agent-select","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"discuss/comment.agent-write","to":"comment.agent-write","why":"One operation behind button, tool and command line; every refusal has a code and words in both languages."}
+{"old":"discuss/comment.authorship","to":"comment.authorship","why":"The author is that of the act and no field that a caller fills in."}
+{"old":"discuss/comment.body-fold","to":"comment.long-text","why":"One way of expanding for both."}
+{"old":"discuss/comment.bridge-add","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
+{"old":"discuss/comment.bridge-basic","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"discuss/comment.bridge-errors","to":"comment.agent-write","why":"One operation behind button, tool and command line; every refusal has a code and words in both languages."}
+{"old":"discuss/comment.close-object","to":"comment.resolve","why":"Closing a whole discussion is resolving several threads, without a closing post of its own."}
+{"old":"discuss/comment.conflicting-edits","to":"comment.edit","why":"An interrupted change is a draft like any other."}
+{"old":"discuss/comment.copy","to":"comment.copy"}
+{"old":"discuss/comment.draft-handoff","to":"comment.drafts","why":"One draft for each thread in every place, instead of handing it from view to view."}
+{"old":"discuss/comment.draft-replay","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
+{"old":"discuss/comment.draft-target","to":"comment.drafts","why":"One draft for each thread in every place, instead of handing it from view to view."}
+{"old":"discuss/comment.edit-own","to":"comment.edit","why":"An interrupted change is a draft like any other."}
+{"old":"discuss/comment.held-records","to":"comment.unreadable","why":"The store waits for what is missing in both kinds of workspace."}
+{"old":"discuss/comment.host-api","to":"comment.in-item","why":"Other modules get the thread as one part instead of an interface to call."}
+{"old":"discuss/comment.keep-drafts","to":"comment.drafts","why":"One draft for each thread in every place, instead of handing it from view to view."}
+{"old":"discuss/comment.live-markdown","to":"comment.reply","why":"The shared text field is the editor; one level of indentation stays readable in the margin."}
+{"old":"discuss/comment.live-refresh","to":"comment.side-view","why":"All of them open or fill the same list; resolved threads need no loading of their own."}
+{"old":"discuss/comment.margin","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"discuss/comment.margin-fold","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"discuss/comment.margin-settings","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"discuss/comment.margin-tools","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"discuss/comment.note-lifecycle","to":"comment.follow-note"}
+{"old":"discuss/comment.note-scope","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"discuss/comment.object-discussion","to":"comment.in-item","why":"Other modules get the thread as one part instead of an interface to call."}
+{"old":"discuss/comment.older-resolved","to":"comment.side-view","why":"All of them open or fill the same list; resolved threads need no loading of their own."}
+{"old":"discuss/comment.page-actions","to":"comment.side-view","why":"All of them open or fill the same list; resolved threads need no loading of their own."}
+{"old":"discuss/comment.personal-events","to":"comment.unreadable","why":"The store waits for what is missing in both kinds of workspace."}
+{"old":"discuss/comment.popover","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"discuss/comment.provider","why":"One plugin has no such link; the module simply runs."}
+{"old":"discuss/comment.purge-receipt","to":"comment.delete","why":"“Permanently” was a receipt that hid the words too; now one way of deleting says what it does. Erasing for good is an item of its own."}
+{"old":"discuss/comment.quote","to":"comment.long-text","why":"One way of expanding for both."}
+{"old":"discuss/comment.react","to":"comment.react","why":"Each person has one reaction; conflicting changes by that person's devices still require a choice."}
+{"old":"discuss/comment.read-deleted","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"discuss/comment.read-redaction","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"discuss/comment.reading-boundaries","to":"comment.exact-selection","why":"Both are the step from a selection to a passage."}
+{"old":"discuss/comment.reading-selection","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"discuss/comment.recover-edit","to":"comment.edit","why":"An interrupted change is a draft like any other."}
+{"old":"discuss/comment.reload-guard","to":"comment.drafts","why":"One draft for each thread in every place, instead of handing it from view to view."}
+{"old":"discuss/comment.replies","to":"comment.reply","why":"The shared text field is the editor; one level of indentation stays readable in the margin."}
+{"old":"discuss/comment.resolve","to":"comment.resolve","why":"Closing a whole discussion is resolving several threads, without a closing post of its own."}
+{"old":"discuss/comment.retired-sidebar","why":"A saved layout opens the sidebar under its old name."}
+{"old":"discuss/comment.retry-receipt","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
+{"old":"discuss/comment.retry-send","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
+{"old":"discuss/comment.reveal","to":"comment.jump"}
+{"old":"discuss/comment.ribbon","to":"comment.side-view","why":"All of them open or fill the same list; resolved threads need no loading of their own."}
+{"old":"discuss/comment.sidebar","to":"comment.side-view","why":"All of them open or fill the same list; resolved threads need no loading of their own."}
+{"old":"discuss/comment.sidebar-filters","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
+{"old":"discuss/comment.soft-delete","to":"comment.delete","why":"“Permanently” was a receipt that hid the words too; now one way of deleting says what it does. Erasing for good is an item of its own."}
+{"old":"discuss/comment.source-capture","to":"comment.exact-selection","why":"Both are the step from a selection to a passage."}
+{"old":"discuss/comment.source-selection","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"discuss/comment.structure-select","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"discuss/comment.task-projection","to":"task.comments-copy","why":"The task module owns the readable page; comment supplies the visible discussion."}
+{"old":"discuss/comment.thread-read","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"discuss/comment.underline","to":"comment.marks","why":"The author's colour moves from the mark to his name, because several people can write in one thread."}
+{"old":"discuss/comment.whole-document","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"discuss/runtime.visible-comments","to":"comment.marks","why":"The author's colour moves from the mark to his name, because several people can write in one thread."}
+{"old":"identity/comment.author-colour","to":"comment.authorship","why":"The author is that of the act and no field that a caller fills in."}
+{"old":"identity/comment.author-draft","to":"comment.drafts","why":"One draft for each thread in every place, instead of handing it from view to view."}
+{"old":"identity/comment.close-responsible","to":"comment.resolve","why":"Closing a whole discussion is resolving several threads, without a closing post of its own."}
+{"old":"identity/comment.move-credit","to":"comment.passage-state"}
+{"old":"identity/comment.reaction-owner","to":"comment.react","why":"Each person has one reaction; conflicting changes by that person's devices still require a choice."}
+{"old":"identity/comment.solo-reply-id","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
+{"old":"identity/comment.solo-ui-author","to":"comment.authorship","why":"The author is that of the act and no field that a caller fills in."}
+{"old":"identity/comment.topic-right","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"identity/identity.agent-filter","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
+{"old":"identity/mention.discussion","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
+{"old":"kernel/comment.bridge-attributed","to":"comment.agent-write","why":"One operation behind button, tool and command line; every refusal has a code and words in both languages."}
+{"old":"kernel/comment.bridge-reactions","to":"comment.react","why":"Each person has one reaction; conflicting changes by that person's devices still require a choice."}
+{"old":"kernel/comment.bridge-receipt","to":"comment.send-once","why":"The key of the sending makes the key of the comment, so repeating it finds the same one."}
+{"old":"kernel/comment.bridge-threads","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"kernel/comment.bridge-ui-contract","to":"comment.agent-read","why":"Six calls that read become comment.list and comment.get; a passage is named by a place that was read, so there is no selector to preview."}
+{"old":"kernel/runtime.incremental-comments","to":"comment.marks","why":"The author's colour moves from the mark to his name, because several people can write in one thread."}
+{"old":"settings/comment.commands-hotkeys-menus","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
+{"old":"settings/config.comments-settings","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"work/board.discussions-tab","to":"comment.all-threads","why":"The vault-wide discussions list moves from Board to the comment module."}
+{"old":"work/board.here-filter","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
+{"old":"work/comment.resolve-all","to":"comment.resolve","why":"Closing a whole discussion is resolving several threads, without a closing post of its own."}

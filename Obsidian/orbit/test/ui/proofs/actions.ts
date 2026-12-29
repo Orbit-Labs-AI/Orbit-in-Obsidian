@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { approaches, focuses, moves, names } from "../checks.ts";
+import type { Bench } from "../gallery/bench.ts";
+import type { Proof } from "../kit/prove.ts";
+
+declare const orbit: Bench;
+type Group = "row at the right edge" | "row at the left edge" | "column at the right edge" | "column beside a control" | "row of a table" | "head of a dialog" | "alone at the right edge" | "alone beside text" | "column beside text" | "blocked beside text";
+
+/** The places in which the action has to hold, with their real words. */
+const group = (which: Group) => {
+  const { createElement: e, Toolbar, UnfoldingAction, Button } = orbit, nothing = () => {}, label = ["操作", "Actions"] as const, all = orbit.taskActions();
+  const flex = (justify: string, ...kids: unknown[]) => e("div", { class: "orbit", style: { display: "flex", alignItems: "center", justifyContent: justify, width: "100%" } }, kids as never);
+  const drawn = {
+    "row at the right edge": () => flex("flex-end", e("span", { class: "orbit" }, "定稿第三章：鸻鹬类 28 个物种页"), e(Toolbar, { label, actions: all })),
+    "row at the left edge": () => flex("flex-start", e(Toolbar, { label, actions: all, edge: "start" }), e(Button, { label: ["新建任务", "New task"], onPress: nothing })),
+    "column at the right edge": () => flex("flex-end", e(Toolbar, { label, actions: all, along: "column" })),
+    "column beside a control": () => flex("flex-end", e(Button, { label: ["再加一项前置", "Add a prerequisite"], onPress: nothing }), e(Toolbar, { label, actions: all, along: "column" })),
+    "row of a table": () => [0, 1].map(row => e("div", { key: row, class: "orbit", style: { display: "grid", gridTemplateColumns: "1fr 90px 150px", alignItems: "center" } }, e("span", { class: "orbit" }, "重画崇明东滩的潮沟地图"), e(Button, { label: ["1月12日", "12 Jan"], onPress: nothing }), e("div", { class: "orbit", style: { display: "flex" } }, e(Toolbar, { label, actions: all.slice(0, 3) })))),
+    "head of a dialog": () => flex("flex-end", e(UnfoldingAction, { icon: "move", label: ["移动或调整大小", "Move or resize"], toward: "start", onPress: nothing }), e(UnfoldingAction, { icon: "x", label: ["关闭", "Close"], toward: "start", onPress: nothing })),
+    "alone at the right edge": () => flex("flex-end", e(UnfoldingAction, { icon: "link", label: ["复制链接", "Copy link"], onPress: nothing })),
+    "alone beside text": () => flex("flex-start", e(UnfoldingAction, { icon: "link", label: ["复制链接", "Copy link"], onPress: nothing }), e("span", { class: "orbit" }, "定稿第三章：鸻鹬类 28 个物种页")),
+    "column beside text": () => flex("flex-end", e("p", { class: "orbit", style: { margin: 0 } }, "受影响的有五种。勺嘴鹬只剩三个可用样本，平均值不可靠，建议逐只列出。"), e(Toolbar, { label, actions: all, along: "column" })),
+    "blocked beside text": () => e("div", { class: "orbit", style: { display: "flex", alignItems: "center", width: "270px" } }, e("span", { class: "orbit", style: { flex: "none" } }, "Review remaining chapters"), e(Toolbar, { label, actions: [{ id: "link", icon: "link", label: ["复制任务链接", "Copy the task link"], blocked: ["尚未保存", "Save first"], onPress: nothing }] })),
+  }[which];
+  orbit.stand("group", drawn as never, "width:560px;margin:40px 0 200px 20px");
+};
+const groups: readonly Group[] = ["row at the right edge", "row at the left edge", "column at the right edge", "column beside a control", "row of a table", "head of a dialog", "alone at the right edge"];
+
+export const actions: readonly Proof[] = [
+  ...groups.flatMap(which => (["zh", "en"] as const).map((language): Proof => ({ name: `words unfold, nothing moves and no other action is covered: ${which}, ${language}`, async run({ screen }) {
+    await screen.run((language: "zh" | "en") => { orbit.speak(language); }, language);
+    await screen.run(group, which);
+    await screen.rest(60);
+    const found = await approaches(screen, "#group"), beside = which === "column beside a control" ? /再加一项前置|Add a prerequisite/ : /^$/;
+    const wrong = found.filter(one => one.moved.length || one.covered.length || one.under.some(other => !beside.test(other)) || one.words !== one.name);
+    assert.ok(found.length > 0);
+    assert.deepEqual(wrong, []);
+  } }))),
+  ...groups.map((which): Proof => ({ name: `the keyboard shows the words of every action as well: ${which}, zh`, async run({ screen }) {
+    await screen.run(group, which);
+    await screen.rest(60);
+    const found = await focuses(screen, "#group");
+    assert.deepEqual(found.filter(one => one.words !== one.name || which !== "column beside a control" && one.under.length), []);
+  } })),
+  ...(["row at the right edge", "row at the left edge", "head of a dialog", "column beside a control", "row of a table"] as const).flatMap(which => (["first and last", "last and first", "second and first"] as const).map((pair): Proof => ({ name: `one name at a time, of the action that was reached last: ${which}, ${pair}`, async run({ screen }) {
+    await screen.run(group, which);
+    await screen.move({ x: 1, y: 1 });
+    await screen.rest(60);
+    const actions = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#group .orbit-unfolding-action")].filter(action => getComputedStyle(action).visibility === "visible").map(action => { const { left, top, width, height } = action.querySelector(".orbit-icon")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2, name: action.querySelector(".orbit-unfolding-action-words")!.textContent! }; }));
+    const wrong: unknown[] = [], all = actions.map((action, index) => ({ ...action, index })), [first, last] = [all[0]!, all.at(-1)!];
+    const focus = (index: number) => screen.run((index: number) => { [...document.querySelectorAll<HTMLElement>("#group .orbit-unfolding-action")].filter(action => getComputedStyle(action).visibility === "visible")[index]!.focus(); }, index);
+    const away = () => screen.move({ x: 1, y: 1 });
+    const see = async (after: string, ...wanted: string[]) => { await screen.rest(560); const now = (await names(screen, "#group")).names; if (now.join() !== wanted.join()) wrong.push({ after, now, wanted }); };
+    await screen.key("Tab");
+    const [one, other] = { "first and last": [first, last], "last and first": [last, first], "second and first": [all[1]!, first] }[pair] as [typeof first, typeof first];
+    await focus(one.index);
+    await screen.move(other);
+    await see(`focus on ${one.name}, then the pointer on ${other.name}`, other.name);
+    await away();
+    await see(`the pointer has left ${other.name}`, one.name);
+    const blur = () => screen.run(() => { (document.activeElement as HTMLElement).blur(); });
+    await blur();
+    await screen.move(other);
+    await focus(one.index);
+    await see(`the pointer on ${other.name}, then the focus on ${one.name}`, one.name);
+    await blur();
+    await see(`the focus has left ${one.name}`, other.name);
+    await away();
+    await focus(one.index);
+    await screen.move(one);
+    await away();
+    await see(`the pointer has passed over ${one.name}, which has the focus`, one.name);
+    await screen.touch("touchStart", other);
+    await screen.rest(560);
+    const held = (await names(screen, "#group")).names;
+    if (held.length !== 1) wrong.push({ after: `a finger is held on ${other.name}, with the focus on ${one.name}`, held });
+    await screen.touch("touchEnd");
+    await screen.rest(300);
+    if ((await names(screen, "#group")).names.length > 1) wrong.push({ after: `a finger has pressed ${other.name}` });
+    assert.deepEqual(wrong, []);
+  } }))),
+  ...(["row at the right edge", "row at the left edge", "alone beside text", "column beside text", "blocked beside text", "head of a dialog"] as const).flatMap(which => (["zh", "en"] as const).map((language): Proof => ({ name: `a name never lies over other words: ${which}, ${language}`, async run({ screen }) {
+    await screen.run((language: "zh" | "en") => { orbit.speak(language); }, language);
+    await screen.run(group, which);
+    await screen.rest(60);
+    const over: string[] = [];
+    for (let index = 0; index < await screen.run(() => [...document.querySelectorAll("#group .orbit-unfolding-action")].filter(action => getComputedStyle(action).visibility === "visible").length); index += 1) {
+      await screen.move(await screen.run((index: number) => { const { left, top, width, height } = [...document.querySelectorAll("#group .orbit-unfolding-action")].filter(action => getComputedStyle(action).visibility === "visible")[index]!.querySelector(".orbit-icon")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; }, index));
+      await screen.rest(260);
+      over.push(...(await names(screen, "#group")).over);
+    }
+    assert.deepEqual(over, []);
+  } }))),
+  ...(["column beside text", "column beside a control"] as const).map((which): Proof => ({ name: `a name on a slip stands right beside its icon: ${which}`, async run({ screen }) {
+    await screen.run(group, which);
+    await screen.rest(60);
+    const far: unknown[] = [];
+    for (const index of [0, 4]) {
+      await screen.move(await screen.at("#group .orbit-toolbar .orbit-icon", index));
+      await screen.rest(560);
+      const gap = await screen.run((index: number) => document.querySelectorAll("#group .orbit-toolbar .orbit-icon")[index]!.getBoundingClientRect().left - document.querySelector(".orbit-layer[data-kind=hint]:not([data-leaving])")!.getBoundingClientRect().right, index);
+      if (gap < 0 || gap > 16) far.push({ index, gap });
+    }
+    assert.deepEqual(far, []);
+  } })),
+  { name: "a row keeps place for the name of what cannot be used, also after the language or the name has changed", async run({ screen }) {
+    await screen.run(() => {
+      const label = orbit.state<readonly [string, string]>(["复制", "Copy"]);
+      Object.assign(window, { label });
+      orbit.stand("group", () => orbit.createElement("div", { class: "orbit", style: { display: "flex", width: "190px" } }, orbit.createElement(orbit.Toolbar, { label: ["操作", "Actions"], edge: "start", actions: ["a", "b"].map(id => ({ id, icon: "link", label: label.value, blocked: ["要先保存，才能复制这项任务的链接", "Save it first"] as const, onPress: () => {} })) })), "padding:20px");
+    });
+    const inSight = () => screen.run(() => [...document.querySelectorAll("#group button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.querySelector(".orbit-unfolding-action-words")!.textContent));
+    await screen.rest(60);
+    assert.deepEqual(await inSight(), ["复制", "复制"]);
+    await screen.run(() => { (window as unknown as { label: { value: unknown } }).label.value = ["复制这项任务的完整链接", "Copy"]; });
+    await screen.rest(60);
+    assert.deepEqual(await inSight(), ["更多"]);
+    await screen.run(() => { orbit.speak("en"); });
+    await screen.rest(60);
+    assert.deepEqual(await inSight(), ["Copy", "Copy"]);
+  } },
+  { name: "for whoever wants no movement the words stand there at once", async run({ screen }) {
+    await screen.run(group, "row at the right edge" as Group);
+    const at = await screen.at("#group .orbit-icon");
+    await screen.move(at);
+    await screen.rest(60);
+    assert.notEqual(await screen.run(() => getComputedStyle(document.querySelector("#group [data-named] .orbit-unfolding-action-words")!).transitionDuration), "0s");
+    await screen.move({ x: 1, y: 1 });
+    await screen.rest(300);
+    assert.deepEqual(await moves(screen, () => screen.move(at)), []);
+  } },
+  { name: "in an ActionRow, a main or danger button at the end stays within the right edge and a quiet one keeps a full gap on tight rows", async run({ screen }) {
+    const measured = await screen.run(() => {
+      const { createElement: e, ActionRow, Button } = orbit;
+      orbit.stand("row-main", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["保存", "Save"], tone: "main", onPress: () => {} }),
+      }, e(Button, { label: ["返回", "Back"], onPress: () => {} })), "width:320px;padding:20px");
+      orbit.stand("row-danger", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["删除", "Delete"], tone: "danger", onPress: () => {} }),
+      }, e(Button, { label: ["返回", "Back"], onPress: () => {} })), "width:320px;padding:20px");
+      orbit.stand("row-tight", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["重新打开", "Reopen"], onPress: () => {} }),
+      }, e(Button, { label: ["返回全部讨论列表", "Back to all threads"], onPress: () => {} })), "width:400px;padding:20px");
+      const tightRoot = document.querySelector<HTMLElement>("#row-tight")!;
+      const tightLeft = tightRoot.querySelector(".orbit-action-row > .orbit-button")!.getBoundingClientRect().width;
+      const tightEnd = tightRoot.querySelector(".orbit-action-row-end > .orbit-button")!.getBoundingClientRect().width;
+      tightRoot.style.width = `${Math.ceil(tightLeft + tightEnd + 12 - 20 + 40)}px`;
+      const check = (id: string) => {
+        const row = document.querySelector(`#${id} .orbit-action-row`)!.getBoundingClientRect();
+        const left = document.querySelector(`#${id} .orbit-action-row > .orbit-button`)!.getBoundingClientRect();
+        const end = document.querySelector(`#${id} .orbit-action-row-end > .orbit-button`)!.getBoundingClientRect();
+        return {
+          overRight: Math.round(end.right - row.right),
+          gap: Math.round(end.left - left.right),
+          sameLine: Math.abs(left.top - end.top) < 4,
+        };
+      };
+      return { main: check("row-main"), danger: check("row-danger"), tight: check("row-tight") };
+    });
+    assert.equal(measured.main.overRight, 0, JSON.stringify(measured.main));
+    assert.equal(measured.danger.overRight, 0, JSON.stringify(measured.danger));
+    assert.equal(measured.tight.sameLine, true, JSON.stringify(measured.tight));
+    assert.ok(measured.tight.gap >= 11, `tight quiet gap: ${JSON.stringify(measured.tight)}`);
+    assert.equal(measured.tight.overRight, 10, `quiet end button hangs its 10px padding: ${JSON.stringify(measured.tight)}`);
+  } },
+];

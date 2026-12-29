@@ -1,0 +1,11 @@
+{"old":"kernel/runtime.identity-contract","to":"runtime.service-registry"}
+{"old":"kernel/runtime.local-service","to":"runtime.local-readiness"}
+{"old":"kernel/runtime.provider-absence","to":"runtime.missing-provider"}
+{"old":"kernel/runtime.provider-ownership","to":"runtime.provider-ownership"}
+{"old":"kernel/runtime.quit-flush","to":"runtime.quit-flush"}
+{"old":"kernel/runtime.shared-engines","to":"runtime.shared-engines","why":"Ten Team plugins and eight Personal plugins become one Orbit in Obsidian plugin."}
+{"old":"kernel/runtime.shared-slots","to":"runtime.service-registry"}
+{"old":"kernel/runtime.shared-source","why":"One plugin on one branch replaces copying shared code between separate Team and Personal editions."}
+{"old":"kernel/runtime.solo-surface","to":"runtime.solo-workspace-mode","why":"Personal and Team editions merge into one plugin whose workspace mode hides team controls when working alone."}
+{"old":"kernel/runtime.stage-start","to":"runtime.staged-startup"}
+{"old":"store/store.quit","to":"runtime.quit-flush"}

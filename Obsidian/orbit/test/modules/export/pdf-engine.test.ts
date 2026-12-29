@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { PrintDocument, printRenderedPageToBytes } from "../../../src/modules/export/pdf/engine.ts";
+import { DEFAULT_SETTINGS } from "../../../src/modules/export/pdf/settings.ts";
+import { createGate, createMockPdfWorld } from "./helpers/pdf-host.ts";
+
+const NOTES = {
+  "Notes/Page.md": "# Page\nBody",
+  "Notes/Other.md": "# Other\n",
+  "Notes/Third.md": "# Third\n",
+};
+
+async function mountedNote(markup: string, files: Record<string, string> = NOTES) {
+  const world = await createMockPdfWorld({ files, useRealEngine: true });
+  await world.module.start();
+  const file = world.note("Notes/Page.md");
+  const job = new PrintDocument(world.module.engineHost, [file], "Page");
+  const doc = world.dom.document;
+  const root = doc.createElement("div");
+  const page = doc.createElement("div");
+  page.id = "pd-0";
+  page.innerHTML = markup;
+  root.appendChild(page);
+  doc.body.appendChild(root);
+  job.doc = doc;
+  job.root = root;
+  job.win = world.dom.window;
+  job.docs.push({ file, idx: 0, el: page, viewEl: page, sz: page });
+  return { world, job, page };
+}
+
+describe("the standalone PDF print engine", () => {
+  it("takes a rendered page, layout and options and gives bytes without knowing the dialog or plugin", { tags: ["export.pdf-engine"] }, async () => {
+    const world = await createMockPdfWorld({ useRealEngine: true });
+    try {
+      const bytes = await world.clock.until(printRenderedPageToBytes(
+        {
+          title: "Standalone Report",
+          html: "<h1>Heading One</h1><p>中文内容</p><div class=\"orbit-card__retry\">Retry</div>",
+          cssClasses: ["custom-report"],
+          extraCss: ".custom-report p { line-height: 1.8; }",
+        },
+        { ...DEFAULT_SETTINGS, pageSize: "A5", outline: true },
+        world.module.engineHost,
+      ));
+      assert.ok(bytes instanceof Uint8Array && bytes.byteLength > 0);
+      assert.equal(world.resources.totalWindowsOpened, 1);
+      assert.equal(world.resources.totalWindowsClosed, 1);
+      assert.equal(world.resources.openWindows, 0);
+      assert.equal(world.resources.activeListeners, 0);
+      assert.equal(world.resources.activeTimers, 0);
+      assert.equal(world.resources.activeTempDirs, 0);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("renders note properties with nested values, links, tags and Obsidian property icons", { tags: ["export.pdf-properties"] }, async () => {
+    const { world, job, page } = await mountedNote("");
+    try {
+      world.module.engineHost.getPropertyType = (name, value) => ({
+        type: name === "created" && typeof value === "string" && /^\d{4}-/.test(value) ? "date" : "text",
+        icon: name === "created" ? "lucide-calendar" : "lucide-text",
+      });
+      job.buildProps(page, {
+        nested: { key: "value", list: [1, 2] },
+        link: "[[Other|the other note]]",
+        web: "https://example.org/a",
+        tags: ["one", "two"],
+        several: ["[[Third]]", { a: 1 }],
+        empty: null,
+        created: "2026-01-05",
+      });
+      const val = (key: string) => page.querySelector('[data-property-key="' + key + '"] .metadata-property-value')!;
+      assert.equal(val("nested").textContent, '{"key":"value","list":[1,2]}');
+      assert.equal(val("empty").textContent, "");
+      assert.equal(val("link").textContent, "the other note");
+      assert.equal(val("link").querySelector("a.internal-link")?.getAttribute("data-href"), "Other");
+      assert.equal(val("web").querySelector("a.external-link")?.getAttribute("href"), "https://example.org/a");
+      assert.deepEqual(
+        Array.from(val("several").querySelectorAll<HTMLElement>(".multi-select-pill-content")).map(n => n.textContent),
+        ["Third", '{"a":1}'],
+      );
+      assert.equal(val("created").getAttribute("data-property-type"), "date");
+      assert.ok(page.querySelector('[data-property-key="created"] .metadata-property-icon svg')?.classList.contains("lucide-calendar"));
+    } finally {
+      job.destroy();
+      world.dispose();
+    }
+  });
+
+  it("resolves links from embedded notes to their own headings and marks missing targets unresolved", { tags: ["export.pdf-links"] }, async () => {
+    const { world, job, page } = await mountedNote(
+      '<h2 data-heading="Part">Part</h2>'
+      + '<span class="internal-embed markdown-embed" src="Other"><h2 data-heading="Part">Part</h2>'
+      + '<a class="internal-link" id="own" data-href="#Part">Part</a>'
+      + '<a class="internal-link" id="missing" data-href="#Elsewhere">Elsewhere</a></span>'
+      + '<a class="internal-link" id="page" data-href="#Part">Part</a>'
+      + '<a class="internal-link" id="there" data-href="Other">Other</a>'
+      + '<a class="internal-link" id="nowhere" data-href="Nowhere">Nowhere</a>',
+    );
+    try {
+      job.prepare();
+      const anchor = (id: string) => job.linkInfo.get(page.querySelector("#" + id) as HTMLAnchorElement)!;
+      const headings = Array.from(page.querySelectorAll<HTMLElement>("h2"));
+      assert.equal(anchor("page").anc, headings[0]!.id);
+      assert.ok(headings[1]!.id);
+      assert.equal(anchor("own").anc, headings[1]!.id);
+      assert.deepEqual([anchor("missing").anc, anchor("missing").path, anchor("missing").sub], ["", "Notes/Other.md", "#Elsewhere"]);
+      assert.deepEqual([job.vaultLinks(false), job.vaultLinks(true)], [2, 2], "links to Other, not those inside the file or to nothing");
+      assert.equal(page.querySelector("#there")!.classList.contains("is-unresolved"), false);
+      assert.equal(page.querySelector("#nowhere")!.classList.contains("is-unresolved"), true);
+    } finally {
+      job.destroy();
+      world.dispose();
+    }
+  });
+
+  it("counts shrunken table borders at printed width for Single page height and restores inline styles", { tags: ["export.pdf-paper"] }, async () => {
+    const { world, job, page } = await mountedNote(
+      '<table class="fit" style="zoom: 0.4"><tr><td style="border-top-width: 1px; border-left-width: 1px">a</td><td>b</td></tr></table>'
+      + '<table><tr><td style="border-top-width: 1px">c</td></tr></table>',
+    );
+    try {
+      const readBorders = () =>
+        Array.from(page.querySelectorAll("td")).map(cell =>
+          ["top", "left"].map(side => (cell as HTMLElement).style.getPropertyValue("border-" + side + "-width")).join("|"),
+        );
+      const before = readBorders();
+      let measured: string[] | null = null;
+      page.getBoundingClientRect = (() => {
+        measured = readBorders();
+        return { height: 700 } as DOMRect;
+      }) as typeof page.getBoundingClientRect;
+      assert.equal(job.printedHeight(page), 700);
+      assert.deepEqual(measured, ["2.5px|2.5px", "|", "1px|"]);
+      assert.deepEqual(readBorders(), before);
+    } finally {
+      job.destroy();
+      world.dispose();
+    }
+  });
+
+  it("skips finishRenderMath when there is no math and bounds waiting when math is present", { tags: ["export.pdf-engine"] }, async () => {
+    const world = await createMockPdfWorld({ useRealEngine: true });
+    try {
+      let mathCalls = 0;
+      world.module.engineHost.finishRenderMath = () => {
+        mathCalls++;
+        return new Promise<void>(() => {});
+      };
+      const noMath = new PrintDocument(world.module.engineHost, [], "NoMath");
+      noMath.win = world.dom.window;
+      noMath.root = world.dom.document.createElement("div");
+      const p1 = noMath.settle();
+      await world.clock.advance(500);
+      await p1;
+      assert.equal(mathCalls, 0);
+
+      const withMath = new PrintDocument(world.module.engineHost, [], "Math");
+      withMath.win = world.dom.window;
+      const root = world.dom.document.createElement("div");
+      const span = world.dom.document.createElement("span");
+      span.className = "math math-inline is-loaded";
+      root.appendChild(span);
+      withMath.root = root;
+      const p2 = withMath.settle();
+      await world.clock.advance(4000);
+      await p2;
+      assert.equal(mathCalls, 1);
+      noMath.destroy();
+      withMath.destroy();
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("leaves an existing PDF untouched when printing fails on a bad page range", async () => {
+    const world = await createMockPdfWorld({ files: NOTES, existingOutFiles: { "/out/existing.pdf": "OLD-PDF" } });
+    try {
+      await world.module.start();
+      world.onPrint = () => {
+        throw new Error("The PDF file was not written. Check that the page range fits the document.");
+      };
+      await assert.rejects(
+        () => world.module.exportFile("Notes/Page.md", "/out/existing.pdf", { pageRange: "900-901" }),
+        /The PDF file was not written/,
+      );
+      assert.equal(new TextDecoder().decode(world.writtenFiles.get("/out/existing.pdf")), "OLD-PDF");
+      assert.equal(world.resources.openWindows, 0);
+      assert.equal(world.resources.activeListeners, 0);
+      assert.equal(world.resources.activeTimers, 0);
+      assert.equal(world.resources.activeTempDirs, 0);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("closes the hidden window and leaves zero listeners, timers and temp files on every exit path (success, error, cancel, unload, pagehide)", async () => {
+    const world = await createMockPdfWorld({ files: NOTES });
+    try {
+      await world.module.start();
+      const assertZeroLeaks = (label: string) => {
+        assert.equal(world.resources.openWindows, 0, label + ": openWindows");
+        assert.equal(world.resources.activeListeners, 0, label + ": activeListeners");
+        assert.equal(world.resources.activeTimers, 0, label + ": activeTimers");
+        assert.equal(world.resources.activeTempDirs, 0, label + ": activeTempDirs");
+      };
+
+      await world.module.exportFile("Notes/Page.md", "/out/ok.pdf");
+      assertZeroLeaks("success");
+
+      world.onBuild = () => {
+        throw new Error("render boom");
+      };
+      await assert.rejects(() => world.module.exportFile("Notes/Page.md", "/out/err.pdf"), /render boom/);
+      assertZeroLeaks("error");
+
+      world.onBuild = null;
+      const printGate = createGate<void>();
+      world.onPrint = async () => {
+        await printGate.opened;
+      };
+      const dialogCancel = world.module.openDialog([world.note("Notes/Page.md")]);
+      await world.settle(50);
+      dialogCancel!.close();
+      printGate.open();
+      await world.settle(50);
+      assertZeroLeaks("cancelled");
+
+      const pageHideGate = createGate<void>();
+      world.onPrint = async () => {
+        await pageHideGate.opened;
+      };
+      world.module.openDialog([world.note("Notes/Page.md")]);
+      await world.settle(50);
+      world.triggerPageHide();
+      pageHideGate.open();
+      await world.settle(50);
+      assertZeroLeaks("pagehide");
+
+      const unloadGate = createGate<void>();
+      world.onPrint = async () => {
+        await unloadGate.opened;
+      };
+      world.module.openDialog([world.note("Notes/Page.md")]);
+      await world.settle(50);
+      world.module.stop();
+      unloadGate.open();
+      await world.settle(50);
+      assertZeroLeaks("module stop");
+      assert.equal(world.resources.totalWindowsOpened, world.resources.totalWindowsClosed);
+      assert.ok(world.resources.totalWindowsOpened >= 5);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("preserves inline <code> elements with entities and links when rendering a note to PDF", async () => {
+    const { world, page } = await mountedNote(
+      '<p>Call <code>fn()</code> and <code>a &lt; b</code> and <code><a href="https://x.y">site</a></code>.</p>',
+    );
+    try {
+      const codes = Array.from(page.querySelectorAll("code"));
+      assert.equal(codes.length, 3);
+      assert.equal(codes[0]!.textContent, "fn()");
+      assert.equal(codes[1]!.textContent, "a < b");
+      assert.equal(codes[2]!.querySelector("a")?.getAttribute("href"), "https://x.y");
+      assert.equal(codes[2]!.textContent, "site");
+      assert.equal(page.textContent?.includes("<code>"), false);
+
+      const bytes = await world.clock.until(printRenderedPageToBytes(
+        {
+          title: "Code Note",
+          html: page.innerHTML,
+        },
+        { ...DEFAULT_SETTINGS },
+        world.module.engineHost,
+      ));
+      assert.ok(bytes instanceof Uint8Array && bytes.byteLength > 0);
+    } finally {
+      world.dispose();
+    }
+  });
+});

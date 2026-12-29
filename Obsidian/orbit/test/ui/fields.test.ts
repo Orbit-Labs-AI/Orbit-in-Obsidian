@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
+import { DateSlip, type DateSlipSpec } from "../../src/ui/parts/date-field/date-field.ts";
+import { createMatchIndex } from "../../src/shared/match/index.ts";
+import { filterWorkspaceOptions, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
+
+test("natural-language dates parse Chinese and English phrases, roll forward cleanly, and reject out-of-range dates", () => {
+  const base = "2026-10-05";
+  assert.deepEqual(parseNaturalDate("今天", base), { value: "2026-10-05", complete: false });
+  assert.deepEqual(parseNaturalDate("明天", base), { value: "2026-10-06", complete: false });
+  assert.deepEqual(parseNaturalDate("下周五", base), { value: "2026-10-16", complete: false });
+  assert.deepEqual(parseNaturalDate("3 天后", base), { value: "2026-10-08", complete: false });
+  assert.deepEqual(parseNaturalDate("三天后", base), { value: "2026-10-08", complete: false });
+  assert.deepEqual(parseNaturalDate("两周后", base), { value: "2026-10-19", complete: false });
+  assert.deepEqual(parseNaturalDate("next fri", base), { value: "2026-10-16", complete: false });
+  assert.deepEqual(parseNaturalDate("in 3 days", base), { value: "2026-10-08", complete: false });
+  assert.deepEqual(parseNaturalDate("+2w", base), { value: "2026-10-19", complete: false });
+  assert.deepEqual(parseNaturalDate("1月9日", base), { value: "2027-01-09", complete: false });
+  assert.deepEqual(parseNaturalDate("2026-12-31", base), { value: "2026-12-31", complete: true });
+  assert.deepEqual(parseNaturalDate("月底", base), { value: "2026-10-31", complete: false });
+  assert.deepEqual(parseNaturalDate("end of next month", base), { value: "2026-11-30", complete: false });
+  assert.deepEqual(parseNaturalDate("1999-12-31", base), { error: "range" });
+  assert.deepEqual(parseNaturalDate("2101-01-01", base), { error: "range" });
+  assert.deepEqual(parseNaturalDate("2026-02-29", base), { error: "unrecognized" });
+  assert.deepEqual(parseNaturalDate("不是日期", base), { error: "unrecognized" });
+  assert.equal(parseNaturalDate("   ", base), null);
+});
+
+test("Only unpublished months with Chinese holidays enabled warn by the month title", () => {
+  for (const [language, notice] of [["en", "Holiday dates unavailable"], ["zh", "暂无节假日安排"]] as const) {
+    for (const [savedDate, chineseHolidays, warns] of [
+      ["2027-12-01", true, false], ["2028-02-01", false, false], ["2028-02-01", true, true],
+    ] as const) {
+      const spec: DateSlipSpec = {
+        savedDate, chineseHolidays, today: savedDate, label: ["日期", "Date"], savedTime: "", savedRepeat: "weekdays",
+        withTime: false, withRepeat: true, clearable: false, cues: [], onClear() {}, onCommit() {}, onClose() {},
+      };
+      const win = Object.assign(new EventTarget(), { document: new EventTarget(), matchMedia: () => ({ matches: false }) });
+      const slip = new DateSlip({ spec }, {
+        win: { value: win, peek: () => win }, host: { language: { value: language }, keys: () => () => {} },
+        report(error: unknown) { throw error; },
+      });
+      const words: string[] = [];
+      function visit(node: unknown): void {
+        if (Array.isArray(node)) node.forEach(visit);
+        else if (typeof node === "string") words.push(node);
+        else if (node && typeof node === "object" && "props" in node) visit((node.props as { children: unknown }).children);
+      }
+      visit(slip.render({ spec }, slip.state, slip.context));
+      slip.componentWillUnmount?.();
+      const title = language === "zh" ? "2028年2月" : "February 2028";
+      assert.equal(words.includes(notice), warns);
+      if (warns) assert.equal(words[words.indexOf(title) + 1], notice);
+      if (language === "en") assert.ok(words.includes("Working days"));
+    }
+  }
+});
+
+test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat rules format in both languages", () => {
+  assert.equal(CN_HOLIDAYS["2026-10-01"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2026-10-10"]?.kind, "workday");
+  assert.equal(CN_HOLIDAYS["2027-02-05"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-02-13"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-02-14"]?.kind, "workday");
+  assert.equal(CN_HOLIDAYS["2027-06-09"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-09-15"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-10-01"]?.kind, "holiday");
+  assert.equal(CN_HOLIDAYS["2027-10-09"]?.kind, "workday");
+  const friQuicks = quickDateChoices("2026-10-09");
+  assert.equal(new Set(friQuicks.map(q => q.day)).size, friQuicks.length);
+  assert.deepEqual(parseRepeat("every 3 days"), { kind: "every", n: 3, unit: "days" });
+  assert.deepEqual(parseRepeat("every 1 week"), { kind: "every", n: 1, unit: "weeks" });
+  assert.equal(parseRepeat("every 0 days"), null);
+  assert.equal(formatRepeat("every 3 days", "zh"), "每 3 天");
+  assert.equal(formatRepeat("every 3 days", "en"), "Every 3 days");
+  assert.equal(formatRepeat("every 1 week", "en"), "Every 1 week");
+  assert.equal(formatRepeat("first Monday", "zh"), "first Monday");
+  assert.equal(formatRepeat("biweekly", "zh"), "每两周");
+  assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日 周四");
+  assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
+});
+
+test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", { tags: ["ui.solo-copy-guard"] }, () => {
+  const index = createMatchIndex([
+    { id: "zhou", name: "周牧远", altName: "Zhou Muyuan" },
+    { id: "marta", name: "Marta Okafor" },
+    { id: "guide", name: "候鸟手册" },
+    { id: "pei", name: "林珮瑜" },
+    { id: "wu", name: "吳叡人" },
+    { id: "yun", name: "贠娟" },
+  ]);
+  assert.equal(index.search("zmy")[0]?.id, "zhou");
+  assert.equal(index.search("houniao")[0]?.id, "guide");
+  assert.equal(index.search("mrata")[0]?.id, "marta");
+  assert.equal(index.search("linpeiyu")[0]?.id, "pei");
+  assert.equal(index.search("wurui")[0]?.id, "wu");
+  assert.equal(index.search("yunjuan")[0]?.id, "yun");
+
+  const people: readonly PickerOption[] = [
+    { id: "me", label: ["沈以宁", "Shen"], person: { name: "沈以宁", kind: "me" } },
+    { id: "colleague", label: ["林澈", "Lin"], person: { name: "林澈", kind: "person" } },
+    { id: "my-bot", label: ["AlphainO", "AlphainO"], person: { name: "AlphainO", kind: "agent" } },
+    { id: "other-bot", label: ["林的助手", "Lin's bot"], person: { name: "林的助手", kind: "agent", behalf: "林澈" } },
+    { id: "broken-bot", label: ["未配置", "Unresolved"], person: { name: "未配置", kind: "agent", unresolved: true } },
+  ];
+  assert.deepEqual(filterWorkspaceOptions(people, "people", "personal", false).map(o => o.id), ["me", "my-bot", "broken-bot"]);
+  assert.deepEqual(filterWorkspaceOptions(people, "people", "personal", true).map(o => o.id), ["me", "my-bot"]);
+  assert.deepEqual(filterWorkspaceOptions(people, "people", "team", true).map(o => o.id), ["me", "colleague", "my-bot", "other-bot"]);
+});

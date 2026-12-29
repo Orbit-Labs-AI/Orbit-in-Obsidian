@@ -1,0 +1,185 @@
+import { Refusal } from "../../kernel/index.ts";
+import type { ProcessCommand, ProcessHandle, ProcessOpenCommand, ProcessResult, Processes } from "../../contracts/services.ts";
+
+export interface ProcessStats {
+  readonly starts: number;
+  readonly active: number;
+  readonly peak: number;
+  readonly bytesIn: number;
+  readonly bytesOut: number;
+}
+
+export interface ProcessesController {
+  readonly service: Processes;
+  readonly stats: ProcessStats;
+  dispose(): Promise<void>;
+}
+
+export function stoppedProcess(): Refusal {
+  return new Refusal("stopped", { en: "The external process was stopped.", zh: "外部进程已中止。" });
+}
+
+export function outputLimit(): Refusal {
+  return new Refusal("too-large", { en: "Process output exceeded the size limit.", zh: "进程输出超出大小限制。" });
+}
+
+interface Driver {
+  run(command: ProcessCommand, signal: AbortSignal, limit: number): Promise<ProcessResult>;
+  open(command: ProcessOpenCommand, signal: AbortSignal, receive: (bytes: Uint8Array) => void): Omit<ProcessHandle, "out">;
+}
+
+function size(data: string | Uint8Array) {
+  return typeof data === "string" ? new TextEncoder().encode(data).byteLength : data.byteLength;
+}
+
+export function manageProcesses(options: {
+  readonly signal: AbortSignal;
+  readonly maxConcurrent?: number;
+  readonly maxOutputBytes?: number;
+}, driver: Driver): ProcessesController {
+  const limit = Math.max(1, options.maxOutputBytes ?? 64 * 1024 * 1024);
+  const slots = Math.max(1, options.maxConcurrent ?? 4);
+  const lifetime = new AbortController();
+  const stats = { starts: 0, active: 0, peak: 0, bytesIn: 0, bytesOut: 0 };
+  const running = new Set<Promise<unknown>>();
+  const waiting = new Set<() => void>();
+
+  async function start<T>(command: ProcessOpenCommand, signal: AbortSignal, work: () => T | Promise<T>): Promise<T> {
+    if (signal.aborted) throw stoppedProcess();
+    if (!command.program || /[\0\r\n]/.test(command.program)) {
+      throw new Refusal("invalid", { en: "Invalid program name.", zh: "无效的程序名称。" });
+    }
+    if (stats.active >= slots) {
+      await new Promise<void>((resolve, reject) => {
+        const enter = () => {
+          waiting.delete(enter);
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        };
+        const cancel = () => {
+          waiting.delete(enter);
+          reject(stoppedProcess());
+        };
+        waiting.add(enter);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    } else {
+      stats.active++;
+      stats.peak = Math.max(stats.peak, stats.active);
+    }
+    try {
+      if (signal.aborted) throw stoppedProcess();
+      stats.starts++;
+      return work();
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  function release() {
+    const next = waiting.values().next().value;
+    if (next) next();
+    else stats.active--;
+  }
+
+  function track<T>(task: Promise<T>): Promise<T> {
+    running.add(task);
+    const forget = () => { running.delete(task); };
+    void task.then(forget, forget);
+    return task;
+  }
+
+  const service: Processes = {
+    run(command, callSignal) {
+      const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal]);
+      return track(start(command, signal, () => {
+        if (command.input !== undefined) stats.bytesIn += size(command.input);
+        return driver.run(command, signal, limit).then(result => {
+          if (signal.aborted) throw stoppedProcess();
+          stats.bytesOut += result.out.byteLength + size(result.err);
+          if (result.out.byteLength > limit) throw outputLimit();
+          return result;
+        }).finally(release);
+      }));
+    },
+    open(command, callSignal) {
+      const stop = new AbortController();
+      const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal, stop.signal]);
+      if (signal.aborted) throw stoppedProcess();
+      let controller: ReadableStreamDefaultController<Uint8Array>;
+      let failure: Refusal | undefined;
+      const stream = new ReadableStream<Uint8Array>({
+        start(value) { controller = value; },
+        cancel() { stop.abort(); },
+      }, { highWaterMark: limit, size: chunk => chunk.byteLength });
+      const opened = start(command, signal, () => driver.open(command, signal, chunk => {
+        if (signal.aborted) return;
+        stats.bytesOut += chunk.byteLength;
+        if (chunk.byteLength > (controller.desiredSize ?? 0)) {
+          failure = outputLimit();
+          stop.abort();
+        } else {
+          controller.enqueue(chunk);
+        }
+      }));
+      const ended = track(opened.then(handle => handle.ended.finally(release)).then(code => {
+        if (signal.aborted) throw stoppedProcess();
+        controller.close();
+        return code;
+      }).catch(error => {
+        controller.error(failure ?? error);
+        throw failure ?? error;
+      }));
+      return {
+        ended,
+        async write(data) {
+          const handle = await opened;
+          if (signal.aborted) throw stoppedProcess();
+          await handle.write(data);
+          stats.bytesIn += size(data);
+        },
+        out: {
+          async *[Symbol.asyncIterator]() {
+            const reader = stream.getReader();
+            try {
+              while (true) {
+                const item = await reader.read();
+                if (item.done) return;
+                yield item.value;
+              }
+            } finally {
+              reader.releaseLock();
+              stop.abort();
+            }
+          },
+        },
+      };
+    },
+  };
+  return {
+    service,
+    get stats() { return { ...stats }; },
+    async dispose() {
+      lifetime.abort();
+      await Promise.allSettled(running);
+    },
+  };
+}
+
+export async function createObsidianProcesses(options: {
+  readonly desktop: boolean;
+  readonly signal: AbortSignal;
+  readonly maxConcurrent?: number;
+  readonly maxOutputBytes?: number;
+  readonly defaultCwd?: string;
+}): Promise<ProcessesController | undefined> {
+  if (!options.desktop) return undefined;
+  const mod = await import("../desktop/processes.ts");
+  return mod.createDesktopProcesses({
+    signal: options.signal,
+    ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
+    ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
+    ...(options.defaultCwd !== undefined ? { defaultCwd: options.defaultCwd } : {}),
+  });
+}

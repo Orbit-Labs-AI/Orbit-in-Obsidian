@@ -1,6 +1,6 @@
 ---
 added: 2026-10-09
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # Orbit in Obsidian 的发布
@@ -16,7 +16,7 @@ updated: 2026-12-23
 | 团队协作版，发布时名为 Orbit in Obsidian Team | `orbit-collab` | `Obsidian/orbit-core` 和它的测试工具包 `Obsidian/orbit-testkit`（都由两个版本共用）、`Obsidian/orbit-collab-core`、它的 `plugins.mjs` 列出的 10 个插件，以及安装程序 `Obsidian/install.sh` 和 `Obsidian/installer/` | 套件有一个版本号，每个插件也各有一个（[规则](#orbit-collab-的版本号)）；`orbit-collab-v<suite version>` |
 | 个人效率版，发布时名为 Orbit Personal | `orbit-personal` | `Obsidian/orbit-personal` | 只有一个版本号；`orbit-personal-v<version>` |
 
-`main` 是默认分支，只放已发布的版本。小而完整的改进要经常提交到所属版本的开发线；主题分支从开发线建立，再合回这条线。成员能看到的改动写进所属版本的更新日志，放在 `## Unreleased` 下（[更新日志](#更新日志)）。开发线准备好之后，从它向 `main` 提一个版本发布拉取请求，用合并提交合入。公开发布之后，把 `main` 合回这条开发线。每个版本的文件夹只在它自己的开发线上修改：一次发布绝不混入两个版本的工作。
+`main` 是默认分支，只放已发布的版本。小而完整的改进要经常提交到所属版本的开发线；主题分支从开发线建立，再合回这条线。成员能看到的改动写进所属版本的更新日志，放在 `## Unreleased` 下（[更新日志](#更新日志)）。开发线准备好之后，从它向 `main` 提一个版本发布拉取请求，用合并提交合入。公开发布之后，把 `main` 合回这条开发线。每个版本的文件夹只在它自己的开发线上修改，开发统一插件时在 `next` 上修改：一次发布绝不混入两个版本的工作。
 
 `Obsidian/orbit-core/` 和它的测试要加载的 `Obsidian/orbit-testkit/` 在两条开发线上相同，以 `orbit-collab` 上的为准。在 `orbit-personal` 上运行 `node scripts/sync-orbit-core.mjs --from orbit-collab` 就会把两者都取来；加上 `--check` 时，脚本不改任何文件，两边不同就报错。个人效率版有自己的存储和产品规则。
 
@@ -86,7 +86,7 @@ node Obsidian/orbit-collab-core/test/run-suites.mjs
 - 插件的 `main.js`、`styles.css` 或 `manifest.json` 变了而版本号没变，或者反过来；
 - 任何一种语言的更新日志里没有这个版本带日期的一节，或者这一节是空的。
 
-这里没有 CI：GitHub Actions 是关闭的，所以不会自动检查、打标签或发布。本地检查就是发布的依据：把命令和结果写进发布用的拉取请求。和其他拉取请求一样，先写英文，再给出完整的中文。
+[持续集成](../CONTRIBUTING.zh-CN.md#检查面向-next-的改动)检查向 `next` 提交的拉取请求，不会打标签或发布版本。发布前的本地检查要单独执行，把命令和结果写进发布用的拉取请求，先写英文，再给出完整的中文。
 
 ### 里程碑的明确批准
 
@@ -107,6 +107,14 @@ Agent 绝不能自作主张写这条批准，也不能为了让检查通过而�
 这些规则只是说明和本地检查。有人直接推送到 `main`、手工打标签，或者管理员越过规则时，不要指望 GitHub 会拦住；没有核实之前，不要说某项保护已经开启。
 
 本地检查没有通过的发布不要合并。先分清是环境问题还是测试失败，再把真实情况写进拉取请求。绝不为了让发布继续而绕过没有通过的检查或缺少的批准、改写标签、强制推送 `main`，或者合并另一个版本的拉取请求。
+
+## 统一插件的发布草稿
+
+只有维护者指定已有标签并手动触发时，[草稿工作流](../.github/workflows/draft-release.yml)才会运行。合并不会触发它，它也不会创建或移动标签。默认分支和带标签的提交中都须有这份工作流。标签就是 `orbit` 清单里的版本号，不加前缀。开发版标签应指向 `next` 第一父提交链上的提交，正式版标签须指向 `main` 上的合并提交。
+
+在本地核对标签后，运行 `gh workflow run draft-release.yml --ref "$TAG"`。只读构建任务核对标签，按锁文件安装依赖且不执行安装脚本，检查类型、模块边界和预算，然后运行 `npm run build -- --out bundle`。在本地用 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" bundle` 预先执行相同的保护检查。只接受 `main.js`、`manifest.json` 和可选的 `styles.css`。
+
+[GitHub 构建证明](https://github.com/actions/attest/tree/v4.2.2#usage)适用于公开仓库，私有仓库则需要 Enterprise Cloud。仓库仍为免费套餐下的私有仓库时，工作流在验证后停止，不生成草稿。公开后，由单独的任务生成文件证明，只有标签仍指向同一提交时才创建草稿。手工发布前请检查每个文件，用 `gh attestation verify main.js --repo Orbit-Labs-AI/Orbit-in-Obsidian` 核实来源，补全双语发布说明。
 
 ## 手工发布
 

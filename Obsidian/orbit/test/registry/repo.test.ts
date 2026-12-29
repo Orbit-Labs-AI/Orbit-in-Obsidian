@@ -1,0 +1,577 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { importStagingRegistry, verifyStagingParity } from "../../scripts/registry/import.ts";
+import { loadRepoRegistry } from "../../scripts/registry/repo.ts";
+
+const repoRoot = resolve(import.meta.dirname, "../../../..");
+const realRegistryDir = join(repoRoot, "Obsidian", "orbit", "registry");
+
+function makeRepoFixture(prepare?: (root: string) => void): string {
+  const root = mkdtempSync(join(tmpdir(), "orbit-registry-"));
+  const orbitDir = join(root, "Obsidian", "orbit");
+  const regDir = join(orbitDir, "registry");
+  mkdirSync(regDir, { recursive: true });
+  mkdirSync(join(orbitDir, "src", "modules"), { recursive: true });
+  mkdirSync(join(orbitDir, "test"), { recursive: true });
+  copyFileSync(join(realRegistryDir, "words.jsonl"), join(regDir, "words.jsonl"));
+  copyFileSync(join(realRegistryDir, "modules.jsonl"), join(regDir, "modules.jsonl"));
+  writeFileSync(join(regDir, "released-team.txt"), "team/orbit-demo/command/pin-note\n");
+  writeFileSync(join(regDir, "released-personal.txt"), "personal/orbit-demo/command/pin\n");
+  writeFileSync(join(regDir, "origins.txt"), "kernel/ops.dispatch\nsync/sync.conflict\n");
+  writeFileSync(join(regDir, "old.jsonl"), [
+    JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }),
+    JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }),
+  ].join("\n") + "\n");
+
+  const put = (rel: string, body: string) => {
+    const abs = join(root, rel);
+    mkdirSync(resolve(abs, ".."), { recursive: true });
+    writeFileSync(abs, body);
+  };
+  put("Obsidian/orbit-demo/manifest.json", JSON.stringify({ id: "orbit-demo" }) + "\n");
+  put("Obsidian/orbit-demo/src/main.js", 'export function load(plugin) { plugin.addCommand({ id: "pin-note", name: "Pin" }); }\n');
+  put("Obsidian/orbit/src/modules/runtime/features.ts", 'export const features = [{ id: "runtime.shared-engines", zh: "共用核心引擎", en: "Share core engines", what: "Share engines." }];\n');
+  put("Obsidian/orbit/src/modules/ops/features.ts", 'export const features = [{ id: "ops.dispatch", zh: "统一操作分发", en: "Unified operation dispatch", what: "Dispatch ops." }];\n');
+  put("Obsidian/orbit/src/modules/sync/features.ts", 'export const features = [{ id: "sync.conflict-card", zh: "冲突卡片", en: "Conflict card", what: "Show conflicts." }];\n');
+  prepare?.(root);
+  return root;
+}
+
+test("repository check:registry passes cleanly with under 2 seconds of work and leaves every feature unproven without zone quality reader", async () => {
+  const before = process.cpuUsage();
+  const res = await loadRepoRegistry(repoRoot);
+  const used = process.cpuUsage(before), elapsed = (used.user + used.system) / 1000;
+  assert.deepEqual(res.errors, []);
+  assert.ok(elapsed < 2000, `expected under 2000 ms, took ${Math.round(elapsed)} ms`);
+  assert.equal(res.summary.proven, 0);
+  assert.equal(res.summary.originsTotal, 1270);
+  assert.equal(res.summary.originsUnmapped, 1270 - res.summary.originsOwned);
+  assert.equal(res.summary.releasedTeam, 504);
+  assert.equal(res.summary.awaitedPersonal, 285);
+  assert.equal(Object.values(res.summary.unclaimedByPlugin).reduce((sum, n) => sum + n, 0), res.summary.releasedLive);
+  assert.equal(Object.values(res.summary.platformsMissingByModule).reduce((sum, n) => sum + n, 0), res.summary.platformsMissing);
+  assert.match(res.summary.proofReader, /awaiting zone quality/);
+
+  const releaseRes = await loadRepoRegistry(repoRoot, { release: true });
+  assert.ok(releaseRes.errors.length > 0);
+  assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
+  assert.match(releaseRes.errors.join("\n"), /released and gone/);
+  if (res.summary.platformsMissing > 0) assert.match(releaseRes.errors.join("\n"), /give platforms.*before release/);
+});
+
+test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
+  const script = join(repoRoot, "Obsidian", "orbit", "scripts", "registry.ts");
+  const ok = spawnSync(process.execPath, [script], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /\d+\/\d+ modules, \d+ features/);
+  assert.match(ok.stdout, /\d+ unmapped/);
+  assert.match(ok.stdout, /missing platforms \(\d+\):/);
+  assert.match(ok.stdout, /proof: none/);
+
+  const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
+  assert.equal(rel.status, 1);
+  assert.match(rel.stderr, /no passing test proves it/);
+  assert.match(rel.stderr, /released and gone/);
+  assert.match(rel.stderr, /give platforms.*before release/);
+});
+
+test("src/kernel/own.ts contract with id orbit routes operations and collections to ID-prefix modules and may serve any module's feature", async () => {
+  const root = makeRepoFixture(dir => {
+    const ownPath = join(dir, "Obsidian", "orbit", "src", "kernel", "own.ts");
+    mkdirSync(resolve(ownPath, ".."), { recursive: true });
+    writeFileSync(ownPath, `
+export const own = {
+  id: "orbit",
+  fixed: true,
+  words: { en: "Orbit", zh: "Orbit" },
+  collections: [{ kind: "record", id: "config.settings", feature: "runtime.shared-engines" }],
+  operations: {
+    undo: { kind: "operation", id: "ops.dispatch", feature: "ops.dispatch", name: { en: "Dispatch", zh: "分发" } },
+    resolveConflict: { kind: "operation", id: "ops.resolve-conflict", feature: "sync.conflict-card", name: { en: "Resolve conflict", zh: "解决冲突" } },
+    updateSettings: { kind: "operation", id: "config.update", feature: "runtime.shared-engines", name: { en: "Change settings", zh: "修改设置" } },
+  },
+};
+`);
+  });
+  try {
+    const res = await loadRepoRegistry(root);
+    assert.deepEqual(res.errors, []);
+    const conflict = res.result.rows.find(r => r.id === "sync.conflict-card");
+    assert.equal(conflict?.items[0]?.id, "ops.resolve-conflict");
+    assert.equal(conflict?.items[0]?.at, "src/kernel/own.ts#operation:ops.resolve-conflict");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses id orbit outside src/kernel/own.ts, unknown module contracts, bad orbit prefixes, unknown feature targets, and unknown module folders", async () => {
+  const cases: readonly [string, (dir: string) => void, RegExp][] = [
+    [
+      "orbit contract outside src/kernel/own.ts",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "contracts", "orbit.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, 'export const bad = { id: "orbit", words: { en: "Orbit", zh: "Orbit" }, operations: {} };\n');
+      },
+      /only src\/kernel\/own\.ts may declare the "orbit" contract/,
+    ],
+    [
+      "unknown module contract",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "contracts", "phantom.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, 'export const bad = { id: "phantom", name: { en: "Phantom", zh: "幽灵" }, operations: {} };\n');
+      },
+      /module "phantom" is not a registered module/,
+    ],
+    [
+      "orbit declaration with non-module ID prefix",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "kernel", "own.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, 'export const own = { id: "orbit", words: { en: "Orbit", zh: "Orbit" }, operations: { x: { kind: "operation", id: "phantom.run", feature: "ops.dispatch", name: { en: "Run", zh: "运行" } } } };\n');
+      },
+      /route each orbit declaration to a registered module/,
+    ],
+    [
+      "orbit declaration serving nonexistent feature",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "kernel", "own.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, 'export const own = { id: "orbit", words: { en: "Orbit", zh: "Orbit" }, operations: { x: { kind: "operation", id: "ops.resolve-conflict", feature: "sync.missing", name: { en: "Resolve", zh: "解决" } } } };\n');
+      },
+      /operation:ops\.resolve-conflict: name an existing feature, not sync\.missing/,
+    ],
+    [
+      "unknown module features.ts folder",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "modules", "phantom", "features.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, "export const features = [];\n");
+      },
+      /phantom is not a registered module/,
+    ],
+    [
+      "two contracts exported from one file",
+      dir => {
+        const p = join(dir, "Obsidian", "orbit", "src", "contracts", "ops.ts");
+        mkdirSync(resolve(p, ".."), { recursive: true });
+        writeFileSync(p, 'export const a = { id: "ops", name: { zh: "操作", en: "Operations" } }; export const b = { id: "ops", name: { zh: "操作二", en: "Operations two" } };\n');
+      },
+      /export only one Contract per file/,
+    ],
+    [
+      "unsorted old.jsonl",
+      dir => {
+        writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old.jsonl"), [
+          JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }),
+          JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }),
+        ].join("\n") + "\n");
+      },
+      /old\.jsonl: keep rows in the order of their old keys/,
+    ],
+  ];
+
+  for (const [label, mutate, expected] of cases) {
+    const root = makeRepoFixture(mutate);
+    try {
+      const res = await loadRepoRegistry(root);
+      assert.match(res.errors.join("\n"), expected, label);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("treats unclaimed dev.23 keys as gone when old plugin source is removed or under --release, and counts unclaimed keys per old plugin", async () => {
+  const buildScriptOnly = makeRepoFixture(dir => {
+    rmSync(join(dir, "Obsidian", "orbit-demo", "src"), { recursive: true, force: true });
+    writeFileSync(join(dir, "Obsidian", "orbit-demo", "build.mjs"), "export const build = true;\n");
+    writeFileSync(join(dir, "Obsidian", "orbit-demo", "README.md"), "# gone\n");
+  });
+  try {
+    const res = await loadRepoRegistry(buildScriptOnly);
+    assert.match(res.errors.join("\n"), /team\/orbit-demo\/command\/pin-note: released and gone/);
+  } finally {
+    rmSync(buildScriptOnly, { recursive: true, force: true });
+  }
+
+  const stillWithSource = makeRepoFixture();
+  try {
+    const normal = await loadRepoRegistry(stillWithSource);
+    assert.deepEqual(normal.errors, []);
+    assert.deepEqual(normal.summary.unclaimedByPlugin, { "orbit-demo": 1 });
+
+    const rel = await loadRepoRegistry(stillWithSource, { release: true });
+    assert.match(rel.errors.join("\n"), /team\/orbit-demo\/command\/pin-note: released and gone/);
+  } finally {
+    rmSync(stillWithSource, { recursive: true, force: true });
+  }
+});
+
+test("uses only the contract's own needs, accepts minimal/helper contract files, and reports missing frozen lists or broken imports with file paths", async () => {
+  const missingNeed = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), `
+export const dispatch = { kind: "operation", id: "ops.dispatch", feature: "ops.dispatch", name: { zh: "统一分发", en: "Unified dispatch" } };
+export const opsContract = { id: "ops", name: { zh: "操作", en: "Operations" }, operations: { dispatch } };
+`);
+    writeFileSync(join(contractsDir, "host.ts"), `
+import { dispatch } from "./ops.ts";
+export const hostContract = { id: "host", name: { zh: "宿主适配", en: "Host adapter" }, gives: [{ kind: "button", id: "host.run", feature: "ops.dispatch", data: { kind: "button", invokes: dispatch } }] };
+`);
+  });
+  try {
+    const res = await loadRepoRegistry(missingNeed);
+    assert.match(res.errors.join("\n"), /uses operation:ops\.dispatch in ops, which host does not need/);
+  } finally {
+    rmSync(missingNeed, { recursive: true, force: true });
+  }
+
+  const minimalAndHelper = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), 'export const opsContract = { id: "ops", name: { zh: "操作", en: "Operations" }, labels: { ok: { zh: "确定", en: "OK" } } };\n');
+    writeFileSync(join(contractsDir, "shared-helper.ts"), 'export const helper = (x: number) => x + 1;\n');
+  });
+  try {
+    const res = await loadRepoRegistry(minimalAndHelper);
+    assert.deepEqual(res.errors, []);
+  } finally {
+    rmSync(minimalAndHelper, { recursive: true, force: true });
+  }
+
+  const missingFrozen = makeRepoFixture(dir => {
+    rmSync(join(dir, "Obsidian", "orbit", "registry", "released-team.txt"));
+  });
+  try {
+    await assert.rejects(() => loadRepoRegistry(missingFrozen), /registry\/released-team\.txt: missing required registry file/);
+  } finally {
+    rmSync(missingFrozen, { recursive: true, force: true });
+  }
+
+  const emptyFrozen = makeRepoFixture(dir => {
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "released-team.txt"), "\n");
+  });
+  try {
+    await assert.rejects(() => loadRepoRegistry(emptyFrozen), /registry\/released-team\.txt: required registry file is empty/);
+  } finally {
+    rmSync(emptyFrozen, { recursive: true, force: true });
+  }
+
+  const emptyPersonal = makeRepoFixture(dir => {
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "released-personal.txt"), "");
+  });
+  try {
+    await assert.rejects(() => loadRepoRegistry(emptyPersonal), /registry\/released-personal\.txt: required registry file is empty/);
+  } finally {
+    rmSync(emptyPersonal, { recursive: true, force: true });
+  }
+
+  const brokenImport = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), 'throw new Error("boom");\n');
+  });
+  try {
+    await assert.rejects(() => loadRepoRegistry(brokenImport), /src\/contracts\/ops\.ts: boom/);
+  } finally {
+    rmSync(brokenImport, { recursive: true, force: true });
+  }
+});
+
+test("reads contract-exported retired entries and refuses invalid or duplicate retirements", async () => {
+  const validRetired = makeRepoFixture(dir => {
+    rmSync(join(dir, "Obsidian", "orbit-demo", "src"), { recursive: true, force: true });
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), `
+export const opsContract = { id: "ops", name: { zh: "操作", en: "Operations" } };
+export const retired = [
+  { key: "team/orbit-demo/command/pin-note", why: "Replaced by unified operations." },
+];
+`);
+  });
+  try {
+    const res = await loadRepoRegistry(validRetired);
+    assert.deepEqual(res.errors, []);
+    assert.equal(res.summary.releasedClaimed, 1);
+    assert.deepEqual(res.result.takeover, [
+      { from: "team/orbit-demo/command/pin-note", why: "Replaced by unified operations." },
+    ]);
+  } finally {
+    rmSync(validRetired, { recursive: true, force: true });
+  }
+
+  const badRetired = makeRepoFixture(dir => {
+    const contractsDir = join(dir, "Obsidian", "orbit", "src", "contracts");
+    mkdirSync(contractsDir, { recursive: true });
+    writeFileSync(join(contractsDir, "ops.ts"), `
+export const opsContract = { id: "ops", name: { zh: "操作", en: "Operations" } };
+export const retired = [
+  { key: "team/orbit-demo/command/pin-note", why: "" },
+  { key: "team/orbit-demo/command/ghost", why: "Never existed." },
+];
+`);
+  });
+  try {
+    const res = await loadRepoRegistry(badRetired);
+    const out = res.errors.join("\n");
+    assert.match(out, /team\/orbit-demo\/command\/pin-note: point it at an existing feature or say why it goes/);
+    assert.match(out, /no released version has team\/orbit-demo\/command\/ghost/);
+  } finally {
+    rmSync(badRetired, { recursive: true, force: true });
+  }
+});
+
+test("reads per-module registry/old/<module>.jsonl files and refuses unsorted or unknown module files", async () => {
+  const perModule = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    rmSync(join(regDir, "old.jsonl"));
+    mkdirSync(join(regDir, "old"), { recursive: true });
+    writeFileSync(join(regDir, "old", "ops.jsonl"), JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }) + "\n");
+    writeFileSync(join(regDir, "old", "sync.jsonl"), JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }) + "\n");
+  });
+  try {
+    const res = await loadRepoRegistry(perModule);
+    assert.deepEqual(res.errors, []);
+    assert.equal(res.summary.originsOwned, 2);
+  } finally {
+    rmSync(perModule, { recursive: true, force: true });
+  }
+
+  const badPerModule = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    mkdirSync(join(regDir, "old"), { recursive: true });
+    writeFileSync(join(regDir, "old", "phantom.jsonl"), JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }) + "\n");
+    writeFileSync(join(regDir, "old", "ops.jsonl"), [
+      JSON.stringify({ old: "sync/b", to: "ops.dispatch" }),
+      JSON.stringify({ old: "kernel/a", to: "ops.dispatch" }),
+    ].join("\n") + "\n");
+  });
+  try {
+    const res = await loadRepoRegistry(badPerModule);
+    const out = res.errors.join("\n");
+    assert.match(out, /registry\/old\/phantom\.jsonl: phantom is not a registered module/);
+    assert.match(out, /registry\/old\/ops\.jsonl: keep rows in the order of their old keys/);
+  } finally {
+    rmSync(badPerModule, { recursive: true, force: true });
+  }
+
+  const emptyPerModule = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    writeFileSync(join(regDir, "old.jsonl"), "");
+    mkdirSync(join(regDir, "old"), { recursive: true });
+    writeFileSync(join(regDir, "old", "ops.jsonl"), "");
+    writeFileSync(join(regDir, "old", "sync.jsonl"), JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }) + "\n");
+  });
+  try {
+    const res = await loadRepoRegistry(emptyPerModule);
+    assert.match(res.errors.join("\n"), /registry\/old\/ops\.jsonl: old origin file is empty/);
+  } finally {
+    rmSync(emptyPerModule, { recursive: true, force: true });
+  }
+
+  const emptyAllOld = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    writeFileSync(join(regDir, "old.jsonl"), "");
+  });
+  try {
+    const res = await loadRepoRegistry(emptyAllOld);
+    assert.match(res.errors.join("\n"), /registry\/old: no old origin mappings found/);
+  } finally {
+    rmSync(emptyAllOld, { recursive: true, force: true });
+  }
+});
+
+test("mapped old origins may only grow against HEAD, merge-base, and merge parents without conflicting across module branches", async () => {
+  const root = makeRepoFixture(dir => {
+    const regDir = join(dir, "Obsidian", "orbit", "registry");
+    writeFileSync(join(regDir, "origins.txt"), "kernel/ops.dispatch\nsync/sync.conflict\nkernel/events.push\nkernel/jobs.run\n");
+    writeFileSync(join(regDir, "old.jsonl"), "");
+    mkdirSync(join(regDir, "old"), { recursive: true });
+    writeFileSync(join(regDir, "old", "ops.jsonl"), JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }) + "\n");
+    writeFileSync(join(regDir, "old", "sync.jsonl"), JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }) + "\n");
+  });
+  const git = (...args: string[]) => {
+    const run = spawnSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    });
+    assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  try {
+    git("init", "-b", "next");
+    git("add", ".");
+    git("commit", "-m", "base");
+
+    assert.deepEqual((await loadRepoRegistry(root)).errors, []);
+
+    const regDir = join(root, "Obsidian", "orbit", "registry");
+    const opsOld = join(regDir, "old", "ops.jsonl");
+    const savedOps = readFileSync(opsOld, "utf8");
+    rmSync(opsOld);
+    const uncommittedLoss = await loadRepoRegistry(root);
+    assert.match(uncommittedLoss.errors.join("\n"), /1 old functions that have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    writeFileSync(opsOld, JSON.stringify({ old: "kernel/events.push", why: "Given up." }) + "\n");
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    rmSync(opsOld);
+    const originsFile = join(regDir, "origins.txt"), allOrigins = readFileSync(originsFile, "utf8");
+    writeFileSync(originsFile, allOrigins.replace("kernel/ops.dispatch\n", ""));
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    writeFileSync(originsFile, allOrigins);
+
+    const blob = git("rev-parse", "HEAD:Obsidian/orbit/registry/old/ops.jsonl"), object = join(root, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+    const kept = readFileSync(object);
+    rmSync(object);
+    await assert.rejects(() => loadRepoRegistry(root), /Git cannot read/);
+    writeFileSync(object, kept);
+
+    git("checkout", "-b", "topic-drop");
+    git("add", "-A");
+    git("commit", "-m", "drop ops origins");
+    const committedLoss = await loadRepoRegistry(root);
+    assert.match(committedLoss.errors.join("\n"), /at merge-base with next have none here: kernel\/ops\.dispatch/);
+    git("branch", "-m", "next", "aside");
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /at HEAD\^1 have none here: kernel\/ops\.dispatch/);
+    git("branch", "-m", "aside", "next");
+
+    git("checkout", "next");
+    git("checkout", "-b", "mod-events");
+    mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "events"), { recursive: true });
+    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), 'export const features = [{ id: "events.push", zh: "事件推送", en: "Event push", what: "Push events." }];\n');
+    writeFileSync(join(regDir, "old", "events.jsonl"), JSON.stringify({ old: "kernel/events.push", to: "events.push" }) + "\n");
+    git("add", ".");
+    git("commit", "-m", "add events");
+
+    git("checkout", "next");
+    git("checkout", "-b", "mod-jobs");
+    mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs"), { recursive: true });
+    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs", "features.ts"), 'export const features = [{ id: "jobs.run", zh: "运行任务队列", en: "Run jobs", what: "Run jobs." }];\n');
+    writeFileSync(join(regDir, "old", "jobs.jsonl"), JSON.stringify({ old: "kernel/jobs.run", to: "jobs.run" }) + "\n");
+    git("add", ".");
+    git("commit", "-m", "add jobs");
+
+    git("checkout", "-b", "good-merge");
+    git("merge", "--no-ff", "mod-events", "-m", "merge events and jobs");
+    const mergedOk = await loadRepoRegistry(root);
+    assert.deepEqual(mergedOk.errors, []);
+    assert.equal(mergedOk.summary.originsOwned, 4);
+
+    git("checkout", "mod-jobs");
+    git("checkout", "-b", "bad-merge");
+    git("merge", "--no-commit", "--no-ff", "mod-events");
+    rmSync(join(regDir, "old", "events.jsonl"));
+    rmSync(join(regDir, "old", "ops.jsonl"));
+    git("add", "-A");
+    git("commit", "-m", "bad merge losing origins");
+    const mergedLoss = await loadRepoRegistry(root);
+    assert.match(mergedLoss.errors.join("\n"), /have none here: kernel\/ops\.dispatch/);
+    assert.ok(savedOps.length > 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unreadable test tags are reported alongside other registry errors instead of aborting the check", async () => {
+  const root = makeRepoFixture(dir => {
+    const testDir = join(dir, "Obsidian", "orbit", "test");
+    writeFileSync(join(testDir, "bad-one.test.ts"), 'import { test } from "node:test"; const tags = ["ops.dispatch"]; test("a", { tags }, () => {});\n');
+    writeFileSync(join(testDir, "bad-two.test.ts"), 'import { test } from "node:test"; test("b", { tags: ["bad tag"] }, () => {});\n');
+    writeFileSync(join(testDir, "good.test.ts"), 'import { test } from "node:test"; test("c", { tags: ["ops.dispatch"] }, () => {});\n');
+    mkdirSync(join(dir, "Obsidian", "orbit", "registry", "old"), { recursive: true });
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old", "events.jsonl"), "");
+  });
+  try {
+    const res = await loadRepoRegistry(root);
+    const out = res.errors.join("\n");
+    assert.match(out, /test\/bad-one\.test\.ts: line 1: write tags as an array of plain strings/);
+    assert.match(out, /test\/bad-two\.test\.ts: line 1: invalid test tag/);
+    assert.match(out, /registry\/old\/events\.jsonl: old origin file is empty/);
+    assert.equal(res.summary.tested, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("importStagingRegistry splits staging lists into features.ts and old/<module>.jsonl, refuses missing names or existing files without replace, and verifies parity", async () => {
+  const root = makeRepoFixture();
+  const staging = mkdtempSync(join(tmpdir(), "orbit-staging-"));
+  try {
+    mkdirSync(join(staging, "features"), { recursive: true });
+    copyFileSync(join(realRegistryDir, "words.jsonl"), join(staging, "words.jsonl"));
+    copyFileSync(join(realRegistryDir, "modules.jsonl"), join(staging, "modules.jsonl"));
+    writeFileSync(join(staging, "features", "events.jsonl"), [
+      JSON.stringify({
+        id: "events.changed-paths",
+        zh: "按路径推送变化",
+        en: "Push changes by path",
+        what: "Notify listeners when watched paths change.",
+        solo: "same",
+        level: "main",
+        platforms: { mobile: "another way: wakes when the app returns to the foreground" },
+        from: ["kernel/events.changed-paths"],
+        fate: "keep",
+      }),
+      JSON.stringify({
+        id: "events.legacy-poll",
+        zh: "旧轮询接口",
+        en: "Old polling interface",
+        what: "Polled files on a timer.",
+        solo: "same",
+        level: "advanced",
+        from: ["kernel/events.old-poll"],
+        fate: "drop",
+        why: "Replaced by push events.",
+      }),
+    ].join("\n") + "\n");
+
+    const summary = importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["events"] });
+    assert.deepEqual(summary, { modules: ["events"], features: 1, dropped: 1, oldLines: 2, oldFiles: 1 });
+
+    const parity = await verifyStagingParity({ stagingDir: staging, rootDir: root, modules: ["events"] });
+    assert.deepEqual(parity, { modules: 1, stagingFeatures: 1, repoFeatures: 1, stagingOld: 2, repoOld: 2, errors: [] });
+    const writtenEvents = readFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), "utf8");
+    assert.match(writtenEvents, /"platforms":\{"mobile":"another way: wakes when the app returns to the foreground"\}/);
+
+    writeFileSync(join(staging, "features", "jobs.jsonl"), "");
+    assert.throws(() => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["jobs"] }), /refusing empty feature list/);
+
+    assert.throws(() => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: [] }), /specify at least one module name/);
+
+    const eventsFile = join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts");
+    const sentinel = 'export const features = [{ id: "events.changed-paths", zh: "保留改写", en: "Keep edit", what: "Keep owner wording." }];\n';
+    writeFileSync(eventsFile, sentinel);
+    assert.throws(
+      () => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["events"] }),
+      /events: src\/modules\/events\/features\.ts already exists; pass --replace to overwrite/,
+    );
+    assert.equal(readFileSync(eventsFile, "utf8"), sentinel);
+
+    const cliScript = join(repoRoot, "Obsidian", "orbit", "scripts", "registry", "import.ts");
+    const cliNoMod = spawnSync(process.execPath, [cliScript, staging], { cwd: root, encoding: "utf8" });
+    assert.equal(cliNoMod.status, 1);
+    assert.match(cliNoMod.stderr, /specify at least one module name/);
+    assert.equal(readFileSync(eventsFile, "utf8"), sentinel);
+
+    const replaced = importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["events"], replace: true });
+    assert.deepEqual(replaced, { modules: ["events"], features: 1, dropped: 1, oldLines: 2, oldFiles: 1 });
+    assert.notEqual(readFileSync(eventsFile, "utf8"), sentinel);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(staging, { recursive: true, force: true });
+  }
+});

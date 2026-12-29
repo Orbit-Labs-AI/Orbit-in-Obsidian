@@ -32,7 +32,7 @@ export const SUITE_FOLDERS = Object.freeze([
   "diagrams",
   "tweet-card",
 ]);
-export const FOLDERS_OUTSIDE_THE_SUITE = Object.freeze(["orbit-personal"]);
+export const FOLDERS_OUTSIDE_THE_SUITE = Object.freeze(["orbit", "orbit-personal"]);
 const SKIPPED_FOLDER_NAMES = new Set(["node_modules"]);
 
 function filesUnder(folder) {

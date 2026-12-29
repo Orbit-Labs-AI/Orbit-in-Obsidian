@@ -1,0 +1,54 @@
+import { signal } from "@preact/signals";
+import { Life, type End, type Win } from "../../../src/ui/life.ts";
+import type { Clock } from "../../../src/ui/draft.ts";
+import type { Host } from "../../../src/ui/host.ts";
+import type { Language } from "../../../src/ui/words.ts";
+import icons from "./icons.json" with { type: "json" };
+
+type Shapes = Readonly<Record<string, readonly (readonly [tag: string, values: Readonly<Record<string, string | number>>])[]>>;
+/** Lucide, as Obsidian 1.16.2 carries it (ISC licence). */
+const shapes = icons as unknown as Shapes;
+
+/** An error that repeats without end must not fill the memory of whoever reads it. */
+const MOST_ERRORS = 500;
+
+/** A host whose memory, errors and running timers the proofs can read. */
+export type Watched = {
+  readonly host: Host;
+  readonly kept: { has(key: string): boolean; clear(): void };
+  readonly errors: string[];
+  readonly waiting: { readonly size: number };
+  speak(next: Language): void;
+  /** Where the proofs stand in a window. */
+  stage(view: Document): HTMLElement;
+};
+
+/** The program around the gallery when Obsidian is not there. */
+export function pageHost(language: Language = "zh"): Watched {
+  const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
+  const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
+  const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
+  const host: Host = {
+    get home() { return { ...first, host, view: host.life }; },
+    life: new Life(first),
+    language: tongue,
+    clock,
+    keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
+    icon(name) {
+      const drawn = shapes[name], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
+      if (!drawn) { errors.push(`no icon ${name}`); return null; }
+      picture.setAttribute("viewBox", "0 0 24 24");
+      for (const [tag, values] of drawn) { const part = document.createElementNS(svg, tag); for (const [key, value] of Object.entries(values)) part.setAttribute(key, String(value)); picture.append(part); }
+      return picture;
+    },
+    keys(win: Win, _alone, take): End {
+      const listener = (event: KeyboardEvent) => { if (take(event)) { event.preventDefault(); event.stopPropagation(); } };
+      win.addEventListener("keydown", listener, true);
+      return () => win.removeEventListener("keydown", listener, true);
+    },
+    front: ({ document: view }) => ({ elements: [...view.querySelectorAll(".modal")], presses: ".clickable-icon", bars: [...view.querySelectorAll(".mobile-navbar")], dialog: view.querySelector(".modal") !== null }),
+    above: target => target.closest(".above-ours") !== null,
+    report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
+  };
+  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
+}

@@ -1,0 +1,9 @@
+{
+ "device": "mac-linche",
+ "at": "2026-12-29T00:00:00.000Z",
+ "signed": {
+  "line": "{\"v\":1,\"purpose\":\"agent.request\",\"about\":\"request:l7Blcv5wlOS0RPF6gy7pnWc0h1\",\"by\":{\"person\":\"gh-linche\"},\"to\":{\"to\":\"agent\",\"person\":\"gh-yining\",\"agent\":\"alphaino\"},\"until\":\"2027-01-05T00:00:00.000Z\",\"body\":{\"say\":\"asked\",\"ask\":{\"request\":\"request:l7Blcv5wlOS0RPF6gy7pnWc0h1\",\"digest\":\"8mRV3zS0wNotbxvdnPVMkGYJBz4DvBTUQf3xE8f-424\",\"asker\":\"gh-linche\",\"to\":{\"to\":\"agent\",\"person\":\"gh-yining\",\"agent\":\"alphaino\"},\"words\":\"@{沈以宁@AlphainO} 9 天是平均数还是中位数？上次 @{Bob@AlphainO} 说是平均数。\",\"names\":[{\"from\":0,\"to\":15,\"target\":{\"to\":\"agent\",\"person\":\"gh-yining\",\"agent\":\"alphaino\"}},{\"from\":32,\"to\":47,\"target\":{\"to\":\"agent\",\"person\":\"gh-bob\",\"agent\":\"alphaino\"}}],\"about\":[{\"on\":{\"to\":\"place\",\"place\":\"file:k3f9x2ab10/p7\"},\"seen\":\"v1\",\"words\":\"2026 年只有 9 天。\",\"why\":\"here\"}],\"wish\":{\"model\":null,\"thinking\":null},\"answer\":\"reply\"},\"where\":\"home\",\"until\":\"2027-01-05T00:00:00.000Z\",\"after\":null,\"hops\":0,\"chain\":[]},\"device\":\"mac-linche\",\"at\":\"2026-12-29T00:00:00.000Z\"}",
+  "key": "0TVC6lWKEDmtDOwmdKpXGKEmyi8HSfP5J8MzJd0isAQ",
+  "signature": "ca_Puk4jaM1zTSLXxBYuW3Y15md7y_-OtY-awS1IWNGRVV-23i4SjUUu_STOhHmf0zxf4UD5v3JZeWLBzOcCBw"
+ }
+}

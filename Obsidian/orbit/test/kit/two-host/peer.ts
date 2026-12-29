@@ -1,0 +1,245 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
+import { createAdapter } from "./app.ts";
+import { journeys } from "./journeys.ts";
+import { machineTag } from "./machine.ts";
+import type { JourneyId, JourneyOrder, Look, Order, Report, ReportChecks, Step } from "./types.ts";
+
+const ssh =
+  "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o IdentityAgent=none -o UpdateHostKeys=no";
+
+const order: Order = JSON.parse(process.argv[2] ?? "");
+const { ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: pair } = process.env;
+if (!scratch || !pair) throw new Error("a peer runs only inside gate pair");
+
+const root = await mkdtemp(join(scratch, "two-host-"));
+const frames = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+
+function send(frame: object) {
+  process.stdout.write(`ORBIT_PAIR ${JSON.stringify(frame)}\n`);
+}
+
+function say(journey: JourneyId, cue: string, place?: string) {
+  console.error(`${order.login} [${journey}]: ${cue}`);
+  send({ kind: "control", journey, cue, place });
+}
+
+async function hear(journey: JourneyId, cue: string): Promise<string> {
+  const { value, done } = await frames.next();
+  if (done) throw new Error(`the other Mac left before it said "${cue}" in ${journey}`);
+  const frame = JSON.parse(value.slice("ORBIT_PAIR ".length));
+  if (frame.journey !== journey || frame.cue !== cue) {
+    throw new Error(`the other Mac said "${frame.journey}:${frame.cue}" instead of "${journey}:${cue}"`);
+  }
+  return frame.place ?? "";
+}
+
+async function cloneVault(folder: string, home: string, remote: string, vault: string, useSsh: boolean): Promise<string> {
+  const args = ["clone", "-q", "--branch", "collab"];
+  if (useSsh) args.push("-c", `core.sshCommand=${ssh}`);
+  args.push(remote, vault);
+  await git(folder, args, home);
+  for (const [key, value] of [
+    ["user.name", order.login],
+    ["user.email", noreply(order.login)],
+    ["commit.gpgsign", "false"],
+    ["core.hooksPath", ".git/hooks"],
+  ] as const) {
+    await git(vault, ["config", key, value], home);
+  }
+  return (await git(vault, ["rev-parse", "HEAD^{tree}"], home)).trim();
+}
+
+async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClosed: boolean }> {
+  const spec = journeys[entry.journey];
+  const folder = join(root, entry.journey);
+  const home = join(folder, "home");
+  const vault = join(folder, `vault-${order.login}`);
+  const userdata = join(folder, "userdata");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, ".gitconfig"), "");
+
+  let remote: string;
+  let useSsh = false;
+  if (order.seed) {
+    const remotePath = await hear(entry.journey, "repo");
+    useSsh = order.seed.host.length > 0;
+    remote = order.seed.host + remotePath;
+    const pushArgs = useSsh
+      ? ["-c", `core.sshCommand=${ssh}`, "push", "-q", remote, "collab"]
+      : ["push", "-q", remote, "collab"];
+    await git(order.seed.repository, pushArgs, home);
+    say(entry.journey, "seeded");
+  } else {
+    remote = join(folder, "shared.git");
+    await git(folder, ["init", "-q", "--bare", "-b", "collab", remote], home);
+    say(entry.journey, "repo", remote);
+    await hear(entry.journey, "seeded");
+  }
+
+  let cloneRemote = remote;
+  let localRemote: { link: string; target: string } | undefined;
+  if (order.adapter === "orbit") {
+    if (useSsh) {
+      await writeFile(join(home, ".gitconfig"), `[core]\n\tsshCommand = ${ssh}\n`);
+    } else {
+      const link = join(folder, "remote-link.git");
+      await symlink(remote, link);
+      cloneRemote = link;
+      localRemote = { link, target: remote };
+    }
+  }
+  const tree = await cloneVault(folder, home, cloneRemote, vault, useSsh);
+  const adapter = createAdapter(order.adapter, {
+    login: order.login,
+    home,
+    vault,
+    userdata,
+    logFile: join(folder, "obsidian.log"),
+    log: line => console.error(line),
+    useSsh,
+    ...(useSsh ? { sshCommand: ssh } : {}),
+    ...(localRemote ? { localRemote } : {}),
+  });
+
+  const looks: Record<string, Look> = {};
+  const checks: ReportChecks = {};
+  let rememberedRevision = "";
+  let rememberedRemote = "";
+  let allGone = true;
+  let allPortsClosed = true;
+
+  const execute = async (step: Step) => {
+    switch (step.do) {
+      case "say":
+        say(entry.journey, step.cue);
+        return;
+      case "hear":
+        await hear(entry.journey, step.cue);
+        return;
+      case "look":
+        looks[step.moment] = await adapter.look(spec.note);
+        return;
+      case "pause":
+        await adapter.pauseSync();
+        return;
+      case "resume":
+        await adapter.resumeSync();
+        return;
+      case "sync":
+        await adapter.syncOnce();
+        return;
+      case "pull":
+        await adapter.pull({ note: spec.note, goal: step.goal, rememberedRevision });
+        return;
+      case "cutoff":
+        checks.cutOffReachedRemote = await adapter.cutOff();
+        return;
+      case "reconnect":
+        await adapter.reconnect();
+        return;
+      case "edit": {
+        const text = entry.words.note;
+        if (!text) throw new Error(`${entry.journey} (${order.side}): missing planned note text`);
+        await adapter.editNote(spec.note, step.anchor, text);
+        return;
+      }
+      case "comment": {
+        const text = entry.words.comment;
+        if (!text) throw new Error(`${entry.journey} (${order.side}): missing planned comment text`);
+        await adapter.postComment(spec.note, step.anchor, text);
+        return;
+      }
+      case "reply": {
+        const text = entry.words.comment;
+        if (!text) throw new Error(`${entry.journey} (${order.side}): missing planned reply text`);
+        await adapter.replyComment(text);
+        return;
+      }
+      case "rememberRevision":
+        rememberedRevision = await adapter.revision();
+        return;
+      case "rememberRemote":
+        rememberedRemote = await adapter.remoteTip();
+        return;
+      case "quit": {
+        const closed = await adapter.quit();
+        allGone = allGone && closed.gone;
+        allPortsClosed = allPortsClosed && closed.portClosed;
+        return;
+      }
+      case "checkRemoteUnchanged": {
+        const nowTip = await adapter.remoteTip();
+        checks.remoteUnchangedBeforeReopen = Boolean(rememberedRemote) && nowTip === rememberedRemote;
+        return;
+      }
+      case "reopen":
+        await adapter.reopen({ openNote: spec.note, openQuote: spec.openQuote });
+        return;
+      case "waitAutoSync":
+        await adapter.waitAutoSync();
+        return;
+    }
+  };
+
+  try {
+    await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
+    if (order.seed) {
+      say(entry.journey, "started");
+      await hear(entry.journey, "started");
+    } else {
+      await hear(entry.journey, "started");
+      await adapter.syncOnce();
+      say(entry.journey, "started");
+    }
+    for (const step of spec.steps[order.side]) {
+      await execute(step);
+    }
+    const gaps = adapter.unproven();
+    const report: Report = {
+      run: order.run,
+      pair: pair ?? "",
+      journey: entry.journey,
+      side: order.side,
+      seed: tree,
+      person: await adapter.person(),
+      machine: machineTag(order.run),
+      ownApp: await adapter.ownsApp(),
+      adapter: order.adapter,
+      looks,
+      ...(Object.keys(checks).length ? { checks } : {}),
+      ...(gaps.length ? { unproven: gaps } : {}),
+    };
+    console.error(`ORBIT_REPORT ${JSON.stringify(report)}`);
+    if (order.seed) {
+      say(entry.journey, "done");
+    } else {
+      await hear(entry.journey, "done");
+    }
+  } finally {
+    const left = await adapter.quit();
+    allGone = allGone && left.gone;
+    allPortsClosed = allPortsClosed && left.portClosed;
+  }
+  return { gone: allGone, portClosed: allPortsClosed };
+}
+
+let pidsGone = true;
+let portsClosed = true;
+try {
+  for (const entry of order.journeys) {
+    const res = await runJourney(entry);
+    pidsGone = pidsGone && res.gone;
+    portsClosed = portsClosed && res.portClosed;
+  }
+} catch (error) {
+  console.error(`${order.login}: ${error instanceof Error ? error.stack : error}`);
+  process.exitCode = 1;
+} finally {
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  send({ kind: "cleanup", ok: !existsSync(root), pidsGone, portsClosed });
+  process.stdin.destroy();
+}

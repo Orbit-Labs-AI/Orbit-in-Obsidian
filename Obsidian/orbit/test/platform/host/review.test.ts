@@ -1,0 +1,674 @@
+import { strict as assert } from "node:assert";
+import fs, { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { createFakeObsidianSyncApp } from "../obsidian-sync/fake-app.ts";
+import { computer } from "../../../src/platform/desktop/disk.ts";
+import { device, hash, random } from "../../../src/platform/host/device.ts";
+import { phone } from "../../../src/platform/host/disk.ts";
+import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
+import * as location from "../../../src/platform/host/location.ts";
+import { owner } from "../../../src/platform/host/owner.ts";
+import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { leaving, Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
+import { postComment } from "../../kit/world/contracts/comments.ts";
+import { modules } from "../../kit/world/modules/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { Disk as Memory, Time } from "../../kernel/store/disk.ts";
+
+async function folder(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "orbit-review-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  return root;
+}
+
+function profile(t: TestContext) {
+  const rows = new Map<string, unknown>();
+  const request = (result: unknown) => {
+    const one: { result: unknown; onsuccess?: () => void } = { result };
+    queueMicrotask(() => one.onsuccess?.());
+    return one;
+  };
+  const store = {
+    getAll: (key: string) => request(rows.has(key) ? [structuredClone(rows.get(key))] : []),
+    put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
+    delete: (key: string) => { rows.delete(key); },
+    openKeyCursor(start: string) {
+      const keys = [...rows.keys()].filter(key => key >= start).sort();
+      const one: { result: unknown; onsuccess?: () => void } = { result: null };
+      const step = () => {
+        const key = keys.shift();
+        one.result = key === undefined ? null : { key, continue: () => queueMicrotask(step) };
+        one.onsuccess?.();
+      };
+      queueMicrotask(step);
+      return one;
+    },
+  };
+  const db = {
+    close() {},
+    transaction() {
+      const tx: { oncomplete?: () => void; objectStore: () => typeof store } = { objectStore: () => store };
+      setImmediate(() => tx.oncomplete?.());
+      return tx;
+    },
+  };
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
+}
+
+function place(root: string) {
+  return { folder: root, files: computer(root) };
+}
+
+function failSync(t: TestContext, failure: (directory: boolean) => string | undefined) {
+  const open = fs.open;
+  fs.open = async (path, flags, mode) => {
+    const handle = await open(path, flags, mode), sync = handle.sync.bind(handle);
+    handle.sync = async () => {
+      const code = failure((await handle.stat()).isDirectory());
+      if (code) throw Object.assign(new Error("sync failed"), { code });
+      await sync();
+    };
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+}
+
+test("desktop whole writes retry real directory errors once and report a persistent failure", { skip: process.platform === "win32", tags: ["host.atomic-write"] }, async t => {
+  const root = await folder(t), told: Name[] = [];
+  await mkdir(join(root, "Orbit"));
+  let code = "EIO", attempts = 0;
+  failSync(t, directory => directory && ++attempts !== 2 ? code : undefined);
+  const checked = guarded(computer(root), () => true, message => told.push(message));
+  await checked.write("first", "one");
+  assert.deepEqual([attempts, told.length], [2, 0]);
+  for (code of ["EIO", "ENOSPC", "UNKNOWN"]) await assert.rejects(checked.write(code, "two"));
+  assert.deepEqual([attempts, told.length, checked.keeps], [8, 3, "power"]);
+});
+
+test("unsupported directory sync downgrades only that disk and enables local log recovery", { tags: ["host.atomic-write"] }, async t => {
+  let code = "";
+  failSync(t, directory => directory ? code : undefined);
+  for (code of ["EPERM", "EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EISDIR", "EACCES"]) {
+    const root = await folder(t), local = projection(), raw = computer(root), path = "log/me/one.jsonl";
+    const fail = () => assert.fail("an unsupported directory sync is not a failed write");
+    const files = await recover(guarded(raw, () => true, fail), local, fail);
+    const host = kernel({ random, hash, local, ...offline(Object.assign(files, { watch() {} })), device: await device(local), clock: new Time(), lacks: null, form: "computer" });
+    await host.disk.writeWhole!(path, code);
+    assert.equal(await raw.read(path), code);
+    assert.equal(host.disk.keeps, "app", code);
+    assert.equal(computer(root).keeps, process.platform === "win32" ? "app" : "power");
+    await raw.remove(path);
+    await recover(computer(root), local, fail);
+    assert.equal(await raw.read(path), code);
+  }
+});
+
+test("a file sync refusal is never mistaken for unsupported directory sync", { tags: ["host.atomic-write"] }, async t => {
+  const root = await folder(t), disk = computer(root);
+  failSync(t, directory => directory ? undefined : "EINVAL");
+  await assert.rejects(disk.write("first", "one"), { code: "EINVAL" });
+  assert.equal(await disk.read("first"), undefined);
+});
+
+test("a vault renamed only in upper and lower case keeps its device", async t => {
+  profile(t);
+  const root = await folder(t), old = join(root, "team"), now = join(root, "Team"), life = new AbortController();
+  await mkdir(old);
+  const before = await owner(place(old), life.signal, () => {});
+  await before.local.write(new Map([["draft", "unsent"]]));
+  await before.close();
+  await rename(old, now);
+  const after = await owner(place(now), life.signal, () => {});
+  const draft = (await after.local.read(["draft"])).get("draft");
+  await after.close();
+  assert.equal(draft, "unsent");
+});
+
+test("a different vault in the old folder cannot open its predecessor's drafts", async t => {
+  profile(t);
+  const root = await folder(t), path = join(root, "vault"), parked = join(root, "backup"), life = new AbortController();
+  await mkdir(path);
+  const first = await owner(place(path), life.signal, () => {});
+  await first.local.write(new Map([["draft", "private"]]));
+  await first.close();
+  await rename(path, parked);
+  await mkdir(path);
+  const replacement = await owner(place(path), life.signal, () => {});
+  const leaked = (await replacement.local.read(["draft"])).has("draft");
+  assert.equal(replacement.registration?.offer, undefined, "a new empty vault must not be asked to restore a previous one");
+  await replacement.close();
+  const original = await owner(place(parked), life.signal, () => {});
+  assert.equal((await original.local.read(["draft"])).get("draft"), "private");
+  await original.close();
+  assert.equal(leaked, false);
+});
+
+test("an old folder that cannot be looked at does not make this one read-only", async t => {
+  profile(t);
+  const root = await folder(t), old = join(root, "archive/team"), copy = join(root, "copy"), life = new AbortController();
+  await mkdir(old, { recursive: true });
+  await (await owner(place(old), life.signal, () => {})).close();
+  await fs.cp(old, copy, { recursive: true });
+  await rm(join(root, "archive"), { recursive: true });
+  await writeFile(join(root, "archive"), "");
+  const here = await owner(place(copy), life.signal, () => {}), writable = here.writable();
+  await here.close();
+  assert.ok(writable);
+});
+
+test("a marker that a carrier brings does not cost this folder its device and drafts", async t => {
+  profile(t);
+  const root = await folder(t), life = new AbortController();
+  const first = await owner(place(root), life.signal, () => {});
+  await first.local.write(new Map([["draft", "unsent"]]));
+  await first.close();
+  assert.equal(await computer(root).read(".vault"), undefined);
+  await computer(root).write(".vault", "a".repeat(32));
+  const second = await owner(place(root), life.signal, () => {});
+  const draft = (await second.local.read(["draft"])).get("draft");
+  await second.close();
+  assert.equal(draft, "unsent");
+});
+
+test("an original that returns after its copy was opened is told what it lost", async t => {
+  profile(t);
+  const root = await folder(t), drive = join(root, "drive"), away = join(root, "away"), copy = join(root, "copy"), life = new AbortController();
+  await mkdir(drive);
+  const original = await owner(place(drive), life.signal, () => {});
+  await original.local.write(new Map([["draft", "unsent"]]));
+  await original.close();
+  await fs.cp(drive, copy, { recursive: true });
+  await rename(drive, away);
+  await (await owner(place(copy), life.signal, () => {})).close();
+  await rename(away, drive);
+  const said: Name[] = [];
+  const back = await owner(place(drive), life.signal, words => said.push(words));
+  const draft = (await back.local.read(["draft"])).get("draft");
+  await back.close();
+  assert.ok(draft === "unsent" || said.length > 0, "the drafts are gone and nobody said so");
+});
+
+function obsidian() {
+  const files = new Map<string, string>(), dirs = new Set<string>();
+  const within = (dir: string) => (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))) === dir;
+  return {
+    async stat(path: string) {
+      if (!files.has(path) && !dirs.has(path)) return null;
+      return { type: files.has(path) ? "file" as const : "folder" as const, size: files.get(path)?.length ?? 0, mtime: 1, ctime: 1 };
+    },
+    async list(dir: string) { return { files: [...files.keys()].filter(within(dir)), folders: [...dirs].filter(within(dir)) }; },
+    async mkdir(dir: string) { dirs.add(dir); },
+    async read(path: string) { return files.get(path)!; },
+    async write(path: string, text: string) { files.set(path, text); },
+    async remove(path: string) { files.delete(path); },
+    async rename(from: string, to: string) {
+      if (files.has(to) || dirs.has(to)) throw new Error("Destination file already exists!");
+      files.set(to, files.get(from)!);
+      files.delete(from);
+    },
+  };
+}
+
+test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  const vault = obsidian();
+  const open = () => location.workspace(vault, ".obsidian", "My notes");
+  assert.deepEqual(await open(), { kind: "solo", name: "My notes" });
+  await vault.mkdir("Orbit/data");
+  await vault.write("Orbit/data/scope.json", "{}");
+  await vault.mkdir(".obsidian/plugins/orbit-board");
+  await vault.write(".obsidian/plugins/orbit-board/data.json", "{}");
+  await vault.mkdir(".obsidian/plugins/orbit-sync");
+  assert.equal((await open()).kind, "solo");
+});
+
+test("team records or team-only settings count even when only a directory entry arrived", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  for (const path of ["Collaboration/store.json", "collaboration/team/team.json", "Collaboration/log/events",
+    "Tools/obsidian/access.json", "tools/obsidian/sync.json", "COLLABORATION/store.json", "Agent/collaboration/tasks", ".mobile/plugins/orbit-identity/data.json"]) {
+    const vault = obsidian();
+    for (let pos = path.indexOf("/"); pos !== -1; pos = path.indexOf("/", pos + 1)) await vault.mkdir(path.slice(0, pos));
+    await vault.write(path, "");
+    const stat = vault.stat;
+    vault.stat = async key => key === path ? null : stat(key);
+    assert.equal((await location.workspace(vault, ".mobile", "Team")).kind, "team", path);
+  }
+});
+
+test("only grouped store paths distinguish a team from an empty or personal Collaboration folder", async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes");
+  let restarts = 0;
+  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Collaboration");
+  state.arrived("Collaboration");
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal((await open()).kind, "solo");
+  await vault.write("Collaboration/Meeting.md", "# Note");
+  assert.equal((await open()).kind, "solo");
+  assert.equal(restarts, 0);
+  assert.equal(state.paused(), false);
+  for (const name of ["Documents", "Tasks", "Events", "Accounts", "history", "Log", "Team"]) {
+    await vault.mkdir("Collaboration/" + name);
+    assert.equal((await open()).kind, "solo", name);
+  }
+  await vault.mkdir("Collaboration/records");
+  state.arrived("Collaboration/records");
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal((await open()).kind, "team");
+  assert.equal(restarts, 1);
+});
+
+test("an empty store folder stays solo while an unreadable location is treated as team", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Work");
+  await vault.mkdir("Tools/obsidian");
+  assert.equal((await open()).kind, "solo");
+  vault.list = async () => { throw new Error("EACCES"); };
+  assert.equal((await open()).kind, "team");
+});
+
+test("an old Sync installation counts only with team evidence or an unreadable state", async () => {
+  const folder = ".mobile/plugins/orbit-sync";
+  for (const name of ["config-state.json", "local.json", "device.json"]) {
+    const vault = obsidian(), open = () => location.workspace(vault, ".mobile", "Notes");
+    await vault.mkdir(folder);
+    await vault.write(folder + "/main.js", "");
+    for (const [value, kind] of [['{"maintainers":null}', "solo"], ['{"enabled":false}', "solo"], ['{"maintainers":[]}', "team"], ['{"maintainers":["ada"]}', "team"], ['{', "team"]] as const) {
+      await vault.write(folder + "/" + name, value);
+      assert.equal((await open()).kind, kind, name + ": " + value);
+    }
+    if (name === "config-state.json") {
+      await vault.write(folder + "/" + name, JSON.stringify({ appliedHead: "7".repeat(40) }));
+      assert.equal((await open()).kind, "team", "a Team device overlay is arriving before the records");
+    }
+    vault.read = async () => { throw new Error("not downloaded"); };
+    assert.equal((await open()).kind, "team");
+  }
+});
+
+test("on wake a team that arrived without an event pauses writes before checking its files", async () => {
+  const vault = obsidian(), joined = Promise.withResolvers<void>();
+  const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Collaboration");
+  await vault.write("Collaboration/store.json", "{}");
+  state.arrived();
+  assert.ok(state.paused());
+  await joined.promise;
+});
+
+test("a sign arriving during the initial scan changes the answer before recovery", async () => {
+  const vault = obsidian(), stat = vault.stat;
+  const state = location.monitor(vault, ".obsidian", "Work", () => assert.fail("not open yet"));
+  let arrived = false;
+  vault.stat = async path => {
+    if (!arrived && path.endsWith("orbit-sync")) {
+      arrived = true;
+      await vault.mkdir("Collaboration");
+      await vault.mkdir("Collaboration/records");
+      state.arrived("Collaboration/records");
+    }
+    return stat(path);
+  };
+  assert.equal((await state.open()).kind, "team");
+  assert.equal(arrived, true);
+});
+
+test("a team sign and a Sync update while open stop writes without waiting for a second event", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  for (const path of ["Collaboration/store.json", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
+    const vault = obsidian(), joined = Promise.withResolvers<void>();
+    const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
+    assert.equal((await state.open()).kind, "solo");
+    state.arrived("Collaboration/Documents/Notes.md");
+    assert.equal(state.paused(), false);
+    if (!path.includes("/")) await vault.mkdir(path);
+    else {
+      await vault.mkdir(path.slice(0, path.lastIndexOf("/")));
+      await vault.write(path, "{");
+    }
+    state.arrived(path);
+    const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+    await assert.rejects(storage.write("log/me/1.jsonl", "simultaneous"), { code: "read-only" });
+    await joined.promise;
+    assert.equal(await storage.read("log/me/1.jsonl"), undefined);
+    await vault.remove(path);
+    state.arrived(path);
+    assert.equal(state.paused(), true);
+  }
+});
+
+test("a desktop write staged before the first sign cannot publish after it", async t => {
+  const root = await folder(t), vault = obsidian(), open = fs.open;
+  const state = location.monitor(vault, ".obsidian", "Work", () => {});
+  await state.open();
+  fs.open = async (path, flags, mode) => {
+    const handle = await open(path, flags, mode);
+    if (flags === "wx") {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        await sync();
+        await vault.mkdir("Collaboration");
+        await vault.mkdir("Collaboration/records");
+        state.arrived("Collaboration/records");
+      };
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+  const disk = guarded(computer(root), () => true, () => assert.fail("not a device failure"), state.paused);
+  await assert.rejects(disk.write("log/me/comment.jsonl", "unsent"), { code: "read-only" });
+  assert.deepEqual(await readdir(join(root, "Orbit/log/me")), []);
+});
+
+test("a team sign immediately blocks both logs and a staged comment, never device drafts", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  const vault = obsidian(), local = projection(), restarted = Promise.withResolvers<void>();
+  let starts = 0;
+  const state = location.monitor(vault, ".obsidian", "Work", () => { starts++; restarted.resolve(); });
+  const workspace = await state.open();
+  assert.equal(workspace.kind, "solo");
+  const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+  const disk = { ...storage, watch() {} };
+  const host: Host = { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "phone" };
+  const orbit = await Orbit.open(kernel(host), modules, { ...new Device(new World(), modules).setup(), workspace });
+  const post = (text: string) => orbit.me.call(postComment, { on: "note", text });
+  await post("before");
+  const write = vault.write;
+  vault.write = async (path, text) => {
+    await write(path, text);
+    await vault.mkdir("Collaboration");
+    state.arrived("Collaboration");
+    assert.equal(state.paused(), true);
+    await vault.mkdir("Collaboration/team");
+    state.arrived("Collaboration/team");
+  };
+  await assert.rejects(Promise.resolve(post("during")), { code: "read-only" });
+  await restarted.promise;
+  await assert.rejects(Promise.resolve(post("after")), { code: "read-only" });
+  await assert.rejects(storage.write("private/log/me/one.jsonl", "private"), { code: "read-only" });
+  await local.write(new Map([["draft", "unsent"]]));
+  assert.equal((await local.read(["draft"])).get("draft"), "unsent");
+  const files = (await vault.list("Orbit/log/" + host.device.id)).files;
+  assert.equal(files.length, 1);
+  assert.match(await vault.read(files[0]!), /before/);
+  state.arrived("Collaboration/store.json");
+  assert.equal(starts, 1);
+  await orbit.close();
+});
+
+test("a phone can replace a file, although Obsidian refuses to rename onto one", async () => {
+  const adapter = obsidian(), disk = phone(adapter);
+  await disk.write("log/me/one.jsonl", "old");
+  await disk.write("log/me/one.jsonl", "new");
+  assert.equal(await disk.read("log/me/one.jsonl"), "new");
+  assert.deepEqual((await adapter.list("Orbit/log/me")).files, ["Orbit/log/me/one.jsonl"]);
+});
+
+test("a phone restores a displaced file after a crash, even outside the log", async () => {
+  const adapter = obsidian(), disk = phone(adapter);
+  await disk.write("Tasks.md", "old");
+  const move = adapter.rename;
+  let displaced = false;
+  adapter.rename = async (from, to) => {
+    if (displaced) throw new Error("interrupted");
+    await move(from, to);
+    displaced = from === "Orbit/Tasks.md";
+  };
+  await assert.rejects(disk.write("Tasks.md", "new"));
+  assert.equal(displaced, true);
+  adapter.rename = move;
+  await phone(adapter).list("log", 2);
+  assert.equal(await disk.read("Tasks.md"), "old");
+  assert.deepEqual((await adapter.list("Orbit")).files, ["Orbit/Tasks.md"]);
+});
+
+test("one file with an odd name does not stop a phone from listing the others", async () => {
+  const ignored: string[] = [], adapter = obsidian(), disk = phone(adapter, path => ignored.push(path));
+  await disk.write("log/me/one.jsonl", "act");
+  await adapter.write("Orbit/log/me/one (12:30).jsonl", "foreign");
+  await adapter.mkdir("Orbit/log/conflict ");
+  await adapter.write("Orbit/log/conflict /x.jsonl", "ignored");
+  assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
+  assert.deepEqual(ignored.sort(), ["log/conflict ", "log/me/one (12:30).jsonl"]);
+});
+
+test("one folder with an odd name does not stop a computer from listing the others", { skip: process.platform === "win32" }, async t => {
+  const root = await folder(t), disk = computer(root);
+  await disk.write("log/me/one.jsonl", "act");
+  await mkdir(join(root, "Orbit/log/old 12:30"));
+  await mkdir(join(root, "Orbit/log/conflict "));
+  await writeFile(join(root, "Orbit/log/conflict /x.jsonl"), "ignored");
+  assert.ok((await disk.list("log")).some(file => file.path === "log/me/one.jsonl"));
+});
+
+test("a phone mends its own file that a flat battery cut", async () => {
+  const files = new Memory(), local = projection(), text = "line one\nline two\n";
+  const storage = {
+    keeps: "app" as const, read: (path: string) => files.read(path), write: (path: string, text: string) => files.write(path, text),
+    remove: (path: string) => files.remove(path), list: async () => [],
+  };
+  const path = "log/me/abcdefghijkl-1-1." + (await hash(text)).slice(0, 20) + ".jsonl";
+  await (await recover(storage, local, () => {})).write(path, text);
+  await files.write(path, text.slice(0, 9));
+  await recover(storage, local, () => {});
+  assert.equal(await files.read(path), text);
+});
+
+test("small files stay while another device shares the folder and nothing proves delivery", async t => {
+  const root = await folder(t), files = computer(root), local = projection();
+  await files.write("log/another/abcdefghijkl-1-1." + "0".repeat(20) + ".jsonl", "");
+  const identity = await device(local);
+  const host: Host = { random, hash, local, ...offline({ ...files, watch() {} }), device: identity, clock: new Time(), lacks: null, form: "computer" };
+  const orbit = await Orbit.open(kernel(host), [], { workspace: { kind: "solo", name: "" } });
+  await orbit.settled;
+  for (let i = 0; i < 20; i++) await orbit.me.call(switchModule, { module: "m" + i, on: false, for: "person" }, { press: orbit.press() });
+  await orbit.close();
+  const names = await readdir(join(root, "Orbit/log", identity.id));
+  assert.equal(names.filter(name => !name.startsWith("joined.")).length, 20);
+});
+
+async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, sync: unknown = { enabled: false }) {
+  const document = Object.assign(new EventTarget(), { documentElement: { style: {} }, createDocumentFragment: () => ({ createDiv: () => ({}) }) });
+  Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+    Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+  });
+  const hooks = registerHooks({
+    resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export class Plugin { manifest = { id: 'orbit', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() { this.app.registrations.push('view'); } registerDomEvent() {} addSettingTab() { this.app.registrations.push('settings'); } addCommand(command) { this.app.registrations.push('command'); return command; } removeCommand() {} addStatusBarItem() { this.app.registrations.push('status'); return {dataset:{},setAttribute(){},setText(){}}; } addRibbonIcon() { this.app.registrations.push('ribbon'); return { detach() {} }; } registerMarkdownCodeBlockProcessor() { this.app.registrations.push('fence'); } async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { this.app.registrations.push('child'); child.onload?.(); return child; } registerEditorExtension() { this.app.registrations.push('editor'); } registerMarkdownPostProcessor() {} } export class MarkdownView {} export const editorLivePreviewField = {}; export const editorInfoField = {}; export class ButtonComponent { static choices = new Map(); setButtonText(text) { this.text = text; return this; } onClick(click) { ButtonComponent.choices.set(this.text, click); return this; } } export class Notice { static active = 0; static total = 0; constructor() { Notice.active++; Notice.total++; } hide() { Notice.active--; ButtonComponent.choices.clear(); } } export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+  });
+  t.after(() => hooks.deregister());
+  const { default: OrbitPlugin } = await import("../../../src/main.ts");
+  const choices = (await import("obsidian")).ButtonComponent as unknown as { choices: Map<string, (e: { isTrusted: boolean }) => Promise<void>> };
+  const notices = (await import("obsidian")).Notice as unknown as { active: number; total: number };
+  const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
+  const quitting: ((tasks: { add(task: () => Promise<void>): void }) => void)[] = [];
+  const opened = new Set<() => void>();
+  const workspace = {
+    on(name: string, hear: typeof quitting[number] | (() => void)) {
+      if (name === "quit") quitting.push(hear);
+      if (name === "active-leaf-change") opened.add(hear as () => void);
+      return hear;
+    },
+    offref(ref: () => void) { opened.delete(ref); },
+    onLayoutReady(ready: () => void) { ready(); },
+    leftRibbon: { removeRibbonAction() {} },
+    getActiveViewOfType() { return null; },
+    getMostRecentLeaf() { return null; },
+    getLeavesOfType() { return []; },
+    iterateAllLeaves() {},
+    containerEl: { ownerDocument: { defaultView: window } },
+  };
+  const registrations: string[] = [];
+  const plugins = { manifests: {}, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
+  const app = { registrations, plugins, appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
+  const quit = async () => {
+    const tasks: Promise<void>[] = [];
+    for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
+    await Promise.all(tasks);
+  };
+  return { orbit, registrations, asked: asked.promise, quit, notices, choices: choices.choices, openPage: () => { for (const hear of opened) hear(); } };
+}
+
+const within = (ms: number, work: Promise<unknown>) => {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  const timer = setTimeout(resolve, ms, "still waiting");
+  void work.then(() => { clearTimeout(timer); resolve("done"); });
+  return promise;
+};
+
+test("the plugin opens no store on a new device until Sync drains the first download", { tags: ["obsidian-sync.first-start-wait"] }, async t => {
+  profile(t);
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], initial: true, ready: false });
+  const listening = Promise.withResolvers<void>(), on = f.instance.on;
+  f.instance.on = (event: string, fn: () => void) => {
+    const ref = on(event, fn);
+    if (event === "new-log") listening.resolve();
+    return ref;
+  };
+  const adapter = obsidian(), { orbit } = await plugin(t, adapter, f.syncPluginWrapper);
+  try {
+    await orbit.onload();
+    await listening.promise;
+    f.instance.initial = false;
+    f.instance.ready = true;
+    f.instance.newServerFiles.push({ path: "Note.md" });
+    f.emit("status-change");
+    assert.equal((await adapter.list("Orbit/log")).folders.length, 0);
+    assert.ok(!orbit.running && f.listenerCount() > 0);
+    f.instance.newServerFiles.length = 0;
+    f.emit("status-change");
+    await orbit.ready;
+    assert.ok(orbit.running);
+    assert.equal(f.listenerCount(), 2);
+  } finally { await orbit.close(); }
+  assert.equal(f.listenerCount(), 0);
+});
+
+test("before the first download settles, a private write stays off the vault even before a team sign arrives", { tags: ["obsidian-sync.first-start-wait"] }, async t => {
+  profile(t);
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], pause: true, initial: true, ready: false });
+  const adapter = obsidian(), { orbit } = await plugin(t, adapter, f.syncPluginWrapper);
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const running = orbit.running!.orbit;
+    let said = "";
+    orbit.shell!.say = words => { said = words.join(" "); };
+    await running.store.privateFiles.write("files/early.md", "Only on this device");
+    await adapter.mkdir("Collaboration");
+    await adapter.mkdir("Collaboration/log");
+    assert.match(said, /this device only/);
+    assert.equal(await adapter.stat("Orbit/private/files/early.md"), null);
+    assert.equal(running.me.workspace.kind, "team");
+  } finally { await orbit.close(); }
+});
+
+test("a device can choose to check for team signs instead of assuming a team while Sync cannot deliver", { tags: ["obsidian-sync.first-start-wait"] }, async t => {
+  profile(t);
+  const f = createFakeObsidianSyncApp(), adapter = obsidian();
+  const { orbit, choices } = await plugin(t, adapter, f.syncPluginWrapper);
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    assert.equal(orbit.running!.orbit.me.workspace.kind, "team");
+    const choose = choices.get("Only I use it");
+    assert.ok(choose);
+    await choose({ isTrusted: false });
+    assert.equal(orbit.running!.orbit.me.workspace.kind, "team");
+    await choose({ isTrusted: true });
+    await orbit.ready;
+    assert.equal(orbit.running!.orbit.me.workspace.kind, "solo");
+    assert.equal(choices.size, 0);
+    const saved = orbit.ready, moving = Promise.withResolvers<void>();
+    const getStatus = f.instance.getStatus.bind(f.instance);
+    f.instance.getStatus = () => {
+      if (f.instance.syncing) moving.resolve();
+      return getStatus();
+    };
+    f.instance.setSyncType("unsupported", true);
+    const reopened = orbit.ready;
+    assert.ok(reopened !== saved);
+    f.instance.syncing = true;
+    await moving.promise;
+    f.instance.syncing = false;
+    f.emit("status-change");
+    await reopened;
+    assert.ok(orbit.ready === reopened, "only one restart after Sync settles");
+  } finally { await orbit.close(); }
+});
+
+test("the running plugin warns without opening settings, once per start, only on the device missing the switch", { tags: ["obsidian-sync.settings-status"] }, async t => {
+  profile(t);
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"] });
+  const { orbit, notices, openPage } = await plugin(t, obsidian(), f.syncPluginWrapper);
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const warning = orbit.shell!.host.pageWarning!;
+    const before = notices.total;
+    assert.equal(warning.peek(), null);
+    f.instance.setSyncType("unsupported", false);
+    f.emit("new-log");
+    assert.match(warning.peek()!.text[1], /tasks and comments/);
+    assert.match(warning.peek()!.action!.label[0], /开启/);
+    assert.equal(notices.total, before + 1);
+    f.instance.setSyncType("unsupported", true);
+    assert.equal(warning.peek(), null);
+    assert.equal(notices.active, 0);
+    f.instance.setSyncType("unsupported", false);
+    assert.ok(warning.peek() && notices.total === before + 1);
+    f.syncPluginWrapper.enabled = false;
+    openPage();
+    assert.equal(warning.peek(), null);
+  } finally { await orbit.close(); }
+  assert.equal(f.listenerCount(), 0);
+});
+
+test("with the old board listed but not loaded, Orbit registers just the status line", { tags: ["transfer.plugin-takeover"] }, async t => {
+  const adapter = obsidian();
+  await adapter.write(".obsidian/community-plugins.json", '["orbit","orbit-board"]');
+  const { orbit, registrations } = await plugin(t, adapter);
+  await orbit.onload();
+  await orbit.ready;
+  assert.deepEqual(registrations, ["status"]);
+  assert.equal(orbit.running, undefined);
+  assert.equal(await adapter.read(".obsidian/community-plugins.json"), '["orbit","orbit-board"]');
+  assert.deepEqual(await adapter.list("Orbit"), { files: [], folders: [] });
+});
+
+test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {
+  profile(t);
+  const adapter = obsidian(), { orbit, quit } = await plugin(t, adapter);
+  await orbit.onload();
+  await orbit.ready;
+  assert.ok(orbit.running, "Orbit runs");
+  const running = orbit.running.orbit, { me } = running;
+  let open = false;
+  me.on(leaving, async () => {
+    await Promise.resolve();
+    open = !me.signal.aborted;
+    await me.call(switchModule, { module: "unsaved-words", on: false, for: "person" }, { press: running.press() });
+  });
+  await quit();
+  const names = await Promise.all((await adapter.list("Orbit/log")).folders.map(folder => adapter.list(folder)));
+  const kept = await Promise.all(names.flatMap(({ files }) => files).map(file => adapter.read(file)));
+  assert.deepEqual({ open, kept: kept.some(text => text.includes("unsaved-words")), closed: me.signal.aborted }, { open: true, kept: true, closed: true });
+});
+
+test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {
+  profile(t);
+  const { orbit, asked } = await plugin(t), opening = orbit.onload();
+  opening.catch(() => {});
+  const opened = await within(1_000, opening);
+  assert.equal(await within(2000, asked), "done", "startup reached the deliberately stalled adapter");
+  const quit = await within(6_000, orbit.close());
+  assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
+});
