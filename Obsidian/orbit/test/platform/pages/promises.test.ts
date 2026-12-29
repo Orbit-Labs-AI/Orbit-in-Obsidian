@@ -435,6 +435,36 @@ it("a closed or open excluded note can be read, but only its owner can type and 
   assert.equal(h.readDisk(path), "start!");
 });
 
+it("ten saves of my words need no space, even on close; joining a foreign edit still keeps it", { tags: ["guard.kept-versions"] }, async t => {
+  const path = "Notes/Writer.md", kept: string[] = [];
+  let full = true;
+  const h = createObsidianHarness(async (_, bytes) => {
+    kept.push(new TextDecoder().decode(bytes));
+    if (full) throw new Error("full");
+  });
+  t.after(() => h.dispose());
+  h.seed(path, "\uFEFFone\r\n\r\ntwo");
+  const pane = h.openPane(path);
+  for (let i = 0; i < 10; i++) {
+    pane.type("x", 0);
+    await h.save(path);
+    assert.equal(plain(h.readDisk(path)!), pane.text());
+  }
+  assert.equal(kept.length, 0);
+  full = false;
+  pane.type("y", 0);
+  const remote = h.readDisk(path)!.replace("two", "theirs");
+  await h.externalWrite(path, remote);
+  await h.save(path);
+  assert.deepEqual(kept, [remote.replace(/^\uFEFF/, "")]);
+  assert.ok(h.readDisk(path)!.includes("theirs"));
+  full = true;
+  pane.type("z", 0);
+  await h.closePane(pane);
+  assert.equal(kept.length, 1);
+  assert.ok(plain(h.readDisk(path)!).startsWith("z"));
+});
+
 it("the complete bytes before a note edit and a clash are kept, and a full disk changes neither pane nor file", { tags: ["guard.kept-versions"] }, async t => {
   const seen: string[] = [], path = "Notes/X.md", signal = new AbortController().signal;
   let full = false;
