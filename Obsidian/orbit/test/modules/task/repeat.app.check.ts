@@ -29,13 +29,22 @@ async function pictures() {
       const tag = [width, lang, dark ? "dark" : "light"].join("-");
       await hand.picture(tag);
       const inView = await hand.run(() => {
-        const targets = [...document.querySelectorAll<HTMLElement>(".orbit-popover button, .orbit-popover p")].filter(node => /2028-01-28|^Apply$|^应用$/.test(node.innerText));
+        const targets = [...document.querySelectorAll<HTMLElement>(".orbit-popover button, .orbit-popover p")].filter(node => /Fri, Jan 28|1月28日 周五|^Apply$|^应用$/.test(node.innerText));
         return targets.filter(node => {
           const r = node.getBoundingClientRect();
           return node.contains(document.elementFromPoint(r.left + 5, r.top + r.height / 2));
         }).length;
       });
       assert.equal(inView, 2, tag + " shows both the preview and Apply without scrolling");
+      const cut = await hand.run(() => {
+        const layer = document.querySelector<HTMLElement>(".orbit-popover")?.closest<HTMLElement>(".orbit-layer")!;
+        const bottom = layer.getBoundingClientRect().bottom;
+        return [...layer.querySelectorAll<HTMLElement>("button, .orbit-checkbox, input")].flatMap(node => {
+          const box = node.getBoundingClientRect();
+          return box.width && box.bottom > bottom + 1 ? [node.innerText || node.tagName] : [];
+        });
+      });
+      assert.deepEqual(cut, [], tag + " fits the entire schedule");
       const overflow = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-popover .orbit-segmented-option, .orbit-popover .orbit-button, .orbit-popover input, .orbit-popover .orbit-sentence-pattern")].flatMap(el => {
         const box = el.getBoundingClientRect();
         return box.width && (box.left < -1 || box.right > innerWidth + 1) ? [el.innerText] : [];
@@ -56,13 +65,17 @@ await walk(session, hand, "Task repeat", ready, [
     });
     await call("detail.open", { item });
     await hand.reach("the current rule", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].find(el => el.innerText.includes("Every working day")));
-    await hand.until("all three weekdays", () => ["2028-01-10", "2028-01-11", "2028-01-12"].every(day => document.body.innerText.includes(day)));
+    await hand.until("all three weekdays", () => ["Mon, Jan 10", "Tue, Jan 11", "Wed, Jan 12"].every(day => document.body.innerText.includes(day)));
     await hand.run(() => new Promise<void>(done => setTimeout(done, 210)));
     await hand.picture("presets");
     await press("Custom");
     await press("Weeks");
-    await hand.until("weekly dates", shows, "2028-01-28");
+    await hand.until("weekly dates", shows, "Fri, Jan 28");
     await pictures();
+    await press("日期和结束");
+    await hand.until("the last choice is available", shows, "按次数");
+    await frame();
+    await hand.picture("timing");
     await press("应用");
     await hand.until("the rule was saved", async key => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -78,7 +91,7 @@ await walk(session, hand, "Task repeat", ready, [
       return tasks.length === 1 && tasks[0].status === "todo" && tasks[0].due === "2028-01-14";
     });
   }],
-  ["the list and cards show a named repeat sign, and Repeats filters the same task", async () => {
+  ["the list, table and cards show a named repeat sign, and Repeats filters the same task", async () => {
     if (await hand.run(() => !!document.querySelector(".orbit-dialog"))) await hand.key("Escape", "Escape", 27);
     await hand.until("task dialog closes", () => !document.querySelector(".orbit-dialog"));
     await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 840, deviceScaleFactor: 1, mobile: false });
@@ -93,6 +106,9 @@ await walk(session, hand, "Task repeat", ready, [
       return rows.includes("Review field notes") && !rows.includes("One-off");
     });
     await hand.picture("list");
+    await press("Table");
+    await hand.until("the repeat sign in the table", mark, ".orbit-table-view");
+    await hand.picture("table");
     await press("Columns");
     await hand.until("the repeat sign on the card", mark, ".orbit-columns");
     await hand.picture("columns");

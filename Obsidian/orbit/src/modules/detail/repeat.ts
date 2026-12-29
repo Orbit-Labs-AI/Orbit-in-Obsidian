@@ -2,7 +2,7 @@ import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
 import type { Day } from "../../kernel/index.ts";
 import { isDay, localDay, weekday } from "../../shared/day.ts";
 import { holidayWarning, previewRepeat, repeatKey, repeatWords } from "../../shared/days/repeat.ts";
-import { ActionRow, Button, Checkbox, DateField, PlainField, PropertyList, Segmented, asWritten, component, h, s, sentence, state, type From, type Option, type Property, type State, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, Checkbox, DateField, PlainField, PropertyList, Segmented, component, formatDay, h, s, sentence, state, type From, type Option, type Property, type State, type Words } from "../../ui/index.ts";
 
 type Rule = Repeat["rule"];
 const choices: readonly (Option & { rule?: Rule })[] = [
@@ -42,6 +42,7 @@ export const RepeatEditor = component({
   const rule = saved?.rule, end = rule?.end;
   const original = saved && repeatKey(saved);
   const preset = state(!saved ? "daily" : choices.find(one => one.rule && repeatKey({ from: "due", rule: one.rule }) === original)?.id ?? "custom");
+  const section = state("pattern");
   const frequency = state<string>(rule?.frequency ?? "weekly"), interval = state(String(rule?.interval ?? 1));
   const days = week.map((_, i) => state((rule?.weekdays ?? [weekday(anchor)]).includes(i + 1)));
   const last = state(rule?.monthDay === -1), monthDay = state(String(rule?.monthDay && rule.monthDay > 0 ? rule.monthDay : Number(anchor.slice(-2))));
@@ -70,26 +71,30 @@ export const RepeatEditor = component({
     const warning = preview && holidayWarning(preview.missingYears);
     const apply = h(Button, { tone: "main", label: words.apply, ...(problem && { blocked: problem }), onPress: ({ event }: From) => save(value, event) });
     const remove = saved && h(Button, { label: words.remove, onPress: ({ event }: From) => save(null, event) });
-    const properties: Property[] = custom ? [
-      { id: "interval", name: words.interval, draw: number(interval, words.interval, 9999) },
-      { id: "unit", name: words.unit, draw: choice(frequency, words.unit, { daily: ["天", "Days"], weekly: ["周", "Weeks"], monthly: ["个月", "Months"], yearly: ["年", "Years"] }) },
+    const dates = (language: "zh" | "en") => preview?.days.map(day => formatDay(day, language, { relative: false, base: anchor })).join(" · ") ?? "";
+    const properties: Property[] = !custom ? [] : section.value === "pattern" ? [
+      { id: "interval", name: words.interval, draw: [
+        number(interval, words.interval, 9999),
+        choice(frequency, words.unit, { daily: ["天", "Days"], weekly: ["周", "Weeks"], monthly: ["个月", "Months"], yearly: ["年", "Years"] }),
+      ] },
       ...weekly ? [{ id: "on", name: words.on, draw: h(ActionRow, { label: words.on }, week.map((label, i) => h(Checkbox, { key: i, label, checked: days[i]! }))) }] : [],
       ...monthly ? [{ id: "month", name: words.monthDay, draw: [h(Checkbox, { label: words.last, checked: last }), !last.value && number(monthDay, words.monthDay, 31)] }] : [],
+    ] : [
       { id: "from", name: words.from, draw: choice(from, words.from, { due: ["截止日", "Due date"], done: ["完成日", "Completion"] }) },
       { id: "adjust", name: words.adjust, draw: choice(adjust, words.adjust, { none: ["照常", "Keep"], "previous-working-day": ["提前", "Before"], "next-working-day": ["顺延", "After"], skip: ["跳过", "Leave out"] }) },
       { id: "end", name: words.end, draw: choice(ends, words.end, { never: ["不限", "Never"], until: ["按日期", "By date"], count: ["按次数", "By count"] }) },
       ...ends.value === "until" ? [{ id: "until", name: words.until, draw: h(DateField, { label: words.until, value: until, place: "cell", today }) }] : [],
       ...ends.value === "count" ? [{ id: "count", name: words.count, draw: number(count, words.count, 1_000_000) }] : [],
-    ] : [];
+    ];
     return [
-      custom ? h(ActionRow, { label: words.repeat, end: apply }, h(Button, { label: words.presets, icon: "chevron-left", onPress: () => { preset.value = "daily"; } }))
+      custom ? h(ActionRow, { label: words.repeat, end: apply }, h(Button, { label: words.presets, icon: "chevron-left", onPress: () => { preset.value = "daily"; } }), remove)
         : h(Segmented, { label: words.repeat, value: preset, options: choices, along: "column" }),
       problem ? sentence(problem, {}) : sentence(["{rule}", "{rule}"], { rule: [repeatWords(shown, "zh", due), repeatWords(shown, "en", due)] }),
       !due && value.from === "due" && sentence(words.noDue, {}, "side"),
-      preview && (preview.days.length ? sentence(words.dates, { days: asWritten(preview.days.join(" · ")) }, "side") : sentence(words.none, {}, "side")),
+      preview && (preview.days.length ? sentence(words.dates, { days: [dates("zh"), dates("en")] }, "side") : sentence(words.none, {}, "side")),
       warning && sentence([warning.zh, warning.en], {}, "side"),
-      custom && h(PropertyList, { label: words.repeat, properties }),
-      custom ? remove : h(ActionRow, { label: words.repeat, end: apply }, remove),
+      custom && choice(section, words.repeat, { pattern: ["重复频率", "Schedule"], timing: ["日期和结束", "Dates and end"] }),
+      custom ? h(PropertyList, { label: words.repeat, properties }) : h(ActionRow, { label: words.repeat, end: apply }, remove),
     ];
   };
 });
