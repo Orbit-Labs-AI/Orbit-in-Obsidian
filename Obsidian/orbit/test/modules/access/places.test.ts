@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ensureFile } from "../../../src/contracts/document.ts";
+import { createNote, ensureFile } from "../../../src/contracts/document.ts";
 import { carryRules, checkAccess, deleteRule, listPlaces, places, protectPlace, setPriority, updateRule } from "../../../src/contracts/access.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
 import { contract, implement, operation, shape, text, undo, type Module } from "../../../src/kernel/index.ts";
@@ -8,6 +8,22 @@ import { Home, home } from "./home.ts";
 
 const VAULT = { "Diary/Today.md": "Dear diary.\n", "Diary/2025/May.md": "Rain.\n", "Notes/Plan.md": "A plan.\n", ["Café/Menu.md".normalize("NFC")]: "Tea.\n" };
 const placesIn = (one: Home) => [...one.orbit.me.all(places)].filter(row => row.locked || row.agents).map(({ path, locked, agents, $ }) => ({ path, locked, agents, private: $.private }));
+
+test("new notes ask about the destination folder, also when the caller names a note there", { tags: ["access.check", "access.explorer-changes"] }, async t => {
+  const one = await home(VAULT);
+  t.after(() => one.close());
+  const may = (path?: string) => one.agent.may(createNote, { title: "New", ...path && { path } }).yes;
+  await one.protect("Diary/Today.md", { locked: true });
+  assert.equal(may("Diary/Today.md"), true);
+  await one.protect("Diary", { agents: "never" });
+  for (const path of ["Diary", "Diary/", "Diary/Today.md", "Diary/2025/May.md"]) {
+    assert.equal(may(path), false, path);
+    assert.equal(await one.codeOf(one.agent.call(createNote, { title: "New", path })), "agents");
+  }
+  assert.equal(may("Notes/Plan.md"), true);
+  assert.equal(may(), true);
+  assert.equal(one.offers(createNote, { title: "New", path: "Diary" }), true);
+});
 
 test("a folder that keeps agents out is closed to every agent, however its path is written, and open to his person", { tags: ["access.check", "access.protect"] }, async () => {
   const one = await home(VAULT);

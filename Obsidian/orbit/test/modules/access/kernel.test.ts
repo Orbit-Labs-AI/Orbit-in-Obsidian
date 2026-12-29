@@ -258,10 +258,13 @@ test("only access guards, and each shared collection is accounted for by its own
   ]);
 });
 
-test("every operation that can write files says which, or is named here with the reason why it changes none", () => {
+test("every operation that can write files names its targets or explains where their rights are checked", () => {
   const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
   const reads = "reads the text of a note and writes only records";
+  const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
+    ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
     "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
     ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
   };
