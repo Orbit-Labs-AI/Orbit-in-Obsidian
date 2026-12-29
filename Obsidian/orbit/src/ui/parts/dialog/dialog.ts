@@ -2,7 +2,7 @@ import { computed, untracked } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { focusDialog, openLayer, roomOf, type Layer } from "../../layers.ts";
+import { focusDialog, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import type { From } from "../../press.ts";
@@ -37,8 +37,6 @@ export type News = {
 export type Page = {
   readonly key: string;
   readonly body: Child;
-  /** The facts and the talk: beside the text where there is room, and scrolled by themselves; else below it. */
-  readonly aside?: Child;
   /** What had the focus when the next page came. */
   readonly returns: HTMLElement | null;
 };
@@ -74,8 +72,6 @@ export const Dialog = component({
     foot: s.optional(s.slot()),
     /** Drawn in the place of the title, for one that can be changed. */
     heading: s.optional(s.slot()),
-    /** Where the matter belongs: a path, above the title. */
-    path: s.optional(s.slot()),
     /** What one can do with it, beside Close. */
     tools: s.preset(s.own<readonly ToolbarAction[]>(), []),
     /** The matter from which one came to this one, in the same window. */
@@ -96,11 +92,11 @@ export const Dialog = component({
   ],
   states: {
     rest: ["平时", "At rest"],
+    thing: ["一件事：标题、一句话、正文", "One thing: its title, a sentence and its text"],
     long: ["内容比窗口长", "More content than space"],
     trouble: ["没有保存成功", "Could not be saved"],
     restored: ["找回了上次没有保存的内容", "Brought back what was not saved"],
     both: ["别人也改了同一处", "Somebody else has changed the same"],
-    wide: ["事实和讨论在正文旁边，窄的时候在下面", "Facts and talk beside the text, below it where it is narrow"],
     followed: ["从一项到另一项，窗口不变，可以返回", "From one matter to the next in the same window, with a way back"],
     pair: ["两个窗口在一起，后用的先关", "Two windows that belong together; the one used last closes first"],
   },
@@ -195,9 +191,9 @@ export const Dialog = component({
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
   };
   life.effect(() => {
-    const { visualViewport: seenPart } = win.value, ends = [life.on(win.value, "resize", look), ...seenPart ? ["resize", "scroll"].map(type => life.on(seenPart as EventTarget, type, look)) : []];
+    const stop = watchRoom(win.value, life, look);
     untracked(look);
-    return () => { for (const end of ends) end(); };
+    return stop;
   });
   const shownPage = () => frame.current!.querySelector<HTMLElement>(".orbit-dialog-body:not([inert])")!;
   ui.drawn(() => {
@@ -239,7 +235,7 @@ export const Dialog = component({
   });
 
   let armed = false;
-  return ({ title, news, foot: actions, heading: drawn, path, tools, back, pages }) => {
+  return ({ title, news, foot: actions, heading: drawn, tools, back, pages }) => {
     if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
     const { left, top, width: wide } = page.value ? room.value : seen.value;
     const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
@@ -253,14 +249,14 @@ export const Dialog = component({
       if (scarce) reason = around.value;
       short = scarce;
     }
-    const first = news.find(({ answers }) => answers), leads = Boolean(back || path);
+    const first = news.find(({ answers }) => answers), leads = back !== undefined;
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
           createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
-            leads && createElement("div", ui.at("path"), back && h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress }), path),
+            back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
@@ -273,9 +269,7 @@ export const Dialog = component({
               quotes.map(({ by, text }, index) => createElement("div", { ...ui.at("version"), key: index, id: `${said}-${index}` }, by && createElement("p", ui.at("by"), ui.say(by)), createElement("blockquote", ui.at("quote"), ui.say(text)))),
               one.actions && createElement("div", { ...ui.at("choice"), role: "group", "aria-labelledby": said, "aria-describedby": quotes.map((_, index) => `${said}-${index}`).join(" ") || undefined }, one.actions));
           }),
-          createElement("div", { ...ui.at("pages"), ref: matters }, pages.map(({ key, body, aside }, index) => createElement("div", { ...ui.at("body", { beside: Boolean(aside) }), key, inert: index < pages.length - 1 },
-            createElement("div", ui.at("text"), body),
-            aside && createElement("aside", ui.at("aside"), aside))))),
+          createElement("div", { ...ui.at("pages"), ref: matters }, pages.map(({ key, body }, index) => createElement("div", { ...ui.at("body"), key, inert: index < pages.length - 1 }, createElement("div", ui.at("text"), body))))),
         actions && createElement("footer", { ...ui.at("foot"), ref: foot }, actions),
         !page.value && edges.map(({ edge, ref }) => createElement("i", { ...ui.at("edge", { edge }), key: edge, ref }))),
     ];

@@ -4,10 +4,10 @@ import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } fr
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
-import { localDay } from "../../shared/day.ts"
 import { listBoardRows } from "./list.ts"
+import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
-import { Tasks } from "./tasks.ts"
+import { BoardCache } from "./cache.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
@@ -15,6 +15,8 @@ const words = { offered: ["Agent 想给你看看板", "Your agent wants to show 
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
+  const cache = new BoardCache(context, ties, context.me)
+  context.defer(() => cache.dispose())
   let identityNow: IdentityReads | undefined
   const stopIdentity = context.items(identityReads, items => {
     const item = items[0]
@@ -33,15 +35,11 @@ export default implement(boardModule, context => {
     operations: {
       async openBoard(input, { by }) {
         ofTasks(input.of)
-        const ui = context.use(screens), open = () => ui.open(boardMain, input as unknown as Json)
+        const shown = input.view ? { ...input, view: forWorkspace(input.view, context.workspace.kind) } : input
+        const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
         if (!by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
         return { shown: "offered" }
-      },
-      countWaiting(_, eye) {
-        const today = localDay(context.now())
-        const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me: context.me, device: context.device, workspace: context.workspace.kind, today, ties })
-        return { count: items.reduce((sum, item) => sum + Number(item.today === "for-me"), 0) }
       },
       moveCard(tx, { task, to }) {
         const row = tx.visible.get(taskRecords, task) ? tx.get(taskRecords, task) : undefined, refuse = (code: keyof typeof refusals, as: string = code): never => { throw new Refusal(as, refusals[code]) }
@@ -79,7 +77,7 @@ export default implement(boardModule, context => {
       },
     },
     gives: {
-      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens))) },
+      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
     },
   }
 })

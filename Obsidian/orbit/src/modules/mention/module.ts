@@ -1,30 +1,65 @@
-import { canonical, isWhole, mentionModule, refusals, requestKey, sendings, type Sending } from "../../contracts/mention.ts";
-import { implement, Refusal } from "../../kernel/index.ts";
+import { canonical, isWhole, mentionModule, openMention, putAway, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
+import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
 import { Asking, type Around } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
 
 const refuse = (code: keyof typeof refusals): never => { throw new Refusal(code, refusals[code]); };
 
-export const createMentionModule = (around: Around) => implement(mentionModule, context => ({
-  gives: { "mention.asker": new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context)) },
-  operations: {
-    storeSending(tx, { key, asks, source, at, until }) {
-      const [first] = asks;
-      if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && ask.request === requestKey(key, ask.to) && isWhole(ask))) return refuse("invalid");
-      if (first.asker !== around.me()) return refuse("other-person");
-      const next: Sending = { key, asks: asks as Sending["asks"], source, at, until }, there = tx.get(sendings, key);
-      if (there) { if (canonical(sendingOf(there)) !== canonical(next)) refuse("stored"); return; }
-      const already = gone(next, around);
-      if (already) refuse(already);
-      tx.create(sendings, { asks, source, at, until }, { key });
+const shut: TriggerCode = { find: () => [], show: () => undefined, text: () => undefined };
+const noPanels: NotePanelsCode = { watch: () => () => undefined };
+
+export interface Front {
+  readonly list: TriggerCode<any>;
+  openName(target: Of<typeof openMention.input>["target"]): Promise<boolean>;
+  readonly panels: NotePanelsCode;
+  by(asker: Asker): void;
+  readonly line: Asker["line"];
+  paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
+}
+
+export const createMentionModule = (around: Around, front?: Front) => implement(mentionModule, context => {
+  const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
+  const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
+  const asker: Asker = {
+    terms: () => only.terms(),
+    line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
+    send: from => paying(from.key, from.press, () => only.send(from)),
+    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)),
+    discard: key => only.discard(key),
+    unfinished: () => only.unfinished(),
+  };
+  front?.by(asker);
+  return {
+    gives: { "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels },
+    operations: {
+      async openMention({ target }) {
+        if (!await front?.openName(target)) throw new Refusal("missing", openMention.refuses.missing);
+      },
+      putAwayRequest(tx, { request, at }) {
+        if (!tx.get(putAway, request)) tx.create(putAway, { at }, { key: request });
+      },
+      showRequest(tx, { request }) {
+        tx.delete(putAway, request);
+      },
+      storeSending(tx, { key, asks, source, at, until }) {
+        const [first] = asks;
+        if (!first || new Set(asks.map(({ request }) => request)).size !== asks.length || !asks.every(ask => ask.asker === first.asker && ask.request === requestKey(key, ask.to) && isWhole(ask))) return refuse("invalid");
+        if (first.asker !== around.me()) return refuse("other-person");
+        const next: Sending = { key, asks: asks as Sending["asks"], source, at, until }, there = tx.get(sendings, key);
+        if (there) { if (canonical(sendingOf(there)) !== canonical(next)) refuse("stored"); return; }
+        const already = gone(next, around);
+        if (already) refuse(already);
+        tx.create(sendings, { asks, source, at, until }, { key });
+      },
+      settleSending(tx, { key }) {
+        const there = tx.get(sendings, key);
+        if (!there) return;
+        if (there.asks[0]?.asker !== around.me()) refuse("other-person");
+        const is = standing(sendingOf(there), around);
+        if (is !== "finished" && is !== "draft") refuse("open");
+        tx.delete(sendings, key);
+      },
     },
-    settleSending(tx, { key }) {
-      const there = tx.get(sendings, key);
-      if (!there) return;
-      if (there.asks[0]?.asker !== around.me()) refuse("other-person");
-      const is = standing(sendingOf(there), around);
-      if (is !== "finished" && is !== "draft") refuse("open");
-      tx.delete(sendings, key);
-    },
-  },
-}));
+  };
+});

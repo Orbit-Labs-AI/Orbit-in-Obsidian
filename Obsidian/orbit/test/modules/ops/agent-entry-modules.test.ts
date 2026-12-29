@@ -23,7 +23,8 @@ async function start(modules: readonly kernel.Module[], idle: readonly string[] 
     return orbit;
   };
   await open();
-  const run = (bounds: Bounds = yes, stop = new AbortController()) => context.use(agentEntry).open({ from: device.orbit.me, agent, bounds, signal: stop.signal });
+  const run = (bounds: Bounds = yes, stop = new AbortController(), at?: "own-chat") =>
+    context.use(agentEntry).open({ from: device.orbit.me, agent, bounds, signal: stop.signal, ...(at && { answer: { at } }) });
   return { world, device, open, run, entry: context.use(agentEntry) };
 }
 
@@ -129,7 +130,8 @@ test("a private word cannot wait in a device record for the agent's next run", {
   const { world, device, run } = await start([deskModule, slips]), { me, store } = device.orbit;
   const { out: { id } } = await world.finish(me.call(add, { title: "secret" })), row = me.get(notes, id)!;
   store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
-  const first = run(), { out: title } = await world.finish(first.call(read, { id }));
+  const first = run(yes, new AbortController(), "own-chat"), { out: title } = await world.finish(first.call(read, { id }));
+  assert.equal(title, "secret");
   const kept = await world.finish(first.call(save, { id: "slip", title })).then(() => true, () => false);
   const second = run();
   if (kept) await world.finish(second.call(add, { title: (await world.finish(second.call(read, { id: "slip" }))).out }));
