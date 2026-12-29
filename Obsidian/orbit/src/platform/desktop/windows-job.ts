@@ -81,7 +81,7 @@ class JobImage {
       this.#compiling = undefined;
       throw new Refusal("off", {
         en: "Windows could not prepare a private job for this program. Check that the .NET Framework compiler (csc.exe) is available.",
-        zh: "Windows 无法为此程序准备专用作业。请检查 .NET Framework 编译器（csc.exe）是否可用。",
+        zh: "Windows 无法为这个程序准备专用作业，请检查 .NET Framework 编译器（csc.exe）是否可用。",
       });
     });
   }

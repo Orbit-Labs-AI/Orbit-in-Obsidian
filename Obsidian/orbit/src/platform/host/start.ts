@@ -65,7 +65,7 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   const modal = new Modal(app);
   modal.setTitle("Obsidian Sync");
   modal.contentEl.createEl("p", { text: zh
-    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
+    ? "首次下载已有一分钟没有进度，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
     : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
   const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
   const close = () => modal.close();

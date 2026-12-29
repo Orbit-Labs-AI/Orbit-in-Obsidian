@@ -209,7 +209,7 @@ export const start = operation({
   },
   input: shape({
     trial: maybe(flag({ zh: "只数一遍，什么都不写", en: "Only count, write nothing" })),
-    late: maybe(flag({ zh: "以后同事在旧版里新写的内容也自动接管", en: "Go on with what colleagues on the old version write later" })),
+    late: maybe(flag({ zh: "以后团队成员在旧版里新写的内容也自动接管", en: "Go on with what team members on the old version write later" })),
   }),
   progress: shape({ now: text(80), counts: list(counted, 100) }),
   output: shape({ run: orNull(run), whole: flag({ zh: "全部读完，没有中断", en: "Everything was read, without a break" }), counts: list(counted, 100), looks: whole(0, 5_000, { zh: "有几条需要查看", en: "How many need a look" }) }),

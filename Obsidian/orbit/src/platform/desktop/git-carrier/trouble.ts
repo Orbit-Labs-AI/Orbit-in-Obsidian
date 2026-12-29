@@ -48,7 +48,7 @@ const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
   rejected: ["working", { zh: "别人正在频繁推送，Orbit 会稍后重试", en: "Others are pushing right now; Orbit tries again shortly" }],
   locked: troubles.locked,
   "no-space": ["failed", { zh: "磁盘空间不足", en: "The disk is full" }],
-  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账户，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
+  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账号，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
   damaged: ["failed", { zh: "这个 Git 仓库有损坏或缺少的对象", en: "This Git repository has damaged or missing objects" }],
 };
 

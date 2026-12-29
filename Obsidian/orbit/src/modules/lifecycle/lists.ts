@@ -165,13 +165,13 @@ const WHY_INVALID_LIST: Words = {
 };
 
 const WHY_BROKEN_JSON: Words = {
-  en: "This attachment list is not valid JSON or has no asset rows.",
-  zh: "这份附件清单不是有效的 JSON，或缺少条目数组。",
+  en: "This attachment list is not valid JSON or has no attachment entries.",
+  zh: "这份附件清单的 JSON 格式无效，或缺少附件条目列表。",
 };
 
 const WHY_MISSING_FILE: Words = {
   en: "Listed in the attachment list, but the file is missing.",
-  zh: "附件清单中登记了此文件，但文件已不存在。",
+  zh: "附件清单中登记了该文件，但文件已不存在。",
 };
 
 const WHY_CHANGED_SIZE: Words = {
@@ -181,7 +181,7 @@ const WHY_CHANGED_SIZE: Words = {
 
 const WHY_UNREGISTERED: Words = {
   en: "Attachment in this folder is not yet listed in the attachment list.",
-  zh: "此文件夹中的附件尚未登记到附件清单。",
+  zh: "这个文件夹中的附件尚未登记到附件清单。",
 };
 
 export function planAttachmentList(options: {
