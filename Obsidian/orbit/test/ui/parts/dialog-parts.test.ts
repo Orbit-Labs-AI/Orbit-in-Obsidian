@@ -35,7 +35,7 @@ test("Disclosure as=tabs keeps single fold in line form, renders tabs with count
   const doc = env.win.document, root = doc.createElement("div");
   doc.body.append(root);
   const oneFold: readonly Fold[] = [
-    { id: "only", name: ["历史", "History"], says: ["历史", "History"], draw: () => "Steps" },
+    { id: "only", name: ["历史", "History"], says: ["历史", "History"], draw: () => createElement("span", null, "Steps") },
   ];
   const single = mount(env.host, root, () => createElement(Disclosure, { label: ["其余内容", "Everything else"], as: "tabs", place: "test:one", folds: oneFold }));
   env.flushFrames();
@@ -48,9 +48,9 @@ test("Disclosure as=tabs keeps single fold in line form, renders tabs with count
     {
       id: "subtasks", name: ["子任务", "Subtasks"], count: "1/3", says: ["3 个子任务，完成 1 个", "3 subtasks, 1 done"],
       end: () => createElement(Button, { icon: "plus", label: ["添加子任务", "Add subtask"], onPress: () => {} }),
-      draw: () => "Subtask rows",
+      draw: () => createElement("span", null, "Subtask rows"),
     },
-    { id: "comments", name: ["评论", "Comments"], count: 2, says: ["2 条评论", "2 comments"], draw: () => "Comment stream" },
+    { id: "comments", name: ["评论", "Comments"], count: 2, says: ["2 条评论", "2 comments"], draw: () => createElement("span", null, "Comment stream") },
   ];
   const multi = mount(env.host, root, () => createElement(Disclosure, { label: ["其余内容", "Everything else"], as: "tabs", place: "test:tabs", open, folds: tabs }));
   env.flushFrames();
@@ -79,7 +79,7 @@ test("Disclosure as=tabs keeps single fold in line form, renders tabs with count
 
   // Seven tabs at 320px width: open 7th tab stays visible while overflow moves behind More
   const seven: readonly Fold[] = ["subtasks", "alphaino", "vote", "comments", "relations", "history", "facts"].map(id => ({
-    id, name: [id, id] as const, count: 2, says: [id, id] as const, draw: () => `Body:${id}`,
+    id, name: [id, id] as const, count: 2, says: [id, id] as const, draw: () => createElement("span", null, `Body:${id}`),
   }));
   const sevenRoot = doc.createElement("div");
   doc.body.append(sevenRoot);
