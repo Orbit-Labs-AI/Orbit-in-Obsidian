@@ -6,8 +6,8 @@ import {
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
-import { standingOf } from "../../../src/modules/comment/rules.ts";
-import { contract, implement, key, operation, resolveConflict, shape, undo, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { readable, standingOf } from "../../../src/modules/comment/rules.ts";
+import { agentEntry, contract, implement, key, operation, resolveConflict, shape, undo, writes, type AgentEntry, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
 
@@ -286,6 +286,47 @@ test("private roots, receipts, replies and state changes survive a restart witho
   assert.deepEqual([...me.all(comments, "shared")].map(row => row.comment), [common.out.comment]);
   assert.equal(log("log/"), before);
   for (const token of [PRIVATE_NOTE, input.text, reply.text, thread, root.comment, sent.out.comment, done.act!]) assert.ok(log("private/log/").includes(token));
+});
+
+test("a shared answer sees neither private discussion keys nor words, including on direct lookup and in a live list", { tags: ["comment.agent-read", "comment.task-copy"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry], reads: [threads, comments] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const { one, world } = await start(["me"], { extraModules: [client] });
+  const { orbit } = one.device, { me } = orbit;
+  const stop = new AbortController();
+  t.after(async () => { stop.abort(); await one.device.close(); });
+  const first = (await one.call(createComment, { on: { item: TASK_A }, text: "Harbour fees" })).out;
+  const secret = (await one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Private journal" }, { key: "personal-note" })).out;
+  const second = (await one.call(replyTo, { thread: first.thread, text: "Due today" })).out;
+  const copy = readable(one.allComments().map(row => ({ name: "Ada", day: row.$.made.at!, text: row.said.text, private: row.$.private })));
+  assert.ok(copy.includes("Harbour fees") && copy.includes("Due today"));
+  assert.ok(!copy.includes("Private journal"));
+  const open = (at?: Key) => entry.open({
+    from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), ...at ? { answer: { at } } : {},
+  });
+  for (const at of [undefined, first.thread, first.comment, TASK_A]) {
+    const run = open(at), view = orbit.stay(run, stop.signal);
+    assert.deepEqual([...view.all(threads)].map(row => row.thread), [first.thread]);
+    assert.deepEqual([...view.all(comments)].map(row => row.comment).sort(), [first.comment, second.comment].sort());
+    assert.equal(view.fate(comments, secret.comment), "unknown");
+    assert.equal(entry.get(run, comments, secret.comment)?.said.text, undefined);
+    assert.equal(entry.get(run, threads, secret.thread)?.on, undefined);
+    assert.equal(entry.get(run, comments, first.comment)?.said.text, "Harbour fees");
+    const visible: string[][] = [];
+    const unwatch = view.live(comments, {}, rows => { visible.push(rows.map(row => row.said.text).sort()); });
+    await world.finish(orbit.still());
+    unwatch();
+    assert.deepEqual(visible, [["Due today", "Harbour fees"]]);
+    assert.equal((await world.finish(run.became(createComment, "personal-note"))).is, "never");
+    assert.equal(entry.drew(run), false);
+  }
+  const local = open(secret.thread);
+  assert.equal(entry.get(local, comments, secret.comment)?.said.text, "Private journal");
+  assert.equal(entry.drew(local), true);
 });
 
 test("neither a receipt nor an undo can cross a change of visibility in either direction", { tags: ["comment.send-once", "comment.resolve"] }, async () => {

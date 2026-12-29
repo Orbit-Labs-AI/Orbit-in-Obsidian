@@ -168,6 +168,12 @@ class WiredDevice extends Device {
     this.#extraSetup = extraSetup;
   }
 
+  readonly notices: string[] = [];
+
+  override host() {
+    return { ...super.host(), privacy: { tell: (words: { en: string }) => { this.notices.push(words.en); } } };
+  }
+
   override setup(): Setup {
     const base = super.setup();
     const extra = this.#extraSetup();
@@ -370,9 +376,9 @@ test("open-new reads screens.note before opening dialog, ensures durable key via
   }
 });
 
-test("opening an unregistered private note puts the file, discussion, answers and undo only in the private log", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, async t => {
-  const path = "Notes/私有/Island.md";
-  const h = await createHarness({ initialNote: { path, selected: false } });
+for (const kind of ["solo", "team"] as const) test(`in ${kind} opening an unregistered private note puts the file, discussion, answers and undo only in the private log`, { tags: ["comment.write", "comment.reply", "comment.resolve"] }, async t => {
+  const path = "Notes/私有/Island.md", workspace = { kind, name: "" };
+  const h = await createHarness({ workspace, withGuard: true, initialNote: { path, selected: false } });
   h.services.files.put(path, NOTE_BODY);
   h.services.files.flush();
   await h.open();
@@ -381,7 +387,13 @@ test("opening an unregistered private note puts the file, discussion, answers an
   await h.world.finish(me.call(openNew, {}));
   const item = register.keyOf(path);
   assert.ok(item);
+  if (kind === "team") assert.ok(h.device.notices.some(text => text.includes("this device")));
   assert.equal(me.get(registeredFiles, item)?.$.private, true);
+  h.activeNote.value = { path, selected: true };
+  h.picked.now = [{ from: 0, to: 4 }];
+  await h.world.finish(me.call(openNew, {}));
+  assert.equal((h.openedDialogs.at(-1)?.input as { selected?: boolean }).selected, true);
+  assert.equal([...me.all(selections)].length, 0);
   const { out: { thread, comment } } = await h.world.finish(me.call(createComment, { on: { item }, text: "Private words" }));
   const reply = await h.world.finish(me.call(replyTo, { thread, after: comment, text: "Private answer" }));
   assert.equal(me.get(comments, reply.out.comment)?.$.private, true);
@@ -392,13 +404,17 @@ test("opening an unregistered private note puts the file, discussion, answers an
   await h.world.finish(me.call(reopenThread, { thread }));
   const parts = [...draftOf(me.me, { reply: thread })], draft = JSON.stringify(parts);
   await h.world.finish(me.call(setDraft, { draft, module: "comment", parts, preview: "Unsent", text: "Unsent private reply" }));
-  await h.reopenIn({ kind: "solo", name: "" });
+  await h.reopenIn(workspace);
   const reopened = h.device.orbit.me;
   assert.equal((await h.world.finish(reopened.text(drafts, draft, "text")))?.text, "Unsent private reply");
   assert.equal(reopened.get(threads, thread)?.$.private, true);
   assert.equal(reopened.get(threads, thread)?.resolved, null);
   assert.equal(reopened.get(comments, comment)?.said.text, "Private words");
   const disk = h.device.disk, common = disk.names("log/").map(name => disk.peek(name)).join("");
+  if (kind === "team") {
+    assert.equal(disk.names("private/log/").length, 0);
+    assert.ok(h.device.local.names("private/log/").length > 0);
+  }
   for (const token of [path, item, thread, comment, reply.out.comment, "Private words", "Private answer", "Unsent private reply"]) assert.ok(!common.includes(token));
 });
 
