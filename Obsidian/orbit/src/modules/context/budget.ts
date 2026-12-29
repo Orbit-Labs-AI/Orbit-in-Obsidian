@@ -39,6 +39,9 @@ export class Packet {
     return this.#left <= summaryReserve || this.#sources.length >= contextLimits.maxSources;
   }
 
+  /** Where the next source will stand. */
+  get end() { return this.#sources.length; }
+
   omit(kind: ContextOmitted["kind"], address: string, why: OmissionReason, detail = why === "not-allowed" ? "not allowed" : why, seen: string | null = null, title: string | null = null) {
     this.#omitted.push({ ...omission(kind, address, why, detail, seen), title });
   }
@@ -81,6 +84,8 @@ export class Packet {
     target: { readonly kind: ContextOmitted["kind"]; readonly address: string; readonly seen: string | null },
     detail: string | ((missing: number) => string),
     totalUnits = 0,
+    /** Room goes to whatever is added first. To be read before some of that, these are put in front of it. */
+    at = this.#sources.length,
   ) {
     const baseSources = this.#sources.length;
     const states = groups.map(({ citation, separator = "\n\n" }) => ({
@@ -169,9 +174,10 @@ export class Packet {
       const text = state.parts.map(part => part.text).join(state.separator);
       const entry: ContextSource = { ...state.citation, id, text, chars: state.chars };
       const comma = Number(this.#sources.length > 0);
-      this.#sources.push(entry);
+      this.#sources.splice(at++, 0, entry);
       this.#left -= size(entry) + comma;
     }
+    this.#sources.forEach((source, i) => { this.#sources[i] = { ...source, id: "S" + (i + 1) }; });
   }
 
   finish(): ContextPacket {

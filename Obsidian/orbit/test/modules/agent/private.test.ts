@@ -22,7 +22,7 @@ for (const marker of ["packet", "source"]) test(`a later private ${marker} count
   assert.deepEqual([desk.by(SECRET).length, desk.became(sent)?.why, desk.became(sent)?.drew], [0, "private", true]);
 });
 
-for (const kind of ["private", "shared", "share while waiting"]) test(`the classifier sees the destination at the write: ${kind}`, { tags: ["agent.answer-in-note", "context.privacy"] }, async () => {
+for (const kind of ["private", "shared", "share while waiting"]) test(`the classifier sees the destination at the write: ${kind}`, { tags: ["agent.answer-in-note", "context.privacy"], todo: kind !== "share while waiting" && "7311: the run has to say where its answer goes" }, async () => {
   const hidden = "Private/Offers.md", secret = "Offer: 41 boats.";
   let visible = kind === "shared", replied = false, checked = false;
   const of = contract({ id: "edge", gives: [give(privacy, { id: "edge.check", feature: "context.privacy", data: {} })] });

@@ -368,6 +368,7 @@ test("marks private notes for the owner's own agent and refuses private or forbi
   const env = await openHarness({
     person: "alice",
     workspace: "team",
+    shared: true,
     classify: target => (target === secretFileKey ? "private" : "shared"),
     guard: {
       may: () => ({ yes: true }),
@@ -378,7 +379,7 @@ test("marks private notes for the owner's own agent and refuses private or forbi
     },
   });
   try {
-    secretFileKey = await env.addNote(`Private/${secretTitle}.md`, "# Private\n\nMy private numbers: 42.");
+    secretFileKey = await env.addNote(`Plans/${secretTitle}.md`, "# Private\n\nMy private numbers: 42.");
     const { out: { tasks: [tKey] } } = await env.call(createTask, { title: secretTaskTitle, description: "Internal only." });
     secretTaskKey = tKey!;
 
