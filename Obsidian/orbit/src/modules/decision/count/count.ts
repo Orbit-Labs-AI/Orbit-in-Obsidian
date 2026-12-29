@@ -1,5 +1,5 @@
-import { computeTally, countVotersAt, prepareBallots, type PreparedBallots } from "./ballots.ts";
-import { compareMoments, formatMoment, laterMoment, parseMoment } from "./time.ts";
+import { computeTally, countVotersAt, hasOptionId, prepareBallots, type PreparedBallots } from "./ballots.ts";
+import { compareMoments, formatMoment, laterMoment, orderDag, parseMoment } from "./time.ts";
 import {
   DAY_MS,
   EXTENSION_DAYS,
@@ -66,57 +66,7 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
     };
   }
 
-  const byId = new Map<string, LifecycleEvent>();
-  const times = new Map<string, number>();
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i]!;
-    byId.set(ev.id, ev);
-    times.set(ev.id, parseMoment(ev.at));
-  }
-
-  const children = new Map<string, LifecycleEvent[]>();
-  const inDegree = new Map<string, number>();
-  for (const ev of byId.values()) {
-    let deg = 0;
-    const parents = ev.parents ?? [];
-    for (let i = 0; i < parents.length; i++) {
-      const pid = parents[i]!;
-      if (!byId.has(pid) || pid === ev.id) continue;
-      deg++;
-      let list = children.get(pid);
-      if (!list) {
-        list = [];
-        children.set(pid, list);
-      }
-      list.push(ev);
-    }
-    inDegree.set(ev.id, deg);
-  }
-
-  const ready: LifecycleEvent[] = [];
-  for (const ev of byId.values()) {
-    if ((inDegree.get(ev.id) ?? 0) === 0) ready.push(ev);
-  }
-  const ordered: LifecycleEvent[] = [];
-  while (ready.length > 0) {
-    ready.sort((a, b) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id));
-    const cur = ready.shift()!;
-    ordered.push(cur);
-    const ch = children.get(cur.id);
-    if (ch) {
-      for (let i = 0; i < ch.length; i++) {
-        const next = ch[i]!;
-        const left = (inDegree.get(next.id) ?? 1) - 1;
-        inDegree.set(next.id, left);
-        if (left === 0) ready.push(next);
-      }
-    }
-  }
-  if (ordered.length < byId.size) {
-    const rest = [...byId.values()].filter(ev => !ordered.includes(ev));
-    rest.sort((a, b) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id));
-    ordered.push(...rest);
-  }
+  const { ordered, byId, times } = orderDag(events);
 
   const isStatusWrite = (ev: LifecycleEvent): boolean => {
     if (ev.kind === "open" || ev.kind === "reopen") return true;
@@ -236,10 +186,7 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
 function outcomeIsValid(outcome: string, wording: ResolvedWording): boolean {
   if (!outcome) return true;
   if (outcome === "other") return wording.state.allowOther;
-  for (let i = 0; i < wording.state.options.length; i++) {
-    if (wording.state.options[i]!.id === outcome) return true;
-  }
-  return false;
+  return hasOptionId(wording.state.options, outcome);
 }
 
 export interface DeadlineInfo {

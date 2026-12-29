@@ -136,7 +136,7 @@ export class Side {
     this.#sent = sent;
   }
 
-  readonly check: Guard["going"] = async (files, signal, logs) => {
+  readonly check: Guard["going"] = async (files, signal, logs, scope) => {
     const context = this.#context, policy = this.#policy, direction = this.#direction;
     const goOn = () => { signal.throwIfAborted(); context.signal.throwIfAborted(); };
     goOn();
@@ -168,6 +168,7 @@ export class Side {
     if (last !== this.#held || old !== this.#review || generation !== policy.generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
 
+    if (scope === "history") return reasons;
     this.#judge(since, moves.matchMoves(covered, returned, policy.rules.limit, hold), hold);
     this.#held = held;
     if (added.length) context.emit(filesHeld, added);

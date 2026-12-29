@@ -225,9 +225,10 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export type RequestVia = "window" | "note" | "agent";
 export type Origin =
   | { readonly is: "typed" }
-  | { readonly is: "orbit"; readonly by: By; readonly module: string }
+  | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
 
@@ -260,7 +261,7 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string): Promise<boolean>;
+  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
   trash(path: string): Promise<void>;
 }
 

@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 When a file’s sharing scope is known, the register gives the file a lasting key (`file:<10 base36>`). It stores that key in the corresponding [Orbit log](../../kernel/store/README.md), not in the note. This applies to Markdown notes, Canvas, PDF, pictures and other attachments.
 
+Vault lookups treat forward and backward slashes alike and collapse repeated separators. A write still rejects an empty path component, and a privacy check treats an ambiguous path as unknown. Note titles omit the final `.md` regardless of case.
+
 ## Contract
 
 Declared in `Obsidian/orbit/src/contracts/document.ts`:
@@ -37,6 +39,7 @@ Run **New note** or choose it from a file or folder menu. The preview shows the 
 - Agents can ask for keys, but cannot report moves, deletions, merges or device snapshots. Each batch uses the paths before the batch, including swaps. The next batch waits for the previous write.
 - Edits update the device snapshot in memory. It is saved after two quiet seconds or when Obsidian sends `leaving`.
 - Live renames and folder moves from Obsidian, external tools, or Orbit modules are recorded in one act; renames arriving from another device (`origin.is === "carrier"`) are never written a second time.
+- For a Git rename, [Pages](../../platform/pages/README.md) moves the original file in Obsidian before applying any text that came with it. The tab, cursor and undo history follow the file. A move waits during composition or when the destination is taken. Swaps and case-only changes use a free temporary name.
 - On startup, a missing file and a changed size or modification time both trigger a search for a move. A unique match can be at an occupied path, including a swap. With no other match an in-place edit keeps its key. Orbit reads no note contents.
 - An inferred absence (`missingAt`) applies only to the path checked. A concurrent move takes precedence. If the file is back, Orbit restores it without restarting. A running device does not reverse an explicit deletion merely because its copy has not gone yet. At startup a file still at that path counts as a return.
 - Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.
