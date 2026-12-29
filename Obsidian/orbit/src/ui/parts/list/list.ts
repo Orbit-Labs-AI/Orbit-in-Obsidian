@@ -100,7 +100,11 @@ export const List = component({
         at: target => target.closest<HTMLElement>(CUT) ?? (target.matches(".orbit-list-line:focus-visible") ? target.querySelector<HTMLElement>(".orbit-list-words") : null),
         text: part => isCut(part) ? part.textContent!.slice(part.querySelector("[data-unseen]")?.textContent?.length ?? 0).trim() : null,
       });
-      life.size(root.current, ({ width }) => { const size = parseFloat(ground.win.peek().getComputedStyle(root.current!).fontSize); em.value = size; room.value = Math.floor(width / size * 10) / 10; });
+      life.size(root.current, ({ width }) => {
+        const size = parseFloat(ground.win.peek().getComputedStyle(root.current!).fontSize);
+        if (size !== em.peek()) { em.value = size; measure(); }
+        room.value = Math.floor(width / size * 10) / 10;
+      });
     }
     set.settle();
     measure();

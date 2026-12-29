@@ -122,7 +122,7 @@ export class Reviews {
     return {
       ...!look.by.agent && look.by.person === this.#context.me && version !== null && { seen: seenVersionOf(look, register, file) === version },
       ...evaluation, answered: answer?.version || null, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
-      askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: team?.enough ?? held.enough, due: held.due,
+      askedBy: request?.by && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: team?.enough ?? held.enough, due: held.due,
       waiting: about?.is === "here" && evaluation.waiting, can: about?.is === "here" ? can : [], revision: first.$.revision,
     };
   }
@@ -165,7 +165,7 @@ export class Reviews {
 export const summaryOf = ({ id, round, kind, version, versionAt, reason, by, at }: ReviewEvaluation["others"][number]) => ({ id, round, kind, version, versionAt, reason, by, at });
 /** The part of an answer that a list, the page and publishing have in common. */
 export const standingOf = ({ askedBy, people, turn, enough, due, can, seen }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "can" | "seen">) => ({
-  askedBy, turn, enough, due, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at ?? null, reason: decision?.reason ?? "", version: decision?.version || null })),
+  askedBy, turn, enough, due, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at || null, reason: decision?.reason ?? "", version: decision?.version || null })),
 });
 export const rowOf = (now: ReviewNow): ReviewRow => ({
   review: now.review, file: now.file, path: now.path, title: now.title, fileState: now.fileState, state: now.state, round: now.round, version: now.version, approvedVersion: now.approvedVersion,

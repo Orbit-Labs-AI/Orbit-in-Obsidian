@@ -208,8 +208,8 @@ export const Dialog = component({
     box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: topFor(own), width: box.peek().width, height: own };
   };
   const look = () => {
-    const { width: across } = room.peek();
-    room.value = roomOf(win.peek());
+    const { width: across } = room.peek(), next = roomOf(win.peek());
+    if (next.left !== room.peek().left || next.top !== room.peek().top || next.width !== across || next.height !== room.peek().height) room.value = next;
     if (room.peek().width !== across) grown.value = 0;
     letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
@@ -286,7 +286,7 @@ export const Dialog = component({
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
-              !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
+              !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), words: room.value.width < 480 ? "icon" : "unfold", toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),
           news.map(one => {
             const said = ui.id(`said-${one.key.replace(/\s/g, "-")}`), { quotes = [] } = one;

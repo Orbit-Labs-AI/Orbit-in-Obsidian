@@ -36,7 +36,6 @@ import { domHost } from "../../ui/dom-host.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 const sourcesTags = { tags: ["alphaino.answer-sources", "context.freshness"] };
-const useTags = { tags: ["alphaino.use-answer"] };
 
 test("cite converts marks to links in English and Chinese while keeping code, formulas, HTML, comments, properties and escapes intact", sourcesTags, () => {
   const sources = [
@@ -635,7 +634,7 @@ test("agent.below-answer renders one folded line, expands to links, hides forbid
   assert.deepEqual(env.openedItems, [taskKey]);
 });
 
-test("usesOf inserts below the cursor paragraph with one undo step, posts as an anchored comment on a selection, creates a new note, and copies", useTags, async t => {
+test("usesOf inserts below the cursor paragraph with one undo step, posts as an anchored comment on a selection, creates a new note, and copies", { tags: ["alphaino.use-answer"] }, async t => {
   const notePath = "Notes/Harbour.md";
   const initialText = "# Harbour\n\nFirst paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.\n";
   let currentCursor: Cursor | null = null;
@@ -710,7 +709,7 @@ test("usesOf inserts below the cursor paragraph with one undo step, posts as an 
   assert.equal(env.notes.files.get("Notes/Harbour summary 2.md"), answer.words);
 });
 
-test("usesOf shows drawsOnPrivate confirmation in a team workspace before writing to a shared place, and skips it for private destinations or solo workspaces", useTags, async t => {
+test("usesOf shows drawsOnPrivate confirmation in a team workspace before writing to a shared place, and skips it for private destinations or solo workspaces", { tags: ["alphaino.use-answer"] }, async t => {
   const sharedPath = "Notes/Shared.md";
   const privatePath = "Private/Diary.md";
   const body = "# Shared\n\nLine one.\n";
@@ -765,7 +764,7 @@ test("usesOf shows drawsOnPrivate confirmation in a team workspace before writin
   assert.match(pane.text, /Based on diary./);
 });
 
-test("blockAtOffset handles tables, lists and reading mode, and noteTitleOf strips markdown and illegal filename characters", useTags, () => {
+test("blockAtOffset handles tables, lists and reading mode, and noteTitleOf strips markdown and illegal filename characters", { tags: ["alphaino.use-answer"] }, () => {
   const md = "# Title\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter table.";
   const tableOffset = md.indexOf("| 1 |");
   const at = blockAtOffset(md, tableOffset);
@@ -897,7 +896,7 @@ test("agent.below-answer normalizes CRLF note text when jumping to a passage", s
   assert.equal(env.shown[0]?.current?.(lf), true, "current predicate matches LF editor data");
 });
 
-test("usesOf guards stale Undo failures with an error toast and blocks comment action when comments are off", useTags, async t => {
+test("usesOf guards stale Undo failures with an error toast and blocks comment action when comments are off", { tags: ["alphaino.use-answer"] }, async t => {
   const notePath = "Notes/Harbour.md";
   const initialText = "# Harbour\n\nFirst paragraph.\n\nSecond paragraph.\n";
   const env = await openEnv(t, {

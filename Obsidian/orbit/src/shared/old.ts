@@ -29,6 +29,17 @@ export async function inTurns<T>(work: Generator<void, T>, pause: () => Promise<
   return step.value;
 }
 
+export function *oldLines(text: string) {
+  let line = 0;
+  for (const words of text.split(/\r?\n/)) {
+    line++;
+    if (!words.trim()) continue;
+    let value: unknown;
+    try { value = JSON.parse(words); } catch { value = null; }
+    yield { words, value, line };
+  }
+}
+
 export const deviceSilence = 180 * 86_400_000;
 export const oldTeamLayouts = [
   ["Collaboration", "team/", "state/"],

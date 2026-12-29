@@ -138,7 +138,7 @@ export class MemoryPages implements Pages {
       await null
       if (signal.aborted || !this.files.has(path) || !this.#join(path)) return null
       const raw = this.files.get(path)!, panes = this.panes(path), file = new FileText(raw)
-      const before = panes[0]?.text ?? "", now = { raw: panes[0] ? file.with(diffChanges(file.text, before)) : raw, panes }
+      const before = panes[0]?.text ?? "", now = { path, raw: panes[0] ? file.with(diffChanges(file.text, before)) : raw, panes }
       const { write, then, check } = panes.reduceRight((work, pane) => () => pane.write(work), () => work(now))()
       if (write === null) return then(true)
       this.meanwhile("decided", path)
