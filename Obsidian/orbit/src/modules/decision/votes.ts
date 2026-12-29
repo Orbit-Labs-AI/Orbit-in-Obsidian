@@ -2,7 +2,7 @@ import { correctWording, decisionFields, decisions, decisionRefusals, reword, tu
 import { sends } from "../../contracts/detail.ts";
 import { digest, type Context, type Draw, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
@@ -34,8 +34,8 @@ export function votesSay(row: Decision, { state }: Poll, { ballots, missing, exc
 export const votes = (context: Context, people: People, who?: Who): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, send = sends(stay, screen.pressed), error = state<Words | null>(null), tick = state(0);
-    const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item, "wording"])), { keep: store } = surface.ground.host;
-    const keep = (id: string): Keep => ({ read: key => store.read(`${prefix}:${id}:${key}`), write: (key, value) => store.write(`${prefix}:${id}:${key}`, value) });
+    const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item, "wording"]));
+    const keep = (id: string): Keep => keepWords(surface.ground.host, ["decision", "wording", prefix, id], { legacy: `${prefix}:${id}:draft:plain` });
     const nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
     stay.on(turned, ({ decision }) => { if (decision === item) tick.value++; });
     surface.life.own(people.follow(stay, () => { tick.value++; }));
@@ -49,10 +49,16 @@ export const votes = (context: Context, people: People, who?: Who): Draw => (scr
       const { from, question, options, removed, added, kind } = draft.value!, gone = removed.value, more = added.value.trim(), other = gone.length > 0 || more !== "", stale = wordingOf(from) !== wordingOf(row);
       const changed = options.filter(one => !gone.includes(one.id) && one.words.value.trim() !== from.options.find(old => old.id === one.id)!.words), touched = other || changed.length > 0 || question.value.trim() !== from.question;
       const save = ({ event }: From) => run(async () => {
+        const sent = new Map([["question", question.peek()], ["added", added.peek()], ...options.map(({ id, words }) => [id, words.peek()] as const)]);
         const change = { decision: item, wording: wordingOf(from), question: question.peek().trim(), options: changed.map(({ id, words }) => ({ id, words: words.peek().trim() })) };
         await (count && kind.peek() === "anew" || !count && other ? send({ by: reword, input: { ...change, remove: gone, add: more ? [more] : [] }, expect: [row.$.revision] }, event) : send({ by: correctWording, input: change, expect: [row.$.revision] }, event));
-        for (const id of ["question", "added", ...options.map(one => one.id)]) keep(id).write("text", null);
-        draft.value = null;
+        let newer = false;
+        for (const [id, text] of sent) {
+          const device = keep(id), held = device.read("draft:plain") as { values: { value: string } } | null;
+          if (held && held.values.value !== text) newer = true;
+          else if (held) device.write("draft:plain", null);
+        }
+        if (!newer && draft.peek()?.from === from) draft.value = null;
       });
       return [
         stale && h(AlertBar, { tone: "warn", text: pair(decisionRefusals.reworded), exits: [{ label: ["从现在的措辞重新改", "Begin again from the new words"], onPress: () => { begin(row); } }] }),

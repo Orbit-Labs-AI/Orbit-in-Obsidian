@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { describe, it, type TestContext } from "node:test";
+import { guardModule } from "../../../src/contracts/guard.ts";
+import {
+  layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, tabHandoff,
+} from "../../../src/contracts/layout.ts";
+import { offer, Orbit, Refusal, type Act, type Module } from "../../../src/kernel/index.ts";
+import guard from "../../../src/modules/guard/index.ts";
+import layout from "../../../src/modules/layout/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device, World } from "../../kit/world/world.ts";
+
+const modules: readonly Module[] = [
+  { of: guardModule, load: async () => ({ default: guard }) },
+  { of: layoutModule, load: async () => ({ default: layout }) },
+];
+const first = "Notes/Salary review.md", second = "Notes/未发布预算.md", hidden = "Private/Care plan.md";
+const deviceName = "Studio laptop";
+const tabDetails = /Salary review|未发布预算|Care plan|Studio laptop|layout\.(?:save-tab-handoff|tab-handoff)/;
+
+async function start(t: TestContext, device: Device, options: {
+  team?: string; carrier?: "git" | "obsidian-sync"; paths?: string[];
+} = {}) {
+  const { world } = device, { team, carrier = "obsidian-sync", paths = [] } = options;
+  const opened: string[] = [];
+  const orbit = await world.finish(Orbit.open({
+    ...device.host(),
+    carrier: { kind: carrier, most: 5_000_000, nudge() {}, carries: () => ({ yes: true }), arrived: () => "yes" },
+    privacy: { tell() {} },
+  }, modules, {
+    workspace: { kind: team ? "team" : "solo", name: "Desk" }, person: team ?? device.person,
+    environment: { device: "computer", carrier },
+    services: [offer(layoutHost, {
+      desktop: true, deviceName, statusBarCapacity: () => 0, renderStatusBar() {}, clearStatusBar() {},
+      hasStoredWorkspace: async () => true,
+      getOpenMarkdownTabs: () => ({ paths, active: paths.at(-1) ?? null }),
+      openMarkdownTabs: async files => { opened.push(...files); return { opened: files.length, skippedMissing: 0 }; },
+    })],
+  }));
+  t.after(async () => { await world.finish(orbit.close()); });
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.part("layout").start());
+  await world.finish(orbit.still());
+  return {
+    orbit, opened,
+    leave: async () => { await world.finish(orbit.leaving()); await world.finish(orbit.still()); },
+    offers: async () => (await world.finish(orbit.me.call(listDeviceTabs, {}))).out.snapshots,
+    resume: (snapshotKey: string) => world.finish(orbit.me.call(openDeviceTabs, { snapshotKey }, { press: orbit.press() })),
+    save: (path: string) => world.finish(orbit.me.call(saveTabHandoff, {
+      deviceName, form: "computer", paths: [path], active: path,
+    }, { press: orbit.press() })),
+  };
+}
+
+function log(device: Device, folder = "log/") {
+  return device.disk.names(folder).map(name => device.disk.peek(name)).join("\n");
+}
+
+async function oldSnapshot(world: World, orbit: Orbit, device: string) {
+  const person = orbit.person, key = `${person}--${device}`;
+  await world.finish(orbit.store.commit({
+    by: { person }, via: "sync", op: saveTabHandoff.id,
+    do: [{ in: tabHandoff.id, id: key, made: true, seen: [], set: {
+      key, person, device, deviceName, form: "computer", paths: [first], active: first, savedAt: new Date(0).toISOString(),
+    } }],
+  }));
+  return key;
+}
+
+describe("tab handoff stays personal when the vault changes hands", { tags: ["layout.account-tabs"] }, () => {
+  it("creating and replacing a handoff add neither words nor sequence gaps to shared history", async t => {
+    const world = new World(117), laptop = new Device(world, modules);
+    const { orbit, save } = await start(t, laptop);
+    const mark = (target: string) => world.finish(orbit.me.call(setStartupViews, {
+      scope: "person", entries: [{ kind: "note", target, place: "tab" }],
+    }, { press: orbit.press() }));
+    await mark("Welcome.md");
+    await save(first);
+    await save(second);
+    await mark("Index.md");
+    const shared = log(laptop);
+    assert.doesNotMatch(shared, tabDetails);
+    const marks = shared.split("\n").filter(Boolean).map(line => JSON.parse(line) as Act)
+      .filter(act => act.op === setStartupViews.id).map(act => act.n).sort((a, b) => a - b);
+    assert.equal(marks.length, 2);
+    assert.equal(marks[1], marks[0]! + 1);
+    const mine = log(laptop, "private/log/");
+    assert.ok(mine.includes(first) && mine.includes(second));
+  });
+
+  it("leaving twice offers only the current non-private tabs, even on a fresh solo installation", async t => {
+    const world = new World(118), hub = new Hub(world);
+    const laptop = new Device(world, modules, "a".repeat(32)), phone = new Device(world, modules, "b".repeat(32));
+    const paths = [first], source = await start(t, laptop, { paths });
+    await source.leave();
+    paths.push(hidden, second);
+    await source.leave();
+    await world.finish(hub.meet(laptop, "sync"));
+    await world.finish(hub.meet(phone, "sync"));
+    const other = await start(t, phone), offers = await other.offers();
+    assert.deepEqual(offers.map(row => [row.paths, row.active]), [[[first, second], second]]);
+    await other.resume(offers[0]!.snapshotKey);
+    assert.deepEqual(other.opened, [first, second]);
+    assert.doesNotMatch(log(phone), tabDetails);
+    assert.doesNotMatch(log(phone, "private/log/"), /Care plan/);
+  });
+
+  it("a solo handoff survives Sync for its owner but is not handed to a later teammate", async t => {
+    const world = new World(119), hub = new Hub(world);
+    const laptop = new Device(world, modules), phone = new Device(world, modules), peer = new Device(world, modules);
+    const source = await start(t, laptop, { paths: [first] });
+    await source.leave();
+    await world.finish(hub.meet(laptop, "sync"));
+    await world.finish(hub.meet(phone, "sync"));
+    const mine = await start(t, phone), [offer] = await mine.offers();
+    assert.deepEqual(offer?.paths, [first]);
+    await world.finish(mine.orbit.close());
+    const joined = await start(t, phone, { team: "alice", paths: [second] });
+    await joined.leave();
+    assert.deepEqual(await joined.offers(), []);
+    await world.finish(hub.meet(phone, "sync"));
+    await world.finish(hub.meet(peer, "sync"));
+    const colleague = await start(t, peer, { team: "bob" });
+    assert.deepEqual(await colleague.offers(), []);
+    assert.equal(colleague.orbit.me.get(tabHandoff, offer!.snapshotKey), undefined);
+    assert.doesNotMatch(log(peer), tabDetails);
+  });
+
+  it("an old shared snapshot cannot be resumed by a teammate from a stale selection", async t => {
+    const world = new World(120), hub = new Hub(world);
+    const laptop = new Device(world, modules), peer = new Device(world, modules);
+    const { orbit } = await start(t, laptop);
+    const key = await oldSnapshot(world, orbit, "oldphone");
+    await world.finish(hub.meet(laptop, "sync"));
+    await world.finish(hub.meet(peer, "sync"));
+    const colleague = await start(t, peer, { team: "bob" });
+    assert.deepEqual(await colleague.offers(), []);
+    await assert.rejects(() => colleague.resume(key), Refusal);
+    assert.deepEqual(colleague.opened, []);
+  });
+
+  it("restoring a vault with an older shared row does not publish the next note on leave", async t => {
+    const world = new World(121), laptop = new Device(world, modules);
+    const { orbit, leave } = await start(t, laptop, { paths: [second] });
+    await oldSnapshot(world, orbit, orbit.store.device);
+    assert.ok(log(laptop).includes(first));
+    await leave();
+    assert.ok(!log(laptop).includes(second));
+  });
+
+  it("after switching to Git alone even a previously synced handoff is no longer offered", async t => {
+    const world = new World(122), hub = new Hub(world);
+    const laptop = new Device(world, modules), phone = new Device(world, modules);
+    await (await start(t, laptop, { paths: [first] })).leave();
+    await world.finish(hub.meet(laptop, "sync"));
+    await world.finish(hub.meet(phone, "sync"));
+    const offline = await start(t, phone, { carrier: "git", paths: [second] });
+    assert.deepEqual(await offline.offers(), []);
+    await offline.leave();
+    assert.doesNotMatch(log(phone), tabDetails);
+  });
+
+  it("a full disk during a save and a subsequent retry never redirect the edit to the shared log", async t => {
+    const world = new World(123), laptop = new Device(world, modules);
+    const { save } = await start(t, laptop);
+    await save(first);
+    laptop.disk.fails = 1;
+    await assert.rejects(() => save(second), Refusal);
+    await save(second);
+    assert.doesNotMatch(log(laptop), tabDetails);
+    assert.ok(log(laptop, "private/log/").includes(second));
+  });
+});

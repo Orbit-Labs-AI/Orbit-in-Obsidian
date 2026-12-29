@@ -18,6 +18,8 @@ export const Checkbox = component({
     blocked: s.optional(s.words()),
     problem: s.optional(s.words()),
     reserve: s.preset(s.flag(), false),
+    /** "quiet" for a list in which nearly all are ticked, so that the eye finds the one that isn't. */
+    tone: s.preset(s.choice("main", "quiet"), "main"),
     onChange: s.optional(s.act<[next: boolean, shift: boolean]>()),
     first: s.preset(s.flag(), false),
   },
@@ -34,6 +36,7 @@ export const Checkbox = component({
     wrong: ["必填未勾，并说明原因", "Invalid, with the reason"],
     long: ["长文字换行，方框对齐首行", "Long label wrapping, aligned to line 1"],
     row: ["列表行选择框", "Row selection without visible label"],
+    quiet: ["几乎全勾上的列表里，只有没勾的显眼", "In a list where nearly all are ticked, only the empty one stands out"],
   },
 }, ui => {
   const input = createRef<HTMLInputElement>();
@@ -67,11 +70,11 @@ export const Checkbox = component({
     });
   });
 
-  return ({ label, checked, mixed, words, content, note, blocked, problem, reserve, first }) => {
+  return ({ label, checked, mixed, words, content, note, blocked, problem, reserve, tone, first }) => {
     const on = checked.value;
     const hidden = words === "hidden";
     const described = [note && ui.id("note"), blocked && ui.id("blocked"), problem && ui.id("problem")].filter(Boolean).join(" ") || undefined;
-    return createElement("div", ui.at(undefined, { checked: on, mixed, blocked: Boolean(blocked), wrong: Boolean(problem), compact: hidden }),
+    return createElement("div", ui.at(undefined, { checked: on, mixed, blocked: Boolean(blocked), wrong: Boolean(problem), compact: hidden, tone }),
       createElement("label", {
         ...ui.at("row"),
         ref: row,

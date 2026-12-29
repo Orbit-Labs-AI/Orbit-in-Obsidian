@@ -15,17 +15,17 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import { derived, modOf, state, type Host, type Language, type Line } from "../../ui/index.ts";
+import { derived, modOf, state, type Host, type Language, type Line, type State } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
-import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
-import { featureRows, switchable, switchOn } from "./switches.ts";
+import { drawFoldRow, drawHeadRow, drawPartHead, drawPartRow, drawSettingRow, drawWhenOpen, isRestartPending } from "./rows.ts";
+import { featureRows, listed, switchable, switchOn } from "./switches.ts";
 import { drawSearch, type Search } from "./search.ts";
 import {
   aliasesOf,
-  isChanged,
   lineOf,
   matchesWhen,
   pendingShortValueOf,
+  SCOPES,
   sayName,
   shortValueOf,
   toWords,
@@ -43,6 +43,26 @@ export interface BuildTabOptions {
   readonly onEditing?: ((open: boolean) => void) | undefined;
   /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
   readonly before?: Drawn | undefined;
+  /** Which pages show what is rarely needed. */
+  readonly folds?: Folds | undefined;
+  /** Optional observer called whenever a page's groups are materialized on open, for work-counting tests. */
+  readonly onPageBuilt?: ((pageId: PageId) => void) | undefined;
+}
+
+const PAGE_SECTIONS: readonly { readonly id: string; readonly heading: Name; readonly pages: readonly PageId[] }[] = [
+  { id: "orbit.pages.everyday", heading: { zh: "日常", en: "Everyday" }, pages: ["general", "sync", "features", "notify"] },
+  { id: "orbit.pages.notes", heading: { zh: "笔记", en: "Notes" }, pages: ["files", "writing"] },
+  { id: "orbit.pages.together", heading: { zh: "协作", en: "Working together" }, pages: ["team", "github"] },
+  { id: "orbit.pages.agent", heading: { zh: "Agent", en: "Agent" }, pages: ["agents"] },
+  { id: "orbit.pages.system", heading: { zh: "系统", en: "System" }, pages: ["identity", "maintenance"] },
+];
+
+/** Whether the advanced part of a page is open, for as long as the settings have not been left. */
+export type Folds = Map<string, State<boolean>>;
+export function foldOf(folds: Folds, page: string): State<boolean> {
+  let one = folds.get(page);
+  if (!one) folds.set(page, one = state(false));
+  return one;
 }
 
 type Draw = TabRow["draw"];
@@ -70,14 +90,8 @@ function envOf(stay: SettingsStay, modules: readonly ModuleState[]): SettingEnv 
   };
 }
 
-function changedSummary(count: number, language: Language): string {
-  if (count <= 0) return "";
-  return language === "zh" ? `改过 ${count} 项` : `${count} changed`;
-}
-
 function makeSettingRow(
   setting: Setting,
-  as: Group["as"],
   options: BuildTabOptions,
   env: SettingEnv,
   language: Language,
@@ -91,7 +105,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged, options.onEditing)),
+    draw: rows.draw(setting.id, [setting, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, feature, options.mod ?? modOf(options.host), options.onChanged, options.onEditing)),
   };
 }
 
@@ -125,9 +139,7 @@ function buildGroupRows(
   features: ReadonlyMap<string, Name>,
 ): TabRow[] {
   const place = `${page.id}/${group.id}`;
-  const settings = [...(settingsByPlace.get(place) ?? [])]
-    .filter(s => matchesWhen(s.when, env))
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
+  const settings = (settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env));
 
   const rows: TabRow[] = [];
   const emittedParts = new Set<string>();
@@ -143,10 +155,12 @@ function buildGroupRows(
     }
   };
 
-  for (const s of settings) {
-    rows.push(makeSettingRow(s, group.as, options, env, language, drawn, features.get(s.id) ?? s.name));
-    emitPartsAfter(s.id);
-  }
+  const anchored = new Set((group.parts ?? []).filter(({ after }) => settings.some(({ id }) => id === after) || partsById.has(after ?? "")).map(({ part }) => part));
+  const line = [
+    ...settings.map(of => ({ id: of.id, order: of.order ?? 0, add: () => { rows.push(makeSettingRow(of, options, env, language, drawn, features.get(of.id) ?? of.name)); emitPartsAfter(of.id); } })),
+    ...(partsByPlace.get(place) ?? []).filter(({ id, data }) => !anchored.has(id) && matchesWhen(data.when, env)).map(part => ({ id: part.id, order: part.order ?? part.data.order, add: () => { emittedParts.add(part.id); rows.push(makePartRow(part, options, env, drawn)); } })),
+  ].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  for (const { add } of line) add();
 
   for (const ref of group.parts ?? []) {
     if (emittedParts.has(ref.part)) continue;
@@ -155,14 +169,6 @@ function buildGroupRows(
       emittedParts.add(ref.part);
       rows.push(makePartRow(part, options, env, drawn));
     }
-  }
-
-  const extraParts = [...(partsByPlace.get(place) ?? [])]
-    .filter(p => !emittedParts.has(p.id) && matchesWhen(p.data.when, env))
-    .sort((a, b) => (a.order ?? a.data.order) - (b.order ?? b.data.order) || a.id.localeCompare(b.id));
-  for (const part of extraParts) {
-    emittedParts.add(part.id);
-    rows.push(makePartRow(part, options, env, drawn));
   }
 
   return rows;
@@ -226,59 +232,40 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
 
   const pageEntries: TabPage[] = [];
 
+  const pageById = new Map<PageId, TabPage>();
+  const folds = options.folds ?? new Map<string, State<boolean>>();
+
   for (const page of PAGES) {
     if (!matchesWhen(page.when, env)) continue;
 
-    const pageTopParts: TabRow[] = [];
+    const topParts: SettingsPartItem[] = [];
     const seenTop = new Set<string>();
     for (const partId of page.parts ?? []) {
       const part = partsById.get(partId);
       if (part && matchesWhen(part.data.when, env)) {
         seenTop.add(part.id);
-        pageTopParts.push(makePartRow(part, options, env, drawn));
+        topParts.push(part);
       }
     }
     for (const part of partsByPlace.get(page.id) ?? []) {
       if (!seenTop.has(part.id) && matchesWhen(part.data.when, env)) {
         seenTop.add(part.id);
-        pageTopParts.push(makePartRow(part, options, env, drawn));
+        topParts.push(part);
       }
     }
-
-    if (page.id === "features") pageTopParts.push(...featureRows(options.modules, options.host, options.stay, language, (id, make) => drawn.draw(id, [options.stay], make)));
-    for (const off of offByPage.get(page.id) ?? []) pageTopParts.push(offRow(off, options, drawn));
-
-    const mainGroups: TabGroup[] = [];
-    const advancedGroups: TabGroup[] = [];
-    const advancedSettings: Setting[] = [];
-
-    for (const group of page.groups) {
-      const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language, drawn, features);
-      if (rows.length === 0) continue;
+    const offHere = offByPage.get(page.id) ?? [];
+    const hasFeatures = page.id === "features" && listed(options.modules).length > 0;
+    const hasGroupContent = page.groups.some(group => {
       const place = `${page.id}/${group.id}`;
-      const partFeature = (part: SettingsPartItem): string | undefined => (part.data as { readonly feature?: string }).feature;
-      const groupFeatures = [...new Set([
-        ...(settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env)).map(s => s.feature),
-        ...(group.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p && matchesWhen(p.data.when, env))).map(partFeature),
-        ...(partsByPlace.get(place) ?? []).filter(p => matchesWhen(p.data.when, env)).map(partFeature),
-      ].filter((id): id is string => Boolean(id)))];
-      const tabGroup: TabGroup = {
-        id: place,
-        ...(group.name ? { heading: sayName(group.name, language) } : {}),
-        ...(group.name && groupFeatures.length ? { features: groupFeatures } : {}),
-        rows,
-      };
-      if (group.level === "advanced") {
-        advancedGroups.push(tabGroup);
-        for (const s of settingsByPlace.get(`${page.id}/${group.id}`) ?? []) {
-          if (matchesWhen(s.when, env)) advancedSettings.push(s);
-        }
-      } else {
-        mainGroups.push(tabGroup);
-      }
-    }
+      if ((settingsByPlace.get(place) ?? []).some(s => matchesWhen(s.when, env))) return true;
+      if ((partsByPlace.get(place) ?? []).some(p => matchesWhen(p.data.when, env))) return true;
+      return (group.parts ?? []).some(ref => {
+        const part = partsById.get(ref.part);
+        return Boolean(part && matchesWhen(part.data.when, env));
+      });
+    });
 
-    if (pageTopParts.length === 0 && mainGroups.length === 0 && advancedGroups.length === 0) continue;
+    if (topParts.length === 0 && !hasFeatures && offHere.length === 0 && !hasGroupContent) continue;
 
     const partsHere = [
       ...(page.parts ?? []).map(id => partsById.get(id)).filter((p): p is SettingsPartItem => Boolean(p)),
@@ -289,59 +276,85 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
       ]),
     ];
     const here = [
-      ...options.modules.flatMap(({ settings = [] }) => settings).filter(one => one.at?.split("/")[0] === page.id && matchesWhen(one.when, env)).map(({ id }) => id),
+      ...allSettings.filter(one => one.at?.split("/")[0] === page.id && matchesWhen(one.when, env)).map(({ id }) => id),
       ...partsHere.filter(({ data }) => matchesWhen(data.when, env)).map(({ id }) => id),
     ];
     const what = lineOf(page.what, here);
 
-    const groups: TabGroup[] = [
-      ...page.id === "general" ? [] : [{
-        id: `${page.id}.intro`,
-        rows: [
-          {
-            id: `${page.id}.what`,
-            name: "",
-            desc: "",
-            aliases: [],
-            searchable: false,
-            shown: () => true,
-            draw: drawn.draw(`${page.id}.what`, [what.zh], () => drawIntroRow(options.host, toWords(what))),
-          },
-        ],
-      }],
-      ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts }] : []),
-      ...mainGroups,
-    ];
+    let builtGroups: readonly TabGroup[] | undefined;
+    const buildPageGroups = (): readonly TabGroup[] => {
+      if (builtGroups) return builtGroups;
+      options.onPageBuilt?.(page.id);
+      const pageTopParts: TabRow[] = topParts.map(part => makePartRow(part, options, env, drawn));
+      if (page.id === "features") pageTopParts.push(...featureRows(options.modules, options.host, options.stay, language, (id, make) => drawn.draw(id, [options.stay], make)));
+      for (const off of offHere) pageTopParts.push(offRow(off, options, drawn));
 
-    if (advancedSettings.length === 1 && advancedGroups.length === 1 && advancedGroups[0]!.rows.length === 1) {
-      groups.push({
-        id: `${page.id}.advanced-inline`,
-        heading: language === "zh" ? "高级" : "Advanced",
-        rows: advancedGroups[0]!.rows,
-      });
-    } else if (advancedGroups.length > 0) {
-      const advPage: TabPage = {
-        id: `${page.id}.advanced`,
-        name: language === "zh" ? "高级" : "Advanced",
-        desc: sayName(lineOf(page.advanced ?? [], here), language),
-        value: () => {
-          const count = advancedSettings.filter(s => isChanged(s, readExplain(options.stay, s))).length;
-          return changedSummary(count, language);
-        },
-        warns: () => false,
-        shown: () => true,
-        groups: advancedGroups,
-      };
-      groups.push({
-        id: `${page.id}.advanced-entry`,
-        rows: [advPage],
-      });
-    }
+      const mainGroups: TabGroup[] = [];
+      const advancedGroups: TabGroup[] = [];
+      const advancedSettings: Setting[] = [];
+
+      for (const group of page.groups) {
+        const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language, drawn, features);
+        if (rows.length === 0) continue;
+        const place = `${page.id}/${group.id}`;
+        const partFeature = (part: SettingsPartItem): string | undefined => (part.data as { readonly feature?: string }).feature;
+        const groupFeatures = [...new Set([
+          ...(settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env)).map(s => s.feature),
+          ...(group.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p && matchesWhen(p.data.when, env))).map(partFeature),
+          ...(partsByPlace.get(place) ?? []).filter(p => matchesWhen(p.data.when, env)).map(partFeature),
+        ].filter((id): id is string => Boolean(id)))];
+        const tabGroup: TabGroup = {
+          id: place,
+          ...(group.name && groupFeatures.length ? { features: groupFeatures } : {}),
+          ...(group.name ? { heading: sayName(group.name, language) } : {}),
+          ...(group.says ? { says: sayName(group.says, language) } : {}),
+          ...(group.scope && (group.scope !== "team" || options.stay.workspace.kind === "team") ? { scope: sayName(SCOPES[group.scope], language) } : {}),
+          rows,
+        };
+        if (group.level === "advanced") {
+          advancedGroups.push(tabGroup);
+          for (const s of settingsByPlace.get(`${page.id}/${group.id}`) ?? []) {
+            if (matchesWhen(s.when, env)) advancedSettings.push(s);
+          }
+        } else {
+          mainGroups.push(tabGroup);
+        }
+      }
+
+      const bare = (id: string, draw: Draw): TabRow => ({ id, name: "", desc: "", aliases: [], searchable: false, shown: () => true, draw });
+      const groups: TabGroup[] = [
+        { id: `${page.id}.head`, look: "plain", rows: [bare(`${page.id}.lead`, drawn.draw(`${page.id}.lead`, [page, what.zh], () => drawHeadRow(options.host, toWords(page.name), toWords(page.lead ?? what))))] },
+        ...(pageTopParts.length > 0 ? [{ id: `${page.id}.top`, rows: pageTopParts }] : []),
+        ...mainGroups,
+      ];
+
+      if (advancedGroups.length > 0) {
+        if (pageTopParts.length === 0 && mainGroups.length === 0) {
+          groups.push(...advancedGroups);
+        } else {
+          const open = foldOf(folds, page.id), says = lineOf(page.advanced ?? [], here);
+          const wrapRow = (row: TabRow | TabPage): TabRow | TabPage => "groups" in row ? row : {
+            ...row,
+            draw: drawn.draw(`fold:${row.id}`, [open, row.draw], () => drawWhenOpen(open, row.draw)),
+          };
+          const inside = advancedGroups.flatMap(({ id, heading, says: about, scope, rows }) => [
+            ...advancedGroups.length > 1 && heading ? [wrapRow(bare(`${id}.heading`, drawn.draw(`${id}.heading`, [heading, about, scope], () => drawPartHead(options.host, heading, about, scope))))] : [],
+            ...rows.map(wrapRow),
+          ]);
+          groups.push({ id: `${page.id}.fold`, look: "advanced", rows: [bare(`${page.id}.advanced`, drawn.draw(`${page.id}.advanced`, [page, open, says.zh, options.stay], () => drawFoldRow(options.host, options.stay, advancedSettings, open, toWords(says)))), ...inside] });
+        }
+      }
+      builtGroups = groups;
+      return groups;
+    };
 
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
-    const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
-    pageEntries.push({
+    const tellsSetting = (page.tells ? settingsById.get(page.tells) : undefined)
+      ?? (page.id === "general" && !tellsPart ? settingsById.get("ui.language") : undefined)
+      ?? (page.id === "sync" && !tellsPart ? settingsById.get("sync.git") : undefined);
+    const entry: TabPage = {
       id: page.id,
+      ...(page.icon ? { icon: page.icon } : {}),
       name: sayName(page.name, language),
       desc: sayName(what, language),
       value: () => {
@@ -361,11 +374,24 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
       },
       warns: () => partsHere.some(p => Boolean(p.data.warns?.())),
       shown: () => matchesWhen(page.when, env),
-      groups,
-    });
+      get groups() { return buildPageGroups(); },
+    };
+    pageEntries.push(entry);
+    pageById.set(page.id, entry);
   }
 
-  return { groups: pageEntries.length > 0 ? [{ id: "orbit.pages", rows: pageEntries }] : [], drawn: drawn.now };
+  const grouped: TabGroup[] = [];
+  const placed = new Set<PageId>();
+  for (const section of PAGE_SECTIONS) {
+    const rows = section.pages.map(id => pageById.get(id)).filter((p): p is TabPage => Boolean(p));
+    if (rows.length === 0) continue;
+    for (const p of rows) placed.add(p.id as PageId);
+    grouped.push({ id: section.id, heading: sayName(section.heading, language), rows });
+  }
+  const extra = pageEntries.filter(p => !placed.has(p.id as PageId));
+  if (extra.length > 0) grouped.push({ id: "orbit.pages.more", rows: extra });
+
+  return { groups: grouped, drawn: drawn.now };
 }
 
 export interface ConnectSettingsTabOptions {
@@ -373,6 +399,7 @@ export interface ConnectSettingsTabOptions {
   readonly stay: SettingsStay;
   readonly tab: SettingsTab;
   readonly mod?: string | undefined;
+  readonly folds?: Folds | undefined;
   /** The search above the list of pages, and what the palette offers now, which it finds too. */
   readonly finds?: { readonly now: Search; commands(): readonly Line[] } | undefined;
 }
@@ -381,14 +408,41 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
-  const catalog = state({ modules: latestModules, parts: latestParts, pages: new Map<string, string>() });
-  const { finds, stay, tab, host, mod = modOf(host) } = options;
-  const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, catalog.value.modules), modules: () => catalog.value.modules, parts: () => catalog.value.parts, pages: () => catalog.value.pages });
+  const catalog = state({ modules: latestModules, parts: latestParts, pages: new Map<string, string>(), paths: new Map<string, readonly string[]>() });
+  const { finds, stay, tab, host, mod = modOf(host), folds = new Map<string, State<boolean>>() } = options;
+  const searches = finds && drawSearch(host, {
+    stay, tab, mod, ...finds,
+    env: () => envOf(stay, catalog.value.modules),
+    modules: () => catalog.value.modules,
+    parts: () => catalog.value.parts,
+    pages: () => catalog.value.pages,
+    unfold: page => { foldOf(folds, page).value = true; },
+    pathOf: id => catalog.value.paths.get(id),
+  });
+
+  const pathsOf = (groups: readonly TabGroup[]): Map<string, readonly string[]> => {
+    const map = new Map<string, readonly string[]>();
+    const walk = (gs: readonly TabGroup[], trail: readonly string[]) => {
+      for (const g of gs) {
+        for (const row of g.rows) {
+          if ("groups" in row) {
+            const next = [...trail, row.id];
+            map.set(row.id, next);
+            walk(row.groups, next);
+          } else {
+            map.set(row.id, trail);
+          }
+        }
+      }
+    };
+    walk(groups, []);
+    return map;
+  };
 
   /** The list of pages makes room for the results. */
   const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
     const pages = new Map(groups.flatMap(({ rows }) => rows.map(({ id, desc }) => [id, desc] as const)));
-    catalog.value = { modules: latestModules, parts: latestParts, pages };
+    catalog.value = { modules: latestModules, parts: latestParts, pages, paths: pathsOf(groups) };
     if (!searches || !pages.size) return groups;
     const idle = () => !finds.now.query.peek().trim();
     return [
@@ -427,6 +481,8 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     const watched = new Map<string, Setting>();
     for (const page of PAGES) {
       if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
+      else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
+      else if (page.id === "sync" && byId.has("sync.git")) watched.set("sync.git", byId.get("sync.git")!);
       for (const group of page.groups) {
         if (group.level !== "advanced") continue;
         for (const s of byId.values()) {
@@ -452,6 +508,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       onChanged,
       onEditing,
       before,
+      folds,
     });
     before = drawn;
     options.tab.fill(withSearch(groups));

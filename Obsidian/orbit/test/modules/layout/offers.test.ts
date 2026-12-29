@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { anotherOfferLabel, deviceCalled, waiting } from "../../../src/modules/layout/offers.ts";
+import { anotherOfferLabel, deviceCalled, emptyReason, localTabs, waiting } from "../../../src/modules/layout/offers.ts";
 import { changes, notesOf, sideTabs, sketchOf, withStartup, type Naming } from "../../../src/modules/layout/panels.ts";
 import { applyTeamToLayout } from "../../../src/modules/layout/workspace.ts";
 
@@ -45,18 +45,36 @@ describe("what an offered window layout would change", { tags: ["layout.team-sid
 });
 
 describe("what waits for a person", { tags: ["layout.account-tabs", "layout.team-sidebars"] }, () => {
-  const tab = (device: string, savedAt: string) => ({ key: `me--${device}`, person: "me", device, deviceName: device, form: "computer", paths: ["Notes/A.md"], savedAt });
+  const tab = (device: string, savedAt: string, extra: { private?: boolean; person?: string } = {}) => ({
+    $: { private: extra.private ?? true },
+    key: `${extra.person ?? "me"}--${device}`,
+    person: extra.person ?? "me",
+    device,
+    deviceName: device,
+    form: "computer",
+    paths: ["Notes/A.md"],
+    savedAt,
+  });
   const offer = (id: string, publishedAt: string) => ({ id, publishedAt, startupViews: [], digest: id });
   const asked = (kind: "solo" | "team", desktop: boolean, own: object = {}) => {
-    const found = waiting({ me: "me", workspace: { kind, name: "V" } }, "here", desktop, own as never, [offer("old", "2026-12-01"), offer("new", "2026-12-20")] as never, [tab("here", "2026-12-20"), tab("studio", "2026-12-21"), tab("mini", "2026-12-22")] as never);
+    const found = waiting(
+      { me: "me", workspace: { kind, name: "V" } },
+      "here",
+      desktop,
+      own as never,
+      [offer("old", "2026-12-01"), offer("new", "2026-12-20")] as never,
+      [tab("here", "2026-12-20"), tab("studio", "2026-12-21", { person: "other-solo" }), tab("mini", "2026-12-22"), tab("shared-old", "2026-12-23", { private: false })] as never,
+    );
     return [found.offers.map(one => one.id), found.tabs.map(one => one.device)];
   };
 
-  it("are the layouts of the team on a computer, and alone the notes of the other devices", () => {
+  it("are the layouts of the team on a computer, and alone the private notes of the other devices", () => {
     assert.deepEqual(asked("team", true), [["new", "old"], []]);
     assert.deepEqual(asked("team", true, { dismissedTeamTemplates: ["new"] }), [["old"], []]);
     assert.deepEqual(asked("team", false), [[], []]);
+    assert.deepEqual(asked("solo", true), [[], ["mini", "studio"]]);
     assert.deepEqual(asked("solo", true, { lastAppliedTabsAt: "2026-12-21" }), [[], ["mini"]]);
+    assert.deepEqual(emptyReason(false, true, false), localTabs);
   });
 
   it("calls a device by its name or by what it is, never by its key, and says how many notes more there are", () => {
@@ -64,8 +82,9 @@ describe("what waits for a person", { tags: ["layout.account-tabs", "layout.team
     assert.deepEqual(deviceCalled({ device: "9f6bef61", deviceName: "Studio Mac", form: "computer" }), ["Studio Mac", "Studio Mac"]);
     const paths = ["A/Plan.md", "B/Plan.md", "Notes/Gone.md", ...Array.from({ length: 9 }, (_, index) => `Notes/${index}.md`)];
     const rows = notesOf(paths, new Set(["B/Plan.md"]), naming);
-    assert.deepEqual(drawn({ groups: [rows.slice(0, 3)] }), [["A/Plan:new", "B/Plan", "Gone:missing"]]);
-    assert.deepEqual([rows.length, rows.at(-1)!.name], [9, ["还有 4 篇", "and 4 more"]]);
+    assert.deepEqual(drawn({ groups: [rows.slice(0, 3)] }), [["A/Plan:new", "B/Plan", "0:new"]]);
+    assert.equal(rows.some(one => one.name[0].includes("Gone")), false);
+    assert.deepEqual([rows.length, rows.at(-1)!.name], [9, ["还有 3 篇", "and 3 more"]]);
     assert.deepEqual(anotherOfferLabel({ note: "Review setup" }), ["另一个布局：Review setup", "Another layout: Review setup"]);
   });
 });

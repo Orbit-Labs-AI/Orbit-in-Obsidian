@@ -35,13 +35,16 @@ export interface RawRegisterRow {
     readonly of?: { readonly max?: number };
   };
   readonly normal: Json;
+  readonly locks?: readonly Json[];
   readonly name: Name;
   readonly what: Name;
   readonly short?: Name;
   readonly says: Readonly<Record<string, Name>>;
   readonly words?: readonly Name[];
   readonly when?: When;
+  readonly optionName?: Readonly<Record<string, Name>>;
   readonly optionWhen?: Readonly<Record<string, When>>;
+  readonly optionWhat?: Readonly<Record<string, Name>>;
   readonly restarts?: boolean;
   readonly first?: number;
   readonly page: string;
@@ -65,7 +68,7 @@ export interface BrowserStandinStats {
   settingReads: number;
   explainReads: number;
   explainById: Record<string, number>;
-  updateCalls: { id: string; value: Json; scope: string }[];
+  updateCalls: { id: string; value: Json; scope: string; lock?: boolean }[];
   restartCalls: string[];
   invokeCalls: unknown[];
   activeSettingListeners: number;
@@ -94,6 +97,7 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
       what: row.what,
       type: type as any,
       normal: row.normal as any,
+      ...(row.locks !== undefined ? { locks: row.locks as any } : {}),
       for: row.for,
       agent: row.agent,
       level: row.level,
@@ -104,7 +108,9 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
       ...(row.first !== undefined ? { first: row.first } : {}),
       ...(row.words ? { words: row.words } : {}),
       ...(row.when ? { when: row.when } : {}),
+      ...(row.optionName ? { optionName: row.optionName } : {}),
       ...(row.optionWhen ? { optionWhen: row.optionWhen } : {}),
+      ...(row.optionWhat ? { optionWhat: row.optionWhat } : {}),
       ...(row.restarts ? { restarts: true } : {}),
     }));
   }
@@ -258,12 +264,22 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
         if (partListeners.delete(show)) stats.activePartListeners -= 1;
       };
     },
-    async update(id, value, scope) {
-      stats.updateCalls.push({ id, value, scope });
+    async update(id, value, scope, lock) {
+      stats.updateCalls.push({ id, value, scope, ...(lock !== undefined ? { lock } : {}) });
       const refused = refuseFn?.(id, value, scope);
       if (refused) throw refused;
-      if (value === null) stored.delete(id);
-      else stored.set(id, { value, from: scope, wrote: { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" } });
+      const stamp: Stamp = { act: "act:1", at: Date.now(), by: { kind: "person", id: "linche", name: "林澈" }, device: "dev:1" };
+      if (scope === "team" && lock === true) {
+        locked.set(id, stamp);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (scope === "team" && lock === false) {
+        locked.delete(id);
+        stored.set(id, { value, from: "team", wrote: stamp });
+      } else if (value === null) {
+        stored.delete(id);
+      } else {
+        stored.set(id, { value, from: scope, wrote: stamp });
+      }
       persist();
       notifySetting(id);
     },
@@ -406,13 +422,17 @@ export function renderTabPageInto(
   const doc = container.ownerDocument;
   container.replaceChildren();
 
-  const header = doc.createElement("h2");
-  header.className = "orbit-test-page-title";
-  header.style.cssText = "margin:0 0 12px;font-size:18px;font-weight:600;";
-  header.textContent = page.name;
-  container.append(header);
+  if (!page.groups[0]?.id?.endsWith(".head")) {
+    const header = doc.createElement("h2");
+    header.className = "orbit-test-page-title";
+    header.style.cssText = "margin:0 0 12px;font-size:18px;font-weight:600;";
+    header.textContent = page.name;
+    container.append(header);
+  }
 
   for (const group of page.groups) {
+    const groupEl = doc.createElement("div");
+    groupEl.className = "setting-group orbit-settings" + (group.look ? " orbit-settings-" + group.look : "");
     if (group.heading) {
       const heading = doc.createElement("div");
       heading.className = "setting-item setting-item-heading";
@@ -420,11 +440,26 @@ export function renderTabPageInto(
       info.className = "setting-item-info";
       const nameEl = doc.createElement("div");
       nameEl.className = "setting-item-name";
-      nameEl.textContent = group.heading;
+      if (group.says || group.scope) {
+        for (const [cls, words] of [["title", group.heading], ["scope", group.scope], ["says", group.says]] as const) {
+          if (!words) continue;
+          const span = doc.createElement("span");
+          span.className = "orbit-settings-heading-" + cls;
+          span.textContent = words;
+          nameEl.append(span);
+        }
+      } else {
+        nameEl.textContent = group.heading;
+      }
       info.append(nameEl);
       heading.append(info);
-      container.append(heading);
+      groupEl.append(heading);
     }
+    const itemsEl = doc.createElement("div");
+    itemsEl.className = "setting-items";
+    groupEl.append(itemsEl);
+    container.append(groupEl);
+
     for (const row of group.rows) {
       if (!row.shown()) continue;
       if (isPage(row)) {
@@ -450,7 +485,7 @@ export function renderTabPageInto(
         ctrl.append(val);
         item.append(info, ctrl);
         item.addEventListener("click", () => onOpenSubpage?.(row));
-        container.append(item);
+        itemsEl.append(item);
       } else {
         const item = doc.createElement("div");
         item.className = "setting-item orbit-settings-row orbit";
@@ -458,7 +493,7 @@ export function renderTabPageInto(
         const ctrl = doc.createElement("div");
         ctrl.className = "setting-item-control orbit";
         item.append(ctrl);
-        container.append(item);
+        itemsEl.append(item);
         cleanups.push(row.draw(ctrl));
       }
     }

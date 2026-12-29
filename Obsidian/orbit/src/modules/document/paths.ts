@@ -51,11 +51,6 @@ export function basename(path: string): string {
   return slash < 0 ? path : path.slice(slash + 1);
 }
 
-export function dirname(path: string): string {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-}
-
 export function extname(path: string): string {
   const name = basename(path);
   const dot = name.lastIndexOf(".");

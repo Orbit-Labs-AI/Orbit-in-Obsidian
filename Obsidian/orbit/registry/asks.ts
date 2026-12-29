@@ -71,6 +71,7 @@ export const stays = [
   { kind: "operation", id: "access.protect", gate: "never", zone: "talk", rule: "rights", why: "Only a person may unlock a note or folder or let agents edit again." },
   { kind: "operation", id: "access.update", gate: "asks", zone: "talk", rule: "rights", why: "Changing owners or editors can grant access to a note or an entire folder." },
   { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
+  { kind: "confirm", id: "src/ui/word-loss.ts#askBeforeLoss.question", zone: "ui", rule: "irreversible", why: "Closing can lose a secret or words this device could not keep. Ordinary drafts close without a question." },
   { kind: "operation", id: "agent.answer-ask-back", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person on this device can answer a clarifying question posed by a paused run." },
   { kind: "operation", id: "agent.apply-proposal", gate: "never", zone: "agent", rule: "rights", why: "Applies proposed changes that the agent could not execute directly, under the recipient's own rights and Undo." },
   { kind: "operation", id: "agent.ask-back", gate: "never", zone: "agent", rule: "internal", why: "Only the active run may record its own waiting clarifying question on this device." },
@@ -302,12 +303,15 @@ export const stays = [
   { kind: "operation", id: "tool.undo-steps", gate: "asks", zone: "agent", rule: "rights", why: "Taking back or restoring a whole answer can change work done by another agent run." },
   { kind: "operation", id: "tool.view-access", gate: "never", zone: "agent", rule: "rights", why: "Reveals the connection key that grants a program access to the vault." },
   { kind: "operation", id: "transfer.keep-both", gate: "never", zone: "core", rule: "only-person-knows", why: "Resolves an ambiguous legacy duplicate-ID collision by importing the second record under a new ID." },
+  { kind: "operation", id: "split.keep-move", gate: "never", zone: "ui", rule: "internal", why: "Records the device-only move journal before and after a file operation; no public caller may stage disk recovery." },
+  { kind: "operation", id: "split.take-over", gate: "never", zone: "ui", rule: "irreversible", why: "Completing the one-time legacy import permanently closes this device to older writes." },
   { kind: "operation", id: "transfer.remember-drafts", gate: "never", zone: "core", rule: "internal", why: "Writes local import receipts to prevent a deleted draft from reappearing." },
   { kind: "operation", id: "transfer.retry", gate: "never", zone: "core", rule: "only-person-knows", why: "Only the signed-in person may import unsent drafts from the old account on this device." },
   { kind: "operation", id: "transfer.save-remarks", gate: "never", zone: "core", rule: "internal", why: "Keeps unreadable records and their locations on the importing device for review." },
   { kind: "operation", id: "transfer.save-run", gate: "never", zone: "core", rule: "internal", why: "Stores local import counts and completion state so an interrupted import can resume." },
   { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },
   { kind: "operation", id: "ui.newest-message", gate: "never", zone: "ui", rule: "only-person-knows", why: "Moves the keyboard focus to the newest message in the window; only the person at the window can use it." },
+  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", rule: "only-person-knows", why: "Only the person at this window can decide whether to replace their current theme with Orbit’s look." },
   { kind: "confirm", id: "src/modules/alphaino/page/use.ts#usesOf.withPrivateCheck", zone: "agent", rule: "private-to-shared", why: "Ask once before placing an answer based on private sources where teammates could read it. Never ask in a solo workspace or for a private destination." },
   { kind: "confirm", id: "src/modules/component/block.ts#mountBlock.yesTo.layer", zone: "content", rule: "rights", why: "Confirms a consequential note-block action (leaving the vault or waking another person's agent) before executing." },
   { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
@@ -320,6 +324,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.tools", zone: "agent", rule: "private-to-shared", why: "The owner reviews the private sentence before allowing the agent to use it in answers others can read." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
   { kind: "confirm", id: "src/modules/property/fields.ts#People.give", zone: "content", rule: "rights", why: "A person handing the note to someone else grants them ownership." },
+  { kind: "confirm", id: "src/modules/split/view.ts#drawHistoryDialog.DialogBody.revertMulti", zone: "ui", rule: "only-person-knows", why: "The person confirms how many steps to undo and how many files or folders will move back." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
   { kind: "confirm", id: "src/modules/system/care/shared.ts#ask.layer", zone: "quality", rule: "irreversible", why: "Names the exact obsolete files and sizes before the shared deletion commit." },
   { kind: "setting", id: "access.enforce-rules", zone: "talk", rule: "rights", why: "Toggles enforcement of folder edit rules and read-only protection." },
@@ -362,19 +367,6 @@ export const stays = [
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [
-
-
-  { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.open-device-tabs", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.publish-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; stays inside team vault." },
-  { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
-  { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
-  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
-
-
   { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },
 ] as const satisfies readonly GoesAsk[];
 

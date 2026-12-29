@@ -9,6 +9,7 @@ const blocked = state(false);
 const consent = state(false);
 const long = state(true);
 const row = state(false);
+const used = [state(true), state(true), state(false)];
 
 export const examples: readonly Example[] = [
   {
@@ -26,6 +27,11 @@ export const examples: readonly Example[] = [
       label: ["在目录视图中保留已完成任务", "Keep finished tasks in Contents view"],
       checked,
     }),
+  },
+  {
+    name: ["几乎全勾上的列表", "A list in which nearly all are ticked"],
+    shows: ["quiet"],
+    draw: () => ([["决策", "Decisions"], ["评论", "Comments"], ["统计", "Statistics"]] as const).map((label, at) => createElement(Checkbox, { key: label[1], label, checked: used[at]!, tone: "quiet" })),
   },
   {
     name: ["部分选中", "Partially selected"],
