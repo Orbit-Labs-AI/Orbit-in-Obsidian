@@ -2,17 +2,30 @@ import type { App, Events, FileSystemAdapter, MarkdownView } from "obsidian";
 import { buildFiles, builds, newer, releaseRoot, versionPattern, type BuildHost, type BuildFile, type WaitingFor } from "../../contracts/system-build.ts";
 import { offer, type Orbit } from "../../kernel/index.ts";
 import { hash } from "../host/device.ts";
-import { partial } from "../host/disk.ts";
 import { database, local, type Local } from "../host/local.ts";
-import { BuildMemory, observeLaunch, requireBuild, type BuildStorage, type Snapshot, type Starts } from "./build-memory.ts";
+import { BuildMemory, observeLaunch, requireBuild, type BuildStorage, type Restoring, type Snapshot, type Starts } from "./build-memory.ts";
 
 const attempts = "orbit:attempt", rollback = "orbit:rollback", maxProgramBytes = 64_000_000;
 
 function storage(app: App, supports: BuildStorage["supports"], desktop: boolean, signal: AbortSignal, id: string): BuildStorage {
   const { adapter, configDir } = app.vault;
-  const folder = configDir + "/plugins/orbit/", beside = folder + partial();
-  const path = async (name: BuildFile) => {
+  const folder = configDir + "/plugins/orbit/";
+  const checkName = (name: BuildFile) => {
     requireBuild(buildFiles.includes(name) && /^[^/\\:\0]+$/.test(configDir) && configDir !== ".." && configDir !== ".");
+  };
+  const stagedPath = (name: BuildFile) => {
+    checkName(name);
+    return folder + ".orbit-" + name + ".part";
+  };
+  async function plainStaged(target: string, exists: boolean) {
+    if (!desktop) return;
+    const { verifyPhysicalPath } = await import("../desktop/paths.ts");
+    await verifyPhysicalPath((adapter as FileSystemAdapter).getBasePath(), target, {
+      allowProtected: true, requireFile: exists, singleLink: exists,
+    });
+  }
+  const path = async (name: BuildFile) => {
+    checkName(name);
     const file = folder + name;
     if (desktop) {
       const { requirePlainFile } = await import("../desktop/paths.ts");
@@ -31,8 +44,13 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
   async function readProgram(name: BuildFile, staged = false) {
     signal.throwIfAborted();
     const installed = await path(name);
-    requireBuild(!staged || !desktop);
-    const bytes = await adapter.readBinary(staged ? beside : installed);
+    const target = staged ? stagedPath(name) : installed;
+    if (staged) {
+      await plainStaged(target, true);
+      const stat = await adapter.stat(target);
+      requireBuild(stat?.type === "file" && stat.size > 0 && stat.size <= maxProgramBytes);
+    }
+    const bytes = await adapter.readBinary(target);
     requireBuild(bytes.byteLength > 0 && bytes.byteLength <= maxProgramBytes);
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   }
@@ -40,32 +58,54 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     supports, read: readProgram,
     load: () => use(async area => (await area.read(["working"])).get("working") as Snapshot | undefined),
     save: value => use(area => area.write(new Map([["working", value]]))),
+    loadRestoring: () => use(async area => (await area.read(["restoring"])).get("restoring") as Restoring | undefined),
+    saveRestoring: value => use(area => value === undefined
+      ? area.write(new Map(), ["restoring"])
+      : area.write(new Map([["restoring", value]]))),
     wait: ms => new Promise((done, fail) => {
       if (signal.aborted) return fail(signal.reason);
       const stop = () => { clearTimeout(id); fail(signal.reason); };
       const id = setTimeout(() => { signal.removeEventListener("abort", stop); done(); }, ms);
       signal.addEventListener("abort", stop, { once: true });
     }),
-    async change(name, before, after) {
+    async stage(name, content) {
+      signal.throwIfAborted();
+      await path(name);
+      const temp = stagedPath(name);
+      await plainStaged(temp, false);
+      requireBuild(!await adapter.exists(temp));
+      try {
+        await adapter.write(temp, content);
+        requireBuild(await readProgram(name, true) === content);
+      } catch (error) {
+        if (await adapter.exists(temp)) await adapter.remove(temp);
+        throw error;
+      }
+    },
+    async commit(name, before, after) {
+      signal.throwIfAborted();
       const file = await path(name);
+      const temp = stagedPath(name);
+      requireBuild(await readProgram(name, true) === after);
       const confirm = async () => {
         requireBuild(await readProgram(name) === before);
         signal.throwIfAborted();
       };
       if (desktop) {
         const { replacePlainFile } = await import("../desktop/paths.ts");
-        return replacePlainFile((adapter as FileSystemAdapter).getBasePath(), file, after, confirm);
+        await replacePlainFile((adapter as FileSystemAdapter).getBasePath(), file, after, confirm);
+        return;
       }
-      requireBuild(!await adapter.exists(beside));
-      try {
-        await adapter.write(beside, after);
-        requireBuild(await readProgram(name, true) === after);
-        await confirm();
-        await adapter.rename(beside, file);
-      } catch (error) {
-        if (await adapter.exists(beside)) await adapter.remove(beside);
-        throw error;
-      }
+      await confirm();
+      await adapter.rename(temp, file);
+    },
+    async discard(name) {
+      const temp = stagedPath(name);
+      if (!await adapter.exists(temp)) return;
+      await plainStaged(temp, true);
+      const stat = await adapter.stat(temp);
+      requireBuild(stat?.type === "file" && stat.size <= maxProgramBytes);
+      await adapter.remove(temp);
     },
   };
 }
@@ -91,6 +131,10 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
       requireBuild(id);
       return navigator.locks.request("orbit:build:" + id, { signal }, run);
     },
+    async io(run) {
+      requireBuild(id);
+      return navigator.locks.request("orbit:build-io:" + id, { signal }, run);
+    },
     read: () => app.loadLocalStorage(attempts),
     write: mark => app.saveLocalStorage(attempts, mark ?? null),
   };
@@ -111,6 +155,7 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
     await saveTabs(app);
     await options.flush();
   }
+  let running = version;
   function restart() {
     const commands = (app as App & { commands?: { executeCommandById(id: string): boolean } }).commands;
     return commands?.executeCommandById("app:reload") === true;
@@ -123,14 +168,18 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
     await restore();
     app.saveLocalStorage(rollback, "restored");
     return !blocked() && restart();
-  }), options.problem);
+  }), options.problem, next => {
+    running = next;
+    restart();
+  });
   void launch.done.then(() => {
     recording = false;
     for (const run of activity) run();
   });
   signal.addEventListener("abort", launch.close, { once: true });
   const host: BuildHost = {
-    version, hash, accepts: supports, blocked, save, restart,
+    get version() { return running; },
+    hash, accepts: supports, blocked, save, restart,
     idle(run) {
       activity.add(run);
       const stop = orbit?.work.onActivity(run);
@@ -154,8 +203,8 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
     },
     async verify(release, stop) {
       stop.throwIfAborted();
-      if (version === release.version) await memory.check(release, (await launch.snapshot()).contents);
-      else requireBuild(newer(release.version, version));
+      if (running === release.version) await memory.check(release, (await launch.snapshot()).contents);
+      else requireBuild(newer(release.version, running));
       stop.throwIfAborted();
       await memory.check(release);
       stop.throwIfAborted();

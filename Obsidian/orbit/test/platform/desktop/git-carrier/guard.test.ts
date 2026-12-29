@@ -393,3 +393,109 @@ test("switching Git sync on or swapping guards does not overflow when ignoresCha
   await a.now();
   assert.equal(a.carrier.state.phase, "settled");
 });
+test("a path the scan has not seen gets a live Git answer when asked, and stays unknown outside the vault", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  assert.equal(lookup?.("not-scanned.md"), null);
+  assert.equal(await a.carrier.ignored("Fresh.md"), false);
+  assert.equal(await a.carrier.ignored("Notes/fresh.secret"), true);
+  assert.deepEqual([lookup?.("Fresh.md"), lookup?.("Notes/fresh.secret")], [false, true]);
+  for (const outside of ["../outside.md", "/etc/passwd", "Notes/../../outside.md", ".git/config", "C:\\Windows\\win.ini", ""]) {
+    assert.equal(await a.carrier.ignored(outside), null, outside);
+  }
+  await a.write(".gitignore", "*.secret\nFresh.md\n");
+  a.carrier.touched(".gitignore");
+  assert.equal(lookup?.("Fresh.md"), null);
+  assert.equal(await a.carrier.ignored("Fresh.md"), true);
+  await a.stop();
+  assert.equal(await a.carrier.ignored("Fresh.md"), null);
+});
+
+test("a question about an unscanned path warms the answer for the next question", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  for (const [path, answer] of [["Warm.md", false], ["Warm.secret", true]] as const) {
+    assert.equal(lookup?.(path), null);
+    for (let round = 0; round < 250 && lookup?.(path) === null; round++) await new Promise(done => setTimeout(done, 20));
+    assert.equal(lookup?.(path), answer, path);
+  }
+});
+test("a symlink file or folder that leads out of the vault never gets an ignore answer", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  const { symlink, mkdir, writeFile } = await import("node:fs/promises");
+  const outside = join(a.root, "..", "outside");
+  await mkdir(join(outside, "dir"), { recursive: true });
+  await writeFile(join(outside, "passwd.md"), "secret");
+  await symlink(join(outside, "passwd.md"), join(a.root, "link.md"));
+  await symlink(join(outside, "dir"), join(a.root, "linkdir"));
+  for (const path of ["link.md", "linkdir/passwd.md"]) {
+    assert.equal(await a.carrier.ignored(path), null, path);
+    assert.equal(lookup?.(path), null, path);
+  }
+});
+
+test("an answer cached while the rules change is dropped, and an invalid path does not poison the batch", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.now();
+  a.carrier.touched(".gitignore");
+  assert.equal(await a.carrier.ignored("Stale.md"), false);
+  await a.write(".gitignore", "*.secret\nStale.md\n");
+  await a.now();
+  assert.equal(await a.carrier.ignored("Stale.md"), true);
+  assert.equal(lookup?.("bad\0warm.md"), null);
+  assert.equal(lookup?.("GoodWarm.md"), null);
+  for (let round = 0; round < 250 && lookup?.("GoodWarm.md") === null; round++) await new Promise(done => setTimeout(done, 20));
+  assert.equal(lookup?.("GoodWarm.md"), false);
+});
+test("a nested repository asked for itself is unknown, like a file in it", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "old" });
+  const a = await s.add("A");
+  await a.now();
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  await mkdir(join(a.root, "subrepo", ".git"), { recursive: true });
+  await writeFile(join(a.root, "subrepo", "note.md"), "note");
+  assert.equal(await a.carrier.ignored("subrepo"), null);
+  assert.equal(await a.carrier.ignored("subrepo/note.md"), null);
+});
+
+test("ignore rules that change in a round reach the guard at once, and the round still ends well", { tags: ["sync.skipped-files"] }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0], calls = 0, generation = 0;
+  const guard: Guard = {
+    ...simpleGuard,
+    get generation() { return generation; },
+    ignoresChanged(read) { lookup = read; calls++; generation++; },
+    privacy(path) { const ignored = lookup?.(path) ?? null; return ignored === null ? "unknown" : ignored ? "private" : "shared"; },
+  };
+  const s = await shared(t, { "Plan.md": "old", "Salary.md": "pay", "Bonus.md": "bonus", ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard });
+  await a.now();
+  assert.equal(guard.privacy("Salary.md"), "shared");
+  const seen = { calls, generation };
+  await a.write(".gitignore", "*.secret\nSalary.md\n");
+  assert.equal((await a.now()).phase, "settled");
+  assert.ok(calls > seen.calls && generation > seen.generation);
+  assert.equal(guard.privacy("Salary.md"), "private");
+  await a.write(".git/info/exclude", "Plan.md\n");
+  assert.equal((await a.now()).phase, "settled");
+  assert.equal(guard.privacy("Plan.md"), "private");
+  const { writeFile } = await import("node:fs/promises");
+  await s.at(s.seed, "fetch", "-q", "origin");
+  await s.at(s.seed, "reset", "-q", "--hard", "origin/main");
+  await writeFile(join(s.seed, ".gitignore"), (await a.read(".gitignore")) + "Bonus.md\n");
+  await s.at(s.seed, "add", ".gitignore");
+  await s.at(s.seed, "commit", "-qm", "ignore bonus");
+  await s.at(s.seed, "push", "-q", "origin", "main");
+  const before = { calls, generation };
+  for (let round = 0; round < 3 && guard.privacy("Bonus.md") !== "private"; round++) assert.equal((await a.now()).phase, "settled");
+  assert.ok(calls > before.calls && generation > before.generation);
+  assert.equal(guard.privacy("Bonus.md"), "private");
+});

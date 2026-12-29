@@ -167,6 +167,8 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
 export interface ComposerOptions extends WritingOptions {
   readonly sendLabel?: string;
   readonly sendTone?: "main" | "quiet";
+  /** Sending is a sign at the end of the line; its word stays its name. */
+  readonly sendSign?: boolean;
   readonly sendEmpty?: string;
   readonly more?: readonly FurtherAction[];
   readonly onCancel?: () => void;

@@ -66,7 +66,7 @@ export default implement(graphModule, context => {
       },
       async listNext({ project, mine, limit }, eye) {
         const { index, projectOf } = await reading(eye);
-        const who = identities(context.workspace.kind, eye.by.person, context.device);
+        const who = identities(context.workspace.kind, eye.by.person, context.device, { old: true });
         const filter = mine
           ? (row: Task) => heldOf(row, who, (field, member) => eye.wrote(taskRecords, row.key, field, member), nameOfAssignee)
               .assignees.some(one => one.person === eye.by.person)

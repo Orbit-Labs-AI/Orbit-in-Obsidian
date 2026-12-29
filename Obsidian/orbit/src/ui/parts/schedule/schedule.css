@@ -55,16 +55,6 @@
     min-inline-size: 0;
   }
 
-  .orbit-schedule-toolbar > .orbit-schedule-overdue,
-  .orbit-schedule-toolbar > .orbit-schedule-overdue > .orbit-disclosure {
-    display: contents;
-  }
-
-  .orbit-schedule-toolbar .orbit-disclosure-body {
-    order: 2;
-    flex: 1 0 100%;
-  }
-
   .orbit-schedule[data-narrow] .orbit-schedule-spacer,
   .orbit-schedule-controls:empty {
     display: none;
