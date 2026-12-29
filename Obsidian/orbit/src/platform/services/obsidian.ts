@@ -1,6 +1,6 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
-import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { editorInfoField, getFrontMatterInfo, getLanguage, MarkdownView, parseYaml, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { clock as createClock } from "../host/clock.ts";
@@ -26,12 +26,14 @@ import {
   type Surroundings,
   type Workers,
 } from "../../contracts/services.ts";
+import { propertyHost, type PropertyHost, type PropertyValues } from "../../contracts/property.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
+import { createObsidianProperties, type Head } from "./properties.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
@@ -124,8 +126,23 @@ function pageInput(files: ObsidianFilesController): Extension {
   ];
 }
 
+/** As Obsidian itself cuts out and reads the properties of a note. */
+function headOf(text: string): Head {
+  const raw = getFrontMatterInfo(text).frontmatter;
+  return {
+    raw,
+    read() {
+      let found: unknown;
+      try { found = parseYaml(raw) ?? {}; } catch { return null; }
+      return typeof found === "object" && !Array.isArray(found) ? found as PropertyValues : null;
+    },
+  };
+}
+
 interface HostServicesOptions {
   readonly signal?: AbortSignal;
+  /** Since Obsidian 1.16. */
+  readonly registerPropertyType?: (name: string, kind: string) => void;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
   readonly person?: string;
@@ -214,6 +231,9 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
+    offer<PropertyHost>(propertyHost, createObsidianProperties({
+      app, borrowed, headOf, signal, registerPropertyType: options.registerPropertyType, report: error => { attachedOrbit?.report("host.properties", error); },
+    })),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));

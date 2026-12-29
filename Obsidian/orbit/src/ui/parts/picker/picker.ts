@@ -506,7 +506,6 @@ export const Picker = component({
     add: ["添加", "Add"],
     clear: ["清除", "Clear"],
     notFound: ["{id}（找不到）", "{id} (not found)"],
-    names: ["{label}：{names}", "{label}: {names}"],
   },
   role: "combobox",
   keys: [
@@ -657,7 +656,7 @@ export const Picker = component({
     hint(ui.ground, ui.life, triggerRef.current, {
       text: () => {
         const { label, locked, place } = ui.props.peek(), names = place === "bar" ? chosenNow().map(({ option }) => ui.say(option.label)) : [];
-        return names.length ? ui.say(fill(ui.words("names"), { label, names: asWritten(names.join(ui.say(["、", ", "]))) })) : locked ? ui.say(locked) : null;
+        return names.length ? ui.say(fill(["{label}：{names}", "{label}: {names}"], { label, names: asWritten(names.join(ui.say(["、", ", "]))) })) : locked ? ui.say(locked) : null;
       },
     });
   });

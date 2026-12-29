@@ -57,6 +57,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         signal: this.#opening.signal,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
+        ...(typeof this.registerPropertyType === "function" && { registerPropertyType: (name: string, kind: string) => this.registerPropertyType(name, kind) }),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
       if (this.#closing) {
