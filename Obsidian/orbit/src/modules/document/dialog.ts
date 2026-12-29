@@ -1,7 +1,7 @@
 import { checkName, createNote, nameProblems } from "../../contracts/document.ts";
 import { listDevices } from "../../contracts/identity.ts";
 import { files, Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, EditableWord, fill, h, mount, pair, PickerList, screens, sentence, state, TextField, toast, type Child, type PickerOption, type Words } from "../../ui/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, fill, h, mount, pair, Picker, screens, state, TextField, toast, type PickerOption, type Words } from "../../ui/index.ts";
 import { dirname } from "./paths.ts";
 
 const root: PickerOption = { id: "", label: ["仓库根目录", "Vault root"] };
@@ -22,7 +22,7 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
     const title = state(previous?.title ?? ""), path = state(previous?.path ?? folder);
     const authors = state<string[]>(team ? [...previous?.authors ?? []] : []);
     const folders = state<PickerOption[]>([root]), busy = state(false), kept = state(true);
-    const trouble = state<Words | null>(null), query = state("");
+    const trouble = state<Words | null>(null);
     const checked = answer<Of<typeof checkName.output>>(checkName, () => ({ title: title.value, path: path.value }));
     const devices = team && stay.may(listDevices).yes ? answer<Of<typeof listDevices.output>>(listDevices, {}) : null;
     const people = () => {
@@ -75,37 +75,22 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
       void submit(event);
     });
 
-    const word = (list: "folder" | "authors", label: Words, value: Words | undefined, missing: Words, options: PickerOption[] | (() => PickerOption[]), chosen: () => readonly string[], pick: (id: string) => void): Child => h(EditableWord, {
-      name: label, value, missing,
-      change: { slip: close => h(PickerList, { spec: {
-        label, kind: list === "authors" ? "people" : "generic", workspace: "personal", wakeableOnly: false, multiple: list === "authors", showSearch: true, inline: false, query,
-        options, selectedIds: chosen,
-        onSelect: ({ id }) => { pick(id); if (list === "folder") { query.value = ""; close(); } },
-        onClose: () => { query.value = ""; close(); },
-      } }) },
-    });
-    const place = () => {
-      const folder = word("folder", ["文件夹", "Folder"], path.value ? asWritten(path.value) : ["仓库根目录", "the vault itself"], root.label, folders.value, () => [path.value], id => { path.value = id; });
-      if (!team) return sentence(["放在 {folder}。", "It goes into {folder}."], { folder });
-      const names = authors.value, who = word("authors", ["合著者", "Co-authors"], names.length ? [names.join("、"), names.join(", ")] : undefined, ["没有", "nobody"], people, () => authors.value,
-        id => { authors.value = names.includes(id) ? names.filter(name => name !== id) : [...names, id]; });
-      return sentence(["放在 {folder}，合著者 {who}。", "It goes into {folder}, written with {who}."], { folder, who });
-    };
     const checkedNow = () => checked.ready.value ? checked.value.value : undefined;
     const naming = () => {
       const problem = checkedNow()?.problem;
-      return h(TextField, { label: ["笔记叫什么？", "What is the note called?"], value: title, size: "title", first: true, problem: title.value && problem ? pair(nameProblems[problem]) : undefined });
+      return h(TextField, { label: ["笔记标题", "Note title"], value: title, size: "title", first: true, problem: title.value && problem ? pair(nameProblems[problem]) : undefined });
     };
     const named = heading(naming);
 
     return () => {
-      const problem = checkedNow()?.problem;
+      const now = checkedNow(), problem = now?.problem, saved: Words = now?.path ? fill(["保存为“{path}”。", "Saved as “{path}”."], { path: now.path }) : ["笔记保存在这个文件夹中。", "The note is saved in this folder."];
       return [
         !named && naming(),
-        place(),
+        h(Picker, { label: ["文件夹", "Folder"], note: saved, place: "settings", options: folders.value, value: path, searchable: true, placeholder: root.label }),
+        team && h(Picker, { label: ["合著者", "Co-authors"], note: ["与你一起列为这篇笔记的作者。", "Listed with you as authors of this note."], place: "settings", options: people, kind: "people", multiple: true, selected: authors, searchable: true }),
         !kept.value && h(AlertBar, { tone: "warn", text: ["这台设备无法保留草稿。", "This device could not keep the draft."] }),
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
-        h(ActionRow, { label: create }, h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) })),
+        h(ActionRow, { label: create, end: h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) }) }),
       ];
     };
   });

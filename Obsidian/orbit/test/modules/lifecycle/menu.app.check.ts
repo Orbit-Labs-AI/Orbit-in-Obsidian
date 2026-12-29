@@ -59,7 +59,7 @@ try {
   await hand.press("what goes with it", "连同 1 个任务");
   await hand.until("linked task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("复核图表"));
   await hand.clickOn(".orbit-dialog label:has(input[type=checkbox])");
-  await hand.until("the line says that nothing goes along", () => document.querySelector(".orbit-dialog")?.textContent?.includes("不带任何内容"));
+  await hand.until("the line says that nothing goes along", () => document.querySelector(".orbit-dialog")?.textContent?.includes("不包含关联内容"));
   await hand.picture("delete");
   await hand.press("confirm deletion", "删除");
   await hand.until("note removed", () => !(window as any).app.vault.getFileByPath("Draft.md"));

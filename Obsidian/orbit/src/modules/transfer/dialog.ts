@@ -17,30 +17,30 @@ const editions: Record<LegacyEdition, Words> = {
 };
 const says = {
   asleep: {
-    title: ["换到新版 Orbit", "Move to the new Orbit"], act: ["换过去", "Switch"], leave: ["以后再说", "Later"],
-    now: ["旧插件照常工作，按下之前什么都不会变。", "Your old plugins work as before. Nothing changes until you press."],
-    then: ["换过去时，旧插件会关闭，但仍保留安装，Obsidian 会重新加载一次。旧文件和快捷键都不动，随时可以换回来。", "When you switch, the old plugins are turned off but stay installed, and Obsidian reloads once. Old files and shortcuts stay as they are, and you can go back at any time."],
-    settings: ["新版第一次运行时会读取旧设置和草稿，暂时用不上的留在原处。", "On its first start the new Orbit reads the old settings and drafts. What it cannot use yet stays where it is."],
+    title: ["切换到新版 Orbit", "Switch to the new Orbit"], act: ["切换", "Switch"], leave: ["稍后", "Later"],
+    now: ["旧版插件目前照常运行。确认切换之前，不会有任何更改。", "Your old plugins keep running. Nothing changes until you switch."],
+    then: ["切换后，旧版插件将停用但保留安装，Obsidian 会重新加载一次。旧版文件和快捷键保持不变，可以随时切换回旧版。", "Switching turns the old plugins off but keeps them installed, and reloads Obsidian once. Old files and shortcuts stay as they are, and you can switch back at any time."],
+    settings: ["新版首次运行时会读取旧版的设置和草稿，暂不支持的设置保留在原处。", "On its first start the new Orbit reads the old settings and drafts. Settings it does not support yet stay where they are."],
   },
   awake: {
-    title: ["换回旧版插件", "Go back to the old plugins"], act: ["换回去", "Go back"], leave: ["继续用新版", "Stay with the new one"],
-    now: ["你正在用新版 Orbit。旧插件已关闭，仍保留安装。", "You are using the new Orbit. The old plugins are off and still installed."],
-    then: ["换回去时，新版会关闭，旧插件重新打开，Obsidian 会重新加载一次。在新版里写的内容都留着，再换过来时还在。", "When you go back, the new Orbit is turned off and the old plugins on, and Obsidian reloads once. What you wrote in the new Orbit is kept for your return."],
-    settings: ["旧设置和草稿还在原处，换回去就能接着用。", "The old settings and drafts are still in their place and work again when you go back."],
+    title: ["切换回旧版插件", "Switch back to the old plugins"], act: ["切换回旧版", "Switch back"], leave: ["继续使用新版", "Keep the new Orbit"],
+    now: ["当前使用的是新版 Orbit。旧版插件已停用，仍保留安装。", "You are using the new Orbit. The old plugins are turned off and still installed."],
+    then: ["切换后，新版将停用，旧版插件重新启用，Obsidian 会重新加载一次。新版中的内容会保留，再次切换时仍可使用。", "Switching back turns the new Orbit off and the old plugins on, and reloads Obsidian once. What you created in the new Orbit is kept for when you return."],
+    settings: ["旧版的设置和草稿仍在原处，切换回旧版后可以继续使用。", "The old settings and drafts are still in place and work again after you switch back."],
   },
 } as const satisfies Record<string, Record<string, Words>>;
 const words = {
-  notYet: ["现在还不能换。{why}", "You cannot switch yet. {why}"], look: ["再看一次", "Look again"], checking: ["正在检查这台设备", "Checking this device"],
-  unsynced: ["新版还没有接管同步，这里的改动暂时不会传到其他设备。", "The new Orbit does not sync yet, so changes made here do not reach your other devices for now."],
-  unreadable: ["无法读取或保存设置。请检查磁盘空间和文件权限，然后再试一次。", "Settings could not be read or saved. Check disk space and file permissions, then try again."],
-  retired: ["旧版 0.0.1 的内容不能带过来。", "The old version 0.0.1 cannot be brought over."],
-  moved: ["插件列表刚刚变了，请重新加载 Obsidian。", "The list of plugins has just changed. Reload Obsidian."],
-  details: ["换之前可以了解的", "Good to know before you switch"], shortcuts: ["{count}要重新设置", "{count} to set again"],
-  switches: ["旧插件的开关在 Obsidian 设置的“第三方插件”里。", "The old plugins have their switches in Obsidian's settings, under Community plugins."],
-  travels: ["其他设备会跟着换", "Your other devices switch too"],
+  notYet: ["暂时无法切换。{why}", "Switching is not possible yet. {why}"], look: ["重新检查", "Check again"], checking: ["正在检查此设备", "Checking this device"],
+  unsynced: ["新版尚未接管同步，此设备上的更改暂时不会同步到其他设备。", "The new Orbit does not handle sync yet. Changes on this device do not reach your other devices for now."],
+  unreadable: ["无法读取或保存设置。请检查磁盘空间和文件权限后重试。", "Settings could not be read or saved. Check disk space and file permissions, then try again."],
+  retired: ["不支持从 0.0.1 版迁移。", "Version 0.0.1 cannot be migrated."],
+  moved: ["插件列表已变化，请重新加载 Obsidian。", "The plugin list has changed. Reload Obsidian."],
+  details: ["切换说明", "About switching"], shortcuts: ["{count}需要重新设置", "{count} to set again"],
+  switches: ["旧版插件可在 Obsidian 设置的“第三方插件”中启用或停用。", "The old plugins can be turned on and off under Community plugins in Obsidian's settings."],
+  travels: ["其他设备会同时切换", "Other devices switch too"],
   list: [
-    "这台设备开关了哪些插件，会经 {ways} 传到其他设备，让那里也跟着切换。如果只想在这台设备上换，请不要把插件列表提交到团队仓库，并在 Obsidian Sync 里关闭“已启用的社区插件列表”。",
-    "Which plugins are on here travels through {ways} and would switch your other devices too. To switch only this one, keep the list out of shared commits and turn off Active community plugin list in Obsidian Sync.",
+    "已启用插件的列表会通过 {ways} 同步到其他设备，其他设备也会随之切换。如果只切换此设备，请勿将插件列表提交到团队仓库，并在 Obsidian Sync 中关闭“已启用的社区插件列表”。",
+    "The list of active plugins travels through {ways}, so your other devices switch too. To switch only this device, keep the list out of shared commits and turn off Active community plugin list in Obsidian Sync.",
   ],
 } as const satisfies Record<string, Words>;
 

@@ -87,7 +87,7 @@ try {
     button?.click();
     return !!button;
   }, [label], { timeout: 8000, interval: 100, label });
-  const close = () => press("^(Later|以后再说|Stay with the new one|继续用新版)$");
+  const close = () => press("^(Later|稍后|Keep the new Orbit|继续使用新版)$");
   const proof = () => host.eval(() => {
     const orbit = (window as any).app.plugins.plugins.orbit;
     const yes = () => true;
@@ -105,7 +105,7 @@ try {
   await open();
   await host.waitFor(() => /not both ready|尚未全部就绪|not finished saving|尚未保存/.test(document.body.innerText), [], { timeout: 6000, label: "preview refusal" });
   console.log("closed", await dialog());
-  assert.equal(await host.eval(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(b => /^(Switch|换过去)$/.test(b.innerText.trim()))), false);
+  assert.equal(await host.eval(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(b => /^(Switch|切换)$/.test(b.innerText.trim()))), false);
   await close();
   await host.waitFor(async () => {
     const vault = (window as any).app.vault;
@@ -123,7 +123,7 @@ try {
       const shot = [edition, phase, dark ? "dark" : "light", width].join("-");
       assert.ok(await host.screenshot(shot), shot);
       if (phase === "back") assert.ok(await host.eval(() => {
-        const b = [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(b => /^(Go back|换回去)$/.test(b.innerText));
+        const b = [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(b => /^(Switch back|切换回旧版)$/.test(b.innerText));
         const box = b?.getBoundingClientRect();
         return !!box && box.bottom <= innerHeight && box.right <= innerWidth && box.left >= 0 && box.top >= 0;
       }));
@@ -177,7 +177,7 @@ try {
         };
       }, when);
       await open();
-      await press("^(Switch|换过去)$");
+      await press("^(Switch|切换)$");
       await host.waitFor(() => !!(window as any).__orbitCut, [], { timeout: 8000, interval: 25, label: "suspended at " + when });
       process.kill(host.pid, "SIGKILL");
       const beforeRelaunch = await list();
@@ -199,7 +199,7 @@ try {
       await proof();
       await settled();
       await open();
-      await press("^(Switch|换过去)$");
+      await press("^(Switch|切换)$");
     }
     await host.waitFor(() => !!(window as any).app?.plugins?.plugins.orbit?.running, [], { timeout: 18_000, interval: 100, label: "awake after the reload" });
     const awake = await state();
@@ -271,7 +271,7 @@ try {
     } else {
       await open();
       if (scenario.endsWith("week")) await screen("back");
-      await press("^(Go back|换回去)$");
+      await press("^(Switch back|切换回旧版)$");
       await host.waitFor((ids: string[]) => {
         const a = (window as any).app;
         return ids.every(id => a?.plugins?.plugins?.[id]?._loaded) && !a.plugins.plugins.orbit;
