@@ -23,9 +23,32 @@ async function start(modules: readonly kernel.Module[], idle: readonly string[] 
     return orbit;
   };
   await open();
-  const run = (bounds: Bounds = yes, stop = new AbortController()) => context.use(agentEntry).open({ from: device.orbit.me, agent, bounds, signal: stop.signal });
-  return { world, device, open, run };
+  const run = (bounds: Bounds = yes, stop = new AbortController(), at?: "own-chat") =>
+    context.use(agentEntry).open({ from: device.orbit.me, agent, bounds, signal: stop.signal, ...(at && { answer: { at } }) });
+  return { world, device, open, run, entry: context.use(agentEntry) };
 }
+
+test("a run rechecks comment visibility after the rule commits, before the next frame", { tags: ["ops.check-access"] }, async t => {
+  let rule = "";
+  const of = contract({ id: "access", name: words("access"), reads: [notes], guards: true });
+  const access = drive(of, context => ({ guard: {
+    may: yes,
+    sees: (by: kernel.By, table: kernel.AnyCollection) =>
+      table !== comments || !by.agent || context.get(notes, rule)?.title === "visible",
+  } }));
+  const comment = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
+  const { world, device, run, entry } = await start([deskModule, access, comment]);
+  t.after(() => device.close());
+  const { me } = device.orbit, speaker = run();
+  rule = (await world.finish(me.call(add, { title: "visible" }))).out.id;
+  const { out: { comment: key } } = await world.finish(me.call(createComment, { on: { item: "file:k7m2q9xd4p" }, text: "Please check" }));
+  const revision = me.get(comments, key)!.$.revision;
+  assert.equal(entry.get(speaker, comments, key)?.$.revision, revision);
+  await world.finish(me.call(rename, { id: rule, title: "hidden" }).then(() => {
+    assert.equal(entry.get(speaker, comments, key), undefined);
+    assert.equal(me.get(comments, key)?.$.revision, revision);
+  }));
+});
 
 test("a run whose limits name one operation can carry out that operation", { tags: ["ops.check-access"] }, async () => {
   const comment = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
@@ -107,7 +130,8 @@ test("a private word cannot wait in a device record for the agent's next run", {
   const { world, device, run } = await start([deskModule, slips]), { me, store } = device.orbit;
   const { out: { id } } = await world.finish(me.call(add, { title: "secret" })), row = me.get(notes, id)!;
   store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
-  const first = run(), { out: title } = await world.finish(first.call(read, { id }));
+  const first = run(yes, new AbortController(), "own-chat"), { out: title } = await world.finish(first.call(read, { id }));
+  assert.equal(title, "secret");
   const kept = await world.finish(first.call(save, { id: "slip", title })).then(() => true, () => false);
   const second = run();
   if (kept) await world.finish(second.call(add, { title: (await world.finish(second.call(read, { id: "slip" }))).out }));

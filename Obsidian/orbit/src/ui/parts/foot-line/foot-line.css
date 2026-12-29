@@ -5,6 +5,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: 4px 12px;
     box-sizing: content-box;
     min-block-size: var(--orbit-target);
     padding-block: 6px 32px;
@@ -12,6 +13,11 @@
     background: var(--orbit-ground);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
+  }
+
+  .orbit-foot-line > .orbit-button {
+    flex: none;
+    white-space: nowrap;
   }
 
   @media (hover: none) {

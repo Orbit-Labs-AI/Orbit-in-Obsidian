@@ -18,7 +18,7 @@ for (const { name, text, ...expected } of examples) {
   })
 }
 
-test("a quoted unfinished fence includes unmarked prose, but a blank or a new task closes the quote", { tags: ["docmodel.block-parse"] }, () => {
+test("a quoted unfinished fence includes unmarked prose, but a blank or a new task closes the quote", () => {
   const base = "> ~~~js\n> let n = 1;\n"
   const prose = "今年预算净利润"
   const tree = parse(base + prose)
@@ -29,7 +29,7 @@ test("a quoted unfinished fence includes unmarked prose, but a blank or a new ta
   assert.equal(parse(base + "- [ ] " + prose).roots[1]?.kind, "list")
 })
 
-test("a closing comment occupies only its own characters on a shared line", { tags: ["docmodel.block-parse"] }, () => {
+test("a closing comment occupies only its own characters on a shared line", () => {
   const text = "%%\r\nsecret\r\n%% - [ ] visible [[Note]]"
   const tree = parse(text)
   const [comment, list] = tree.roots
@@ -46,7 +46,7 @@ test("a closing comment occupies only its own characters on a shared line", { ta
   assert.equal(changed.issues[0]?.kind, "unclosed-comment")
 })
 
-test("a setext heading owns its underline; title markers keep their raw offsets", { tags: ["docmodel.block-parse"] }, () => {
+test("a setext heading owns its underline; title markers keep their raw offsets", () => {
   const text = "Title ^id\r\n===\r\n\r\nbody"
   const tree = parse(text)
   const [heading] = tree.roots
@@ -58,7 +58,7 @@ test("a setext heading owns its underline; title markers keep their raw offsets"
   assert.equal(tree.plainText(heading), "Title")
 })
 
-test("a reference links to a multiline definition without reparsing its value", { tags: ["docmodel.block-parse"] }, () => {
+test("a reference links to a multiline definition without reparsing its value", () => {
   const text = '[r]:\n <path here>\n "the title"\n\nGo [r] or [via][r]'
   const tree = parse(text)
   const [def, paragraph] = tree.roots
@@ -73,7 +73,7 @@ test("a reference links to a multiline definition without reparsing its value", 
 const find = <K extends Block["kind"]>(tree: MarkdownTree, kind: K) =>
   [...tree.blocks()].filter((block): block is Block & { kind: K } => block.kind === kind)
 
-test("raw line endings, BOM, properties, and top-level key spans survive mixed input", { tags: ["docmodel.block-parse"] }, () => {
+test("raw line endings, BOM, properties, and top-level key spans survive mixed input", () => {
   const text = '\ufeff---\r\na: x\n键: |\r\n  b: c\n"my:key": 2\rlist:\n- a\n- b\r\n---  \t\r# 👩‍👩‍👧 𠮷\n'
   const tree = parse(text)
   assert.ok(tree.properties)
@@ -94,7 +94,7 @@ test("raw line endings, BOM, properties, and top-level key spans survive mixed i
   assert.equal(tree.source(tree.roots[1]!), "# 👩‍👩‍👧 𠮷")
 })
 
-test("frontmatter-end: three closing dashes accept trailing space and tabs, but no text", { tags: ["docmodel.block-parse"] }, () => {
+test("frontmatter-end: three closing dashes accept trailing space and tabs, but no text", () => {
   for (const end of ["---", "--- ", "---  \t"])
     for (const eol of ["\n", "\r\n"]) {
       const text = ["---", "Author:", "  - alice", "Owner: alice", end, "Plan", ""].join(eol)
@@ -105,7 +105,7 @@ test("frontmatter-end: three closing dashes accept trailing space and tabs, but 
   for (const closer of ["--- Plan", "..."]) assert.equal(parse("---\na: b\n" + closer).properties, null)
 })
 
-test("a nested block that starts on a tabbed continuation keeps that tab for reinsertion", { tags: ["docmodel.block-parse"] }, () => {
+test("a nested block that starts on a tabbed continuation keeps that tab for reinsertion", () => {
   const raw = "- first\n\t- child\n\t  continued\n\t- sibling"
   const tree = parse(raw)
   const [, child, other] = find(tree, "item")
@@ -116,7 +116,7 @@ test("a nested block that starts on a tabbed continuation keeps that tab for rei
   assert.equal(tree.prefix(child.children[0]!), "\t  ")
 })
 
-test("nested blocks retain a continuation prefix, source, parent and ordinal", { tags: ["docmodel.block-parse"] }, () => {
+test("nested blocks retain a continuation prefix, source, parent and ordinal", () => {
   const raw = "> [!Note]- Title\r\n> 1. [x] first\n>    more\r\n>    - [/] nested\n>    - [ ] last\n\nend"
   const tree = parse(raw)
   const [callout] = tree.roots
@@ -138,7 +138,7 @@ test("nested blocks retain a continuation prefix, source, parent and ordinal", {
   assert.ok(tree.blockAt(raw.indexOf("\n\n") + 1) === null)
 })
 
-test("structure-parser: list headings work in both forms; sections stop at their own container", { tags: ["docmodel.block-parse"] }, () => {
+test("structure-parser: list headings work in both forms; sections stop at their own container", () => {
   for (const [text, title] of [
     ["1. 准备环境\n\n   ### 说明\n\n   先装好依赖。\n\n2. 运行\n", "说明"],
     ["- 第一点\n  ## 小标题\n  内容\n", "小标题"],
@@ -157,7 +157,7 @@ test("structure-parser: list headings work in both forms; sections stop at their
   assert.equal(tree.section(find(tree, "heading")[0]!).to, text.indexOf("\n# C"))
 })
 
-test("markdown: keep escaped and code pipes in cells and keep following code out of prose", { tags: ["docmodel.block-parse"] }, () => {
+test("markdown: keep escaped and code pipes in cells and keep following code out of prose", () => {
   const text = "| a \\| b | `c|d` | e |\n| :- | :-: | -: |\n| 1 | 2 | 3 |\n\n^tbl\n\nIntro\n```js one\nexample\n```"
   const tree = parse(text)
   const [table, paragraph, code] = tree.roots
@@ -176,7 +176,7 @@ test("markdown: keep escaped and code pipes in cells and keep following code out
   assert.deepEqual([code.kind, code.fence, code.info, code.closed], ["code", "```", "js one", true])
 })
 
-test("personal task headers name the next item, not the preceding heading or end marker", { tags: ["docmodel.block-parse"] }, () => {
+test("personal task headers name the next item, not the preceding heading or end marker", () => {
   const raw =
     '## 待处理\n<!-- orbit-task:{"id":"abc","nested":{"n":1}} -->\n- [ ] Work ^orbit-abc\n\n<!-- orbit-content:begin -->\ntext\n<!-- orbit-content:end -->\n<!-- orbit-task:end abc -->'
   const tree = parse(raw)
@@ -192,7 +192,7 @@ test("personal task headers name the next item, not the preceding heading or end
   assert.equal([...tree.blocks()].flatMap((b) => tree.marks(b)).length, 2)
 })
 
-test("collab-markdown: dev.23 container markers name the nearest quote, and table markers stay with the table", { tags: ["docmodel.block-parse"] }, () => {
+test("collab-markdown: dev.23 container markers name the nearest quote, and table markers stay with the table", () => {
   const raw =
     "> [!note] Outer\n> > Plan <!-- orbit-container-id:inside -->\n>\n> more <!-- orbit-container-id:outside -->\n\n- [ ] Plan\n\n  | a | b |\n  | - | - |\n  | 1 | 2 |\n\n  <!-- orbit-id:table -->"
   const tree = parse(raw)
@@ -206,7 +206,7 @@ test("collab-markdown: dev.23 container markers name the nearest quote, and tabl
   assert.equal(raw.slice(mark.from, mark.to), "<!-- orbit-container-id:inside -->")
 })
 
-test("collab-markdown: marks identify the intended occurrence, never examples", { tags: ["docmodel.block-parse"] }, () => {
+test("collab-markdown: marks identify the intended occurrence, never examples", () => {
   const text =
     '# H\n<!-- orbit-id:heading -->\n\n- [ ] todo <!-- orbit-task:{"a":1} --> ^id\n  - child ^child\n\n^all\n\nother ^id\n\n~~~\n<!-- orbit-id:wrong -->\n^child'
   const tree = parse(text)
@@ -241,7 +241,7 @@ test("collab-markdown: marks identify the intended occurrence, never examples", 
   }
 })
 
-test("code-in-lists: tabbed examples do not introduce another item or a live link", { tags: ["docmodel.block-parse"] }, () => {
+test("code-in-lists: tabbed examples do not introduce another item or a live link", () => {
   for (const [prefix, indent, next] of [
     ["- ", "\t", "- "],
     ["1. ", "\t", "2. "],
@@ -270,7 +270,7 @@ test("code-in-lists: tabbed examples do not introduce another item or a live lin
   }
 })
 
-test("unchanged occurrences keep distinct identities at shifted positions without mutating snapshots", { tags: ["docmodel.block-parse"] }, () => {
+test("unchanged occurrences keep distinct identities at shifted positions without mutating snapshots", () => {
   const tree = parse("same\n\n- a\n- b\n- c\n\nsame")
   const items = find(tree, "item")
   const [a, , b] = tree.roots
@@ -285,4 +285,44 @@ test("unchanged occurrences keep distinct identities at shifted positions withou
   assert.equal(tree.locate(b).line, 6)
   assert.equal(next.locate(b).line, 8)
   assert.throws(() => next.locate(items[1]!), RangeError)
+})
+
+test("comment and math block openers reject extra delimiters on the first line and match Obsidian 1.16.2 on mid-paragraph openers", () => {
+  const htmlMid = parse("Hello <!--\n- [ ] hidden\n-->\n- [ ] visible")
+  assert.deepEqual(
+    find(htmlMid, "item").map((item) => htmlMid.plainText(item)),
+    ["hidden\n-->", "visible"],
+  )
+  const pctMid = parse("Hello %%\n- [ ] hidden\n%%\n- [ ] visible")
+  assert.deepEqual(
+    find(pctMid, "item").map((item) => pctMid.plainText(item)),
+    ["hidden"],
+  )
+  assert.equal(pctMid.roots.at(-1)?.kind, "comment")
+  assert.equal(pctMid.issues[0]?.kind, "unclosed-comment")
+
+  const pctExtra = parse("%% 50%\n- [ ] a\n%%\n- [ ] b")
+  assert.deepEqual(
+    find(pctExtra, "item").map((item) => pctExtra.plainText(item)),
+    ["a"],
+  )
+  const pctTriple = parse("%%%\n- [ ] a\n%%\n- [ ] b")
+  assert.deepEqual(
+    find(pctTriple, "item").map((item) => pctTriple.plainText(item)),
+    ["a"],
+  )
+
+  const mathExtra = parse("$$ 5$\n- [ ] a\n$$\n- [ ] b")
+  assert.deepEqual(
+    find(mathExtra, "item").map((item) => mathExtra.plainText(item)),
+    ["a\n$$", "b"],
+  )
+  const mathShortClose = parse("$$$\n- [ ] a\n$$\n- [ ] b")
+  assert.deepEqual(find(mathShortClose, "item"), [])
+  assert.equal(mathShortClose.issues[0]?.kind, "unclosed-formula")
+  const mathExactClose = parse("$$$\n- [ ] a\n$$$\n- [ ] b")
+  assert.deepEqual(
+    find(mathExactClose, "item").map((item) => mathExactClose.plainText(item)),
+    ["b"],
+  )
 })

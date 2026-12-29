@@ -1,0 +1,113 @@
+@layer orbit.parts {
+  .orbit-dialog-body:has(.orbit-export-look),
+  .orbit-dialog-text:has(> .orbit-export-look) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .orbit-dialog-text:has(> .orbit-export-look) {
+    flex: 1 1 auto;
+    min-block-size: 0;
+  }
+
+  /* What the choices below it leave of the window; the pages scroll in it. */
+  .orbit-export-look {
+    flex: 1 1 560px;
+    min-block-size: 240px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin-inline: -12px;
+    padding: 4px 12px 16px;
+  }
+
+  .orbit-failed-state ~ .orbit-export-look {
+    display: none;
+  }
+
+  .orbit-export-page,
+  .orbit-export-sheet,
+  .orbit-export-look:empty::before {
+    background: white;
+    color: black;
+    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
+  }
+
+  .orbit-export-look:empty::before {
+    content: "";
+    display: block;
+    aspect-ratio: 210 / 297;
+  }
+
+  .orbit-export-page {
+    position: relative;
+    inline-size: 100%;
+    margin: 0 auto 36px;
+    cursor: pointer;
+  }
+
+  .orbit-export-page > canvas {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  .orbit-export-page[data-left-out] > canvas {
+    opacity: 0.3;
+  }
+
+  .orbit-export-number {
+    position: absolute;
+    inset-block-start: calc(100% + 6px);
+    inset-inline: 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .orbit-export-sheet {
+    aspect-ratio: 210 / 297;
+    padding: 48px clamp(20px, 10%, 72px);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
+  .orbit-export-sheet :is(p, ul, ol, table, blockquote, pre, div) {
+    margin-block: 0 0.7em;
+  }
+
+  .orbit-export-sheet [data-level] {
+    margin-block: 1em 0.5em;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .orbit-export-sheet :is(b, th) { font-weight: 600; }
+  .orbit-export-sheet i { font-style: italic; }
+  .orbit-export-sheet u { text-decoration: underline; }
+  .orbit-export-sheet s { text-decoration: line-through; }
+  .orbit-export-sheet mark { background: yellow; }
+  .orbit-export-sheet code { font-family: var(--font-monospace); }
+  .orbit-export-sheet :is(sup, sub) { font-size: 0.75em; }
+  .orbit-export-sheet sup { vertical-align: super; }
+  .orbit-export-sheet sub { vertical-align: sub; }
+  .orbit-export-sheet :is(ul, ol) { padding-inline-start: 1.6em; }
+  .orbit-export-sheet ul { list-style: disc; }
+  .orbit-export-sheet ol { list-style: decimal; }
+  .orbit-export-sheet li { display: list-item; }
+  .orbit-export-sheet li[data-task] { list-style: none; margin-inline-start: -1.2em; }
+  .orbit-export-sheet blockquote { padding-inline-start: 1em; border-inline-start: 1px solid currentcolor; }
+  .orbit-export-sheet :is(pre, [data-box]) { padding: 10px 14px; white-space: pre-wrap; }
+  .orbit-export-sheet [data-box] { white-space: normal; }
+  .orbit-export-sheet table { inline-size: 100%; border-collapse: collapse; }
+  .orbit-export-sheet :is(th, td) { padding: 4px 8px; border: 1px solid color-mix(in srgb, currentcolor 25%, transparent); vertical-align: top; text-align: start; }
+  .orbit-export-sheet img { max-inline-size: 100%; block-size: auto; }
+  .orbit-export-sheet hr { block-size: 1px; margin-block: 1.4em; background: color-mix(in srgb, currentcolor 30%, transparent); }
+
+  @container orbit (inline-size < 860px) {
+    .orbit-export-look {
+      flex: none;
+      max-block-size: 44dvh;
+    }
+  }
+}

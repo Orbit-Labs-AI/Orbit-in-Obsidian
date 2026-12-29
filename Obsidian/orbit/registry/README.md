@@ -10,8 +10,13 @@ This folder holds the repository-owned data for `npm run check:registry`:
 - `released-team.txt` and `released-personal.txt`: frozen released 9-kind keys from the previous Team (504) and Personal (285) editions.
 - `old/<module>.jsonl`: per-module origin mappings and retirement entries split from staging merge rows, sorted by `old` key so parallel module branches do not conflict.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
+- `asks.ts`: single list of gated operations (`agent: "never"`, `agent: "asks"`, `shown: true`) and confirmation uses (`stays` with the rule that allows each, and `goes` by zone which may only shrink), verified by `test/registry/asks.test.ts`.
 
 Product feature lists live beside each module at `Obsidian/orbit/src/modules/<module>/features.ts`. Contracts at `src/contracts/<module>.ts`, `src/modules/<module>/contract.ts`, or `src/kernel/own.ts` may also export `retired: readonly { key: OldKey; why: string }[]` for retired released keys.
+
+## Platform coverage (`platforms`)
+
+Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is for builders: nothing in `src/` imports `features.ts`, so neither reaches `main.js`.
 
 ## Importing the next finished module list
 

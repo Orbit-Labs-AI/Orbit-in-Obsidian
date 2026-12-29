@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { App } from "obsidian";
 import { createLeavingController, createObsidianSurroundings, probeBorrowed } from "../../../src/platform/services/index.ts";
 import type { Surroundings } from "../../../src/contracts/services.ts";
 import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
@@ -14,6 +15,7 @@ test("surroundings tracks all fields through one source and emits only on real c
     signal: stop.signal,
   });
 
+  assert.equal(env.service.form, "computer");
   assert.equal(env.service.dark, false);
   assert.equal(env.service.language, "zh");
   assert.equal(env.update({ dark: false }), false);
@@ -28,9 +30,10 @@ test("surroundings tracks all fields through one source and emits only on real c
   assert.equal(env.service.carrier, "obsidian-sync");
   assert.equal(seen.length, 2);
 
-  env.update({ fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
+  env.update({ form: "tablet", fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
   assert.equal(seen.length, 3);
   assert.deepEqual(seen[2], {
+    form: "tablet",
     language: "en",
     dark: true,
     fontSize: 18,
@@ -39,6 +42,23 @@ test("surroundings tracks all fields through one source and emits only on real c
     online: false,
     carrier: "obsidian-sync",
   });
+  stop.abort();
+});
+
+test("Obsidian Sync carries a vault only when it is connected to one, not because it is switched on", { tags: ["sync.method-choice"] }, () => {
+  const { clock } = new Device(new World(11), []), stop = new AbortController();
+  const carrier = (instance?: object) => {
+    const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
+    return createObsidianSurroundings({ app, clock, form: "computer", borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
+  };
+  const instance = { initialized: true, vaultId: "remote" as string | null, getRemoteVaultId(): string | null { return this.vaultId; } };
+  assert.deepEqual([undefined, { ...instance, initialized: false }, instance, { ...instance, getRemoteVaultId: () => "other" }, { ...instance, vaultId: null }].map(carrier),
+    ["git", "git", "obsidian-sync", "git", "git"]);
+  const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
+  const { service } = createObsidianSurroundings({ app, clock, form: "phone", borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
+  assert.equal(service.carrier, "obsidian-sync");
+  instance.vaultId = null;
+  assert.equal(service.carrier, null, "Obsidian says nothing on disconnect; whoever asks gets what holds now");
   stop.abort();
 });
 
@@ -90,6 +110,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   const borrowed = probeBorrowed(fakeApp, { desktop: true });
   const ctrl = createObsidianSurroundings({
     app: fakeApp as any,
+    form: "computer",
     clock: device.clock,
     borrowed,
     emit: (_sig, snap) => emitted.push(snap),
@@ -97,6 +118,14 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
     detectGit: () => true,
   });
 
+  assert.equal(ctrl.service.form, "computer");
+  assert.equal(ctrl.service.carrier, "git");
+  const plugin = fakeApp.internalPlugins.plugins.sync;
+  plugin.enabled = true;
+  assert.equal(ctrl.service.carrier, "git");
+  Object.assign(plugin, { instance: { initialized: true, vaultId: "test", getRemoteVaultId: () => "test" } });
+  assert.equal(ctrl.service.carrier, "obsidian-sync");
+  plugin.enabled = false;
   assert.equal(ctrl.service.carrier, "git");
   assert.equal(ctrl.service.fontSize, 17);
   assert.equal(ctrl.service.reducedMotion, false);

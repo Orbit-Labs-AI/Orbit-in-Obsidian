@@ -1,7 +1,8 @@
-import { createProject, noPerson, noProject, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities, people } from "../../shared/held.ts";
+import { oldProjects } from "./old/import.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -58,10 +59,11 @@ export default implement(projectModule, context => {
     return row;
   }
 
-  return { operations: {
-    createProject(tx, { name, again, note, files }) {
+  return { gives: { "project.old": oldProjects(context) }, operations: {
+    importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
+    createProject(tx, { name, again, about, note, files }) {
       checkName(tx, name, undefined, again);
-      return { project: tx.create(projects, { name: name.trim(), note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
+      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
@@ -98,7 +100,7 @@ export default implement(projectModule, context => {
       else tx.change(projects, project, { archived: false });
       return { project };
     },
-    getProject({ project }, eye) {
+    async getProject({ project }, eye) {
       const row = eye.get(projects, project);
       if (!row) throw missing();
       const { $, ...fields } = row;
@@ -107,7 +109,7 @@ export default implement(projectModule, context => {
         return stamp ? who(id, stamp) ?? [] : [];
       });
       return {
-        ...fields, revision: $.revision, members, lead: solo ? null : lead(eye, row),
+        ...fields, about: (await eye.text(projects, project, "about")).text, folders: Object.values(row.folders).sort(), revision: $.revision, members, lead: solo ? null : lead(eye, row),
         note: noteOf(eye, row), files: row.files.filter(id => eye.nameOf(id) !== id),
       };
     },

@@ -7,6 +7,9 @@ import { pastFirstPage } from "../../e2e/hand.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
 const OTHER_PATH = "Notes/Tide.md";
+const PRIVATE_PATH = "Notes/Private/Chart.md";
+const PRIVATE_TEXT = "Chart readings for my diary";
+const PRIVATE_REPLY = "Review at low tide";
 const NOTE_BODY = "# Harbour Fees\n\nSynthetic harbour note for comment wiring verification.\n\nSecond paragraph for selection check.\n";
 const OTHER_BODY = "# Tide Table\n\nSynthetic second note.\n";
 const COMMENT_TEXT = "The **fee** is 40 crowns — ask @harbour-master";
@@ -60,7 +63,7 @@ async function readDialog(session: OrbitAppSession): Promise<DialogSnapshot> {
     if (!box) {
       return {
         open: false,
-        text: "",
+        text: [...document.querySelectorAll(".notice, .orbit-toast-card")].map(node => node.textContent).join(" "),
         entries: 0,
         strong: [],
         em: [],
@@ -110,12 +113,13 @@ async function waitDialog(
   predicate: (snap: DialogSnapshot) => boolean,
   timeoutMs = 10_000,
 ): Promise<DialogSnapshot> {
-  let latest = await readDialog(session);
+  let latest = await readDialog(session), notice = "";
   for (const end = Date.now() + timeoutMs; !predicate(latest) && Date.now() < end; ) {
+    if (!latest.open && latest.text) notice = latest.text;
     await sleep(60);
     latest = await readDialog(session);
   }
-  assert.ok(predicate(latest), label + ": " + JSON.stringify(latest));
+  assert.ok(predicate(latest), label + ": " + JSON.stringify({ ...latest, notice }));
   return latest;
 }
 
@@ -206,27 +210,25 @@ async function waitOrbitReady(session: OrbitAppSession): Promise<{ readonly pers
 
 async function openNoteAndRunCommand(session: OrbitAppSession, path: string): Promise<void> {
   await session.host.eval(async (targetPath: string) => {
-    const w = globalThis as unknown as {
-      app: {
-        workspace: { openLinkText(link: string, src: string, newLeaf: boolean): Promise<void> };
-        commands: { executeCommandById(id: string): boolean };
-      };
-    };
-    await w.app.workspace.openLinkText(targetPath, "", false);
-    await new Promise(r => setTimeout(r, 150));
-    const ran = w.app.commands.executeCommandById("orbit:comment.open-new");
-    if (!ran) throw new Error("Failed to run orbit:comment.open-new");
+    await (globalThis as any).app.workspace.openLinkText(targetPath, "", false);
   }, path);
+  await session.host.waitFor((targetPath: string) => {
+    const { workspace, commands } = (globalThis as any).app;
+    return workspace.getActiveFile()?.path === targetPath && !!commands.commands["orbit:comment.open-new"];
+  }, [path], { timeout: 10_000, interval: 50, label: "active note and comment command" });
+  const ran = await session.host.eval(() => (globalThis as any).app.commands.executeCommandById("orbit:comment.open-new"));
+  assert.ok(ran, "Failed to run orbit:comment.open-new");
 }
 
 export async function runCommentWireAppCheck() {
-  const shotsDir = process.env["ORBIT_WIRE_SHOTS"]?.trim() || undefined;
+  const shotsDir = process.env.ORBIT_APP_PICTURES ?? (process.env["ORBIT_WIRE_SHOTS"]?.trim() || undefined);
   const session = await openOrbitApp({
     name: "comment-wire",
     deadlineMs: 180_000,
     seedFiles: {
       [NOTE_PATH]: NOTE_BODY,
       [OTHER_PATH]: OTHER_BODY,
+      [PRIVATE_PATH]: "# Chart\n",
     },
   });
 
@@ -246,6 +248,20 @@ export async function runCommentWireAppCheck() {
     assert.deepEqual(inspect1.consoleErrors, [], "no console errors on initial load");
 
     const hostInfo1 = await waitOrbitReady(session);
+
+    await openNoteAndRunCommand(session, PRIVATE_PATH);
+    const local = await waitDialog(session, "private composer", snap => snap.open && snap.hasComposer && snap.focused);
+    assert.match(local.text, /kept with your private notes|和你的私密笔记保存在一起/);
+    await session.host.type(PRIVATE_TEXT);
+    await sendModEnter(session);
+    await waitDialog(session, "private discussion", snap => snap.entries === 1 && snap.text.includes(PRIVATE_TEXT));
+    await focusDialogComposer(session);
+    await session.host.type(PRIVATE_REPLY);
+    await sendModEnter(session);
+    await waitDialog(session, "private reply", snap => snap.entries === 2 && snap.text.includes(PRIVATE_REPLY) && snap.draft === "");
+    await captureShot(session, shotsDir, "private-reply");
+    await session.host.key("Escape", "Escape", 27);
+    await waitDialog(session, "close private discussion", snap => !snap.open);
 
     await openNoteAndRunCommand(session, NOTE_PATH);
     const opened = await waitDialog(session, "open-new dialog ready", snap => snap.open && snap.hasComposer && snap.focused);
@@ -345,6 +361,18 @@ export async function runCommentWireAppCheck() {
     assert.equal(noteAfterRestart.sha256, noteBefore.sha256, "source note must be byte-identical after comments and restart");
 
     const actsAfterRestart = await readLogActs(session.vault);
+    const common = JSON.stringify(actsAfterRestart);
+    const privateKeys = await session.host.eval(async (first: string, answer: string) => {
+      const orbit = (globalThis as any).app.plugins.plugins.orbit.running.orbit;
+      await orbit.part("comment").start();
+      await orbit.still();
+      const table = (id: string) => orbit.part("comment").of.collections.find((row: { id: string }) => row.id === id);
+      const replies = [...orbit.me.all(table("comment.comments"))].filter(row => row.said.text === first || row.said.text === answer);
+      const thread = replies.length && orbit.me.get(table("comment.threads"), replies[0].thread);
+      if (replies.length !== 2 || !thread?.$.private || replies.some(row => !row.$.private || row.thread !== thread.thread)) throw new Error("Missing private discussion after restart");
+      return [thread.thread, thread.on, ...replies.map(row => row.comment)] as string[];
+    }, PRIVATE_TEXT, PRIVATE_REPLY);
+    for (const token of [PRIVATE_PATH, PRIVATE_TEXT, PRIVATE_REPLY, ...privateKeys]) assert.ok(!common.includes(token));
     const commentOps = actsAfterRestart.filter(a => a.op?.startsWith("comment.")).map(a => a.op);
     assert.deepEqual(
       commentOps,
@@ -406,11 +434,11 @@ export async function runCommentWireAppCheck() {
     }, NOTE_PATH);
     const liveSel = await waitDialog(
       session,
-      "Live Preview selection explicitly warns instead of opening whole-note composer",
-      snap => snap.open && !snap.hasComposer && /the words you selected|选中的文字/.test(snap.text),
+      "Live Preview selection becomes the passage of a new comment, never the whole note",
+      snap => snap.open && snap.hasComposer && /^Second$/m.test(snap.text),
     );
-    assert.equal(liveSel.hasComposer, false);
-    await captureShot(session, shotsDir, "selection-refused-live");
+    assert.match(liveSel.text, /passages of Harbour|“Harbour”中的原文/);
+    await captureShot(session, shotsDir, "selection-live");
 
     await session.host.key("Escape", "Escape", 27);
     await waitDialog(session, "selection dialog closes", snap => !snap.open);
@@ -434,10 +462,10 @@ export async function runCommentWireAppCheck() {
     }, NOTE_PATH);
     const readSel = await waitDialog(
       session,
-      "Reading view selection explicitly warns instead of attaching to whole note",
-      snap => snap.open && !snap.hasComposer && /the words you selected|选中的文字/.test(snap.text),
+      "Reading view selection becomes the passage of a new comment, never the whole note",
+      snap => snap.open && snap.hasComposer && /^Synthetic$/m.test(snap.text),
     );
-    assert.equal(readSel.hasComposer, false);
+    assert.match(readSel.text, /passages of Harbour|“Harbour”中的原文/);
 
     const refusalChecks = await session.host.eval(async (otherPath: string) => {
       const w = globalThis as any;

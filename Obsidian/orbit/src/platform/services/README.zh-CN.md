@@ -12,8 +12,9 @@
 | 服务 | 桌面端 | 手机端 | 缺失时向用户展示的提示（English / 简体中文） |
 | --- | --- | --- | --- |
 | `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | 支持（所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
+| `web` | 逐跳核实地址的公网 HTTPS 请求 | 使用 Obsidian 的 `requestUrl`，检查范围见下文 | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
 | `processes` | 支持（启动计数、并发限制、中止与卸载时清理进程组） | 不支持 | Running external programs is only available on desktop. / 仅桌面端支持运行外部程序。 |
 | `workers` | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 4） | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 2） | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
@@ -23,11 +24,16 @@
 
 ## 信号与保证
 
+- 对笔记中的链接，使用 `context.use(web).fetch({ url, kind, most, press }, signal)`。服务只接受使用 443 端口的 HTTPS 请求，不接受调用方提供的标头、Cookie 或凭据。`head` 上限为 512 KiB，`page` 为 2 MiB，`picture` 为 8 MiB。读取网页头部时，遇到 HTML 头部结尾或达到上限就停止。页面或图片超限则报错。最多同时处理 6 个请求，每台主机最多 2 个。总时限 15 秒，包括排队和最多 5 次跳转；每次连接最多 8 秒。关闭网络会取消进行中的请求和排队的任务。
+- 在桌面端，Orbit 逐跳检查，拒绝非公网地址和本机网络接口所在子网的地址。直连时，本地 DNS 解析服务能看到主机名。如果它返回了合成地址，或者 Chromium 选择了代理，Orbit 会通过 HTTPS 向 Cloudflare 查询，服务不可用时再问阿里公共 DNS（每个服务限时 2.5 秒）。使用代理时，Orbit 不会在本地解析网站域名，DNS 查询和网页请求都经由同一个代理。解析服务能看到主机名，看不到网页路径和笔记。Orbit 会检查两种地址族，收到内网地址就拒绝，不再询问其他解析服务。
+- `route` 逐跳记录连接方式：`direct`（直连）、`verified`（通过加密 DNS 核实后直连）、`http` 或 `socks5`。代理路由的 `-verified` 后缀表示 Orbit 查询了解析服务。代理能看到核实过的 IP、TLS 主机名、连接时间和流量大小。网站会收到路径和查询参数，不会收到网址片段。Orbit 按原主机名校验证书。VPN 或代理仍可改变流量去向，只匹配域名的代理规则可能无法识别使用 IP 地址的隧道。在 Chromium 之外手动测试一个公开网页时，请用自己的代理地址运行 `node Obsidian/orbit/scripts/check-web.ts "PROXY 127.0.0.1:7890" https://example.org/`。不传参数时使用直连。
+- 在手机上，`needsPress` 为真，X 和 GitHub 也不例外。用户操作前只显示普通链接。内核操作核实此次点按的 `Gesture`，服务仅接收它一次，防止误用。每次点按只加载一个网址，不额外加载图片。Obsidian 的 `requestUrl` 不提供 DNS 结果和自动跳转信息，因此页面可能跳转到内网地址。Orbit 可以停止等待，但无法取消底层传输，也无法在收到响应前限制内存占用。`route` 为 `phone`，`unchecked` 会说明这些限制。拒绝请求时，`detail` 会记录连接方式，不包含网址。
 - `filesChanged` 将一次拉取 200 个文件这类密集变更合并通知。每项移动都给出整批变更前后的路径。所有原路径都要在同一份变更前的索引中查找，包括两个文件互换名称的情况。布局就绪时的笔记库索引是初始状态，不作为新建事件发布。如果此时内核还在启动，之后收到的每批变更只补发一次。明确的文件夹重命名只记录一次移动；删除和新建仍分别记录，即使每个子文件的名称和大小都相同。只有一批变更中的每次修订都完全来自笔记自身编辑器内可核实的键盘操作，且各次修订与对应的保存文本一致时，才标记为 `typed`。输入法组字、回车、删除和撤销这些操作都算键入。取消的输入、粘贴的文本和来源不明的修改都不会唤醒智能体。
 - `files.all()` 和 `get()` 查询内存索引。`write(path, seen, text)` 用 `Vault.create` 创建不存在的文件，用 `Vault.process` 在同一步骤中比对和替换内容。其他人先保存了修改时返回 `false`。不会直接调用适配器无条件覆盖未索引的文件。请通过 docmodel 编辑 Markdown。操作中使用 `context.use(files, turn)`，让写入记录模块和执行者，并确保取消后不能开始写入。
 - 手机上，`net` 边读取边检查字节数，超过上限就取消响应，直至取消完成才释放并发名额。如果 WebView 不支持可中止的流式传输，请求会被拒绝，并提示“此手机不支持在下载过程中停止传输或检查响应大小。”不会改用不受限的下载方式重试。
 - 响应跳转到另一个源时，桌面端的 `net` 只带上 `accept`、`accept-language` 和 `content-type`，其他标头只发给调用者指定的主机。手机的 WebView 不会透露跳转目标，因此只要请求带有其他标头，遇到第一次跳转就会被拒绝，即使目标仍在同一主机。只带这三种标头的请求在两端都会跟随跳转。
-- `net.open(request, signal)` 接受与 `fetch` 相同的请求，收到响应标头后立即返回 `{ status, headers, out }`。桌面端的 `out` 逐段增长，服务器会等待读取方；手机上则一次给出完整响应，并预先以 `net.streams` 为 `false` 说明。状态码为 400 及以上的响应也一次给出，没有正文的响应立即结束。如果 `content-length` 超过 `most`，收到标头时就会拒绝。总开关、大小上限（`most`，最多 20 MB）和六个并发名额与 `fetch` 共用；打开的响应会占用名额，直到响应结束、读取方退出循环或 `signal` 中止。
+- `net.open(request, signal)` 接受与 `fetch` 相同的请求，收到响应标头后立即返回 `{ status, headers, out }`。电脑、平板和手机上的 `out` 都在收到每段内容时给出这一段，不等整个回答结束。如果服务商一次发完，就一次读完。状态码为 400 及以上的响应总是一次给出，没有正文的响应立即结束。如果 `content-length` 超过 `most`，收到标头时就会拒绝。总开关、大小上限（`most`，最多 20 MB）和六个并发名额与 `fetch` 共用；打开的响应会占用名额，直到响应结束、读取方退出循环或 `signal` 中止。
+- `net.open` 的正文可以是一个函数。有空余名额并核对过 `signal` 之后，才会调用它一次；从得到正文到发出请求，其间不再等待。必须在最后一刻作出决定的一方，就在这里决定。如果函数抛出拒绝，调用会以这条拒绝结束并带有 `sent: false`，名额随即释放。
 - `net.open` 不跟随跳转。只有未能建立连接时，拒绝结果才带有 `sent: false`；没有此标记，就表示服务器可能已经收到请求。手机在请求开始后无法判断，因此其失败结果不带此标记。
 - 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。始终无人开始读取的响应，也会在这 5 分钟后关闭。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
