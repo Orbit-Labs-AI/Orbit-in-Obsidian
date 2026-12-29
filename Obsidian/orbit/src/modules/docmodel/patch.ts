@@ -113,8 +113,9 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
     if (last && tree.locate(block).from < tree.locate(last).to) continue
     if (run && last && tree.locate(last).parent === tree.locate(block).parent) run.push(block); else runs.push([block])
   }
-  if (!runs[0]) throw new Error("No block fills this range.")
-  return runs.map(run => spotOf(run)) as unknown as [Spot, ...Spot[]]
+  const [first, ...rest] = runs
+  if (!first) throw new Error("No block fills this range.")
+  return [spotOf(first), ...rest.map(run => spotOf(run))]
 }
 
 function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
