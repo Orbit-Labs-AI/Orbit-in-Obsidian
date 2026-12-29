@@ -7,7 +7,7 @@ import { blobId, GitError, type GitRepository, type Page, type Settings } from "
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { differences, noteRenames, type Rename } from "./renames.ts";
-import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
+import { commitTitle, Conversions, revisions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
@@ -239,7 +239,23 @@ export class Exchange {
 
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
     if (tip === this.#tip) return;
-    const changes = await differences(this.#is.repo, this.#tip, tip, sent ? undefined : this.#renames, signal);
+    const { repo, guard } = this.#is;
+    const changes = await differences(repo, this.#tip, tip, sent ? undefined : this.#renames, signal);
+    const audit = !sent && guard.audit;
+    if (audit && changes.size) {
+      for await (const commit of repo.history(tip, { after: this.#tip, signal })) {
+        const person = /^(?:\d+\+)?([\w-]{1,80})@users\.noreply\.github\.com$/i.exec(commit.author.email)?.[1]?.toLowerCase();
+        if (!person || !Number.isFinite(commit.author.at) || !commit.diffs[0]) continue;
+        const files: Moving[] = [];
+        for (const { path, oldPath, status, before, after } of commit.diffs[0].changes) {
+          if (neverMoves(path) || guard.privacy(path, false) !== "shared") continue;
+          files.push({ path, gone: !after, tracked: !!before, ignored: false, ...(!before && { created: true }),
+            ...(status === "R" && { from: oldPath }), ...(after && { version: after }),
+            ...revisions(repo, signal, path, before, after) });
+        }
+        if (files.length) await audit({ commit: commit.oid, at: commit.author.at, person, files });
+      }
+    }
     for (const [path, { mode, before, after }] of changes) {
       if (!this.#set(path, mode, after)) continue;
       if (sent) this.#apart.delete(path);
@@ -255,12 +271,14 @@ export class Exchange {
 
   choices(path: string) {
     const reason = this.held.get(path);
+    if (reason === "rights") return { version: this.#version(path), actions: ["take"] as const };
     return reason === "clash" || reason === "emptied" || reason === "uncertain" || reason === "checkout"
       ? { version: this.#version(path), actions: ["send", "take"] as const } : null;
   }
 
   async choose(path: string, version: string, action: HeldAction, run: () => Promise<void>) {
-    if (this.choices(path)?.version !== version || this.#picks.has(path) || !await this.#is.folder.unchanged(path)) return false;
+    const offered = this.choices(path);
+    if (!offered || offered.version !== version || !offered.actions.some(one => one === action) || this.#picks.has(path) || !await this.#is.folder.unchanged(path)) return false;
     const pick = { version, action, applied: false };
     this.#picks.set(path, pick);
     try { await run(); return pick.applied; } finally { this.#picks.delete(path); }
@@ -470,6 +488,7 @@ export class Exchange {
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
       return {
         path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
+        ...(way === "going" && revisions(repo, signal, path, there, here, folder)),
         ...(version && { version }), ...(arriving && !current && { created: true }),
         ...(earlier.has(path) && { earlier: true }), ...(!arriving && current && copy.removed.get(path) === current && { byOrbit: true }),
       };
@@ -531,7 +550,8 @@ export class Exchange {
         if (!after) continue;
         if (mode !== "100644" && mode !== "100755") return "type-off";
         const replaced = !!before && oldPath === path;
-        edits.push({ path, gone: false, tracked: this.#there.has(path), version: after, ...!replaced && { created: true } });
+        edits.push({ path, gone: false, tracked: this.#there.has(path), version: after, ...!replaced && { created: true },
+          ...(status === "R" && { from: oldPath }), ...revisions(repo, signal, path, before, after) });
         const uses = blobs.get(after) ?? [];
         uses.push({ path, replaced });
         blobs.set(after, uses);

@@ -71,7 +71,7 @@ export class Judge {
   }
   get isEmpty(): boolean { return !this.#folders.size && !this.#files.size; }
 
-  may(touch: Touch, by: Asker): PlaceMay {
+  may(touch: Touch, by: Asker, prior?: People): PlaceMay {
     const isFree = by.solo || by.maintains;
     if (touch.does === "look-after") return isFree ? yes : this.#no("maintainers", null, this.#facts.maintainers());
     const spots = this.#spots(touch);
@@ -87,7 +87,7 @@ export class Judge {
     if (isFree) return yes;
     if (touch.does === "hand-over") return this.#handOver(touch.path, by.person);
     for (const spot of spots) for (const at of [spot, ...spot.within.filter(rule => rule.edits).map(rule => this.#spot(rule.key, rule.path))]) {
-      const why = this.#closed(at, by.person);
+      const why = this.#closed(at, by.person, prior);
       if (why) return this.#facts.enforced ? { yes: false, ...why } : { yes: true, reminds: why };
     }
     return yes;
@@ -172,12 +172,12 @@ export class Judge {
     return says === "chosen" ? false : says === "everyone" ? true : null;
   }
   /** Something new gets nothing from a note that is open at the same place. */
-  #closed({ way, files, path, isNew }: Spot, person: string): Why | null {
+  #closed({ way, files, path, isNew }: Spot, person: string, prior?: People): Why | null {
     if (isInCharge(way, person)) return null;
     const shut = way.findLast(here => here.some(rule => rule.says))?.find(rule => !letsIn(rule, person));
     if (!shut && !files.length) return null;
     if (shut && isNew) return this.#why(shut, way, []);
-    const { owner } = this.#facts.people(path), own = files.map(rule => this.#file(rule, way, person, owner)), no = files[own.indexOf(false)];
+    const { owner } = prior ?? this.#facts.people(path), own = files.map(rule => this.#file(rule, way, person, owner)), no = files[own.indexOf(false)];
     if (no) return this.#why(no, way, [...owner ? [owner] : [], ...no.owners.filter(one => this.#counts(way, owner)(one.by)).map(one => one.person)]);
     return !shut || (files.length ? own.every(Boolean) : person === owner) ? null : this.#why(shut, way, []);
   }

@@ -6,6 +6,8 @@ import {
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
+  previous?: string; from?: string;
+  before?: () => Promise<string | null>; after?: () => Promise<string | null>;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -77,6 +79,7 @@ export const deletionDecided = signal<null>({
 });
 
 export const guardReasons = {
+  rights: { zh: "当前无权修改，内容已留在本机。获权后会自动同步，也可采用另一版本。", en: "You cannot edit this yet. Your work stays here and syncs when you have access. You can also take the other version." },
   private: { zh: "此文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
   excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
@@ -89,7 +92,14 @@ export const guardReasons = {
 export type GuardReason = keyof typeof guardReasons;
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
+export interface SentChange {
+  readonly commit: string;
+  readonly person: string;
+  readonly at: number;
+  readonly files: readonly Moving[];
+}
 export interface Guard {
+  readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
   excluded(path: string): boolean;

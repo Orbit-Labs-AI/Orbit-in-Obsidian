@@ -1,27 +1,28 @@
-import { askToEdit, editRequests, refusals, updateRule } from "../../contracts/access.ts";
+import { askToEdit, editRequests, refusals, updateRule, type HeldBack } from "../../contracts/access.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { createTask, limits, tasks, type TaskKey } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Files, type Of, type Tx } from "../../kernel/index.ts";
 import { cleaned, folderKey } from "../../shared/home.ts";
 import type { Places } from "./places.ts";
 
-export function askToEditHere(context: Context, here: Places, vault: Files | undefined) {
+export function askToEditHere(context: Context, here: Places, vault: Files | undefined, held?: ReadonlyMap<string, HeldBack>) {
   return (tx: Tx, { paths, why }: Of<typeof askToEdit.input>) => {
     const created: TaskKey[] = [], open: TaskKey[] = [], seen = new Set<string>();
     for (const input of paths) {
       const at = here.placed(input);
       if (at === "outside" || at === "not-ready") throw new Refusal(at, refusals[at]);
       const note = vault?.get(cleaned(at));
-      if (!note) throw new Refusal("no-file", updateRule.refuses!["no-file"]!);
-      const { path, folder } = note;
+      const hold = held?.get(at);
+      if (!note && !hold) throw new Refusal("no-file", updateRule.refuses!["no-file"]!);
+      const path = note?.path ?? at, folder = note?.folder ?? false;
       const verdict = here.reads.may({ does: "edit", path }, tx.by);
-      const reason = verdict.yes ? verdict.reminds : verdict;
+      const reason = verdict.yes ? verdict.reminds ?? hold : verdict;
       if (!reason) throw new Refusal("may-already", askToEdit.refuses["may-already"]);
       if (reason.code !== "in-charge" && reason.code !== "nobody") throw new Refusal(reason.code, reason.says);
       if (here.scope(path, folder) !== "shared") throw new Refusal("private", ensureFile.refuses!.private!);
       const person = reason.ask[0];
       if (!person) throw new Refusal("nobody", askToEdit.refuses.nobody);
-      const file = folder ? null : tx.do(ensureFile, { path }).file;
+      const file = folder || !note ? null : tx.do(ensureFile, { path }).file;
       const token = digest(JSON.stringify([tx.by.person, file ?? folderKey(path)]));
       if (seen.has(token)) continue;
       seen.add(token);

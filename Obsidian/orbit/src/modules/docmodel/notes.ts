@@ -31,7 +31,7 @@ interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null; rep
 interface Live { path: string; tree: MarkdownTree; readonly past: Link[]; readonly marks: WeakMap<Pane, Edited>; readonly drafts: Set<Draft>; readonly standing: Map<string, Standing>; readonly told: WeakMap<MarkdownTree, Version>; readonly times: Map<string, number> }
 
 type Made = Plan | { readonly refused: readonly Refused[] }
-interface Job { readonly rawBack?: readonly Change[] | undefined; readonly by: By; readonly check?: CheckNote | undefined; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string; readonly life?: AbortSignal | undefined; ask?(): void; askFor?(tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | (() => void) | null }
+interface Job { readonly rawBack?: readonly Change[] | undefined; readonly by: By; readonly check?: CheckNote | undefined; readonly module: string; readonly key?: string | undefined; readonly request: string; readonly quiet?: boolean; readonly dryRun?: boolean | undefined; readonly ends?: string; readonly life?: AbortSignal | undefined; ask?(before?: string, after?: string): void; askFor?(tree: MarkdownTree, changes: readonly Change[], at: Version): Refused | (() => void) | null }
 
 export const asWritten = (path: string, { version, back, saved, already, wrote, kept }: Yes): NoteWritten => ({ path, version, back, saved, already, ...(wrote && { wrote }), ...(kept && { kept }) })
 const characters = ({ tree, past }: Live) => past.reduce((sum, link) => sum + link.tree.text.length, tree.text.length)
@@ -402,13 +402,14 @@ export class Notes {
         const { made } = last
         if ("refused" in made) return no(...made.refused)
         const { changes, moves, after, back } = made, version = digestOf(after), isDone = after.text === tree.text
+        if (!isDone) job.ask?.(tree.text, after.text)
         const permit = isDone ? null : job.askFor?.(tree, changes, at)
         if (permit && typeof permit !== "function") return no(permit)
         permit?.()
         const confirm = () => {
           try {
             check?.(path)
-            job.ask?.()
+            job.ask?.(tree.text, after.text)
             permit?.()
           } catch (error) {
             refusedAtFile = true

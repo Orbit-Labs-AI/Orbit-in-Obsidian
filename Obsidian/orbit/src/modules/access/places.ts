@@ -9,11 +9,14 @@ import { settings, type Asked, type By, type Context, type Files, type Item, typ
 import { authorOf, isOpaqueId, nameAuthor } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
 import { cleaned, folderKey } from "../../shared/home.ts";
-import { Judge, type Facts, type Word, type Writer } from "./judge.ts";
+import { ownsVote, voteChange, voteOnly } from "./exceptions.ts";
+import { Judge, type Facts, type People, type Word, type Writer } from "./judge.ts";
 
 export interface Located { readonly row: Place; readonly path: string }
 export interface Places {
   readonly reads: AccessReads;
+  before(touch: Touch, by: By, prior: People): PlaceMay;
+  maintains(person: string): boolean;
   readonly nameOf: Facts["nameOf"];
   contacts(): ReadonlyMap<string, string>;
   /** Where something is that is named by its path or by its lasting key. */
@@ -145,7 +148,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     if (!files) return "not-ready";
     return files.keysOf(path as FileKey, context).map(key => files.about(key, context)).find(one => one.is === "here")?.path ?? "outside";
   }
-  function may(touch: Touch, by: By): PlaceMay {
+  function may(touch: Touch, by: By, prior?: People): PlaceMay {
     const rules = now();
     if (!rules) return no("not-ready");
     let real = touch;
@@ -154,7 +157,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       if (path === "not-ready" || path === "outside") return no(path);
       real = { ...touch, path };
     }
-    const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false }, own = rules.may(real, actor);
+    const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false }, own = rules.may(real, actor, prior);
     if (!own.yes && own.code === "outside") return own;
     let reminds = own.yes ? own.reminds : undefined;
     for (const { code } of others) {
@@ -163,11 +166,16 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       if (other?.yes === false) return other;
       if (other) reminds ??= other.reminds;
     }
+    if (!own.yes && (own.code === "in-charge" || own.code === "nobody") && real.does === "edit" && real.puts?.length) {
+      const owns = ownsVote(context, by);
+      if (real.puts.every(text => voteOnly(text, owns)) && (!real.change || voteChange(real.change.before, real.change.after, owns))) return yes;
+    }
     return own.yes && reminds ? { yes: true, reminds } : own;
   }
 
   now();
   return {
+    before: may, maintains: person => keepers()?.maintains(person) === true,
     nameOf: facts.nameOf,
     contacts() {
       const found = new Map<string, string>();

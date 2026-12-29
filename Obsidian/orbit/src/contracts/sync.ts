@@ -193,6 +193,15 @@ export const syncChoose = operation({
   example: { input: { path: "Plan.md", version: "reviewed", action: "send" } },
 });
 
+export const takeHeld = operation({
+  id: "sync.take-held", feature: "sync.skipped-files", does: "reach", agent: "asks", uses: [transport], when: { device: "computer" },
+  name: { zh: "批量采用另一版本", en: "Take the other versions" },
+  what: { zh: "先在本机保留原文，再逐个采用另一版本。仅处理因权限暂留且已查看的版本；遇到变化立即停止。", en: "Keep each local copy before taking the other version. Applies only to reviewed permission holds. Stop on the first change." },
+  input: shape({ files: list(shape({ path, version: text(200) }), heldPage) }),
+  output: shape({ done: whole(0, heldPage), stopped: orNull(path) }),
+  says: ({ files }, language) => language === "zh" ? `对 ${files.length} 个文件采用另一版本` : `Take the other version of ${files.length} files`,
+});
+
 export const syncPage = view({
   id: "sync.page", feature: "sync.panel", name: { zh: "同步", en: "Sync" }, icon: "refresh-cw", place: "main", rank: 80,
 });
@@ -213,7 +222,7 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   signals: [syncChanged],
-  operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
+  operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus, takeHeld },
   gives: [
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,

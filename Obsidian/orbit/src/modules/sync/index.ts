@@ -1,3 +1,4 @@
+import { accessReads, type AccessReads } from "../../contracts/access.ts";
 import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { surroundings } from "../../contracts/services.ts";
 import {
@@ -29,7 +30,9 @@ export default implement(syncModule, context => {
     const { phase, waiting, says } = now.state;
     return { phase, waiting, says, held: [...now.held()].length };
   };
+  let rights: AccessReads | undefined;
   if (context.has(transport)) {
+    context.defer(context.items(accessReads, items => { rights = items.find(item => item.module === "access")?.code; }));
     context.defer(context.use(transport).watch(tell));
     carrier();
     context.hear(policyChanged, () => carrier().nudge());
@@ -48,14 +51,31 @@ export default implement(syncModule, context => {
       keepBranch: { async run({ head }, turn) { return { accepted: await carrier().keepBranch(head, turn.signal) }; } },
       followAgain: { async run({ head }, turn) { return { accepted: await carrier().followAgain(head, turn.signal) }; } },
       syncChoose: { async run({ path, version, action }, turn) {
-        return { accepted: await carrier().choose(path, version, action, turn.signal) };
+        const now = carrier(), why = now.place(path)?.why;
+        if (why === "rights" && action !== "take") return { accepted: false };
+        if (why !== "rights" || action !== "take") {
+          const grant = rights?.may({ does: "edit", path }, turn.by);
+          if (grant && !grant.yes) throw new Refusal(grant.code, grant.says);
+        }
+        return { accepted: await now.choose(path, version, action, turn.signal) };
+      } },
+      takeHeld: { async run({ files }, turn) {
+        const now = carrier();
+        let done = 0;
+        for (const { path, version } of files) {
+          turn.signal.throwIfAborted();
+          if (now.place(path)?.why !== "rights" || !await now.choose(path, version, "take", turn.signal)) return { done, stopped: path };
+          done++;
+        }
+        return { done, stopped: null };
       } },
       syncHeld({ offset = 0 }) {
         const now = carrier(), all = [...now.held()].sort(([a, why], [b, other]) =>
           place(why) - place(other) || (a < b ? -1 : a > b ? 1 : 0));
         return { total: all.length, files: all.slice(offset, offset + heldPage).map(([path, why]) => {
           const { version, actions } = now.choices(path) ?? { version: "", actions: [] };
-          return { path, why, says: heldReasons[why], version, actions: [...actions] };
+          const grant = why === "rights" ? rights?.may({ does: "edit", path }, { person: context.me }) : null;
+          return { path, why, says: grant && !grant.yes ? grant.says : heldReasons[why], version, actions: why === "rights" ? actions.filter(action => action === "take") : [...actions] };
         }) };
       },
       syncNow: { async run(_, turn) {

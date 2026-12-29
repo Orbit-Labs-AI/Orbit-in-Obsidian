@@ -1,10 +1,11 @@
-import { accessModule, localRights, oldPlaceWriter, places, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { accessModule, crossings, localRights, noteCrossings, oldPlaceWriter, places, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
 import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { changesOf } from "./change.ts";
 import { confirmHere } from "./confirm.ts";
 import { watchLocks } from "./lock.ts";
 import { effects } from "./effects.ts";
+import { outgoing, remember } from "./going.ts";
 import { oldPlaces } from "./old.ts";
 import { placesOf } from "./places.ts";
 import { readsOf } from "./read.ts";
@@ -85,6 +86,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
     may(asked, visible) {
       const { by, changes, past, operation } = asked;
       if (past) return yes;
+      if (operation === noteCrossings && (asked.via !== "automatic" || by.agent)) return waiting;
       if (changes && checked?.changes === changes && checked.by === by) return checked.answer;
       try {
         const first = touched(asked);
@@ -104,10 +106,12 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 
 export default implement(accessModule, context => {
   const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context, vault), { may, refuses, operations } = changesOf(context, here, vault);
+  const held = new Map<string, HeldBack>();
   watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
     gives: {
+      "access.going": outgoing(context, here, held),
       "access.old": oldPlaces,
       "access.places": may,
       "access.reads": here.reads,
@@ -118,7 +122,15 @@ export default implement(accessModule, context => {
     operations: {
       ...operations, ...readsOf(context, here, vault),
       importTeamPlaces: oldPlaceWriter.take, importSoloPlaces: oldPlaceWriter.take,
-      askToEdit: askToEditHere(context, here, vault),
+      noteCrossings: remember,
+      listCrossings(_, eye) {
+        return { rows: [...eye.all(crossings)].flatMap(({ crossing, path, person, at, rule, commit }) =>
+          at && here.scope(path, false) === "shared" ? [{ crossing, path, person, at, rule, commit }] : []).sort((a, b) => b.at.localeCompare(a.at)) };
+      },
+      clearCrossings(tx, { seen }) {
+        for (const key of new Set(seen)) if (tx.get(crossings, key)) tx.delete(crossings, key);
+      },
+      askToEdit: askToEditHere(context, here, vault, held),
       confirmPeople: confirmHere(here),
       openAccess: openHere(context, here),
     },

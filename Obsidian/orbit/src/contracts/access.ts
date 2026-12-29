@@ -4,6 +4,8 @@ import {
 import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
+import { decisions } from "./decision.ts";
+import type { Moving, SentChange } from "./guard.ts";
 import { known } from "./identity.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
@@ -340,16 +342,55 @@ export const confirmPeople = operation({
   says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
 });
 
+export interface HeldBack extends Why {
+  readonly path: string;
+  readonly because: string | null;
+}
+
+export interface Going {
+  send(files: readonly Moving[], signal: AbortSignal): Promise<readonly HeldBack[]>;
+  watch(changed: () => void): () => void;
+  readonly audit: ((commit: SentChange) => Promise<void>) | undefined;
+}
+export const goingRule = point<Record<string, never>, Going>({ id: "access.going", feature: "access.commit-hold", eager: true, name: { zh: "哪些修改暂不发出", en: "Which changes wait on this device" } });
+
+/** What arrived against the rules, from an older Orbit or by hand. Only on the devices of maintainers; nothing is undone. */
+export const crossings = collection({
+  id: "access.crossings", feature: "access.crossings", place: "device", most: 200, key: { crossing: key("crossing") }, shownAs: "path",
+  fields: { path: text(1_000), person: maybe(person), at: maybe(moment()), rule: from, commit: text(80) },
+});
+const crossing = shape({ crossing: key("crossing"), path: text(1_000), person: orNull(person), at: moment(), rule: from, commit: text(80) });
+export const listCrossings = operation({
+  id: "access.list-crossings", feature: "access.crossings", does: "read", agent: "may", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "列出越过规则的修改", en: "List changes against the rules" },
+  what: { zh: "列出从别处到达、按规则本不该发出的修改。它们没有被撤销。", en: "Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone." },
+  input: shape({}), output: shape({ rows: list(crossing, 200) }),
+});
+export const clearCrossings = operation({
+  id: "access.clear-crossings", feature: "access.crossings", does: "write", silent: true, agent: "never", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "清空已看过的列表", en: "Clear the list" }, what: { zh: "清空越过规则的修改列表，文件不变。", en: "Clears the list of changes against the rules. No file changes." },
+  input: shape({ seen: list(key("crossing"), 200) }), writes: [writes(crossings, { delete: true })],
+});
+
+export const noteCrossings = operation({
+  id: "access.note-crossings", feature: "access.crossings", does: "write", silent: true, agent: "may", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "记录越过规则的修改", en: "Record changes against the rules" },
+  what: { zh: "同步时在本机记录需要维护者核对的提交，不更改文件。", en: "During sync, keep a local record of commits to review without changing files." },
+  input: shape({ rows: list(crossing, 200) }),
+  writes: [writes(crossings, { create: true })],
+});
+
 export const oldPlaceWriter = oldWriter(places, "access.policy-lines");
 
 export const accessModule = contract({
   id: "access", fixed: true, guards: true,
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
-  collections: [places, editRequests], reads: [tasks, known, settings], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
-  operations: { askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listPlaces, openAccess, protectPlace, setPriority, updateRule },
+  collections: [crossings, places, editRequests], reads: [tasks, known, decisions, settings], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
+  operations: { askToEdit, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
   gives: [
     foldersPart,
+    give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
     protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
@@ -375,8 +416,6 @@ export const accessModule = contract({
   },
 });
 
-/* ---- What the later pieces build. Each moves its part into `accessModule` with its handlers; whoever lands last removes `toBuild`. ---- */
-
 /** The panes of one open note. The host treats editor, properties and title alike, also in a second window. */
 export interface LockPane {
   path(): string;
@@ -388,45 +427,3 @@ export interface NoteLock {
   watch(shown: (pane: LockPane) => () => void): () => void;
 }
 export const noteLock = service<NoteLock>("host.note-lock", { zh: "此处无法锁定笔记。", en: "Notes can’t be locked here." }, ["access"]);
-
-/** One file that a carrier is about to send: as others have it, and as it stands here. */
-export interface GoingFile {
-  readonly path: string;
-  /** Where others still have it, if it was moved here. */
-  readonly from: string | null;
-  readonly before: () => Promise<string | null>;
-  readonly after: () => Promise<string | null>;
-}
-export interface HeldBack extends Why {
-  readonly path: string;
-  /** The refused file with which this one waits: both ends of a move, and whatever took over a name. */
-  readonly because: string | null;
-}
-/** Asked by `guard` for what leaves this device by a carrier that asks at all. What isn't named may go. A failure holds everything back. */
-export type Going = (files: readonly GoingFile[], signal: AbortSignal) => Promise<readonly HeldBack[]>;
-export const goingRule = point<Record<string, never>, Going>({ id: "access.going", feature: "access.commit-hold", eager: true, name: { zh: "哪些修改暂不发出", en: "Which changes wait on this device" } });
-
-/** What arrived against the rules, from an older Orbit or by hand. Only on the devices of maintainers; nothing is undone. */
-export const crossings = collection({
-  id: "access.crossings", feature: "access.crossings", place: "device", most: 200, key: { crossing: key("crossing") }, shownAs: "path",
-  fields: { path: text(1_000), person: maybe(person), at: maybe(moment()), rule: from },
-});
-const crossing = shape({ crossing: key("crossing"), path: text(1_000), person: orNull(person), at: moment(), rule: from });
-export const listCrossings = operation({
-  id: "access.list-crossings", feature: "access.crossings", does: "read", agent: "may", when: { workspace: "team", role: "maintainer" },
-  name: { zh: "列出越过规则的修改", en: "List changes against the rules" },
-  what: { zh: "列出从别处到达、按规则本不该发出的修改。它们没有被撤销。", en: "Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone." },
-  input: shape({}), output: shape({ rows: list(crossing, 200) }),
-});
-export const clearCrossings = operation({
-  id: "access.clear-crossings", feature: "access.crossings", does: "write", silent: true, agent: "never", when: { workspace: "team", role: "maintainer" },
-  name: { zh: "清空已看过的列表", en: "Clear the list" }, what: { zh: "清空越过规则的修改列表，文件不变。", en: "Clears the list of changes against the rules. No file changes." },
-  input: shape({ seen: list(key("crossing"), 200) }), writes: [writes(crossings, { delete: true })],
-});
-
-export const toBuild = {
-  collections: [crossings], operations: { clearCrossings, listCrossings }, points: [goingRule],
-  gives: [
-    give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
-  ],
-} as const;
