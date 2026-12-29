@@ -1,4 +1,4 @@
-import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
+import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamAct, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
   beginTeam, guardGit, handOverMaintainers, importMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
@@ -20,7 +20,7 @@ export interface MaintainersPart {
   readonly maintainers: Maintainers;
   readonly snapshot: () => ResolvedRoster;
   readonly refused: () => readonly TeamWrite[];
-  readonly handOver: (tx: Tx, input: Of<typeof handOverMaintainers.input>) => Of<typeof handOverMaintainers.output>;
+  readonly handOver: ReturnType<typeof looking<Of<typeof handOverMaintainers.input>, Of<typeof handOverMaintainers.output>, never, readonly TeamAct[]>>;
   readonly keepErases: {
     readonly look: () => Promise<readonly { act: string; sum: string }[] | undefined>;
     readonly do: (tx: Tx, input: Of<typeof keepErasesOp.input>, ready: readonly { act: string; sum: string }[] | undefined) => Of<typeof keepErasesOp.output>;
@@ -30,8 +30,8 @@ export interface MaintainersPart {
   readonly begin: ReturnType<typeof looking<Of<typeof beginTeam.input>, void, never, boolean>>;
 }
 
-type TermEntry = { at: string; before: string[]; after: string[]; pinned: string[]; acts?: Record<string, number>; erased?: { act: string; sum: string }[] };
-const MAX_PINNED = 1_000, MAX_RUNS = 5_000;
+type TermEntry = { at: string; before: string[]; after: string[]; pinned: string[]; erased?: { act: string; sum: string }[] };
+const MAX_PINNED = 5_000;
 
 const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
@@ -58,7 +58,6 @@ function judgeStoreTerms(
   disputed: ReadonlySet<string>,
   person: string,
   sums: readonly string[],
-  act: string,
 ): boolean | null {
   const currentlyMaintains = currentMaintainers.includes(person);
   const roleChanged = terms.some(
@@ -71,8 +70,7 @@ function judgeStoreTerms(
 
   const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
   if (!moves.length || moves.some(t => !t.pinned)) return null;
-  const dot = act.lastIndexOf("."), run = act.slice(0, dot), number = Number(act.slice(dot + 1));
-  const covered = moves.map(t => sums.length ? sums.some(sum => t.pinned!.has(sum)) : !!t.acts && Object.hasOwn(t.acts, run) && number <= t.acts[run]!);
+  const covered = moves.map(t => sums.some(sum => t.pinned!.has(sum)));
   const first = covered.indexOf(true);
   if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
   return covered.slice(first).every(Boolean) ? moves[first]!.before.includes(person) : null;
@@ -283,6 +281,7 @@ export function createMaintainersPart(
       return state.maintainers.includes(normalizePerson(resolvedAuthor));
     }
     if (state.verified !== true) return null;
+    if (wrote.by?.agent && !signed) return false;
 
     let person = resolvedAuthor ? resolveCanonical(resolvedAuthor) : "";
     if (!person || !state.maintainers.includes(person)) {
@@ -305,7 +304,7 @@ export function createMaintainersPart(
       return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? [], wrote.act);
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? []);
   };
 
   const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
@@ -315,6 +314,7 @@ export function createMaintainersPart(
   const signed = (write: TeamWrite): boolean => {
     const { wrote, signedBy, local } = write, person = wrote.by?.person;
     if (!person || !wrote.device) return false;
+    if (write.role === "member" && !identity) return true;
     if (!signedBy || local && !identity?.isHere({ device: wrote.device, key: signedBy })) return local;
     return identity?.vouches(signedBy, wrote.device, person, write) === true;
   };
@@ -326,7 +326,7 @@ export function createMaintainersPart(
       const owner = change.id.slice(change.id.indexOf("@") + 1);
       return owner === by.person || owner === "me" && by.person === context.me;
     }
-    if (local && change.old) return true;
+    if (role === "member" || local && change.old) return true;
     if (by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
     if (operation === beginTeam.id) {
       if (!signedBy || via !== "window" || gitUnsettled()) return false;
@@ -409,7 +409,8 @@ export function createMaintainersPart(
     },
   });
 
-  const handOver = (tx: Tx, input: Of<typeof handOverMaintainers.input>): Of<typeof handOverMaintainers.output> => {
+  /** What the people who come or leave had written is read from every table, also those that nobody has open here. */
+  const handOver = looking<Of<typeof handOverMaintainers.input>, Of<typeof handOverMaintainers.output>, never, readonly TeamAct[]>({ look: () => context.teamActs(), do(tx, input, held) {
     const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
     const current = resolveRoster(existing, gitSnapshot);
     if (tx.by.agent || current.administrator !== state.administrator) throw new Refusal("denied", handOverMaintainers.refuses.denied);
@@ -445,12 +446,11 @@ export function createMaintainersPart(
       const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
       const added = plan.members.filter(person => !current.maintainers.includes(person));
       const removed = current.maintainers.filter(person => !plan.members.includes(person));
-      const pinned = review?.sums((write, accepted) => {
-        const author = resolveCanonical(write.wrote.by?.person ?? "");
-        return added.includes(author) || accepted && removed.includes(author);
-      }) ?? [];
-      const acts = Object.assign({}, ...[...added, ...removed].flatMap(person => identity?.devicesOf?.(person) ?? []).map(device => context.heldFrom(device))) as Record<string, number>;
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(-MAX_PINNED), ...(Object.keys(acts).length ? { acts: Object.fromEntries(Object.entries(acts).slice(-MAX_RUNS)) } : {}), ...(erased.length ? { erased } : {}) };
+      const pinned = [...new Set([...held, ...review?.acts() ?? []].filter(act => {
+        const author = act.personal || !act.known ? "" : resolveCanonical(act.person);
+        return added.includes(author) || act.counts && removed.includes(author);
+      }).map(act => act.sum))];
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(0, MAX_PINNED), ...(erased.length ? { erased } : {}) };
       termsPatch = patch;
     }
 
@@ -482,7 +482,7 @@ export function createMaintainersPart(
       }, { key: TEAM_ROSTER_KEY });
     }
     return { maintainers: [...plan.members], diverged: plan.diverged, ...(keptAdministrator ? { keptAdministrator: true } : {}) };
-  };
+  } });
 
   const keepErases: MaintainersPart["keepErases"] = {
     async look() {

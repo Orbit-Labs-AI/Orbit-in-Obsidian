@@ -46,8 +46,9 @@ const person = text(80), deviceId = text(64), keyText = text(60), agentId = text
 export const heardRoom = { keys: 500, by: 100 } as const;
 const heard = named(list(keyText, heardRoom.by), heardRoom.keys);
 
-/** What was here of a device when it was removed: the highest act of each of its runs, and digests of the team acts that counted by its word. */
-export const seenActs = shape({ acts: named(whole(1, 1e9), 5_000, text(64)), sums: list(text(32), 5_000) });
+/** What had counted of a device when it was removed: digests of its team acts and of those that counted by its word, and, for the names beside all else, the runs of acts that it had signed. `late`: its person confirmed here what came afterwards. */
+export const seenRoom = { acts: 100_000, sums: 5_000 } as const;
+export const seenActs = shape({ acts: text(seenRoom.acts), sums: list(text(32), seenRoom.sums), late: maybe(flag()) });
 export type SeenActs = Of<typeof seenActs>;
 
 export const localAgent = shape({ id: agentId, name: text(80), answers: flag() });
@@ -66,6 +67,8 @@ export const card = shape({
   gone: list(keyText, 500),
   heard: maybe(heard),
   until: maybe(named(seenActs, heardRoom.keys)),
+  /** Devices among `gone` that had been confirmed here. Only of these does `until` also vouch for what it names; of any other it just says what had been seen. */
+  knew: maybe(list(keyText, 500)),
   settles: maybe(list(text(100), 100)),
 });
 export type Card = Of<typeof card>;
@@ -548,7 +551,7 @@ export const workspacePart = settingsPart({
   feature: "identity.overview",
   name: { zh: "工作空间", en: "Workspace" },
   icon: "user-round",
-  at: "general/basics",
+  at: "general",
   order: 30,
   tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
 });
@@ -586,7 +589,7 @@ const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
 export const memberFolder = setting({
   ...teamFolder, id: "identity.member-folder", type: folderPath(false), normal: "团队/成员与分工", order: 20,
   name: { zh: "成员文件夹位置", en: "Member folders location" },
-  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has their own folder here." },
+  what: { zh: "指定存放各成员文件夹的位置，每位成员在其中有自己的文件夹。", en: "Sets where the folders of the members are. Each member has a folder of their own there." },
   says: { some: { zh: "成员各自的文件夹放在{<text>}。", en: "The folders of the members are in {<text>}." } },
   words: [{ zh: "成员 文件夹 目录 分工 个人目录", en: "member folder root directory people team" }],
   replaces: [{ key: "team/orbit-identity/setting/memberRoot" }, { key: "team/orbit-split-explorer/setting/memberRoot" }],
@@ -616,7 +619,7 @@ export const rosterNote = setting({
   id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
   type: { ...text(200), placeholder: { zh: "留空则按团队记录识别", en: "Leave blank to use team records" } }, normal: "", at: "team/team-ways", order: 40,
   name: { zh: "写有名单的笔记", en: "Note with member roster" },
-  what: { zh: "还没有加入的成员也能先列出来。", en: "So that members who haven't joined yet can be listed." },
+  what: { zh: "指定写有成员名单的笔记，尚未加入的成员也会列出。", en: "Names the note that holds the roster, so that members who haven't joined yet are listed too." },
   says: {
     none: { zh: "{没有笔记}另外列出团队成员。", en: "{No note} lists further members of the team." },
     some: { zh: "笔记{<text>}另外列出团队成员。", en: "The note {<text>} lists further members of the team." },

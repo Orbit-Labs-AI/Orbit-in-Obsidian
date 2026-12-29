@@ -9,6 +9,7 @@ import {
 import { readableTasks } from "./readable.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import type { MessageKey } from "../../contracts/message-records.ts";
 import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { identityReads } from "../../contracts/identity.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
@@ -220,13 +221,15 @@ export function createCommentModule(options: CommentOptions = {}) {
             ) {
               throw new Refusal("taken", commentRefusals.taken);
             }
+            const msg = about.on.startsWith("message:") ? { message: about.on as MessageKey } : {};
             tx.create(threads, { on: about.on, anchors: point(tx, about), last: wanted }, { ...scope, key: thread });
-            tx.create(comments, { thread, after: null, said: saidValue }, { ...scope, key: wanted });
+            tx.create(comments, { thread, after: null, ...msg, said: saidValue }, { ...scope, key: wanted });
             return { thread, comment: wanted };
           }
 
+          const msg = about.on.startsWith("message:") ? { message: about.on as MessageKey } : {};
           const thread = tx.create(threads, { on: about.on, anchors: point(tx, about), last: null }, scope);
-          const first = tx.create(comments, { thread, after: null, said: saidValue }, scope);
+          const first = tx.create(comments, { thread, after: null, ...msg, said: saidValue }, scope);
           tx.change(threads, thread, { last: first });
           return { thread, comment: first };
         },
@@ -317,7 +320,8 @@ export function createCommentModule(options: CommentOptions = {}) {
             if (parent.thread !== thread) throw new Refusal("other-thread", commentRefusals["other-thread"]);
           }
           if (about !== null && !current.anchors.includes(about)) throw new Refusal("other-passage", commentRefusals["other-passage"]);
-          const made = tx.create(comments, { thread, after, about, said: saidValue }, { private: current.$.private, ...wanted ? { key: wanted } : {} });
+          const msg = current.on.startsWith("message:") ? { message: current.on as MessageKey } : {};
+          const made = tx.create(comments, { thread, after, about, ...msg, said: saidValue }, { private: current.$.private, ...wanted ? { key: wanted } : {} });
           tx.change(threads, thread, current.resolved === true ? { last: made, resolved: null } : { last: made });
           return { comment: made };
         },

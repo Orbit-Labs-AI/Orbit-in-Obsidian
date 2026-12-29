@@ -39,6 +39,19 @@ export class Seen {
     for (const [writer, runs] of this.#runs) for (let i = 0; i < runs.length; i += 2) yield [writer, runs[i]!, runs[i + 1]!];
   }
 
+  common(other: Seen): Seen {
+    const both = new Seen();
+    for (const [writer, mine] of this.#runs) {
+      const theirs = other.#runs.get(writer) ?? [];
+      for (let i = 0, j = 0; i < mine.length && j < theirs.length;) {
+        const from = Math.max(mine[i]!, theirs[j]!), to = Math.min(mine[i + 1]!, theirs[j + 1]!);
+        if (from <= to) both.add(writer, from, to);
+        if (mine[i + 1]! < theirs[j + 1]!) i += 2; else j += 2;
+      }
+    }
+    return both;
+  }
+
   within(other: Seen): boolean {
     for (const [writer, from, to] of this.runs()) if (!other.covers(writer, from, to)) return false;
     return true;

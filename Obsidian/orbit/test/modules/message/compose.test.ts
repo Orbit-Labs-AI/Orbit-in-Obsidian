@@ -131,11 +131,12 @@ test("solo recipient discovery merges localAgents, mine places, history agents a
     recipientKey({ to: "agent", person: "ada", agent: "alphaino" }, true),
     recipientKey({ to: "agent", person: "ada", agent: "codex" }, true),
     recipientKey({ to: "agent", person: "ada", agent: "scout" }, true),
-    recipientKey({ to: "agents-of", person: "ada" }, true),
     recipientKey({ to: "person", person: "ada" }, true),
   ]);
+  assert.equal(choices.some(c => c.recipient.to === "agents-of"), false, "agents-of wildcard is retired from picker");
   assert.equal(choices[0]!.option.person?.status, "ready", "local agent status should win over remote duplicate");
   assert.equal(choices[1]!.option.note?.[1], "On Mac mini");
+  assert.equal(choices[1]!.place?.device, "d-mini");
   assert.ok(!choices.some(c => c.recipient.to === "everyone"), "solo never exposes everyone");
   assert.ok(!choices.some(c => c.id.includes("bob-bot")), "solo never exposes non-mine places");
   assert.ok(!choices.some(c => c.id.includes("legacy-bot")), "old legacy records do not invent active solo recipients");

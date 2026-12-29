@@ -36,6 +36,7 @@ import {
 } from "../../../src/modules/layout/workspace.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { pressedId, pressesOf } from "../../kit/lines.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
 function fakeScreens(getOrbit: () => Orbit): Screens {
@@ -345,7 +346,7 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
     const settings: Line[] = [];
     second.orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(second.orbit.me, rows => settings.push(...rows)));
     await world.finish(second.orbit.still());
-    assert.ok(settings.some(line => line.kind === "act" && "by" in line.act && line.act.by === openStartupViews && (line.act.input as { scope: string }).scope === "team"), "a stored workspace can open the team’s list from Settings");
+    assert.ok(settings.flatMap(pressesOf).some(act => "by" in act && act.by === openStartupViews && (act.input as { scope: string }).scope === "team"), "a stored workspace can open the team’s list from Settings");
     const onDemandTeam = (await world.finish(second.orbit.me.call(openStartupViews, { scope: "team" }))).out;
     assert.deepEqual(onDemandTeam.opened, ["board.view"]);
     await assert.rejects(
@@ -435,7 +436,7 @@ describe("team sidebars (non-destructive offers, concurrent publishes, exact Und
     orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
     await world.finish(orbit.still());
     assert.ok(commands.includes("layout.open-offers"));
-    assert.ok(settings.some(line => line.kind === "act" && "by" in line.act && line.act.by.id === "layout.open-offers"));
+    assert.ok(settings.flatMap(pressesOf).map(pressedId).includes("layout.open-offers"));
     assert.ok(!status.includes("layout.offers-status"));
   });
 
@@ -701,7 +702,7 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     route.kind = "git";
     const settings: Line[] = [];
     orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
-    assert.ok(settings.some(line => line.kind === "says" && line.says.en === "Open tabs stay on this device."));
+    assert.ok(settings.some(line => line.kind === "row" && line.note?.en === "Open tabs stay on this device."));
     fake.triggerLayoutChange();
     await world.finish(orbit.leaving());
     await world.finish(orbit.still());

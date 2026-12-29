@@ -107,9 +107,24 @@ for (const author of ["person", "agent"]) test(`message.withdraw by the ${author
     to: [{ to: "agent", person: "ada", agent: BUILT_IN }], text,
   }));
   const { revision } = bench.orbit.me.get(messages, message)!.$;
-  const { ask: { request } } = await bench.send(bench.request({
-    about: [{ on: { to: "item", item: message }, seen: revision, words: text, why: "here" }],
-  }));
+  if (author === "agent") {
+    await assert.rejects(
+      bench.send(bench.request({
+        about: [{ on: { to: "item", item: message }, seen: revision, words: text, why: "here" }],
+      })),
+      /cannot: rule/,
+    );
+  }
+  const about = author === "person"
+    ? ([{ on: { to: "item" as const, item: message }, seen: revision, words: text, why: "here" as const }] as const)
+    : await (async () => {
+        const { out: { comment } } = await bench.soon(bench.orbit.me.call(createComment, { on: { item: message }, text: "Follow up" }));
+        return [
+          { on: { to: "item" as const, item: comment }, seen: null, words: null, why: "here" as const },
+          { on: { to: "item" as const, item: message }, seen: null, words: null, why: "here" as const },
+        ] as const;
+      })();
+  const { ask: { request } } = await bench.send(bench.request({ about }));
   const bob = bench.orbit.as({ person: "bob" }, "window");
   await assert.rejects(bench.soon(bob.call(stopRequest, { request }, { expect: bench.row(request)!.$.revision })), { code: "not-trusted" });
   assert.equal(bench.row(request)?.state, "working");
@@ -121,7 +136,7 @@ for (const author of ["person", "agent"]) test(`message.withdraw by the ${author
   assert.equal(signal.aborted, true);
 });
 
-test("message.asking: activeRequestsFor selects only working requests on the withdrawn message", { tags: ["message.waiting", "message.withdraw"] }, () => {
+test("message.asking: activeRequestsFor selects waiting and working requests on the withdrawn message", { tags: ["message.waiting", "message.withdraw"] }, () => {
   const mk = (id: string, state: RequestRow["state"], on: readonly string[]): RequestRow => ({
     request: `request:${id}`,
     state,
@@ -133,11 +148,12 @@ test("message.asking: activeRequestsFor selects only working requests on the wit
   } as unknown as RequestRow);
   const target = "message:m1" as MessageKey;
   const picked = activeRequestsFor([
+    mk("r0", "waiting", [target]),
     mk("r1", "working", [target]),
     mk("r2", "publishing", [target]),
     mk("r3", "answered", [target]),
     mk("r4", "stopped", [target]),
     mk("r5", "working", ["message:other"]),
   ], target);
-  assert.deepEqual(picked.map(r => r.request), ["request:r1"]);
+  assert.deepEqual(picked.map(r => r.request), ["request:r0", "request:r1"]);
 });

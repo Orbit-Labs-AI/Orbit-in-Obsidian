@@ -1,9 +1,9 @@
 export { isOrbitRoot, isPrivateVaultPath, orbitFolder, orbitRoot } from "../shared/orbit-root.ts";
-export { personalRow, type Review as TeamReview, type TeamWrite } from "./store/team-rights.ts";
+export { personalRow, type Review as TeamReview, type TeamAct, type TeamWrite } from "./store/team-rights.ts";
 export type { Act, ActId, By, Change, Seal } from "./store/act.ts";
 export { digest } from "./store/act.ts";
 export { decodeLog } from "./store/log.ts";
-export { Order, stampOf } from "./store/seen.ts";
+export { Order, Seen, stampOf } from "./store/seen.ts";
 export { sha256, sha256Url, uuidOf } from "./sha256.ts";
 export { same, Table } from "./store/table.ts";
 export type { Clock, Disk, Host, Keys, Profile } from "./store/host.ts";
