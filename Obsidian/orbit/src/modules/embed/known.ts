@@ -118,7 +118,7 @@ export class KnownItems {
       rights: { value: (...args: Parameters<Context["rights"]>) => this.#context.rights(...args) },
       modules: { value: (...args: Parameters<Context["modules"]>) => this.#context.modules(...args) },
       answer: { value: (...args: Parameters<Context["answer"]>) => this.#context.answer(...args) },
-      call: { value: (...args: Parameters<Stay["call"]>) => (this.#context.own as unknown as Stay).call(...args) },
+      call: { value: (...args: Parameters<Stay["call"]>) => this.#context.own.call(...args) },
     }) as Stay;
 
     if (provider.type === "detail" && provider.code.now) {

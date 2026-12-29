@@ -1,4 +1,4 @@
-import { getOutline, noteMoments, patchNote, type NoteEdit, type NoteMoments, type NoteWritten } from "../../contracts/docmodel.ts";
+import { getOutline, patchNote } from "../../contracts/docmodel.ts";
 import { fileRegister, noteScope, type FileKey, type FileRegister, type NoteScope } from "../../contracts/document.ts";
 import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
 import {
@@ -9,80 +9,27 @@ import {
   setAside,
   type FoundInNote,
   type NoteFinding,
-  type NoteRepair,
   type NoteRule,
   type NoteRulesCode,
 } from "../../contracts/lint.ts";
-import { digest, files, filesChanged, Refusal, type Caller, type Context, type Eye, type Files, type Item, type Json, type Look, type Of, type Stop, type Words } from "../../kernel/index.ts";
+import { files, filesChanged, Refusal, type Context, type Eye, type Files, type Item, type Look, type Of, type Stop, type Words } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { nameOf } from "../../shared/markdown/place.ts";
-import { apply, areSafeChanges } from "../../shared/markdown/text.ts";
+import { areSafeChanges } from "../../shared/markdown/text.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
-import { isUnit } from "../../shared/markdown/units.ts";
 import { createMatchIndex, type MatchIndex } from "../../shared/match/index.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { screens } from "../../ui/index.ts";
 import { asEdits } from "./edits.ts";
-import type { Checked, Desk, Found, Progress, Surroundings } from "./parts.ts";
+import type { Checked, Desk, Surroundings } from "./parts.ts";
 import { checkNote } from "./rules/structure.ts";
+import { asideKey, compareChecked, formatFindings, isMarkdown, localPlaces, normalizeFolder, typedPath, yieldSlice } from "./scan.ts";
+
+export { asideKey };
 
 const REST_MS = 800;
 const SLICE_MS = 8;
 const FOLDER_PAGE = 500;
-const MAX_REPAIRS = 10;
 const CONFLICT_RULE = "lint.conflict";
-
-export const asideKey = (rule: string, words: string): string => digest(`${rule}\0${words}`).slice(0, 40);
-
-const normalizeFolder = (folder: string): string => folder.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
-const isMarkdown = (path: string): boolean => /\.md$/i.test(path);
-const typedPath = (asked: string): string => asked.trim().replace(/^\[\[|\]\]$/g, "").replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC");
-
-function lineStarts(text: string): number[] {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
-  return starts;
-}
-
-function lineAt(starts: readonly number[], offset: number): number {
-  let low = 0;
-  let high = starts.length - 1;
-  while (low < high) {
-    const mid = (low + high + 1) >>> 1;
-    if (starts[mid]! <= offset) low = mid;
-    else high = mid - 1;
-  }
-  return low + 1;
-}
-
-function blockPlaceAt(tree: MarkdownTree, from: number, to: number): string | undefined {
-  let found: string | undefined;
-  for (const block of tree.blocks(from, Math.max(from, to))) {
-    if (isUnit(tree, block)) found = nameOf(tree, block);
-  }
-  return found;
-}
-
-function localPlaces(tree: MarkdownTree): string[] {
-  const names: string[] = [];
-  for (const block of tree.blocks()) {
-    if (block.kind === "heading") names.push(block.title);
-    for (const mark of tree.marks(block)) if (mark.kind === "id") names.push("^" + mark.value);
-  }
-  return names;
-}
-
-function compareChecked(a: Checked, b: Checked): number {
-  const aWrong = a.findings.filter(f => f.level === "wrong" && !f.aside).length;
-  const bWrong = b.findings.filter(f => f.level === "wrong" && !f.aside).length;
-  if (aWrong !== bWrong) return bWrong - aWrong;
-  if (a.findings.length !== b.findings.length) return b.findings.length - a.findings.length;
-  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-}
-
-const yieldSlice = (work: Context["work"], own: Context["own"]): Promise<void> => new Promise(resolve => {
-  work.after(0, "lint:slice", () => resolve(), own);
-});
 
 interface LoadedRule {
   readonly id: string;
@@ -119,7 +66,6 @@ export function createDesk(context: Context): LintDesk {
   let loadedRules: readonly LoadedRule[] = [];
   let register: FileRegister | undefined;
   let scope: NoteScope | undefined;
-  let moments: NoteMoments | undefined;
   let fileIndex: MatchIndex<string> | null = null;
   let activeStops: Stop[] = [];
   let active = false;
@@ -331,69 +277,9 @@ export function createDesk(context: Context): LintDesk {
       }
     }
 
-    rawFindings.sort((a, b) => a.from - b.from || a.to - b.to || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0));
-
-    const starts = lineStarts(text);
-    const tree = parse(text);
-    const say = (w: Words) => context.say(w);
-    const foundList: Found[] = [];
-    const apiList: FoundInNote[] = [];
-
-    for (const item of rawFindings) {
-      const from = Math.max(0, Math.min(item.from, text.length));
-      const to = Math.max(from, Math.min(item.to, text.length));
-      const snippet = text.slice(from, to).slice(0, 500).toWellFormed();
-      const line = lineAt(starts, from);
-      const level = item.level ?? levels.get(item.rule) ?? "wrong";
-      const at = blockPlaceAt(tree, from, to);
-      const isAside = asides.has(asideKey(item.rule, snippet));
-      const says = say(item.says);
-      const repairs = (item.repairs ?? []).slice(0, MAX_REPAIRS);
-
-      foundList.push({
-        rule: item.rule,
-        level,
-        says,
-        line,
-        words: snippet,
-        from,
-        to,
-        ...(at && { at }),
-        ...(isAside && { aside: true }),
-        repairs,
-      });
-
-      const apiRepairs: { says: string; edits?: NoteEdit[]; call?: { operation: string; input: Json } }[] = [];
-      if (includeRepairs) {
-        for (const r of repairs) {
-          if ("changes" in r) {
-            const edits = asEdits(tree, r.changes);
-            if (edits?.length) apiRepairs.push({ says: say(r.says), edits: [...edits] });
-          } else if ("by" in r.press) {
-            apiRepairs.push({
-              says: say(r.says),
-              call: { operation: r.press.by.id, input: (r.press.input ?? {}) as Json },
-            });
-          }
-        }
-      }
-      apiList.push({
-        rule: item.rule,
-        level,
-        says,
-        line,
-        words: snippet,
-        from,
-        to,
-        ...(at && { at }),
-        ...(isAside && { aside: true }),
-        ...(includeRepairs && apiRepairs.length && { repairs: apiRepairs }),
-      });
-    }
-
-    const checked: Checked = { path: path ?? "", version, findings: foundList };
-    snapshots.set(checked, { text, tree });
-    return { checked, tree, apiFindings: apiList };
+    const formatted = formatFindings(path, text, rawFindings, levels, asides, (w: Words) => context.say(w), includeRepairs, version);
+    snapshots.set(formatted.checked, { text, tree: formatted.tree });
+    return formatted;
   };
 
   const resolveInputFile = (asked: string, eye: Look): string => {
@@ -720,10 +606,7 @@ export function createDesk(context: Context): LintDesk {
     scope = items[0]?.code;
     if (!scope && items[0]) void items[0].load().then(code => { if (!disposed) scope = code; });
   }));
-  context.defer(context.items(noteMoments, items => {
-    moments = items[0]?.code;
-    if (!moments && items[0]) void items[0].load().then(code => { if (!disposed) moments = code; });
-  }));
+
   context.defer(context.items(lintRules, items => {
     ruleItems = items;
     if (active) syncRuleWatchers();
@@ -744,12 +627,8 @@ export function createDesk(context: Context): LintDesk {
     stopWatching();
     watchers.clear();
     fileIndex = null;
-    moments = undefined;
   };
   context.defer(dispose);
-
-  void moments;
-  void apply;
 
   return { follow, through, repair, check, allRules, quietSet, asideRows, edited, refresh, ownCheck, dispose };
 }

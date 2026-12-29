@@ -1,4 +1,4 @@
-import { fileRegister } from "../../contracts/document.ts";
+import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { folderSetting, templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { files, Refusal, type Context, type Eye, type Files } from "../../kernel/index.ts";
 import { hash } from "../../shared/markdown/units.ts";
@@ -9,6 +9,7 @@ const NO_TEMPLATE = { zh: "没有这个模板。", en: "There is no such templat
 const SEVERAL = { zh: "有几个同名模板，请写路径。", en: "Several templates have this name; give the path." };
 
 export const cleanPath = (raw: string) => raw.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+const hasUnsafeSegment = (path: string) => path.split("/").some(seg => seg === ".." || seg === ".");
 export const templateBaseName = (path: string) => path.replace(/^.*\//, "").replace(/\.md$/i, "");
 
 export const fallbackTemplateHost: TemplateHost = {
@@ -44,27 +45,30 @@ export function resolveTemplateFolder(context: Context): string | null {
   return null;
 }
 
-function canReadPath(context: Context, path: string, eye: Eye): boolean {
-  let allowed = true;
+function readRegister(context: Context): FileRegister | undefined {
+  let reg: FileRegister | undefined;
   const stop = context.items(fileRegister, items => {
-    const reg = items[0]?.code;
-    if (!reg) return;
-    const priv = reg.privacy(path, eye);
-    if (priv === "private" && !eye.readPrivate()) allowed = false;
+    reg = items[0]?.code;
   });
   stop();
-  return allowed;
+  return reg;
+}
+
+function canReadPath(reg: FileRegister | undefined, path: string, eye: Eye): boolean {
+  const priv = reg?.privacy(path, eye) ?? "unknown";
+  return priv === "shared" || eye.readPrivate();
 }
 
 export function listTemplatePaths(context: Context, store: Files, eye: Eye): { readonly folder: string | null; readonly paths: readonly string[] } {
   const folder = resolveTemplateFolder(context);
   if (!folder) return { folder: null, paths: [] };
+  const reg = readRegister(context);
   const prefix = folder + "/";
   const paths: string[] = [];
   for (const info of store.all()) {
     if (info.folder || !info.path.endsWith(".md")) continue;
     if (!info.path.startsWith(prefix)) continue;
-    if (!canReadPath(context, info.path, eye)) continue;
+    if (!canReadPath(reg, info.path, eye)) continue;
     paths.push(info.path);
   }
   paths.sort((a, b) => a.localeCompare(b));
@@ -105,11 +109,13 @@ async function preloadIncludes(
 
 function findSingleTemplatePath(context: Context, store: Files, eye: Eye, folder: string | null, query: string): string | null {
   const cleaned = cleanPath(query);
+  if (!cleaned || hasUnsafeSegment(cleaned)) return null;
+  const reg = readRegister(context);
   const withExt = cleaned.endsWith(".md") ? cleaned : cleaned + ".md";
-  if (store.get(withExt) && !store.get(withExt)!.folder && canReadPath(context, withExt, eye)) return withExt;
+  if (store.get(withExt) && !store.get(withExt)!.folder && canReadPath(reg, withExt, eye)) return withExt;
   if (folder) {
     const inFolder = `${folder}/${withExt}`;
-    if (store.get(inFolder) && !store.get(inFolder)!.folder && canReadPath(context, inFolder, eye)) return inFolder;
+    if (store.get(inFolder) && !store.get(inFolder)!.folder && canReadPath(reg, inFolder, eye)) return inFolder;
   }
   const { paths } = listTemplatePaths(context, store, eye);
   const low = templateBaseName(withExt).toLowerCase();
@@ -119,17 +125,18 @@ function findSingleTemplatePath(context: Context, store: Files, eye: Eye, folder
 
 export function resolveTemplatePath(context: Context, store: Files, eye: Eye, which: string): string {
   const cleaned = cleanPath(which);
-  if (!cleaned) throw new Refusal("no-template", NO_TEMPLATE);
+  if (!cleaned || hasUnsafeSegment(cleaned)) throw new Refusal("no-template", NO_TEMPLATE);
+  const reg = readRegister(context);
   const withExt = cleaned.endsWith(".md") ? cleaned : cleaned + ".md";
 
   const direct = store.get(withExt);
-  if (direct && !direct.folder && canReadPath(context, withExt, eye)) return withExt;
+  if (direct && !direct.folder && canReadPath(reg, withExt, eye)) return withExt;
 
   const { folder, paths } = listTemplatePaths(context, store, eye);
   if (folder) {
     const inFolder = `${folder}/${withExt}`;
     const found = store.get(inFolder);
-    if (found && !found.folder && canReadPath(context, inFolder, eye)) return inFolder;
+    if (found && !found.folder && canReadPath(reg, inFolder, eye)) return inFolder;
   }
 
   const targetName = templateBaseName(withExt).toLowerCase();

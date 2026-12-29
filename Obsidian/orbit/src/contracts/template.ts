@@ -237,7 +237,7 @@ export const keepRun = operation({
 });
 
 export const folderSetting = setting({
-  id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(1_000), placeholder: { zh: "Templates", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
+  id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(1_000), placeholder: { zh: "模板", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
   name: { zh: "模板文件夹", en: "Template folder" },
   what: { zh: "这个文件夹里的笔记都可以当模板用。不填时，沿用 Obsidian 或 Templater 设置的模板文件夹。", en: "Every note in this folder can be used as a template. Without one, the folder that Obsidian or Templater uses counts." },
   words: [{ zh: "模板 文件夹 Templater 位置", en: "template folder templater location" }],
@@ -271,7 +271,7 @@ export const templateModule = contract({
     insertByTyping, templateDialog,
   ],
   skill: {
-    zh: "需要按固定结构写笔记时，先用 template.list 看有没有合适的模板，用 template.get 查看要填什么，再用 template.create-note 或 template.insert 一次写好内容和任务。不要自己编造必填的内容，缺少时先问用户。模板里的写法：{{title}}、{{date}}、{{time}} 自动填写，{{date+7d}} 是七天后，其他 {{名称}} 是要填的空，{{名称: a | b}} 是选项；行首复选框后写 {{task}} 的一行会成为任务。",
+    zh: "需要按固定结构写笔记时，先用 template.list 看有没有合适的模板，用 template.get 查看要填什么，再用 template.create-note 或 template.insert 一次写好内容和任务。不要自己编造必填的内容，缺少时先问用户。模板里的写法：{{title}}、{{date}}、{{time}} 自动填写，{{date+7d}} 是七天后，其他 {{名称}} 是要填的空，{{名称: 选项一 | 选项二}} 是选项；行首复选框后写 {{task}} 的一行会成为任务。",
     en: "When a note should have a fixed shape, see with template.list whether a template fits, with template.get what it asks for, and make text and tasks at once with template.create-note or template.insert. Don't make up what has to be filled in; ask the user. How a template is written: {{title}}, {{date}} and {{time}} fill themselves in, {{date+7d}} is in seven days, any other {{name}} is a blank, {{name: a | b}} offers a choice, and a checkbox line that begins with {{task}} becomes a task.",
   },
 });

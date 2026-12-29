@@ -209,6 +209,15 @@ test("template.create-note creates note + tasks idempotently and template.undo r
   assert.equal(replay.out.run, first.out.run);
   assert.equal([...dev.orbit.me.all(tasks)].length, 2);
 
+  await assert.rejects(
+    () => dev.world.finish(dev.orbit.me.call(undoTemplate, { run: first.out.run, path: "Meetings/Other.md" })),
+    (err: unknown) => err instanceof Refusal && err.code === "no-run",
+  );
+  await assert.rejects(
+    () => dev.world.finish(dev.orbit.me.call(getTemplate, { template: "../Templates/Standup.md" })),
+    (err: unknown) => err instanceof Refusal && err.code === "no-template",
+  );
+
   const undone = await dev.world.finish(dev.orbit.me.call(undoTemplate, { run: first.out.run, path: first.out.path }));
   assert.equal(undone.out.note, "gone");
   assert.equal(undone.out.tasks, 2);

@@ -1,6 +1,7 @@
 import { patchNote, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { keepRun, templateRuns, undoTemplate } from "../../contracts/template.ts";
 import { files, Refusal, undo, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
+import { cleanPath } from "./list.ts";
 
 const NO_RUN = { zh: "这台设备上没有这次套用的记录。", en: "This device doesn't know of this use." };
 const BUSY = { zh: "暂时无法写入这篇笔记。", en: "The note can't be written at this moment." };
@@ -11,7 +12,12 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
     turn: Eye & Speaker,
   ): Promise<Of<typeof undoTemplate["output"]>> => {
     const row = context.own.get(templateRuns, input.run);
-    if (!row || row.state === "back") throw new Refusal("no-run", NO_RUN);
+    if (!row || row.state === "back" || cleanPath(input.path) !== cleanPath(row.path)) {
+      throw new Refusal("no-run", NO_RUN);
+    }
+
+    const managed = getManaged();
+    if (!managed) throw new Refusal("busy", BUSY);
 
     let undoneTasks = 0;
     const keptTasks: Key<"task">[] = [];
@@ -26,9 +32,6 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
         if (taskKey) keptTasks.push(taskKey);
       }
     }
-
-    const managed = getManaged();
-    if (!managed) throw new Refusal("busy", BUSY);
 
     let noteOutcome: "gone" | "kept" = "kept";
     const current = await managed.read({ file: row.path }, turn).catch(() => null);

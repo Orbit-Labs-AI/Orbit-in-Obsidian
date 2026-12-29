@@ -1,4 +1,4 @@
-import { act, detailModule, openItem, parts as detailParts, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
+import { act, detailModule, parts as detailParts, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { noteMarks } from "./editor.ts";
 import { lintRules } from "./lint.ts";
@@ -180,5 +180,3 @@ export const embedModule = contract({
     en: "When a note names a task, a decision or a thread, take its Markdown from embed.get and copy it in; never type its title and state yourself, since they grow old. For a note with many items, embed.list tells the present state of all of them at once.",
   },
 });
-
-void openItem;
