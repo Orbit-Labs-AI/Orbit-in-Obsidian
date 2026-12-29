@@ -35,6 +35,7 @@ test("both ignore trees, attributes, built-in privacy and guard refusals stay ou
   await write(".gitignore", "Here.md\n");
   const kept = ["Here.md", "Remote.md", "Filter.md", "Private/Words.md", "Orbit/private/log/a.jsonl", "Denied.md", "Unknown.md"];
   for (const path of kept) await write(path, "unique " + path);
+  await write("Collaboration/legacy.json", "old release");
   await write("Plan.md", "shared");
   guard.going = async () => new Map([["Denied.md", "excluded"]]);
   guard.privacy = path => path === "Unknown.md" ? "unknown" : "shared";
@@ -48,6 +49,7 @@ test("both ignore trees, attributes, built-in privacy and guard refusals stay ou
   assert.ok(commit);
   assert.equal(await git("show", commit + ":Plan.md"), "shared");
   for (const path of kept) await missing("unique " + path);
+  await missing("old release");
 });
 
 test("a linked directory or an absent file cannot erase the last backup; explicit deletion needs the exact blob", { tags: ["git.linked-folder"] }, async t => {

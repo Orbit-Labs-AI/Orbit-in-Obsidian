@@ -2,7 +2,7 @@ import type { Guard } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
-import { isOld, isPrivate, most, neverMoves } from "./left-out.ts";
+import { isPrivate, most, neverMoves } from "./left-out.ts";
 
 export interface SourceFiles {
   readonly repo: GitRepository;
@@ -36,12 +36,11 @@ export class Spellings {
   }
 }
 
-export async function pathIssue(folder: Folder, path: string, linked: boolean, outgoing: boolean): Promise<HeldWhy | null> {
+export async function pathIssue(folder: Folder, path: string, linked: boolean): Promise<HeldWhy | null> {
   const blocked = folder.blocked.get(path) ?? neverMoves(path);
   if (blocked) return blocked;
   if (linked) return "type-off";
   if ((folder.files.get(path)?.bytes ?? 0) > most) return "too-large";
-  if (outgoing && isOld(path)) return "old";
   try { return await folder.eligible(path) ? null : "name"; }
   catch (error) { return fileIssue(error); }
 }

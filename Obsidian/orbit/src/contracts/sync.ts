@@ -59,7 +59,6 @@ export const heldReasons = {
   later: { zh: "笔记编辑器尚未就绪，其他设备上的版本先保留着", en: "The note editor is not ready. The other version is waiting." },
   open: { zh: "为保留本地修改，暂缓接收。请完成输入并保存，或关闭页面后重试。", en: "Waiting to protect your work. Finish typing and save, or close the page and try again." },
   clash: { zh: "两边都改了这个文件，两个版本都已保留，这里的没有动", en: "Both sides changed it; both versions are kept, and the one here is untouched" },
-  old: { zh: "这是旧版 Orbit 的记录，只收取，不发出", en: "It is a record of the old Orbit, which comes in and never goes out" },
   busy: { zh: "文件正被占用，稍后重试", en: "Another program uses the file; Orbit tries again" },
 } as const satisfies Record<string, Name>;
 export type HeldWhy = keyof typeof heldReasons;

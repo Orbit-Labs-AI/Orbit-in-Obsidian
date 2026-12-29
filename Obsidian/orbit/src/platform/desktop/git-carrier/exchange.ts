@@ -158,6 +158,10 @@ export class Exchange {
         if (status === "R") { this.#apart.set(oldPath, before); this.#renames.set(oldPath, path); }
         this.#apart.set(path, status === "R" || status === "C" ? null : before);
       }
+      for (const path of this.#apart.keys()) if (neverMoves(path) === "excluded") {
+        this.#apart.delete(path);
+        this.#dirty = true;
+      }
     }
     this.#tip = shared;
     await this.#resume(signal);
@@ -183,6 +187,8 @@ export class Exchange {
   }
 
   #set(path: string, mode: string, oid: string | null) {
+    const why = neverMoves(path);
+    if (why === "excluded") return false;
     if (/(^|\/)\.gitignore$/.test(path)) {
       if (this.#started && !this.#refresh) this.invalidateRules();
       if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
@@ -190,9 +196,10 @@ export class Exchange {
     if (/(^|\/)\.gitattributes$/.test(path)) {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
     }
-    if (neverMoves(path) === "hidden") return;
+    if (why === "hidden") return false;
     if (oid) this.#there.set(path, oid); else this.#there.delete(path);
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
+    return true;
   }
 
   async #ask(signal: AbortSignal) {
@@ -217,8 +224,7 @@ export class Exchange {
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
     if (tip === this.#tip) return;
     const changed = (path: string, mode: string, before: string | null, after: string | null) => {
-      this.#set(path, mode, after);
-      if (neverMoves(path) === "hidden") return;
+      if (!this.#set(path, mode, after)) return;
       if (sent) this.#apart.delete(path);
       else if (!this.#apart.has(path)) this.#apart.set(path, before);
       this.held.delete(path);
@@ -299,7 +305,7 @@ export class Exchange {
       if (folder.doubtful(path)) this.held.set(path, "uncertain");
       const prior = this.held.get(path);
       if ((prior === "clash" || prior === "uncertain") && this.#picks.get(path)?.version !== this.#version(path)) continue;
-      const why = names.conflicts(path) ? "name" : await pathIssue(folder, path, this.#links.has(path), this.#way(path) === "out");
+      const why = names.conflicts(path) ? "name" : await pathIssue(folder, path, this.#links.has(path));
       if (why) this.held.set(path, why); else this.held.delete(path);
     }
     if (this.apart) {

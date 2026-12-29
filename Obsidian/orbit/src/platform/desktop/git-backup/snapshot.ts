@@ -55,7 +55,7 @@ export async function snapshot(source: Source, plan: Plan, signal: AbortSignal) 
       signal.throwIfAborted();
       const here = folder.files.get(path)?.oid, there = tracked.get(path);
       if (here === there) continue;
-      const issue = spelling.conflicts(path) ? "name" : await pathIssue(folder, path, behindLink(path, links), true);
+      const issue = spelling.conflicts(path) ? "name" : await pathIssue(folder, path, behindLink(path, links));
       if (issue) held.set(path, issue);
       else if (!here && plan.removed?.get(path) !== there) held.set(path, "unexpected");
       else paths.push(path);
