@@ -172,7 +172,12 @@ await walk(session, hand, "the controls of each tab", ready, [["what each view k
     const layout = await hand.run(() => (window as any).app.workspace.activeLeaf.getViewState().state);
     assert.ok(!JSON.stringify(layout).includes("Map"), type + ": search words escaped into the workspace");
     if (type === viewType(boardMain.id) && expected.fields.includes("Map")) {
-      await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-close button").click());
+      await hand.run(() => {
+        const page: HTMLElement = (window as any).app.workspace.activeLeaf.view.contentEl;
+        const clear = page.querySelector<HTMLButtonElement>(".orbit-page-find .orbit-plain-field-clear button");
+        if (!clear) throw new Error("The Board search has no clear button");
+        clear.click();
+      });
       await settle();
       assert.ok(!(await snapshot(type)).fields.includes("Map"), "the Board search is only for this visit");
     }

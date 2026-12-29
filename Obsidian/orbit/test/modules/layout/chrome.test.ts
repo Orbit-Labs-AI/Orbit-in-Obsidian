@@ -24,12 +24,64 @@ import {
 } from "../../../src/kernel/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
-import { goes, linesOf } from "../../../src/ui/shell/ways.ts";
+import { goes, intoMenu, linesOf, type Offers } from "../../../src/ui/shell/ways.ts";
+import { state } from "../../../src/ui/component.ts";
+import { archiveDialog, deleteDialog, restoreDialog } from "../../../src/contracts/lifecycle.ts";
+import { home } from "../access/home.ts";
 import { orderRibbonEntries, type DeclaredWay } from "../../../src/modules/layout/chrome.ts";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 describe("context menus", { tags: ["layout.context-menus"] }, () => {
+  it("a folder menu keeps protection in front, one preview per action, and the selection of each event", async t => {
+    const device = await home({ "Diary/a.md": "one", "Diary/b.md": "two" }, { only: ["access", "document", "docmodel", "guard", "lifecycle"] });
+    t.after(() => device.close());
+    const { orbit, world } = device;
+    let entries: readonly DeclaredWay[] = [];
+    orbit.me.items(ways, items => { entries = items; });
+    const opened: unknown[] = [];
+    const offers: Offers = {
+      orbit,
+      dialogs: [archiveDialog, deleteDialog, restoreDialog].map(what => ({ module: "lifecycle", what })),
+      open: async ({ what }, input) => { opened.push([what.id, input]); },
+    };
+    const lines = (place: string, about: Json) => linesOf(offers, entries, place, about, async (way, input) => {
+      const go = goes(offers, way, input);
+      assert.ok(!(go instanceof Refusal));
+      await go(undefined);
+    });
+    const shown: { label: string; click(): void }[] = [], hide: (() => void)[] = [];
+    const menu = {
+      addItem(draw: (item: unknown) => void) {
+        const item = {
+          label: "", click: () => {}, setSection() { return this; }, setTitle(label: string) { this.label = label; },
+          setWarning() {}, setIcon() {}, onClick(click: () => void) { this.click = click; },
+        };
+        draw(item);
+        shown.push(item);
+      },
+      onHide(stop: () => void) { hide.push(stop); },
+    };
+    let pressed: unknown;
+    const add = (parts: ReturnType<typeof arrange>, paths: string[]) => intoMenu(menu as never, parts, state<"en">("en"), line => {
+      pressed = line.onPress({ event: new Event("click") } as never);
+    }, paths);
+    const path = "Diary", paths = ["Diary/a.md", "Diary/b.md"];
+    add(arrange([...lines("folder", { path }), ...lines("file", { path })]), [path]);
+    add(arrange(lines("files-multi", { paths: [path] })), [path]);
+    const names = shown.map(item => item.label);
+    assert.deepEqual(names.slice(0, 2), ["Lock", "Keep agents out"]);
+    for (const label of ["Archive", "Delete with its tasks…", "Restore"]) assert.equal(names.filter(name => name === label).length, 1, label);
+    const first = shown.find(item => item.label === "Delete with its tasks…")!;
+    first.click();
+    await world.finish(Promise.resolve(pressed));
+    add(arrange(lines("files-multi", { paths })), paths);
+    shown.filter(item => item.label === "Delete with its tasks…").at(-1)!.click();
+    await world.finish(Promise.resolve(pressed));
+    assert.deepEqual(opened, [[deleteDialog.id, { path }], [deleteDialog.id, { paths }]]);
+    for (const stop of hide) stop();
+  });
+
   it("the shell arranges each way once, checks permission and passes the selected files to the same operation", async t => {
     const words = { zh: "文件", en: "Files" }, spec = { name: words, what: words, does: "read", agent: "may", feature: "files.menu", output: shape({}) } as const;
     const create = operation({ ...spec, id: "files.create", input: shape({ path: text(200), kind: text(40) }) });

@@ -334,12 +334,16 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    const menuLines = (places: readonly string[], about: Json, files: readonly TAbstractFile[]) => {
-      const seen = new Set<string>();
-      return places.flatMap(at => this.#lines(at, about, files)).filter(line => !seen.has(line.id) && (seen.add(line.id), true));
-    };
-    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(menuLines(file instanceof TFolder ? ["folder", "file"] : ["file"], { path: file.path }, [file])), this.host.language, this.#choose)));
-    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(menuLines(["files", "files-multi"], { paths: files.map(({ path }) => path) }, files)), this.host.language, this.#choose)));
+    const menuLines = (places: readonly string[], about: Json, files: readonly TAbstractFile[]) =>
+      arrange(places.flatMap(at => this.#lines(at, about, files)));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => {
+      const places = file instanceof TFolder ? ["folder", "file"] : ["file"];
+      intoMenu(menu, menuLines(places, { path: file.path }, [file]), this.host.language, this.#choose, [file.path]);
+    }));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => {
+      const paths = files.map(({ path }) => path);
+      intoMenu(menu, menuLines(["files", "files-multi"], { paths }, files), this.host.language, this.#choose, paths);
+    }));
     this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
       if (!file) return;
       const line = this.#linkLineOf(editor);

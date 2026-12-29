@@ -7,7 +7,7 @@ import { editorModule } from "../../../src/contracts/editor.ts"
 import { archiveProject, createProject, projects } from "../../../src/contracts/project.ts"
 import { clipboard } from "../../../src/contracts/services.ts"
 import { createTask, finishSeen, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
-import { offer, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
+import { offer, ways, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
 import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modules/board/belongs.ts"
 import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
@@ -15,6 +15,7 @@ import { createSavedView } from "../../../src/modules/board/views.ts"
 import { calledOf, noteFiles } from "../../../src/modules/board/notes.ts"
 import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
+import { goes, linesOf, type AnyWay } from "../../../src/ui/shell/ways.ts"
 import { readLink, type Ground } from "../../../src/ui/index.ts"
 import { World } from "../../kit/world/world.ts"
 import { domHost } from "../../ui/dom-host.ts"
@@ -120,8 +121,20 @@ test("a folder shows the tasks about all notes in it, and what isn't there is re
 })
 
 test("a note to which no task refers is shown empty without being registered, and the first task that is begun there is about it", { tags: ["board.about-note"] }, async () => {
-  const { world, orbit, file, make, show, window, device } = await desk(), acts = await device.countActs()
-  const input = await show("Quiet.md"), { shown, titles, title, close } = await window(input)
+  const { world, orbit, file, make, window, device } = await desk(), acts = await device.countActs()
+  let entries: readonly AnyWay[] = []
+  const stop = orbit.me.items(ways, items => { entries = items })
+  const offers = { orbit, dialogs: [], open: async () => {} }
+  const menu = linesOf(offers, entries.filter(({ data }) => !data.only || data.only.includes("note")), "file", { path: "Quiet.md" }, async (way, input) => {
+    const go = goes(offers, way, input)
+    ok(typeof go === "function")
+    await go(undefined)
+  })
+  stop()
+  const about = menu.filter(line => line.id === "board.about-note")
+  deepStrictEqual(about.map(line => line.label), [["这篇笔记的任务", "Tasks about this note"]])
+  await world.finish(Promise.resolve(about[0]!.onPress({ event: new Event("click") } as never)))
+  const { shown, titles, title, close } = await window(device.opened.at(-1)!)
   deepStrictEqual([title(), titles(), await device.countActs()], ["About Quiet", [], acts])
   const known = await world.finish(shown.here())
   deepStrictEqual(known, { files: [await file("Quiet.md")] })

@@ -8,7 +8,7 @@ import {
 } from "../../../src/contracts/split.ts";
 import { deviceTakers, type DeviceTaker } from "../../../src/contracts/transfer.ts";
 import { files, offer, Orbit, undo, updateSettings, ways as waysPoint } from "../../../src/kernel/index.ts";
-import { ask, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, linesOf, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -515,6 +515,17 @@ test("the old command IDs reach the open note, including undo and another switch
   const offers: Offers = { orbit, note: path, dialogs: [], open: async () => {} };
   const old = new Map(all.filter(w => w.data.kind === "command").flatMap(w =>
     (w.data.replaces ?? []).filter(name => name.startsWith("team/")).map(name => [name.split("/").at(-1)!, w] as const)));
+  const commands = new Map<string, { checkCallback(checking: boolean): boolean }>();
+  const plugin = {
+    app: { commands: { commands: {} }, hotkeyManager: {} },
+    addCommand: (one: { id: string; checkCallback(checking: boolean): boolean }) => commands.set(one.id, one),
+    removeCommand: (id: string) => commands.delete(id),
+  };
+  const agent = old.get("move-to-agent")!, human = old.get("move-to-human")!;
+  const ways = new Ways(plugin as never, "en", () => offers, () => {});
+  ways.show([agent, human]);
+  const available = (way: AnyWay) => commands.get(way.id)?.checkCallback(true);
+  assert.deepEqual([available(agent), available(human)], [true, false]);
   const use = async (name: string) => {
     const go = ask(offers, old.get(name)!);
     assert.equal(typeof go, "function", name);
@@ -524,7 +535,9 @@ test("the old command IDs reach the open note, including undo and another switch
   assert.equal((await use("move-to-agent")).section, "agent");
   assert.equal((await use("undo-last-change")).section, "human");
   assert.equal((await use("move-to-agent")).section, "agent");
+  assert.deepEqual([available(agent), available(human)], [false, true]);
   assert.equal((await use("move-to-human")).section, "human");
+  assert.deepEqual([available(agent), available(human)], [true, false]);
   for (const pane of ["upper", "middle", "agent"]) {
     await use("toggle-section-" + pane);
     const state = (await world.finish(orbit.me.call(listPanes, {}))).out;

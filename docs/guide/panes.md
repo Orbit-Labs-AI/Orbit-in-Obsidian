@@ -11,7 +11,7 @@ Orbit splits Obsidian's Files sidebar into collapsible Human and Agent panes wit
 
 Splitting files between the Human and Agent sections changes only how Orbit lists them; nothing moves on disk. **Split view status** in Orbit settings shows current counts for each section, Agent logs, Agent notes and hidden items.
 
-To move files or folders between sections, open their menu and choose **Switch to Agent file section** or **Switch to Human file section**, or run **Put this file into the Agent file section** or **Put this file into the Human file section**. **Where file section moves save** chooses between **Shared vault rules** and **This device only**. Choose **This device only** to keep the rule local.
+To move files or folders between sections, open their menu and choose **Switch to Agent file section** or **Switch to Human file section**, or run **Put this file into the Agent file section** or **Put this file into the Human file section**. **Where file section moves save** chooses between **Shared vault rules** and **This device only**. Choose **This device only** to keep the rule local. You can switch the same note back immediately without reopening it.
 
 From a file or folder menu, you can mark items as Agent logs or Agent notes, clear a mark, or return to inherited rules as one undoable step. Agent logs and Agent notes stay folded in Human panes until you turn on **Show Agent logs** or **Show Agent notes** under **Pane options**, reveal them from a folder's menu, or run **Show or hide Agent logs** or **Show or hide Agent notes**.
 
