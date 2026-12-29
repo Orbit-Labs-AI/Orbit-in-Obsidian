@@ -17,6 +17,7 @@ import {
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
+import { WindowStatusBar } from "../../../src/ui/shell/status-bar.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -61,12 +62,14 @@ async function openWidthEnv(options: {
   const mac = new Device(world, modules);
   let orbit!: Orbit;
   const base = mac.setup();
+  const statusBar = new WindowStatusBar(), ui = fakeScreens(() => orbit);
   orbit = await world.finish(Orbit.open(mac.host(), modules, {
     ...base,
     ...(options.workspace ? { workspace: options.workspace } : {}),
     environment: { device: "computer" },
-    services: [...(base.services ?? []), offer(layoutHost, host), offer(screens, fakeScreens(() => orbit))],
+    services: [...(base.services ?? []), offer(layoutHost, { ...host, statusBar }), offer(screens, ui)],
   }));
+  statusBar.attach(orbit.me, host, ui);
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
 
