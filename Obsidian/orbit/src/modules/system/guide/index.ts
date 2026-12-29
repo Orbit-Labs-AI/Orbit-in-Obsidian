@@ -113,7 +113,8 @@ export function guideHandlers(context: Context, _caller: Speaker): Implementatio
     gives: {
       "system.first-steps": async (screen, stay) => {
         const { showFirstSteps } = await import("./view.ts");
-        showFirstSteps(screen, stay, context.use(screens), context.use(guideHost));
+        const ui = context.use(screens);
+        showFirstSteps(screen, stay, ui, context.use(guideHost), ui.stay(context.signal));
       },
     },
   };

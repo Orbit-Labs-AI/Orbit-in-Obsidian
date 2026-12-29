@@ -5,7 +5,7 @@ import {
 import { goingRule, localRights, type Going } from "../../contracts/access.ts";
 import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
-import { archiveFolder } from "../../contracts/lifecycle.ts";
+import { archiveFolder, attachmentListPathAllowed, attachmentLists } from "../../contracts/lifecycle.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
@@ -89,7 +89,8 @@ function policy(context: Context, founding = false) {
       }
     }
   }
-  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit, excluded: [...excluded].sort() };
+  const lists = team ? context.setting(attachmentLists).filter(attachmentListPathAllowed).map(normalize) : [];
+  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit, excluded: [...excluded].sort(), lists };
 }
 
 function checkPrivacy(file: Moving, direction: Direction, privacy: Guard["privacy"]): GuardReason | undefined {
@@ -351,7 +352,9 @@ export default implement(guardModule, (context, caller) => {
       },
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
-        return context.signal.aborted || privacy(clean, false) === "private" ||
+        if (context.signal.aborted) return true;
+        if (rules.lists.includes(clean)) return false;
+        return privacy(clean, false) === "private" ||
           clean.split("/").some(part => ambiguousPart(part) || /^(?:archive|archived|archives|归档)$/.test(part)) ||
           rules.excluded.some(folder => clean === folder || clean.startsWith(folder + "/"));
       },
