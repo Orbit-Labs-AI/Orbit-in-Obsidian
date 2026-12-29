@@ -224,7 +224,7 @@ export const dismissTeamLayout = operation({
 export const listDeviceTabs = operation({
   id: "layout.list-device-tabs", feature: "layout.account-tabs", does: "read", agent: "may",
   name: { zh: "列出其他设备打开的标签页", en: "List open tabs from other devices" },
-  what: { zh: "列出本人在其他设备离开时保存的较新非私有标签页列表。", en: "Lists newer non-private tab handoff records saved when leaving your other devices." },
+  what: { zh: "列出本人在其他设备离开时私密保存的较新标签页列表。", en: "Lists newer tabs privately saved on your other devices." },
   input: emptyInput, output: shape({ snapshots: list(pendingTabsOfferShape, 32) }),
 });
 export const listTeamLayouts = operation({
@@ -234,7 +234,7 @@ export const listTeamLayouts = operation({
   input: emptyInput, output: shape({ offers: list(teamOfferShape, 32), dismissedIds: list(idText, 64), canRestorePrevious: flag() }),
 });
 export const openDeviceTabs = operation({
-  id: "layout.open-device-tabs", feature: "layout.account-tabs", does: "reach", agent: "asks",
+  id: "layout.open-device-tabs", feature: "layout.account-tabs", does: "reach", agent: "asks", when: { workspace: "solo" },
   name: { zh: "打开其他设备的标签页", en: "Open tabs from another device" },
   what: { zh: "按追加（默认）或替换方式打开其他设备的非私有现有笔记；替换前检查拖放与未保存草稿并先保存编辑器。", en: "Opens non-private existing notes from another device (append by default; replace checks drag/draft guards and saves editors first)." },
   input: shape({ snapshotKey: text(180), mode: maybe(one({ append: { zh: "在旁边打开", en: "Open alongside" }, replace: { zh: "替换当前标签页", en: "Replace open tabs" } })) }),
@@ -305,7 +305,7 @@ export const saveDeviceState = operation({
 export const saveTabHandoff = operation({
   id: "layout.save-tab-handoff", feature: "layout.account-tabs", does: "write", agent: "may", when: { workspace: "solo" },
   name: { zh: "记录离开时的标签页", en: "Save tab handoff on leave" },
-  what: { zh: "离开设备时保存本机非私有标签页列表供其他设备接续；团队仓库里不保存，因为所有成员都会收到。", en: "Saves this device's non-private open tab paths on leave for other devices; never in a team vault, where every member would get them." },
+  what: { zh: "独自使用时，把打开的标签页存入自己的私密记录，供自己的其他设备接续；团队仓库里只保留在本机。", en: "Saves open tabs to your private log for your other devices when you work alone. In a team vault, tabs stay on this device." },
   input: shape({ deviceName: text(120), form: one("computer", "phone"), paths: list(pathText, 40), active: maybe(orNull(pathText)) }),
   output: shape({ saved: flag() }),
   writes: [writes(tabHandoff, { create: true, fields: ["person", "device", "deviceName", "form", "paths", "active", "savedAt"] })],

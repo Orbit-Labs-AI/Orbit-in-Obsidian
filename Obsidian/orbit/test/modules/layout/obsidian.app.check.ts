@@ -35,17 +35,16 @@ const closeDialogs = async () => {
   }
 };
 
-/** How often this device has written its open tabs into the records that travel. */
-const handedOn = () => hand.run(async () => {
+const handedOn = (folder = "Orbit-Ob/log") => hand.run(async folder => {
   const { adapter } = (window as any).app.vault, texts: string[] = [];
   const walkThrough = async (folder: string): Promise<void> => {
     const { files, folders } = await adapter.list(folder);
     for (const file of files) texts.push(await adapter.read(file));
     for (const one of folders) await walkThrough(one);
   };
-  if (await adapter.exists("Orbit-Ob/log")) await walkThrough("Orbit-Ob/log");
+  if (await adapter.exists(folder)) await walkThrough(folder);
   return texts.join("\n").split("\n").filter(line => line.includes('"op":"layout.save-tab-handoff"') && !line.includes("remote-mac")).length;
-});
+}, folder);
 
 const checkDialogLayout = async (label: string, width: number, dark: boolean, forbidTeam: boolean) => {
   await hand.run(d => (window as any).app.changeTheme(d ? "obsidian" : "moonstone"), dark);
@@ -145,6 +144,12 @@ const dialogSays = () => hand.run(() => document.querySelector<HTMLElement>(".or
 const inRight = () => hand.run(() => { const types: string[] = [], see = (node: any) => { if (node?.type === "leaf") types.push(node.state?.type); for (const one of node?.children ?? []) see(one); }; see((window as any).app.workspace.getLayout().right); return types; });
 
 step("alone: the dialog says in one sentence what will stand here, then shows the notes of another device and opens them", async () => {
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.save-tab-handoff"), { deviceName: "Here", form: "computer", paths: ["Notes/plain.md"] });
+  });
+  assert.equal(await handedOn(), 0, "no tab handoff in the shared log");
+  assert.ok(await handedOn("Orbit-Ob/private/log") > 0, "the private log carries open tabs");
   await openByMenu("Window layout and tabs");
   assert.match(await dialogSays(), /When you close Obsidian on another device, or leave it for ten minutes/);
   for (const [dark, width] of [[false, 1100], [true, 760], [false, 360]] as const) await checkDialogLayout(`solo-empty-${dark ? "dark" : "light"}-${width}`, width, dark, true);
@@ -155,7 +160,7 @@ step("alone: the dialog says in one sentence what will stand here, then shows th
       by: { person: orbit.person }, via: "sync", op: "layout.save-tab-handoff",
       do: [{ in: "layout.tab-handoff", id: key, made: true, seen: [], set: { key, person: orbit.person, device: "remote-mac", deviceName: "Studio Mac", form: "computer",
         paths: ["Notes/Weekly plan.md", "Notes/plain.md", "Notes/missing.md"], active: "Notes/plain.md", savedAt: new Date(Date.now() - 7_200_000).toISOString() } }],
-    });
+    }, undefined, undefined, true);
   });
   await hand.until("the notes of Studio Mac", () => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("Notes open on Studio Mac"));
   for (const [dark, width] of [[false, 1100], [true, 760], [true, 360]] as const) await checkDialogLayout(`solo-tabs-${dark ? "dark" : "light"}-${width}`, width, dark, true);

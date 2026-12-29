@@ -2,11 +2,13 @@ import {
   applyTeamLayout, deleteTeamLayout, deviceState, dialogOffers, dismissTeamLayout, layoutHost, layoutModule,
   openDeviceTabs, openOffers, publishTeamLayout, resetTextWidth, restorePreviousSidebars, saveDeviceState, saveTabHandoff,
   setStartupViews, settingTextWidthDefault, startupConfig, statusOffers, statusTextWidth, tabHandoff, teamTemplate,
-  textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TeamOffer,
+  textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TabHandoffRec, type TeamOffer,
 } from "../../contracts/layout.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { implement, leaving, Refusal, updateSettings, views, ways, type Speaker, type Stay } from "../../kernel/index.ts";
-import { counted, fill, screens, type Words } from "../../ui/index.ts";
+import { guardModule, policyChanged, transferGuard } from "../../contracts/guard.ts";
+import { implement, leaving, Refusal, updateSettings, views, ways, type Look, type Speaker, type Stay } from "../../kernel/index.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { counted, fill, screens, state, type Words } from "../../ui/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
 import { drawLayoutOffers, tabsName, waiting } from "./offers.ts";
 import { sideTabs } from "./panels.ts";
@@ -31,7 +33,11 @@ export default implement(layoutModule, (context, caller) => {
   const host = context.has(layoutHost) ? context.use(layoutHost) : undefined;
   const ui = context.has(screens) ? context.use(screens) : undefined;
   const desktop = host?.desktop ?? true, inTeam = context.workspace.kind === "team";
-  const isShared = (path: string) => pagePrivacy(context.workspace, path) === "shared";
+  const guardTick = state(0);
+  const bumpGuard = () => { guardTick.value = guardTick.peek() + 1; };
+  const guard = watchPoint(context, transferGuard, bumpGuard);
+  context.hear(policyChanged, bumpGuard);
+  const isShared = (path: string) => (!context.isOn(guardModule) || Boolean(guard.now)) && pagePrivacy(context.workspace, path, guard.now) === "shared";
   let activeNoteWidth: number | null = null;
   let allWays: readonly DeclaredWay[] = [];
   let ownTabs: readonly string[] = [];
@@ -102,13 +108,34 @@ export default implement(layoutModule, (context, caller) => {
     return opened;
   };
 
+  const refused = state(false);
+  const carriesTabs = () => !inTeam && context.privateCarried && !refused.value;
+  const cleanTabs = (paths: readonly string[], active: string | null | undefined) =>
+    sanitizeTabPaths(paths, active ?? null, path => !isShared(path), 40);
+  const visibleHandoffs = (rows: Iterable<TabHandoffRec>): TabHandoffRec[] => {
+    guardTick.value;
+    if (!carriesTabs()) return [];
+    const out: TabHandoffRec[] = [];
+    for (const row of rows) {
+      const clean = cleanTabs(row.paths, row.active);
+      if (clean.paths.length) out.push({ ...row, paths: clean.paths, active: clean.active });
+    }
+    return out;
+  };
   const flushTabHandoff = async (actor: Speaker = mine()) => {
-    if (!host?.getOpenMarkdownTabs || !actor.may(saveTabHandoff).yes) return;
+    if (inTeam || !host?.getOpenMarkdownTabs) return;
+    if (!actor.may(saveTabHandoff).yes) { refused.value = true; return; }
     const raw = host.getOpenMarkdownTabs();
-    const clean = sanitizeTabPaths(raw.paths, raw.active, path => !isShared(path), 40);
+    const clean = cleanTabs(raw.paths, raw.active);
     const prev = context.get(tabHandoff, handoffKey(context.me, context.device));
-    if (prev && JSON.stringify(prev.paths) === JSON.stringify(clean.paths) && (prev.active ?? null) === clean.active) return;
-    await actor.call(saveTabHandoff, { deviceName: host.deviceName ?? context.device, form: desktop ? "computer" : "phone", paths: [...clean.paths], active: clean.active });
+    if (prev?.$.private && !refused.value && JSON.stringify(prev.paths) === JSON.stringify(clean.paths) && (prev.active ?? null) === clean.active) return;
+    try {
+      const { out } = await actor.call(saveTabHandoff, { deviceName: host.deviceName ?? context.device, form: desktop ? "computer" : "phone", paths: [...clean.paths], active: clean.active });
+      refused.value = !out.saved;
+    } catch (error) {
+      refused.value = true;
+      if (!(error instanceof Refusal && error.reason === "private")) throw error;
+    }
   };
 
   const recordLiveTabs = () => {
@@ -170,11 +197,11 @@ export default implement(layoutModule, (context, caller) => {
       syncTextWidthVisuals(false);
     },
     onNoteWidthChange: () => { syncTextWidthVisuals(false); },
-    onIdleBlur: () => { void flushTabHandoff().catch(() => {}); },
+    onIdleBlur: () => { context.work.once("handoff", "now", flushTabHandoff); },
   });
 
   context.hear(leaving, async (_value, actor) => { await flushTabHandoff(actor); });
-  context.defer(() => { stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); statusBar.dispose(); host?.clearWidths?.(); });
+  context.defer(() => { guard.dispose(); stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); statusBar.dispose(); host?.clearWidths?.(); });
 
   let bootDone = false;
   context.work.once("layout-boot", "now", async actor => {
@@ -207,13 +234,9 @@ export default implement(layoutModule, (context, caller) => {
       hasSidebars: Boolean(row.sidebars), startupCount: row.startupViews.length,
     }));
   };
-  const listPendingTabs = () => {
-    if (inTeam) return [];
-    const lastApplied = readDevice().lastAppliedTabsAt ?? "";
-    return [...context.all(tabHandoff)]
-      .filter(row => row.person === context.me && row.device !== context.device && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied))
+  const listPendingTabs = (eye: Look) =>
+    waiting(context, context.device, desktop, eye.get(deviceState, context.device), [], visibleHandoffs(eye.all(tabHandoff))).tabs
       .map(row => ({ snapshotKey: row.key, fromDevice: row.device, fromDeviceName: row.deviceName, paths: [...row.paths], active: row.active ?? null, savedAt: row.savedAt ?? null }));
-  };
 
   return {
     operations: {
@@ -255,17 +278,21 @@ export default implement(layoutModule, (context, caller) => {
         else tx.create(deviceState, { ...EMPTY_DEVICE, dismissedTeamTemplates, customizedByPerson: true }, { key: context.device });
         return { acknowledged: true };
       },
-      listDeviceTabs: () => ({ snapshots: listPendingTabs() }),
+      listDeviceTabs: (_input, eye) => ({ snapshots: listPendingTabs(eye) }),
       listTeamLayouts: () => ({ offers: listOffers(), dismissedIds: [...readDevice().dismissedTeamTemplates], canRestorePrevious: Boolean(readDevice().priorSidebars) }),
       openDeviceTabs: {
         run: async (input, turn) => {
-          const record = context.get(tabHandoff, input.snapshotKey);
-          if (!record) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
+          const record = carriesTabs() && turn.get(tabHandoff, input.snapshotKey);
+          if (!record || !record.$.private || record.device === context.device) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
           const mode = input.mode ?? "append";
           if (mode === "replace") await checkGuards();
-          const result = host?.openMarkdownTabs ? await host.openMarkdownTabs(record.paths, record.active ?? null, mode) : { opened: record.paths.length, skippedMissing: 0 };
+          const clean = cleanTabs(record.paths, record.active);
+          const skipped = record.paths.length - clean.paths.length;
+          const result = !clean.paths.length ? { opened: 0, skippedMissing: 0 }
+            : host?.openMarkdownTabs ? await host.openMarkdownTabs(clean.paths, clean.active, mode)
+            : { opened: clean.paths.length, skippedMissing: 0 };
           await writeDevice({ lastAppliedTabsAt: record.savedAt ?? new Date(context.now()).toISOString() }, turn);
-          return result;
+          return { opened: result.opened, skippedMissing: result.skippedMissing + skipped };
         },
       },
       openOffers: {
@@ -311,9 +338,12 @@ export default implement(layoutModule, (context, caller) => {
       },
       saveTabHandoff: (tx, input) => {
         const key = handoffKey(context.me, context.device);
-        const values = { person: context.me, device: context.device, deviceName: input.deviceName, form: input.form, paths: [...input.paths], active: input.active ?? null, savedAt: tx.now };
-        if (tx.get(tabHandoff, key)) tx.change(tabHandoff, key, values);
-        else tx.create(tabHandoff, values, { key });
+        const clean = cleanTabs(input.paths, input.active);
+        const values = { person: context.me, device: context.device, deviceName: input.deviceName, form: input.form, paths: [...clean.paths], active: clean.active, savedAt: tx.now };
+        const current = tx.get(tabHandoff, key);
+        if (current && !current.$.private) return { saved: false };
+        if (current) tx.change(tabHandoff, key, values);
+        else tx.create(tabHandoff, values, { key, private: true });
         return { saved: true };
       },
       setRibbonPrefs: (tx, input) => {
@@ -350,11 +380,11 @@ export default implement(layoutModule, (context, caller) => {
           return applyWidthScale(next, "device", turn);
         },
       },
-      status: () => {
+      status: (_input, eye) => {
         const snap = statusBar.snapshot(), dev = readDevice();
         return {
           textWidth: currentTextWidth(), pendingTeamOfferCount: listOffers().length,
-          canRestorePreviousSidebars: Boolean(dev.priorSidebars), pendingTabCount: listPendingTabs().length,
+          canRestorePreviousSidebars: Boolean(dev.priorSidebars), pendingTabCount: listPendingTabs(eye).length,
           ribbonCount: orderRibbonEntries(allWays, dev.ribbonOrder, dev.ribbonHidden).length,
           statusVisibleCount: snap.visible.length, statusOverflowCount: snap.overflow.length, statusHiddenCount: snap.hiddenCount,
           visibleIds: snap.visible.map(entry => entry.id), overflowIds: snap.overflow.map(entry => entry.id),
@@ -362,14 +392,16 @@ export default implement(layoutModule, (context, caller) => {
       },
     },
     gives: {
-      [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
+      [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, carriesTabs, filterTabs: visibleHandoffs, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
       [statusOffers.id]: (stay: Stay, show: (state: { readonly words: string }) => void) => {
         const tell = () => {
-          const { offers, tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [...context.all(teamTemplate)], [...context.all(tabHandoff)]);
+          const { offers, tabs } = waiting(stay, context.device, desktop, stay.get(deviceState, context.device), [...stay.all(teamTemplate)], visibleHandoffs(stay.all(tabHandoff)));
           const words = offers.length ? counted(offers.length, "个窗口布局", "window layout", "window layouts") : tabs[0] && tabsName(tabs[0]);
           show({ words: words ? inWords(words) : "" });
         };
         for (const kind of [deviceState, teamTemplate, tabHandoff]) stay.live(kind, {}, tell);
+        stay.leaving(refused.subscribe(tell));
+        stay.leaving(guardTick.subscribe(tell));
         return ui?.host.language.subscribe(tell);
       },
       [statusTextWidth.id]: (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => {
