@@ -136,7 +136,8 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await picture("9-tour-inbox");
   }],
   ["a tour that was left waits in the guide, also after a restart, and is finished there", async () => {
-    await hand.reach("leave", button, two("关闭", "Close"), "[role=dialog]");
+    if (form === "phone") await hand.run(() => { history.back(); });
+    else await hand.reach("leave", button, two("关闭", "Close"), "[role=dialog]");
     await hand.until("the card is gone", () => !document.querySelector("[role=dialog]") && !document.querySelector(".orbit-guide-pointed"));
     await picture("10-tour-left");
     await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
