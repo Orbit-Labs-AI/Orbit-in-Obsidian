@@ -15,8 +15,8 @@ declare const detail: Bench;
 const shown = () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .standin-text, .orbit-dialog .standin-field")].filter(one => !one.hidden).map(one => one instanceof HTMLTextAreaElement ? one.value : one.textContent);
 const none = () => document.querySelectorAll(".orbit-dialog").length === 0;
 
-async function use(t: TestContext, work: (one: { screen: Screen; make(input: object): Promise<TaskKey[]>; open(item: TaskKey, among?: TaskKey[]): Promise<void>; press(words: string, which?: number): Promise<void>; until<A extends unknown[]>(test: (...all: A) => boolean, ...all: A): Promise<void> }) => Promise<void>, { width = 1280, height = 900, touch = false, query = "" } = {}) {
-  const screen = await chrome.page(`${files.url}/test/modules/detail/page/index.html?lang=en${query}`);
+async function use(t: TestContext, work: (one: { screen: Screen; make(input: object): Promise<TaskKey[]>; open(item: TaskKey, among?: TaskKey[]): Promise<void>; press(words: string, which?: number): Promise<void>; until<A extends unknown[]>(test: (...all: A) => boolean, ...all: A): Promise<void> }) => Promise<void>, { width = 1280, height = 900, touch = false, query = "", language = "en" } = {}) {
+  const screen = await chrome.page(`${files.url}/test/modules/detail/page/index.html?lang=${language}${query}`);
   t.after(() => screen.close());
   await screen.size(width, height, touch);
   const until = async <A extends unknown[]>(test: (...all: A) => boolean, ...all: A) => {
@@ -41,6 +41,39 @@ async function use(t: TestContext, work: (one: { screen: Screen; make(input: obj
 }
 
 describe("the page in a real window", { concurrency: 3 }, () => {
+  test("history waits for the disclosure, follows Read all and restores only the value that was chosen", t => use(t, async ({ screen, make, open, press, until }) => {
+    const [key] = await make({ title: "Early edition" });
+    await screen.run(async (key: TaskKey) => {
+      await detail.change(key, { title: "Revised edition" });
+      await detail.submit(key, "All pages have captions. ".repeat(14) + "Last page: 83");
+    }, key!);
+    await open(key!);
+    await until(() => document.body.innerText.includes("All pages have captions."));
+    ok(!await screen.run(() => document.body.innerText.includes("Last page: 83")));
+    strictEqual(await screen.run(() => [...document.querySelectorAll("button")].find(button => button.innerText === "History")?.getAttribute("aria-expanded")), "false");
+    await press("Read all");
+    await until(() => document.body.innerText.includes("Last page: 83"));
+    await press("All changes");
+    await until(() => document.body.innerText.includes("Early edition"));
+    await press("Take this value", 0);
+    await until((key: TaskKey) => detail.get(key)?.title === "Early edition", key!);
+    strictEqual(await screen.run((key: TaskKey) => detail.get(key)?.status, key!), "in-review");
+  }));
+
+  test("on a touch screen history loads the next page when it comes into sight and keeps the action readable in Chinese", t => use(t, async ({ screen, make, open, press, until }) => {
+    const [key] = await make({ title: "第一稿" });
+    await screen.run(async (key: TaskKey) => {
+      for (let n = 0; n < 23; n++) await detail.change(key, { title: "第" + (n + 2) + "稿" });
+    }, key!);
+    await open(key!);
+    await press("历史");
+    await until(() => document.body.innerText.includes("第23稿"));
+    await screen.run(() => [...document.querySelectorAll("button")].find(button => button.innerText === "更早的修改")?.scrollIntoView());
+    await until(() => document.body.innerText.includes("第一稿"));
+    const targets = await screen.run(() => [...document.querySelectorAll("button")].filter(button => button.innerText === "采用这个值").map(button => button.getBoundingClientRect()).map(({ width, height, right }) => Math.min(width, height) >= 44 && right <= innerWidth + 1));
+    ok(targets.length > 0 && targets.every(Boolean));
+  }, { width: 360, height: 740, touch: true, language: "zh" }));
+
   test("the next task takes the place of everything the one before had, and words in a title go to the task they were written for", t => use(t, async ({ screen, make, open, press, until }) => {
     const [a] = await make({ title: "First", description: "Of the first" }), [b] = await make({ title: "Second", description: "Of the second" });
     await open(a!, [a!, b!]);

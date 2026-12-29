@@ -1,9 +1,10 @@
+import type { Line } from "../../contracts/detail.ts";
 import { projects, type ProjectKey } from "../../contracts/project.ts";
 import {
-  getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
+  getTask, limits, nameOfAssignee, parts, solo, submitTask, taskRights, tasks, updateTask,
   type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
-import { digest, Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { digest, Refusal, type Eye, type Implementation, type Key, type Look, type Archive, type Of, type Stamp, type Stay } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
@@ -61,6 +62,18 @@ function bounded(profile: TaskProfile) {
     const stripped = stripPreview(result.fields.descriptionPreview?.length ?? result.fields.description?.length ?? 0);
     result.fields = { ...result.fields, description: stripped.whole, descriptionPreview: stripped.preview };
   }
+  if (result.said && bytes(result) >= limits.profileBytes) {
+    const { words } = result.said;
+    result.partial = true;
+    let low = 0, high = words.length;
+    while (low + 1 < high) {
+      const middle = (low + high) >>> 1;
+      result.said = { ...result.said, words: words.slice(0, middle).toWellFormed() };
+      if (bytes(result) < limits.profileBytes) low = middle;
+      else high = middle;
+    }
+    result.said = { ...result.said, words: words.slice(0, low).toWellFormed() };
+  }
   return result;
 }
 
@@ -102,13 +115,34 @@ export function belongs(row: Task, index: TaskIndex<Task>, eye: Pick<Eye, "get" 
   return project ? { key: project.key, name: project.name, note: note && eye.nameOf(note) !== note ? note : null } : null;
 }
 
+function handoff(eye: Look & Archive, row: Task) {
+  const set = eye.wrote(tasks, row.key, "status");
+  return !set || set.old || set.act === row.$.made.act ? null : eye.said(tasks, row.key, "status");
+}
+
+export async function report(work: Work, key: Key, stay: Stay): Promise<Line | null> {
+  const row = stay.get(tasks, key as TaskKey);
+  const said = row && await handoff(stay, row);
+  if (!said || said.did !== submitTask.id && said.did !== updateTask.id) return null;
+  const who = said.by.agent || stay.workspace.kind === "team" ? { person: said.by.person, ...said.by.agent && { agent: said.by.agent.id } }
+    : stay.say(work.context.device === said.device ? { zh: "这台设备", en: "This device" } : { zh: "你的另一台设备", en: "Your other device" });
+  const signs = Array.from(said.words);
+  return {
+    read: said.act, with: { who, when: { at: said.at }, words: signs.length > 280 ? signs.slice(0, 280).join("") + "…" : said.words },
+    words: said.did === submitTask.id
+      ? { zh: "{who} 在{when}提交验收：{words}", en: "{when}: {who} submitted the work. {words}" }
+      : { zh: "{who} 在{when}说明了原因：{words}", en: "{when}: {who} gave this reason. {words}" },
+  };
+}
+
 async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
   const { task: key, part } = input;
   const row = need(eye, key);
   if (!work.here(row, eye)) throw missingTask();
   const { context } = work;
-  const [words, threads] = await Promise.all([
+  const [words, said, threads] = await Promise.all([
     part ? null : eye.text(tasks, key, "description"),
+    part ? null : handoff(eye, row),
     !part || part === "threads" ? Promise.all(work.beside.map(source => source.threads?.(key, eye) ?? [])) : [],
   ]);
   if (need(eye, key).$.revision !== row.$.revision || words && words.revision !== row.$.revision) throw changed();
@@ -129,6 +163,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const waiting = !part || part === "waiting" ? index.waiting(key) : [];
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
+    said: said && { did: said.did, at: said.at, words: said.words, by: context.workspace.kind === "solo" && !said.by.agent ? null : { person: said.by.person, agent: said.by.agent?.id ?? null } },
     fields: part ? null : {
       title, status, priority, start, due, estimate, repeat: row.repeat ? { rule: row.repeat.rule, from: row.repeat.from } : null, archived, created: writtenAt(row.$.made), private: row.$.private,
       description: shown.whole, descriptionPreview: shown.preview,

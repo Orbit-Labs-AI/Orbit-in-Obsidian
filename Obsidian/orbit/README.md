@@ -43,6 +43,12 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Reports and task history
+
+Before you Accept, read the report beside the button. After Send back, the reason appears in the same place. Read all opens that entry in History, where you can also scroll through earlier edits and use Take this value to restore a single field.
+
+For an agent, `task.get` returns the current report or reason in `said`. If there are no visible words it returns `null`. A shortened report marks the answer `partial`; use `detail.list-changes` to read the full entry.
+
 ## Team votes
 
 In a team, `decision.create` saves a draft. The owner can name voters and a tie-breaker, set a deadline and quorum, allow write-ins and choose one or several answers. With no list of voters, everyone can vote. Without a named tie-breaker, the owner breaks ties. The majority option requires more than half the ballots for a single winner. Start the vote with `decision.start`.
