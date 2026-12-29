@@ -354,7 +354,7 @@ export const statusCard = operation({
   name: { zh: "链接卡片缓存状态", en: "Link card cache status" },
   what: { zh: "读取这台设备当前缓存的卡片数量、高度记录数与联网状态。", en: "Read cached card count, stored height count and online state on this device." },
   input: shape({}), example: { input: {} },
-  output: shape({ cached: whole(0, 10_000), heights: whole(0, 10_000), online: flag(), inFlight: whole(0, 1_000), message: maybe(text(300)) }),
+  output: shape({ cached: whole(0, 10_000), heights: whole(0, 500_000), online: flag(), inFlight: whole(0, 1_000), message: maybe(text(300)) }),
 });
 const cardNote = text(1_100, { zh: "哪篇笔记：在仓库中的路径或持久编号（file:…）", en: "The note: its path in the vault or its lasting key (file:…)" });
 const cardLine = whole(1, 1_000_000, { zh: "第几行，从 1 数起", en: "Which line, from 1" });

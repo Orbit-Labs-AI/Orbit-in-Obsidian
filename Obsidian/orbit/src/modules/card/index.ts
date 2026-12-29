@@ -19,6 +19,7 @@ import { convertLegacyCache } from "./legacy.ts";
 import { clipboard, surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
 import { digest, implement, Refusal, updateSettings, type Gesture, type Json, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
 import { cardPolicy, contributions, refresh } from "./refresh.ts";
+import { makeDesk } from "./desk.ts";
 import { Pictures } from "./pictures.ts";
 import { picturesOf } from "./draw/media.ts";
 import { findCardLinks } from "./links.ts";
@@ -41,7 +42,7 @@ export default implement(cardModule, context => {
   let activeLanguage: "zh" | "en" = context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh";
 
   const pictures = new Pictures();
-  const policy = cardPolicy(context, () => {});
+  const policy = cardPolicy(context, () => view.changed());
   const diagnostics = contributions(context, cardDiagnostics, () => {});
   const usedOrder = new Map<Key<"card">, number>();
   const internalDeletes = new Set<Key<"card">>();
@@ -81,7 +82,7 @@ export default implement(cardModule, context => {
   };
 
   const trimPersisted = (speaker: Speaker): Promise<void> => {
-    trimChain = trimChain.then(async () => {
+    const trim = async () => {
       const limit = Math.max(0, context.setting(cacheLimit));
       const persisted = [...context.all(cardCache)].sort(
         (a, b) => (usedOrder.get(a.card) ?? 0) - (usedOrder.get(b.card) ?? 0) || a.used - b.used,
@@ -89,11 +90,12 @@ export default implement(cardModule, context => {
       if (persisted.length > limit) {
         await deleteInternal(speaker, persisted.slice(0, persisted.length - limit));
       }
-    }).catch(() => {});
+    };
+    trimChain = trimChain.then(trim, trim);
     return trimChain;
   };
 
-  const backingFor = (turn?: Speaker): CardBacking => ({
+  const backing: CardBacking = {
     get(id): CacheEntry | undefined {
       const row = context.get(cardCache, cacheKey(id));
       if (!row || !cacheable(id, { public: row.publicOnly })) return undefined;
@@ -120,13 +122,12 @@ export default implement(cardModule, context => {
     },
     epoch: () => clearEpoch,
     async set(id, entry, url) {
-      if (!turn) return;
       if (!entry) {
         const row = context.get(cardCache, cacheKey(id));
-        if (row) await deleteInternal(turn, [row]);
+        if (row) await deleteInternal(context.own, [row]);
         return;
       }
-      await turn.call(setCache, {
+      await context.own.call(setCache, {
         put: {
           refId: id,
           url: url ?? entry.data.url,
@@ -139,12 +140,11 @@ export default implement(cardModule, context => {
         },
       });
       usedOrder.set(cacheKey(id), ++useSeq);
-      await trimPersisted(turn);
+      await trimPersisted(context.own);
     },
     async setFail(id, f) {
-      if (!turn) return;
       if (f) {
-        await turn.call(setCache, {
+        await context.own.call(setCache, {
           fail: {
             refId: id,
             state: f.state,
@@ -157,10 +157,10 @@ export default implement(cardModule, context => {
       }
       const existing = context.get(cardFailures, cacheKey(id));
       if (existing && existing.state !== "clear") {
-        await turn.call(setCache, { fail: { refId: id, state: "clear", at: 0, count: 1 } });
+        await context.own.call(setCache, { fail: { refId: id, state: "clear", at: 0, count: 1 } });
       }
     },
-  });
+  };
 
   context.hear(surroundingsChanged, next => {
     activeLanguage = next.language;
@@ -169,7 +169,7 @@ export default implement(cardModule, context => {
   const store = new CardStore({
     web: webBridge,
     clock,
-    backing: backingFor(context.own),
+    backing,
     language: () => activeLanguage,
     limit: context.setting(cacheLimit),
     staleAfter: context.setting(refreshHours) * 3_600_000,
@@ -236,7 +236,17 @@ export default implement(cardModule, context => {
       return kept?.state === "ok" && !force ? kept : { state: "press" };
     }
     store.offline = false;
-    const renew = () => store.load(ref, { force, press, allowed });
+    const renew = async () => {
+      view.begin(ref);
+      try {
+        const result = await store.load(ref, { force, press, allowed });
+        view.finish(ref, result);
+        return result;
+      } catch (error) {
+        view.finish(ref, { state: "error" });
+        throw error;
+      }
+    };
     if (!force && kept?.state === "ok") {
       context.work.once("renew:" + digest(ref.id), "now", async () => {
         if (allowed() && onlineNow() && !webBridge.needsPress) await renew();
@@ -245,6 +255,14 @@ export default implement(cardModule, context => {
     }
     return renew();
   };
+
+  const view = makeDesk({
+    context, store, pictures, web: webBridge, skipped: policy.skipped, load,
+    readHeight(id, width) {
+      const sizes = context.get(cardCache, cacheKey(id))?.heights as Record<string, number> | undefined;
+      return sizes?.[width] ?? sizes?.default;
+    },
+  });
 
   const runLoad = async (
     input: { url: string; titled?: boolean; path?: string; picture?: number },
@@ -261,7 +279,8 @@ export default implement(cardModule, context => {
     const allowed = () => doc ? doc.current() : !policy.skipped(path);
     if (input.picture !== undefined) {
       const previous = store.peek(ref);
-      const url = previous?.state === "ok" ? picturesOf(previous.data)[input.picture] : undefined;
+      const data = view.present(ref) ?? (previous?.state === "ok" ? previous.data : undefined);
+      const url = data ? picturesOf(data)[input.picture] : undefined;
       if (!url || !press) throw new Refusal("no-picture", { en: "This link card has no such picture.", zh: "这张链接卡片里没有这张图片。" });
       if (!webBridge.online) return { state: "offline" as const, refId: ref.id };
       const shown = await pictures.load(url, webBridge, press);
@@ -275,6 +294,7 @@ export default implement(cardModule, context => {
   };
 
   return {
+    desk: view.desk,
     operations: {
       async listCards({ text, path, named }) {
         await policy.wait();
@@ -322,7 +342,19 @@ export default implement(cardModule, context => {
           return { taken, left: [] };
         },
       },
-      setCache(tx, { put, fail }) {
+      setCache(tx, { put, fail, heights }) {
+        const changed = new Map<Key<"card">, Record<string, number>>();
+        for (const { refId, width, height } of heights ?? []) {
+          const key = cacheKey(refId);
+          const row = tx.get(cardCache, key);
+          if (!row) continue;
+          const sizes = changed.get(key) ?? { ...row.heights as Record<string, number> };
+          sizes[width] = height;
+          changed.set(key, sizes);
+        }
+        for (const [key, sizes] of changed) {
+          tx.change(cardCache, key, { heights: Object.fromEntries(Object.entries(sizes).slice(-50)) });
+        }
         if (put && cacheable(put.refId, { public: put.publicOnly })) {
           const k = cacheKey(put.refId);
           if (tx.get(cardCache, k)) tx.change(cardCache, k, put);
@@ -337,14 +369,14 @@ export default implement(cardModule, context => {
       },
       deleteCache(tx, { ids }) {
         let removed = 0;
-        const targets = ids?.length ? ids.map(cacheKey) : [...tx.all(cardCache)].map(r => r.card);
+        const targets = ids ? ids.map(cacheKey) : [...tx.all(cardCache)].map(r => r.card);
         for (const k of targets) {
           if (tx.get(cardCache, k)) {
             tx.delete(cardCache, k);
             removed++;
           }
         }
-        if (!ids?.length && removed === 0) clearEpoch++;
+        if (!ids && removed === 0) clearEpoch++;
         return { removed };
       },
       getCard: { run: (input, turn) => runLoad(input, turn, Boolean(input.force)) },
@@ -377,7 +409,7 @@ export default implement(cardModule, context => {
         const message = missingMsg();
         return {
           cached: [...context.all(cardCache)].length,
-          heights: store.heights.size,
+          heights: [...context.all(cardCache)].reduce((sum, row) => sum + Object.keys(row.heights ?? {}).length, 0),
           online: onlineNow(),
           inFlight: store.loading.size,
           ...(message ? { message } : {}),

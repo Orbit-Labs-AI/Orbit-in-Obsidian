@@ -4,6 +4,7 @@ import { fileRegister, pagePrivacy } from "../../contracts/document.ts";
 import { Refusal, type Context, type Point, type Speaker } from "../../kernel/index.ts";
 import { findCardLinks, shouldSkipPath } from "./links.ts";
 import { resolveCard } from "./sources.ts";
+import { MAX_PARALLEL } from "./store.ts";
 
 export function contributions<C>(context: Context, point: Point<Record<never, never>, C>, changed: () => void) {
   let current: C[] = [];
@@ -56,12 +57,13 @@ export function cardPolicy(context: Context, changed: () => void) {
       : { en: "There is no such note.", zh: "没有这篇笔记。" });
     const notes = (await moments.wait())[0];
     if (!file || !notes || (!file.startsWith("file:") && skipped(file))) throw refused();
+    const before = notes.of(file);
     const note = await notes.read({ file }, turn).catch(error => {
       if (error instanceof Refusal) throw refused();
       throw error;
     });
-    if (skipped(note.path)) throw refused();
     const snapshot = notes.of(note.path);
+    if (skipped(note.path) || (file === note.path && before !== snapshot)) throw refused();
     const links = findCardLinks(note.text, { named: context.setting(namedLinks) });
     return { path: note.path, links, refused, current: () => notes.of(note.path) === snapshot && !skipped(note.path) };
   }
@@ -91,6 +93,6 @@ export async function refresh(
       else counts.kept += lines;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(4, unique.size) }, work));
+  await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL, unique.size) }, work));
   return counts;
 }
