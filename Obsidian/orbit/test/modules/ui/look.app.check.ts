@@ -274,7 +274,8 @@ try {
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
     catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1500)}`); await hand.picture("wrong-" + failed).catch(() => {}); break; }
   }
-  const errors = session.host.consoleErrors;
+  /** Obsidian 1.16.2 itself, on an emulated iPhone: loading any theme asks for the size of a workspace that doesn't stand yet. It says so without Orbit too. */
+  const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, errors = session.host.consoleErrors.filter(error => !scenario.startsWith("looks-") || !itsOwn.test(error));
   if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
 } finally {
   const { dirGone, allPidsGone } = await session.close();
