@@ -36,7 +36,7 @@ export class Rows {
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
-  open = (row: Row, beside: boolean) => this.board.open(row.item, beside)
+  open = (row: Row) => this.board.open(row.item)
   actions = (row: Row) => actionsOf(this.board, row)
   group = (row: Row) => String(row.group ?? "")
 

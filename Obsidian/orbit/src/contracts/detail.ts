@@ -196,11 +196,8 @@ export const openItem = operation({
   id: "detail.open", feature: "detail.item", does: "read", agent: "may",
   name: { zh: "打开条目", en: "Open an item" },
   what: { zh: "在弹窗里打开一个条目，并停在指定的位置。使用者正在看别的内容时只给出提示，由他自己打开。", en: "Shows an item in the dialog, at the place that is named. While the person looks at something else it is only offered, and he opens it himself." },
-  input: shape({
-    ...inPlace, among: maybe(list(item, 2 * NEIGHBOURS + 1, { zh: "它在列表里的前后各条，按列表的顺序，供上一条、下一条使用", en: "Its neighbours in the list it was opened from, in that order, for previous and next" })),
-    beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })),
-  }),
-  output: shape({ shown: one({ dialog: { zh: "在弹窗里", en: "In the dialog" }, side: { zh: "在侧边栏里", en: "At the side" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  input: shape({ ...inPlace, among: maybe(list(item, 2 * NEIGHBOURS + 1, { zh: "它在列表里的前后各条，按列表的顺序，供上一条、下一条使用", en: "Its neighbours in the list it was opened from, in that order, for previous and next" })) }),
+  output: shape({ shown: one({ dialog: { zh: "在弹窗里", en: "In the dialog" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": { zh: "没有启用能打开它的模块", en: "No module that shows it is on" } },
   example: { input: { item: "task:it12bhwxblp5xmmv", at: "subtasks" }, output: { shown: "dialog" } },
 });

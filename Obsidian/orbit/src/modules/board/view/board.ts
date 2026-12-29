@@ -245,9 +245,9 @@ export class Board {
     return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
   }
 
-  open(item: Pick<Item, "key">, beside = false) {
+  open(item: Pick<Item, "key">) {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
-    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...beside && { beside } })
+    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key) })
   }
   /** What other modules offer for a task and for any item, under the signs of a row as in the dialog. */
   offered(item: Item): readonly ToolbarAction[] {
