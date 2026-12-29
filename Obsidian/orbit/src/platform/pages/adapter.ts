@@ -419,7 +419,7 @@ export function createObsidianPages(options: {
     },
     panesOf: path => collectOpen(path).map(({ owner, cm }) => isCard(owner) ? cardPane(owner, cm) : viewPane(owner, cm)),
     looseOf,
-    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
+    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ pane: view.editor?.cm, base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
     outlived: options.outlived,

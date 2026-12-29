@@ -296,7 +296,7 @@ export class MemoryPages {
         this.files.set(file.path, wanted);
       },
       panesOf: cleanPath => (this.#open.get(cleanPath) ?? []).map(pane => this.#wrapPane(pane)),
-      departing: path => [...this.#leaving].filter(pane => pane.path === path).map(pane => ({ base: plain(pane.lastSavedData), text: pane.text })),
+      departing: path => [...this.#leaving].filter(pane => pane.path === path).map(pane => ({ pane, base: plain(pane.lastSavedData), text: pane.text })),
       looseOf: path => [...this.#sections].filter(card => card.path === path).map((card): LooseWords => {
         const { data } = card;
         return { base: plain(card.lastSavedData), text: data, saved: whole => {
