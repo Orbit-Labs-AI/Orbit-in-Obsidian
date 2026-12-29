@@ -177,14 +177,16 @@ test("vault reads must go through the checked reader, even via aliases", t => {
     "src/platform/services/files.ts": "app.vault.read(file);",
     "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
     "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
+    "src/modules/lifecycle/lists.ts": "async function readSharedListFile() { return vault.read(path); } vault.read(path);",
     "src/platform/services/links.ts": "const readFileText = () => app.vault.cachedRead(file); app.vault.cachedRead(file);",
   });
   const errors = boundaryErrors(root).filter(error => error.includes("privacy-checked"));
   assert.equal(errors.filter(error => error.startsWith("src/modules/a/main.ts:")).length, 8);
   assert.ok(errors.some(error => error.startsWith("src/modules/docmodel/index.ts: vault.cachedRead:")));
   assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/index.ts:")).length, 1);
+  assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/lists.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
-  assert.equal(errors.length, 11);
+  assert.equal(errors.length, 12);
 });
 
 test("unimported non-entry source files fail before import and pass once imported", t => {

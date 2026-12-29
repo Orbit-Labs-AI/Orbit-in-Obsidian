@@ -380,7 +380,7 @@ test("shared note linking to a private destination discloses no archived or dele
   await world.run();
 
   const code = await linkMarksCode(device);
-  const sharedPane = new FakePane("[[Private/Secret]] [[Plans/Public]]", { note: "Plans/Index.md", mode: "live" });
+  const sharedPane = new FakePane("[[Private/Secret]] [[Private/Deep/Note]] [[Plans/Public]]", { note: "Plans/Index.md", mode: "live" });
   const stopShared = code.watch(sharedPane);
   assert.deepEqual(
     sharedPane.marks.map(m => [sharedPane.slice(m.from, m.to), m.attrs?.["data-link-state"]]),

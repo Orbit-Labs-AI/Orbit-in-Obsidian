@@ -399,6 +399,19 @@ export function planAttachmentList(options: {
   return { ok: true, changed, text, issues };
 }
 
+async function readSharedListFile(
+  vault: Files,
+  cleanListPath: string,
+  isPrivate: (path: string) => boolean,
+): Promise<string | null> {
+  if (isPrivate(cleanListPath)) return null;
+  const info = vault.get(cleanListPath);
+  if (!info || info.folder) return null;
+  const text = await vault.read(info.path);
+  if (isPrivate(info.path)) return null;
+  return text;
+}
+
 export async function syncAttachmentLists(options: {
   readonly vault: Files;
   readonly links: NoteLinks | undefined;
@@ -423,7 +436,7 @@ export async function syncAttachmentLists(options: {
 
   for (const rawListPath of listPaths.slice(0, 8)) {
     const cleanListPath = normalizeVaultPath(rawListPath);
-    if (!isValidListPath(rawListPath)) {
+    if (!isValidListPath(rawListPath) || isPrivate(cleanListPath)) {
       issues.push({ of: "list", path: cleanListPath || rawListPath, why: WHY_INVALID_LIST });
       continue;
     }
@@ -432,13 +445,14 @@ export async function syncAttachmentLists(options: {
 
     let saved = false;
     for (let pass = 0; pass < 2; pass++) {
-      let before: string;
+      let before: string | null;
       try {
-        before = await vault.read(cleanListPath);
+        before = await readSharedListFile(vault, cleanListPath, isPrivate);
       } catch {
         issues.push({ of: "list", path: cleanListPath, why: WHY_BROKEN_JSON });
         break;
       }
+      if (before === null) break;
 
       const planned = planAttachmentList({
         raw: before,
@@ -492,19 +506,20 @@ export async function collectListIssues(options: {
   const issues: ListIssue[] = [];
   for (const rawListPath of listPaths.slice(0, 8)) {
     const cleanListPath = normalizeVaultPath(rawListPath);
-    if (!isValidListPath(rawListPath)) {
+    if (!isValidListPath(rawListPath) || isPrivate(cleanListPath)) {
       issues.push({ of: "list", path: cleanListPath || rawListPath, why: WHY_INVALID_LIST });
       continue;
     }
     const info = vault.get(cleanListPath);
     if (!info || info.folder) continue;
-    let raw: string;
+    let raw: string | null;
     try {
-      raw = await vault.read(cleanListPath);
+      raw = await readSharedListFile(vault, cleanListPath, isPrivate);
     } catch {
       issues.push({ of: "list", path: cleanListPath, why: WHY_BROKEN_JSON });
       continue;
     }
+    if (raw === null) continue;
     const planned = planAttachmentList({
       raw,
       listPath: cleanListPath,
@@ -524,8 +539,18 @@ export function collectMoveHistory(
 ): { readonly moves: readonly MoveEdge[]; readonly removed: ReadonlySet<string> } {
   const edges: MoveEdge[] = [];
   const removed = new Set<string>();
+  const recentByFrom = new Map<string, string>();
+  for (const edge of recentMoves) {
+    recentByFrom.set(pathKey(edge.from), pathKey(edge.to));
+  }
 
-  for (const row of context.all(moves)) {
+  const orderedMoves = [...context.all(moves)].sort((a, b) => {
+    const ta = String(a.$.made.at ?? "");
+    const tb = String(b.$.made.at ?? "");
+    return ta < tb ? -1 : ta > tb ? 1 : 0;
+  });
+
+  for (const row of orderedMoves) {
     const outcome = context.get(outcomes, row.ticket);
     const state = outcome?.state ?? "pending";
     if (state === "changed" || state === "blocked") continue;
@@ -533,11 +558,28 @@ export function collectMoveHistory(
       const dest = outcome?.destination || row.destination;
       if (dest && dest !== row.path) edges.push({ from: row.path, to: dest });
       for (const item of row.along) {
+        if (!item.to || outcome?.left.includes(item.path)) continue;
+        if (outcome?.back?.includes(item.path)) {
+          edges.push({ from: item.to, to: item.path });
+        } else {
+          const recentTo = recentByFrom.get(pathKey(item.path));
+          if (!recentTo || recentTo === pathKey(item.to)) {
+            edges.push({ from: item.path, to: item.to });
+          }
+        }
+      }
+    } else if (row.action === "archive" && state === "returned") {
+      const dest = outcome?.destination || row.destination;
+      if (dest && dest !== row.path) edges.push({ from: dest, to: row.path });
+      for (const item of row.along) {
         if (item.to && !outcome?.left.includes(item.path)) {
-          edges.push({ from: item.path, to: item.to });
+          edges.push({ from: item.to, to: item.path });
         }
       }
     } else if (row.action === "delete" && state === "applied") {
+      if (!row.folder && !outcome?.left.includes(row.path)) {
+        removed.add(pathKey(row.path));
+      }
       for (const item of row.along) {
         if (!outcome?.left.includes(item.path)) {
           removed.add(pathKey(item.path));

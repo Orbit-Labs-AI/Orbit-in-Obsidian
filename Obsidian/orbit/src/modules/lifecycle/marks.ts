@@ -568,7 +568,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     }
 
     const checkPath = relPath ?? (target.includes("/") ? normalizeSlash(target) : null);
-    if (checkPath) {
+    if (checkPath && targetDisclosed(checkPath)) {
       const normCheck = norm(checkPath);
       for (const folder of snap.deletedFolders) {
         if (normCheck.startsWith(norm(folder) + "/")) return finish("deleted");

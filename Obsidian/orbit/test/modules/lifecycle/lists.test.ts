@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { archiveNote, attachmentLists, impact, lifecycleModule, noteLinks, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
+import { archiveNote, attachmentLists, deleteNote, impact, lifecycleModule, moves, noteLinks, outcomes, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
 import { offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
-import { collectListIssues, planAttachmentList, syncAttachmentLists } from "../../../src/modules/lifecycle/lists.ts";
+import { buildForwarder, collectListIssues, collectMoveHistory, planAttachmentList, syncAttachmentLists } from "../../../src/modules/lifecycle/lists.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
@@ -175,5 +175,158 @@ test("attachment list syncs via setting, refuses concurrent overwrite, and repor
   const merged = JSON.parse(await vault.service.read("Attachments/list.json"));
   assert.ok(merged.assets.some((r: Record<string, unknown>) => r.colleague_added === true), "concurrent edit by colleague must be preserved on retry");
   assert.ok(merged.assets.some((r: Record<string, unknown>) => r.path === "Archive/Attachments/hero-v2.png"), "move must still apply after CAS retry");
+  await device.close();
+});
+
+test("deleting a note drops its deleted exclusive attachment row, while an attachment re-linked before deletion stays in the list", { tags: ["lifecycle.attachments", "lifecycle.delete"] }, async () => {
+  const world = new World(63);
+  const edges = new Map<string, Set<string>>();
+  const listeners = new Set<() => void>();
+  const links: NoteLinks = {
+    complete: true,
+    uses: p => [...(edges.get(p) ?? [])].sort(),
+    usedBy: p => [...edges.entries()].filter(([, s]) => s.has(p)).map(([k]) => k).sort(),
+    leads: () => null,
+    watch: cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+  };
+  const device = new ListsDevice(world, { workspace: { kind: "team", name: "Team" }, services: [offer(noteLinks, links)] });
+  const { vault } = device;
+
+  vault.seed("Notes/Drop.md", "![[Attachments/gone.png]] ![[Attachments/saved.png]]");
+  vault.seed("Notes/Late.md", "# Late");
+  vault.seed("Attachments/gone.png", "GONE");
+  vault.seed("Attachments/saved.png", "SAVED");
+  vault.seed("Attachments/list.json", JSON.stringify({
+    schema: 1,
+    keep_top: "ok",
+    assets: [
+      { path: "Attachments/gone.png", bytes: 4, original_names: ["gone.png"], related_notes: ["Notes/Drop.md"], tag: "drop" },
+      { path: "Attachments/saved.png", bytes: 5, original_names: ["saved.png"], related_notes: ["Notes/Drop.md"], tag: "keep" },
+    ],
+  }, null, 2) + "\n");
+  edges.set("Notes/Drop.md", new Set(["Attachments/gone.png", "Attachments/saved.png"]));
+  edges.set("Notes/Late.md", new Set());
+
+  const { me } = await device.open();
+  await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private", [attachmentLists.id]: ["Attachments/list.json"] } }));
+  await world.run();
+
+  const preview = (await world.finish(me.call(impact, { path: "Notes/Drop.md", action: "delete" }))).out;
+  assert.equal(preview.attachments?.length, 2);
+
+  const origTrash = vault.service.trash.bind(vault.service);
+  vault.service.trash = async target => {
+    if (target === "Notes/Drop.md") {
+      edges.set("Notes/Late.md", new Set(["Attachments/saved.png"]));
+      edges.delete("Notes/Drop.md");
+    }
+    return origTrash(target);
+  };
+
+  const { out: { tickets: [ticket] } } = await world.finish(me.call(deleteNote, { path: "Notes/Drop.md", stamp: preview.stamp }));
+  await world.run();
+
+  assert.equal(vault.service.get("Attachments/gone.png"), undefined, "exclusive attachment must be deleted");
+  assert.ok(vault.service.get("Attachments/saved.png"), "re-linked attachment must stay on disk");
+  assert.ok(me.get(outcomes, ticket!)?.left.includes("Attachments/saved.png"), "outcomes.left must record saved.png");
+
+  const updated = JSON.parse(await vault.service.read("Attachments/list.json"));
+  assert.equal(updated.keep_top, "ok");
+  assert.equal(updated.assets.length, 1, "deleted exclusive attachment must be dropped while stayed attachment remains");
+  assert.equal(updated.assets[0].path, "Attachments/saved.png");
+  assert.equal(updated.assets[0].tag, "keep");
+  assert.deepEqual(updated.assets[0].related_notes, ["Notes/Late.md"]);
+  await device.close();
+});
+
+test("attachment list follows collision-renamed archive moves and returned attachments back to their real paths", { tags: ["lifecycle.attachments"] }, async () => {
+  const world = new World(64);
+  const edges = new Map<string, Set<string>>();
+  const links = makeSimpleLinks(edges, true);
+  const device = new ListsDevice(world, { workspace: { kind: "team", name: "Team" }, services: [offer(noteLinks, links)] });
+  const { vault } = device;
+
+  vault.seed("Notes/Coll.md", "![[Attachments/pic.png]]");
+  vault.seed("Attachments/pic.png", "NEW-PIC");
+  vault.seed("Attachments/list.json", JSON.stringify({
+    assets: [
+      { path: "Attachments/pic.png", bytes: 7, original_names: ["pic.png"], related_notes: ["Notes/Coll.md"], custom: 99 },
+    ],
+  }, null, 2) + "\n");
+  edges.set("Notes/Coll.md", new Set(["Attachments/pic.png"]));
+
+  const { me } = await device.open();
+  await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private", [attachmentLists.id]: ["Attachments/list.json"] } }));
+  await world.run();
+
+  const preview = (await world.finish(me.call(impact, { path: "Notes/Coll.md", action: "archive" }))).out;
+  assert.equal(preview.attachments?.[0]?.destination, "Archive/Attachments/pic.png");
+
+  const origMove = vault.service.move.bind(vault.service);
+  vault.service.move = async (from, to) => {
+    const ok = await origMove(from, to);
+    if (from === "Notes/Coll.md") vault.seed("Archive/Attachments/pic.png", "OLD-OCC");
+    return ok;
+  };
+  await world.finish(me.call(archiveNote, { path: "Notes/Coll.md", stamp: preview.stamp }));
+  edges.delete("Notes/Coll.md");
+  await world.run();
+
+  assert.equal(await vault.service.read("Archive/Attachments/pic.png"), "OLD-OCC");
+  assert.equal(await vault.service.read("Archive/Attachments/pic 1.png"), "NEW-PIC");
+  const afterArchive = JSON.parse(await vault.service.read("Attachments/list.json"));
+  assert.equal(afterArchive.assets[0].path, "Archive/Attachments/pic 1.png", "list must follow actual collision-free archive path");
+  assert.deepEqual(afterArchive.assets[0].original_names, ["pic.png", "pic 1.png"]);
+  assert.equal(afterArchive.assets[0].custom, 99);
+
+  const forwardBack = buildForwarder([{ from: "Archive/Attachments/pic 1.png", to: "Attachments/pic.png" }]);
+  vault.seed("Attachments/pic.png", "NEW-PIC");
+  vault.removeSilent("Archive/Attachments/pic 1.png");
+  const restored = planAttachmentList({
+    raw: await vault.service.read("Attachments/list.json"),
+    listPath: "Attachments/list.json",
+    vault: vault.service,
+    links,
+    archive: "Archive",
+    forward: forwardBack,
+  });
+  assert.equal(restored.ok, true);
+  assert.equal(restored.changed, true);
+  const parsedRestored = JSON.parse(restored.text!);
+  assert.equal(parsedRestored.assets[0].path, "Attachments/pic.png");
+  assert.equal(parsedRestored.assets[0].custom, 99);
+  const fakeCtx = {
+    all: (col: unknown) => col === moves ? [{ ticket: "m1", path: "Notes/R.md", folder: false, action: "archive", destination: "Archive/Notes/R.md", along: [{ path: "Attachments/r.png", to: "Archive/Attachments/r.png" }], $: { made: { at: "2026-12-29T10:00:00Z" } } }] : [],
+    get: (col: unknown) => col === outcomes ? { state: "returned", destination: "Archive/Notes/R.md", left: [], back: ["Attachments/r.png"] } : undefined,
+  } as unknown as Parameters<typeof collectMoveHistory>[0];
+  const history = collectMoveHistory(fakeCtx, []);
+  assert.equal(buildForwarder(history.moves)("Archive/Attachments/r.png"), "Attachments/r.png");
+
+  let readPrivateList = false;
+  vault.seed("CustomSecret/list.json", JSON.stringify({ assets: [] }));
+  const origRead = vault.service.read.bind(vault.service);
+  vault.service.read = async p => {
+    if (p.startsWith("CustomSecret/")) readPrivateList = true;
+    return origRead(p);
+  };
+  const blockedSync = await syncAttachmentLists({
+    vault: vault.service,
+    links,
+    archive: "Archive",
+    listPaths: ["CustomSecret/list.json"],
+    moves: [],
+    removed: new Set(),
+    isPrivate: p => p.startsWith("CustomSecret/"),
+  });
+  const blockedIssues = await collectListIssues({
+    vault: vault.service,
+    links,
+    archive: "Archive",
+    listPaths: ["CustomSecret/list.json"],
+    isPrivate: p => p.startsWith("CustomSecret/"),
+  });
+  assert.equal(readPrivateList, false, "private attachment list path must never be read");
+  assert.equal(blockedSync.updated.length, 0);
+  assert.ok(blockedIssues.some(i => i.path === "CustomSecret/list.json"));
   await device.close();
 });

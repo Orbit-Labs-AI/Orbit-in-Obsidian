@@ -162,6 +162,13 @@ export function planAttachments(options: {
 
   const sortedPaths = [...candidateMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const takenDestinations = new Set<string>();
+  if (action === "archive" && sortedPaths.length > 0) {
+    for (const info of vault.all()) {
+      if (!info.folder && inArchive(info.path, archive)) {
+        takenDestinations.add(pathKey(info.path));
+      }
+    }
+  }
   const planned: PlannedAttachment[] = [];
 
   for (const attPath of sortedPaths) {

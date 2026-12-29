@@ -5,7 +5,7 @@ import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { archiveNote, deleteNote, impact, lifecycleModule, moves, noteLinks, outcomes, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
 import { offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { createObsidianLinks, type LinksAppLike } from "../../../src/platform/services/links.ts";
-import { findUnusedAttachments, planAttachments } from "../../../src/modules/lifecycle/attachments.ts";
+import { findUnusedAttachments, isAttachmentExclusiveNow, planAttachments } from "../../../src/modules/lifecycle/attachments.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
@@ -306,4 +306,124 @@ test("privacy: private note linking an attachment keeps it safe without leaking 
   assert.ok(vault.service.get("media/shared-pic.png"), "attachment used by private note must remain on disk");
   assert.ok(vault.service.get("Private/secret.png"), "private attachment must remain untouched");
   await device.close();
+});
+
+test("stay leaves exclusive attachments untouched on disk in archive and delete", { tags: ["lifecycle.attachments", "lifecycle.archive", "lifecycle.delete"] }, async () => {
+  const world = new World(56);
+  const links = makeLinks(true);
+  const device = new AttachmentsDevice(world, { services: [offer(noteLinks, links.service)] });
+  const { vault } = device;
+  vault.seed("Plans/A.md", "![[media/a.png]]");
+  vault.seed("Plans/B.md", "![[media/b.png]]");
+  vault.seed("media/a.png", "A-IMG");
+  vault.seed("media/b.png", "B-IMG");
+  links.setEdges("Plans/A.md", ["media/a.png"]);
+  links.setEdges("Plans/B.md", ["media/b.png"]);
+
+  const { me } = await device.open();
+  const archPreview = (await world.finish(me.call(impact, { path: "Plans/A.md", action: "archive" }))).out;
+  assert.deepEqual(archPreview.attachments, [{ path: "media/a.png", destination: "Archive/media/a.png", stays: null }]);
+  const { out: { tickets: [archTicket] } } = await world.finish(me.call(archiveNote, { path: "Plans/A.md", stamp: archPreview.stamp, stay: ["media/a.png"] }));
+  await world.run();
+  assert.ok(vault.service.get("Archive/Plans/A.md"), "note must be archived");
+  assert.ok(vault.service.get("media/a.png"), "attachment in stay must remain in place");
+  assert.equal(vault.service.get("Archive/media/a.png"), undefined);
+  assert.deepEqual(me.get(moves, archTicket!)?.along, []);
+
+  const delPreview = (await world.finish(me.call(impact, { path: "Plans/B.md", action: "delete" }))).out;
+  assert.deepEqual(delPreview.attachments, [{ path: "media/b.png", destination: "", stays: null }]);
+  const { out: { tickets: [delTicket] } } = await world.finish(me.call(deleteNote, { path: "Plans/B.md", stamp: delPreview.stamp, stay: ["media/b.png"] }));
+  await world.run();
+  assert.equal(vault.service.get("Plans/B.md"), undefined, "note must be deleted");
+  assert.ok(vault.service.get("media/b.png"), "attachment in stay must remain on disk after delete");
+  assert.deepEqual(me.get(moves, delTicket!)?.along, []);
+  await device.close();
+});
+
+test("link change between impact and confirm invalidates stamp with outdated", { tags: ["lifecycle.attachments", "lifecycle.preview-impact"] }, async () => {
+  const world = new World(57);
+  const links = makeLinks(true);
+  const device = new AttachmentsDevice(world, { services: [offer(noteLinks, links.service)] });
+  const { vault } = device;
+  vault.seed("Plans/Launch.md", "![[media/only.png]]");
+  vault.seed("Plans/Other.md", "# Other");
+  vault.seed("media/only.png", "ONLY");
+  links.setEdges("Plans/Launch.md", ["media/only.png"]);
+  links.setEdges("Plans/Other.md", []);
+
+  const { me } = await device.open();
+  const preview1 = (await world.finish(me.call(impact, { path: "Plans/Launch.md", action: "delete" }))).out;
+  links.addEdge("Plans/Other.md", "media/only.png");
+  await assert.rejects(
+    world.finish(me.call(deleteNote, { path: "Plans/Launch.md", stamp: preview1.stamp })),
+    { code: "outdated" },
+  );
+  assert.ok(vault.service.get("Plans/Launch.md"), "note must remain untouched on outdated stamp");
+  assert.ok(vault.service.get("media/only.png"), "attachment must remain untouched on outdated stamp");
+
+  const preview2 = (await world.finish(me.call(impact, { path: "Plans/Launch.md", action: "archive" }))).out;
+  links.addEdge("Plans/Other.md", "Plans/Launch.md");
+  await assert.rejects(
+    world.finish(me.call(archiveNote, { path: "Plans/Launch.md", stamp: preview2.stamp })),
+    { code: "outdated" },
+  );
+  await device.close();
+});
+
+test("corrupt canvas keeps real noteLinks incomplete so impact omits attachments and unused returns empty", { tags: ["lifecycle.attachments"] }, async () => {
+  const world = new World(58);
+  const device = new AttachmentsDevice(world);
+  const { vault } = device;
+  vault.seed("Plans/Launch.md", "![[media/only.png]]");
+  vault.seed("Broken.canvas", "{ not valid json");
+  vault.seed("media/only.png", "ONLY");
+  vault.seed("media/orphan.png", "ORPHAN");
+
+  const realLinks = makeRealLinksFromVault(vault, {
+    "Plans/Launch.md": { "media/only.png": 1 },
+  });
+  assert.equal(realLinks.complete, false);
+  for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(realLinks.complete, false, "corrupt canvas must keep real noteLinks incomplete");
+
+  const dev2 = new AttachmentsDevice(world, { services: [offer(noteLinks, realLinks)] });
+  dev2.vault.seed("Plans/Launch.md", "![[media/only.png]]");
+  dev2.vault.seed("media/only.png", "ONLY");
+  dev2.vault.seed("media/orphan.png", "ORPHAN");
+  const { me } = await dev2.open();
+  const preview = (await world.finish(me.call(impact, { path: "Plans/Launch.md", action: "delete" }))).out;
+  assert.equal(preview.attachments, undefined, "corrupt canvas must omit attachments from impact");
+  assert.ok(preview.unknown.includes("attachments"), "corrupt canvas must name attachments in unknown");
+
+  const unused = findUnusedAttachments({ vault: dev2.vault.service, links: realLinks, archive: "Archive" });
+  assert.equal(unused.complete, false);
+  assert.deepEqual(unused.unused, []);
+  await dev2.close();
+});
+
+test("batch planAttachments moves an attachment shared only by moving notes once and avoids case-folded archive collisions", { tags: ["lifecycle.attachments"] }, () => {
+  const world = new World(59);
+  const links = makeLinks(true);
+  const device = new AttachmentsDevice(world);
+  const { vault } = device;
+  vault.seed("Plans/One.md", "![[media/Shared.png]]");
+  vault.seed("Plans/Two.md", "![[media/Shared.png]]");
+  vault.seed("media/Shared.png", "IMG");
+  vault.seed("Archive/media/shared.png", "EXISTING-LOWERCASE");
+  links.setEdges("Plans/One.md", ["media/Shared.png"]);
+  links.setEdges("Plans/Two.md", ["media/Shared.png"]);
+
+  const planned = planAttachments({
+    notePaths: ["Plans/One.md", "Plans/Two.md"],
+    action: "archive",
+    archive: "Archive",
+    vault: vault.service,
+    links: links.service,
+  });
+  assert.equal(planned.known, true);
+  assert.deepEqual(planned.attachments, [{ path: "media/Shared.png", destination: "Archive/media/Shared 1.png", stays: null }]);
+  assert.equal(
+    isAttachmentExclusiveNow({ path: "media/Shared.png", movingNotePaths: ["Plans/One.md", "Plans/Two.md"], archive: "Archive", vault: vault.service, links: links.service }),
+    true,
+  );
 });

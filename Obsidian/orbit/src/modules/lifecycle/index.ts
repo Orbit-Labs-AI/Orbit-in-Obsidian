@@ -17,7 +17,7 @@ import {
   type MoveState,
 } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
-import { isAttachmentExclusiveNow, planAttachments, uniqueArchivePath } from "./attachments.ts";
+import { isAttachmentExclusiveNow, pathKey, planAttachments, uniqueArchivePath } from "./attachments.ts";
 import { createAttachmentListsController } from "./lists.ts";
 import { createLinkMarks } from "./marks.ts";
 
@@ -86,7 +86,6 @@ export default implement(lifecycleModule, async context => {
       links,
       listPaths,
       privacyOf: p => register.privacy(p, eye),
-      includePrivate: eye.by.person === context.me,
     });
     const unknown = expected.filter(name =>
       name === "attachments"
@@ -96,7 +95,7 @@ export default implement(lifecycleModule, async context => {
     const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
     const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));
     const expect = entries.flatMap(entry => entry.revisions);
-    const stamp = digest(JSON.stringify([path, action, destination, evidence, keys, unknown, records, expect, attPlan.attachments ?? null]));
+    const stamp = digest(JSON.stringify([path, action, destination, evidence, keys, unknown, records, expect, attPlan.attachments ?? null, attPlan.linksCount ?? null]));
     return {
       entries,
       evidence,
@@ -224,9 +223,10 @@ export default implement(lifecycleModule, async context => {
                 await vault.trash(att.path);
                 if (vault.get(att.path)) leftAttachments.push(att.path);
               } else {
-                const dest = att.to && !vault.get(att.to)
+                const dest = att.to && !vault.get(att.to) && !takenDest.has(pathKey(att.to))
                   ? att.to
                   : uniqueArchivePath(att.path, archive, vault, takenDest);
+                takenDest.add(pathKey(dest));
                 const moved = await vault.move(att.path, dest);
                 if (!moved) leftAttachments.push(att.path);
               }
