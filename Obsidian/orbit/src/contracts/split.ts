@@ -593,9 +593,9 @@ export const settingDefaultMoveScope = setting({
   type: ruleScopeType, normal: "vault", for: "device", level: "advanced",
   at: "files/file-list-more", order: 50,
   name: { zh: "分区移动保存位置", en: "Where file section moves save" },
-  what: { zh: "分区只决定文件在哪里列出。未确认可共享的路径只保存在本机。", en: "A file section changes the listing, not the file. Paths not confirmed as shareable stay on this device." },
+  what: { zh: "更改分区不会移动文件，未确认可共享的路径只保存在本机。", en: "Changing file sections never moves files, and paths not confirmed as shareable stay on this device." },
   says: {
-    vault: { zh: "给可以共享的文件换分区时，{所有设备都跟着换}。", en: "When a shareable file changes section on this device, {all devices follow}." },
+    vault: { zh: "在这台设备上给可以共享的文件换分区，{所有设备都跟着换}。", en: "When a shareable file changes section on this device, {all devices follow}." },
     device: { zh: "在这台设备上给文件换分区，{其他设备不变}。", en: "When a file changes its section on this device, {the others stay as they are}." },
   },
   words: [
