@@ -18,7 +18,7 @@ export interface ObsidianSyncAdapter {
 
 export const obsidianSync = service<ObsidianSyncAdapter>("obsidianSync", {
   en: "Obsidian Sync observation is not available on this device.",
-  zh: "此设备当前无法读取 Obsidian Sync 状态。",
+  zh: "这台设备当前无法读取 Obsidian Sync 状态。",
 }, "named", ["inspect", "openSettings", "enableOtherTypes", "watch"]);
 
 export const enableObsidianSyncOtherTypes = operation({
@@ -59,7 +59,7 @@ export const obsidianSyncState = settingsPart({
 export const obsidianSyncModule = contract({
   id: "obsidian-sync",
   name: { zh: "Obsidian Sync", en: "Obsidian Sync" },
-  what: { zh: "查看本机的 Obsidian Sync 状态和记录同步限制。", en: "Shows Obsidian Sync status and limits on this device." },
+  what: { zh: "查看这台设备的 Obsidian Sync 状态和记录同步限制。", en: "Shows Obsidian Sync status and limits on this device." },
   operations: {
     enableOtherTypes: enableObsidianSyncOtherTypes,
     openSettings: openObsidianSyncSettings,

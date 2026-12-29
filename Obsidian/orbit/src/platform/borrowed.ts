@@ -108,7 +108,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: false,
     missing: {
       en: "This version of Obsidian has no direct secret deletion; cleared keys are overwritten with an empty value.",
-      zh: "此版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
+      zh: "当前版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
     },
     read(app) {
       const storage = asRecord(asRecord(app)?.["secretStorage"]);
@@ -136,8 +136,8 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "This version of Obsidian does not expose app.isMobile; Orbit relies on Platform.isMobile.",
-      zh: "此版本的 Obsidian 未提供 app.isMobile，Orbit 将仅依据 Platform.isMobile 判断设备类型。",
+      en: "This version of Obsidian does not report the device type directly; Orbit will detect it using a fallback check.",
+      zh: "当前版本的 Obsidian 无法直接提供设备类型信息，Orbit 将改用备用方式识别这台设备。",
     },
     read(app) {
       const flag = asRecord(app)?.["isMobile"];
@@ -151,7 +151,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: true,
     missing: {
       en: "Saving a file with the system dialog is unavailable in this version of Obsidian.",
-      zh: "当前版本的 Obsidian 无法打开系统保存对话框。",
+      zh: "当前版本的 Obsidian 无法打开系统保存弹窗。",
     },
     read(_app, desktop) {
       return desktop.dialog ?? undefined;

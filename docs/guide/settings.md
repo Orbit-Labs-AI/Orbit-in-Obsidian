@@ -36,6 +36,6 @@ On a computer, the icons in the ribbon and the entries in the status bar belong 
 
 ## Language, look and text width
 
-Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian.
+Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. The row **Workspace** on the same page says whom this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
 
 For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust the active note with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own width overrides the device default.

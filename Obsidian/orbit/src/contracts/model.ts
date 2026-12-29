@@ -1,4 +1,4 @@
-import { collection, contract, dialog, flag, give, key, list, maybe, number, one, operation, orNull, setting, settingsPart, shape, text, whole, writes, type Of } from "../kernel/index.ts";
+import { collection, contract, dialog, flag, give, key, list, maybe, number, one, operation, orNull, setting, settingsPart, shape, signal, text, whole, writes, type Of } from "../kernel/index.ts";
 import { keyUsers } from "./auth.ts";
 import { accountStates, modelDoor, supplies } from "./door.ts";
 import { net, surroundings, workers } from "./services.ts";
@@ -228,6 +228,9 @@ export const spending = dialog({
   id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),
 });
 
+/** Somebody wants an answer that can't come yet: whoever hears it asks him for what is missing, one question at a time. */
+export const settingUp = signal<null>({ id: "model.setting-up", feature: "model.why-not", name: { zh: "去补上回答还缺的东西", en: "Supplying what an answer still needs" } });
+
 export const modelModule = contract({
   id: "model",
   name: { zh: "模型", en: "Models" },
@@ -236,6 +239,7 @@ export const modelModule = contract({
   operations: { choose, chooseAccount, createConsent, deleteConsent, listModels, listAccounts, listUsage, reserveRequest, settleRequest, status },
   settings: [longestAnswer, monthLimit],
   points: [modelDoor, supplies],
+  signals: [settingUp],
   gives: [
     accountsPart,
     give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),

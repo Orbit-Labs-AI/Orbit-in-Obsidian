@@ -360,7 +360,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             : shortValueOf(tellsSetting, val, mod);
           return words[language === "zh" ? 0 : 1];
         }
-        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(), language);
+        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(options.stay.workspace), language);
         return "";
       },
       warns: () => partsHere.some(p => Boolean(p.data.warns?.())),
@@ -431,6 +431,12 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
       else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
       else if (page.id === "sync" && byId.has("sync.git")) watched.set("sync.git", byId.get("sync.git")!);
+      for (const group of page.groups) {
+        if (group.level !== "advanced") continue;
+        for (const s of byId.values()) {
+          if (s.at === `${page.id}/${group.id}`) watched.set(s.id, s);
+        }
+      }
     }
     if (watched.size > 0) stopTells = options.stay.settings([...watched.values()], onChanged);
   };
