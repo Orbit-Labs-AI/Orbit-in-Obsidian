@@ -5,6 +5,7 @@ import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
+import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
 /** What the shell gives the views: their page, their look, and the line of places above those in the middle, until it is told to end. */
 export interface AroundPictures {
@@ -14,6 +15,7 @@ export interface AroundPictures {
   track(of: string): () => void;
 }
 export interface Around {
+  readonly host: VisibilityAround;
   readonly looks: Looks;
   readonly pictures?: AroundPictures;
   stage(place: HTMLElement, declared: Declared, seat: Seat): void;
@@ -26,8 +28,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
+
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, pictures, stage, line }: Around) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, pictures, stage, line }: Around) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -35,6 +38,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     declare readonly titleEl?: HTMLElement;
     title: string | undefined;
     #shown: AbortController | null = null;
+    #wait: (() => void) | null = null;
     #input: unknown;
     #lost = false;
     #kept: Readonly<Record<string, unknown>> = {};
@@ -65,16 +69,18 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
 
     #show(input: unknown, lost: boolean, known?: string) {
+      this.#wait?.();
+      this.#wait = null;
       this.#untrack?.();
       this.#untrack = null;
       this.#shown?.abort();
       this.#look?.end();
       const lookListeners = new Set<() => void>();
       const renamed = () => { this.app.workspace.requestSaveLayout(); }, look = this.#look = looks.open(known, renamed, () => { for (const fn of lookListeners) fn(); });
-      this.#shown = new AbortController();
+      const shown = this.#shown = new AbortController();
       this.#input = input;
       this.#lost = lost;
       this.title = undefined;
@@ -82,27 +88,32 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
-      stage(this.#page ?? this.contentEl, declared, {
-        signal: this.#shown.signal, input, lost,
-        ...pictureOf && pictures && {
-          picture: {
-            of: pictureOf,
-            under: pictures.under(),
-            storage: pictures.storage,
-            keepOnEnd: pictures.ending,
-            onLookChange: fn => { lookListeners.add(fn); return () => lookListeners.delete(fn); },
+      const place = this.#page ?? this.contentEl;
+      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
+        this.#wait = null;
+        if (shown.signal.aborted) return;
+        stage(place, declared, {
+          signal: shown.signal, input, lost,
+          ...pictureOf && pictures && {
+            picture: {
+              of: pictureOf,
+              under: pictures.under(),
+              storage: pictures.storage,
+              keepOnEnd: pictures.ending,
+              onLookChange: fn => { lookListeners.add(fn); return () => lookListeners.delete(fn); },
+            },
           },
-        },
-        title: words => {
-          this.title = words;
-          this.titleEl?.setText(words);
-          (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
-        },
-        close: () => this.leaf.detach(),
-        draw: (code, screen, stay) => {
-          this.givesWay = false;
-          return code({ ...screen, look: look.value, keep: (value: Json) => { this.givesWay = true; if (this.#look === look) look.keep(value); } }, stay);
-        },
+          title: words => {
+            this.title = words;
+            this.titleEl?.setText(words);
+            (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
+          },
+          close: () => this.leaf.detach(),
+          draw: (code, screen, stay) => {
+            this.givesWay = false;
+            return code({ ...screen, look: look.value, keep: (value: Json) => { this.givesWay = true; if (this.#look === look) look.keep(value); } }, stay);
+          },
+        });
       });
     }
   };
