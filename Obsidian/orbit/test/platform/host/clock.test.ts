@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { Orbit } from "../../../src/kernel/index.ts";
 import { clock, lacks } from "../../../src/platform/host/clock.ts";
+import { Device, World } from "../../kit/world/world.ts";
 
 test("a quiet hour schedules no wake-up; only a real wake or clock change calls back", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
@@ -122,4 +124,111 @@ test("on an old engine the missing feature check itself works in both languages"
     assert.match(missing!.zh, /更新/);
     assert.match(missing!.en, /[Uu]pdate/);
   } finally { Object.defineProperty(Map, "groupBy", descriptor); }
+});
+
+function watchTimers(t: TestContext) {
+  const active = new Map<number, { ms: number; fire(): void }>();
+  let next = 0;
+  t.mock.method(globalThis, "setTimeout", (run: () => void, ms: number) => {
+    const handle = ++next;
+    active.set(handle, { ms, fire() { active.delete(handle); run(); } });
+    return handle as unknown as ReturnType<typeof setTimeout>;
+  });
+  t.mock.method(globalThis, "clearTimeout", (handle: number) => { active.delete(handle); });
+  return active;
+}
+
+function stubAnimationFrames(t: TestContext, request: (finish: () => void) => number, cancel: (id: number) => void = () => {}) {
+  const saved = (["requestAnimationFrame", "cancelAnimationFrame"] as const)
+    .map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.assign(globalThis, { requestAnimationFrame: request, cancelAnimationFrame: cancel });
+  t.after(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+}
+
+test("a frame that arrives on the next animation frame clears its fallback timer", async t => {
+  const timers = watchTimers(t);
+  let arrived: (() => void) | undefined, cancelled = 0;
+  stubAnimationFrames(t, finish => { arrived = finish; return 9; }, id => { cancelled = id; });
+  const page = Object.assign(new EventTarget(), { hidden: false }), life = new AbortController();
+  const time = clock(new EventTarget(), page, life.signal);
+  let resolved = 0;
+  const frame = time.frame().then(() => resolved++);
+  assert.equal(timers.size, 1);
+  arrived!();
+  await frame;
+  assert.deepEqual([resolved, timers.size, cancelled], [1, 0, 0]);
+  life.abort();
+});
+
+test("a visible window whose animation frames stall still resolves the frame within the fallback time", async t => {
+  const timers = watchTimers(t);
+  let arrived: (() => void) | undefined, cancelled = 0;
+  stubAnimationFrames(t, finish => { arrived = finish; return 11; }, id => { cancelled = id; });
+  const page = Object.assign(new EventTarget(), { hidden: false }), life = new AbortController();
+  const time = clock(new EventTarget(), page, life.signal);
+  let resolved = 0;
+  const frame = time.frame().then(() => resolved++);
+  const [pending] = [...timers.values()];
+  assert.ok(pending, "the frame waits on a bounded timer as well");
+  assert.ok(pending.ms > 0 && pending.ms <= 250, `fallback bound is ${pending.ms} ms`);
+  assert.equal(resolved, 0);
+  pending.fire();
+  await frame;
+  assert.deepEqual([resolved, timers.size, cancelled], [1, 0, 11]);
+  arrived!();
+  await Promise.resolve();
+  assert.equal(resolved, 1);
+  life.abort();
+});
+
+test("ending the window or hiding it cancels both the animation frame and its fallback timer", async t => {
+  const timers = watchTimers(t);
+  const cancelled: number[] = [];
+  let asked = 0;
+  stubAnimationFrames(t, () => ++asked, id => { cancelled.push(id); });
+  for (const reason of ["visibility", "abort"] as const) {
+    const page = Object.assign(new EventTarget(), { hidden: false }), life = new AbortController();
+    const time = clock(new EventTarget(), page, life.signal);
+    let resolved = 0;
+    const frame = time.frame().then(() => resolved++);
+    assert.equal(timers.size, 1);
+    if (reason === "visibility") {
+      page.hidden = true;
+      page.dispatchEvent(new Event("visibilitychange"));
+    } else life.abort();
+    await frame;
+    assert.deepEqual([resolved, timers.size], [1, 0]);
+  }
+  assert.deepEqual(cancelled, [1, 2]);
+});
+
+test("orbit.still() comes back when a frame waits on an animation frame that never arrives", async t => {
+  const timers = watchTimers(t);
+  stubAnimationFrames(t, () => 5);
+  const page = Object.assign(new EventTarget(), { hidden: false }), life = new AbortController();
+  const time = clock(new EventTarget(), page, life.signal);
+  const world = new World(5), device = new Device(world, []);
+  const base = device.clock;
+  let stalled = false;
+  const host = { ...device.host(), clock: { ...base, frame: () => stalled ? time.frame() : base.frame() } };
+  const orbit = await world.finish(Orbit.open(host, [], device.setup()));
+  await world.finish(orbit.caughtUp());
+  stalled = true;
+  let told = false;
+  orbit.work.frame("late", () => { told = true; });
+  assert.equal(timers.size, 1);
+  const settled = orbit.still();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(timers.size, 2);
+  for (const timer of [...timers.values()]) timer.fire();
+  await settled;
+  assert.deepEqual([told, timers.size, orbit.work.open.frames], [true, 0, 0]);
+  stalled = false;
+  await orbit.close();
+  life.abort();
 });
