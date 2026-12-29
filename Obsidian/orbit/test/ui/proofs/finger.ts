@@ -70,11 +70,11 @@ export const finger: readonly Proof[] = [
     await screen.rest(100);
     const measurements = await screen.run(() => {
       const cuts = [...document.querySelectorAll<HTMLElement>(".orbit-thread-passage-text")].map(p => p.scrollHeight - p.clientHeight);
-      const controls = [...document.querySelectorAll<HTMLElement>(".orbit-metric-open, .orbit-heatmap-nav-btn, .orbit-columns-full-word, .orbit-answers-names, .orbit-chart-grid-tile-btn")].filter(control => control.checkVisibility());
+      const controls = [...document.querySelectorAll<HTMLElement>(".orbit-metric-open, .orbit-heatmap-nav-btn, .orbit-columns-full-word, .orbit-answers-names, .orbit-chart-grid-more .orbit-unfolding-action")].filter(control => control.checkVisibility());
       const small = controls.filter(control => { const rect = control.getBoundingClientRect(); return Math.min(rect.width, rect.height) < 44; });
       return { cuts, classes: [...new Set(controls.map(control => control.className))], small: small.map(control => control.className) };
     });
-    assert.ok(measurements.cuts.length && measurements.classes.length === 5);
+    assert.ok(measurements.cuts.length && measurements.classes.length === 5, JSON.stringify(measurements));
     assert.deepEqual(measurements.small, []);
     assert.ok(measurements.cuts.every(cut => cut <= 0));
   } },
