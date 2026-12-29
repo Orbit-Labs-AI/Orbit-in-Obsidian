@@ -56,7 +56,7 @@ export const moves = collection({
   key: { ticket }, shownAs: "path",
   fields: {
     file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100),
-    along: list(shape({ path, to: path }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
+    along: list(shape({ path, to: path, evidence: maybe(text(100)) }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
     taken: list(id, limits.records),
   },
 });

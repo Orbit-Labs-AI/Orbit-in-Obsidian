@@ -12,10 +12,10 @@ import { createLinkMarks } from "./marks.ts";
 const expected = ["task", "comment", "decision", "review", "project", "message", "attachments"];
 const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
 
-async function proof(vault: Files, path: string) {
+async function proof(vault: Files, path: string, kind: "note" | "attachment" = "note") {
   const before = vault.get(path);
   if (!before || before.folder || before.path !== path) throw changed();
-  const hash = digest(await vault.read(path));
+  const hash = digest(kind === "attachment" ? await vault.bytes(path) : await vault.read(path));
   const after = vault.get(path);
   if (before.changed !== after?.changed || before.bytes !== after.bytes) throw changed();
   return `${hash}:${before.bytes}:${before.changed}`;
@@ -83,11 +83,19 @@ export default implement(lifecycleModule, async context => {
     const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
     const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));
     const expect = entries.flatMap(entry => entry.revisions);
-    const stamp = digest(JSON.stringify([path, action, destination, evidence, keys, unknown, records, expect, attPlan.attachments ?? null, attPlan.linksCount ?? null]));
+    const along = [];
+    for (const att of attPlan.attachments ?? []) {
+      if (att.stays) continue;
+      along.push({ path: att.path, to: att.destination, evidence: await proof(vault, att.path, "attachment") });
+    }
+    const stamp = digest(JSON.stringify([
+      path, action, destination, evidence, keys, unknown, records, expect,
+      attPlan.attachments ?? null, attPlan.linksCount ?? null, along,
+    ]));
     return {
       entries,
       evidence,
-      attachments: attPlan.attachments,
+      along,
       answer: {
         roots: [{ path, destination, folder: false, files: 1 }],
         unknown,
@@ -101,14 +109,14 @@ export default implement(lifecycleModule, async context => {
 
   const confirm = (action: Away) => ({
     look: (input: Confirmation, eye: Eye) => preview(single(input), action, eye),
-    do(tx: Tx, input: Confirmation, { entries, evidence, attachments, answer }: Awaited<ReturnType<typeof preview>>) {
+    do(tx: Tx, input: Confirmation, { entries, evidence, along, answer }: Awaited<ReturnType<typeof preview>>) {
       const { stamp } = input;
       const keep = input.keep ?? [];
       const stay = input.stay ?? [];
       const [{ path, destination }] = answer.roots as [typeof answer.roots[0]];
       const left = new Set(keep);
       const stayed = new Set(stay);
-      const knownAtts = attachments ?? [];
+      const knownAtts = answer.attachments ?? [];
       if (
         stamp !== answer.stamp
         || left.size !== keep.length
@@ -119,11 +127,9 @@ export default implement(lifecycleModule, async context => {
       const { file } = tx.do(ensureFile, { path });
       const chosen = entries.filter(entry => !entry.stays && !left.has(entry.id));
       for (const entry of chosen) entry.take(tx, action);
-      const along = knownAtts
-        .filter(att => !att.stays && !stayed.has(att.path))
-        .map(att => ({ path: att.path, to: att.destination }));
       const ticket = tx.create(moves, {
-        file, path, folder: false, action, destination, evidence, along, taken: chosen.map(entry => entry.id),
+        file, path, folder: false, action, destination, evidence,
+        along: along.filter(att => !stayed.has(att.path)), taken: chosen.map(entry => entry.id),
       });
       return { tickets: [ticket] };
     },
@@ -171,18 +177,12 @@ export default implement(lifecycleModule, async context => {
       const takenDest = new Set<string>();
       for (const att of along) {
         if (!vault.get(att.path)) continue;
-        const exclusive = isAttachmentExclusiveNow({
-          path: att.path,
-          movingNotePaths: [path],
-          archive,
-          vault,
-          links,
-        });
-        if (!exclusive) {
-          leftAttachments.push(att.path);
-          continue;
-        }
         try {
+          if (!att.evidence || await proof(vault, att.path, "attachment") !== att.evidence ||
+            !isAttachmentExclusiveNow({ path: att.path, movingNotePaths: [], archive, vault, links })) {
+            leftAttachments.push(att.path);
+            continue;
+          }
           if (action === "delete") {
             await vault.trash(att.path);
             if (vault.get(att.path)) leftAttachments.push(att.path);
