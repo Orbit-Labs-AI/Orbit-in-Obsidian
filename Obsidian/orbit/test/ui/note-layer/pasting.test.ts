@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
+import { ViewPlugin } from "@codemirror/view";
 import {
+  createPastingExtension,
   isAloneOnLine,
   isPasteBlocked,
   isPlainClipboardHtml,
@@ -10,7 +12,8 @@ import {
   runPasteIntoState,
   type PasteStripSession,
 } from "../../../src/ui/note-layer/pasting.ts";
-import type { Pasted, PastedAt, PasteOffer } from "../../../src/ui/host.ts";
+import type { Host, Pasted, PastedAt, PasteOffer } from "../../../src/ui/host.ts";
+import { fakeClock } from "../fakes.ts";
 
 test("PastingRegistry picks first instead, combines offers from all modules in order, isolates errors, and unregisters", { tags: ["card.paste"] }, () => {
   const reported: unknown[] = [];
@@ -183,4 +186,95 @@ test("paste with instead inserts in one undo step, tracks BOM-free PastedAt, and
   assert.equal(state.doc.toString(), '\uFEFF> [Site](https://example.com "card")');
   undo(undoTarget);
   assert.equal(state.doc.toString(), "\uFEFF> ");
+});
+
+test("offers-only paste measures strip placement via requestMeasure outside ViewPlugin.update and cancels on early user edit", { tags: ["card.paste"] }, () => {
+  const dummyPlugin = ViewPlugin.fromClass(class {});
+  const viewPluginFacet = (dummyPlugin.extension as unknown as [{ facet: Parameters<EditorState["facet"]>[0] }])[0].facet;
+  const registry = new PastingRegistry();
+  registry.register({
+    offers: p => [{
+      id: "card.paste.card",
+      label: ["链接卡片", "Link card"],
+      icon: "panel-top",
+      onPress: at => at.replace(`[card](${p.text} "card")`),
+    }],
+  });
+
+  const opened: PasteStripSession[] = [];
+  const clock = fakeClock();
+  const ext = createPastingExtension({
+    host: { clock } as unknown as Host,
+    registry,
+    pathOf: () => "Note.md",
+    openStrip: (_view, _place, session) => {
+      opened.push(session);
+      return () => {};
+    },
+  });
+
+  let state = EditorState.create({ doc: "", selection: EditorSelection.cursor(0), extensions: [ext] });
+  let inUpdate = false;
+  const measureQueue: Array<{ read(): unknown; write?(val: unknown): void }> = [];
+  const plugins: { value: { update?(u: unknown): void; destroy?(): void } }[] = [];
+  const fakeDom = { getBoundingClientRect: () => ({ left: 10, top: 20, right: 100, bottom: 40 }) };
+  const view = {
+    get state() { return state; },
+    dom: fakeDom,
+    contentDOM: fakeDom,
+    coordsAtPos() {
+      if (inUpdate) throw new Error("Reading the editor layout isn't allowed during an update");
+      return { left: 20, top: 30, right: 80, bottom: 50 };
+    },
+    domAtPos: () => ({ node: fakeDom, offset: 0 }),
+    requestMeasure(req: { read(): unknown; write?(val: unknown): void }) {
+      measureQueue.push(req);
+    },
+    dispatch(spec: TransactionSpec) {
+      const prev = state;
+      const tr = state.update(spec);
+      state = tr.state;
+      inUpdate = true;
+      try {
+        for (const p of plugins) {
+          p.value.update?.({ view, startState: prev, state, changes: tr.changes, docChanged: tr.docChanged, selectionSet: Boolean(tr.selection), transactions: [tr] });
+        }
+      } finally {
+        inUpdate = false;
+      }
+    },
+  };
+
+  type Entry = { readonly plugin: { create?(v: unknown): { update?(u: unknown): void; destroy?(): void }; domEventHandlers?: { paste?(e: ClipboardEvent, v: unknown): boolean } } };
+  const specs = state.facet(viewPluginFacet) as readonly Entry[];
+  for (const { plugin } of specs) if (typeof plugin?.create === "function") plugins.push({ value: plugin.create(view) });
+
+  const triggerPaste = (plain: string) => {
+    const event = {
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      clipboardData: { files: [], getData: (t: string) => (t === "text/plain" ? plain : "") },
+    } as unknown as ClipboardEvent;
+    for (const { plugin } of specs) plugin.domEventHandlers?.paste?.(event, view);
+    const head = state.selection.main.head;
+    view.dispatch({ changes: { from: head, to: head, insert: plain }, selection: EditorSelection.cursor(head + plain.length), userEvent: "input.paste" });
+  };
+
+  triggerPaste("https://example.com/a");
+  assert.equal(opened.length, 0, "strip must wait for requestMeasure instead of reading layout during update");
+  assert.equal(measureQueue.length, 1);
+  const first = measureQueue.shift()!;
+  first.write?.(first.read());
+  assert.equal(opened.length, 1, "strip opens cleanly once requestMeasure runs");
+
+  view.dispatch({ changes: { from: 0, to: state.doc.length, insert: "" }, selection: EditorSelection.cursor(0) });
+  triggerPaste("https://example.com/b");
+  assert.equal(measureQueue.length, 1);
+  const head = state.selection.main.head;
+  view.dispatch({ changes: { from: head, to: head, insert: "!" }, selection: EditorSelection.cursor(head + 1), userEvent: "input.type" });
+  const second = measureQueue.shift()!;
+  second.write?.(second.read());
+  assert.equal(opened.length, 1, "typing before requestMeasure cancels opening the stale strip");
+
+  for (const p of plugins) p.value.destroy?.();
 });

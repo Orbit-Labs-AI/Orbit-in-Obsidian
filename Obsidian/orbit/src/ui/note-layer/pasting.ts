@@ -314,6 +314,7 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
       readonly #view: EditorView;
       #active: ActiveStrip | null = null;
       #pending: PendingPaste | null = null;
+      #pendingOpen: { from: number; to: number } | null = null;
       #openingInstead = false;
       #destroyed = false;
 
@@ -329,6 +330,7 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
       }
 
       #closeActive() {
+        this.#pendingOpen = null;
         if (!this.#active) return;
         const cur = this.#active;
         this.#active = null;
@@ -338,7 +340,13 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
         }
       }
 
-      #openFor(pasted: Pasted, offers: readonly PasteOffer[], from: number, to: number) {
+      #openWithPlace(
+        pasted: Pasted,
+        offers: readonly PasteOffer[],
+        from: number,
+        to: number,
+        place: PasteStripAnchor,
+      ) {
         this.#closeActive();
         if (this.#destroyed || !offers.length) return;
         const entry: ActiveStrip = {
@@ -379,10 +387,33 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
           },
           dismiss: () => this.#closeActive(),
         };
-        const place = measurePastePlace(this.#view, from, to);
         entry.close = env.openStrip(this.#view, place, session, () => {
           entry.closed = true;
           if (this.#active === entry) this.#active = null;
+        });
+      }
+
+      #openFor(pasted: Pasted, offers: readonly PasteOffer[], from: number, to: number) {
+        if (this.#destroyed || !offers.length) return;
+        this.#openWithPlace(pasted, offers, from, to, measurePastePlace(this.#view, from, to));
+      }
+
+      #scheduleOpenFor(pasted: Pasted, offers: readonly PasteOffer[], from: number, to: number) {
+        this.#closeActive();
+        if (this.#destroyed || !offers.length) return;
+        if (typeof this.#view.requestMeasure !== "function") {
+          this.#openFor(pasted, offers, from, to);
+          return;
+        }
+        const token = { from, to };
+        this.#pendingOpen = token;
+        this.#view.requestMeasure({
+          read: () => (this.#destroyed || this.#pendingOpen !== token ? null : measurePastePlace(this.#view, token.from, token.to)),
+          write: place => {
+            if (!place || this.#destroyed || this.#pendingOpen !== token) return;
+            this.#pendingOpen = null;
+            this.#openWithPlace(pasted, offers, token.from, token.to, place);
+          },
         });
       }
 
@@ -468,9 +499,45 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
             }
           });
           if (count === 1 && insFrom >= 0 && insTo > insFrom) {
-            this.#openFor(pending.pasted, pending.offers, insFrom, insTo);
+            this.#scheduleOpenFor(pending.pasted, pending.offers, insFrom, insTo);
           }
           return;
+        }
+
+        if (this.#pendingOpen && !this.#openingInstead) {
+          const pendingOpen = this.#pendingOpen;
+          if (update.docChanged) {
+            const isInstead = update.transactions.every(tr => tr.annotation(byPasteInstead));
+            if (!isInstead) {
+              const isReplace = update.transactions.some(tr => tr.annotation(byPasteReplace));
+              const isUser = update.transactions.some(tr => USER_DISMISS_EVENTS.some(ev => tr.isUserEvent(ev)));
+              if (isReplace || isUser) {
+                this.#pendingOpen = null;
+                return;
+              }
+              const nextFrom = update.changes.mapPos(pendingOpen.from, 1);
+              const nextTo = update.changes.mapPos(pendingOpen.to, -1);
+              if (nextTo <= nextFrom) {
+                this.#pendingOpen = null;
+                return;
+              }
+              pendingOpen.from = nextFrom;
+              pendingOpen.to = nextTo;
+            }
+          }
+          if (update.selectionSet) {
+            const { selection, doc } = update.state;
+            if (selection.ranges.length !== 1 || !selection.main.empty) {
+              this.#pendingOpen = null;
+              return;
+            }
+            const pastedLine = doc.lineAt(Math.min(pendingOpen.from, doc.length)).number;
+            const cursorLine = doc.lineAt(selection.main.head).number;
+            if (cursorLine !== pastedLine) {
+              this.#pendingOpen = null;
+              return;
+            }
+          }
         }
 
         if (!this.#active || this.#openingInstead) return;
