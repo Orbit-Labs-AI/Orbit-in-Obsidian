@@ -53,7 +53,7 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
 function entries(records: Iterable<DayCount>, { me, device, who, here, consent, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
   const consented = (person: string, day: Day, at?: string) => {
-    if (who === person) return true;
+    if (person === me && who === me) return true;
     const cutoff = consent?.after(person) ?? -Infinity;
     if (cutoff === -Infinity) return true;
     if (cutoff === Infinity) return false;

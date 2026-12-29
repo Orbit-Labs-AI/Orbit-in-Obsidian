@@ -27,7 +27,7 @@ export interface TakenTasks { readonly tasks: readonly TakenTask[]; readonly rem
 const says = {
   person: { zh: "找不到这个人，任务已保留，请重新选择。", en: "No person matches this name. The task was kept; choose someone else." },
   file: { zh: "找不到这个文件，路径附在这里。", en: "This file could not be found. Its path is preserved here." },
-  passage: { zh: "这项任务由原文转来。旧出处编号指向旧提醒而非原文锚点，不能直接挂为原文；出处附在这里。", en: "This task was created from a passage. Its legacy source ID names an old mention rather than a passage anchor, so its source location is kept here." },
+  passage: { zh: "这项任务由笔记中的一段原文转来，Orbit 无法自动找回这段原文。原来的位置附在这里，需要时可重新选中并补充到任务。", en: "This task was made from a passage that Orbit can’t attach by itself. Its old location is kept here; select the passage again to add it to the task." },
   cycle: { zh: "“周期”中的文字不是重复规则，已改为标签。", en: "The text in Cycle is not a valid repeat rule, so it was kept as a tag." },
   project: { zh: "旧任务没有写项目，现在随父任务归入项目。", en: "The old task had no project and now belongs to its parent’s project." },
   unlisted: { zh: "还找不到这个项目。任务先不归入项目，原名称附在这里。", en: "This project could not be found yet. The task has no project for now, and the original name is preserved here." },
@@ -37,32 +37,16 @@ const says = {
   shortened: { zh: "这个字段的内容过长，已截短。完整内容附在这里。", en: "This field was too long and was shortened. The full text is preserved here." },
 } as const;
 
-const rules: Readonly<Record<string, string>> = { daily: "FREQ=DAILY", weekdays: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "FREQ=WEEKLY", biweekly: "FREQ=WEEKLY;INTERVAL=2", monthly: "FREQ=MONTHLY" };
-const units: Readonly<Record<string, string>> = { day: "DAILY", week: "WEEKLY", month: "MONTHLY" };
-export function repeatOf(cycle: string, hasDue: boolean): { readonly rule: string; readonly from: "due" | "done" } | null {
-  const text = cycle.trim().toLowerCase(), [, count, unit] = /^every (\d{1,3}) (day|week|month)s?$/.exec(text) ?? [], n = Number(count);
-  const rule = Object.hasOwn(rules, text) ? rules[text]! : n >= 1 ? `FREQ=${units[unit!]}${n > 1 ? `;INTERVAL=${n}` : ""}` : null;
-  return rule === null ? null : { rule, from: hasDue ? "due" : "done" };
-}
-
-const weekdays: Readonly<Record<string, number>> = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 };
-function storedRepeatOf(cycle: string, hasDue: boolean): StoredRepeat | null {
-  const found = repeatOf(cycle, hasDue);
-  if (!found) return null;
-  const parts = new Map<string, string>(found.rule.split(";").flatMap((part): [string, string][] => {
-    const at = part.indexOf("=");
-    return at > 0 ? [[part.slice(0, at), part.slice(at + 1)]] : [];
-  }));
-  const freq = parts.get("FREQ"), frequency = freq === "DAILY" ? "daily" : freq === "WEEKLY" ? "weekly" : freq === "MONTHLY" ? "monthly" : freq === "YEARLY" ? "yearly" : null;
-  if (!frequency) return null;
-  const rawInterval = parts.get("INTERVAL"), interval = rawInterval === undefined ? 1 : Number(rawInterval);
-  if (!Number.isInteger(interval) || interval < 1 || interval > 9999) return null;
-  const rawDays = parts.get("BYDAY")?.split(",") ?? [], days = rawDays.map(day => weekdays[day] ?? 0);
-  if (rawDays.length && (frequency !== "weekly" || days.some(day => !day) || new Set(days).size !== days.length)) return null;
-  return {
-    rule: { frequency, ...(interval > 1 && { interval }), ...(days.length && { weekdays: days }) },
-    from: found.from,
-  };
+export function repeatOf(cycle: string, hasDue: boolean): StoredRepeat | null {
+  const text = cycle.trim().toLowerCase(), from = hasDue ? "due" : "done";
+  if (text === "daily") return { rule: { frequency: "daily" }, from };
+  if (text === "weekdays") return { rule: { frequency: "weekly", weekdays: [1, 2, 3, 4, 5] }, from };
+  if (text === "weekly") return { rule: { frequency: "weekly" }, from };
+  if (text === "biweekly") return { rule: { frequency: "weekly", interval: 2 }, from };
+  if (text === "monthly") return { rule: { frequency: "monthly" }, from };
+  const [, count, unit] = /^every (\d{1,3}) (day|week|month)s?$/.exec(text) ?? [], n = Number(count);
+  if (!unit || n < 1) return null;
+  return { rule: { frequency: unit === "day" ? "daily" : unit === "week" ? "weekly" : "monthly", ...(n > 1 && { interval: n }) }, from };
 }
 
 export const taskKey = (id: string): TaskKey => `task:${id}`;
@@ -125,7 +109,7 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
     return { ...(person !== null && { by: { person } }), ...(at && { at: new Date(timeOf(at)).toISOString() }) };
   };
 
-  const repeat = storedRepeatOf(old.cycle, old.due !== ""), cycle = repeat ? "" : old.cycle.trim(), labels = [...old.labels, ...(cycle ? [cycle] : [])];
+  const repeat = repeatOf(old.cycle, old.due !== ""), cycle = repeat ? "" : old.cycle.trim(), labels = [...old.labels, ...(cycle ? [cycle] : [])];
   if (cycle) tell("decided", says.cycle, cycle, "cycle");
   const passages = [...(old.sourceId ? [{ id: old.sourceId, path: old.note, heading: old.sourceHeading, block: old.sourceBlock }] : []), ...old.mentions.filter(id => id !== old.sourceId).map(id => ({ id, path: "", heading: "", block: "" }))];
   if (passages.length) tell("later", says.passage, JSON.stringify(passages), "sourceId");

@@ -3,10 +3,12 @@ import { test } from "node:test";
 import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/access.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  approveReview, reviews, submitReview, updateReview, type Review, type ReviewDecision, type ReviewRequest,
+  approveReview, checkReview, evaluateReview, reopenReview, reviews, reviseReview, sendBackReview, submitReview, updateReview,
+  type Review, type ReviewDecision, type ReviewRequest, type ReviewTeam,
 } from "../../../src/contracts/review.ts";
-import { updateSettings, type Stamp } from "../../../src/kernel/index.ts";
+import { updateSettings, type Day, type Stamp } from "../../../src/kernel/index.ts";
 import { mayDo } from "../../../src/modules/review/rights.ts";
+import { toldOf } from "../../../src/modules/review/told.ts";
 import { mayChangeReview } from "../../../src/modules/review/rule.ts";
 import { desk } from "./desk.ts";
 import { teamDesk } from "./crew.ts";
@@ -74,4 +76,74 @@ test("mayDo and the store guard refuse a team asker's approve or send-back verdi
   const selfAsked = mayChangeReview(change("asked", ["bob", "alice"]), act("alice"));
   assert.equal(selfAsked.yes, false);
   assert.equal(selfAsked.yes ? null : selfAsked.code, "self-review");
+});
+
+test("reopen and revise rounds never wait on their own asker and name nobody left when only the asker remains", { tags: ["review.request", "review.approve"] }, async t => {
+  const crew = await teamDesk(t, 411);
+  const { world, hub } = crew, a = await crew.openDevice("alice", { "r1.md": "# R1\n", "rev.md": "# Rev\n" }), b = await crew.openDevice("bob", { "r1.md": "# R1\n", "rev.md": "# Rev\n" });
+  a.orbit.setRole("maintainer");
+  await world.finish(a.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  b.orbit.setRole("maintainer");
+  const meet = async () => {
+    for (const side of [a.dev, b.dev, a.dev, b.dev]) await world.finish(hub.meet(side, "sync"));
+    await world.run();
+  };
+  await meet();
+
+  const r1 = (await world.finish(a.orbit.me.call(submitReview, { path: "r1.md", people: ["bob"] }))).out;
+  await meet();
+  await world.finish(b.orbit.me.call(approveReview, { path: "r1.md", version: r1.version }, { press: b.orbit.press() }));
+  await meet();
+  assert.equal((await world.finish(a.orbit.me.call(checkReview, { path: "r1.md" }))).out.state, "approved");
+
+  await assert.rejects(world.finish(b.orbit.me.call(reopenReview, { path: "r1.md" }, { press: b.orbit.press() })), { code: "self-review" });
+  await world.finish(b.orbit.me.call(reopenReview, { path: "r1.md", people: ["carol"] }, { press: b.orbit.press() }));
+  await meet();
+  const reopened = (await world.finish(a.orbit.me.call(checkReview, { path: "r1.md" }))).out;
+  assert.deepEqual(reopened.turn, ["carol"]);
+  assert.deepEqual(reopened.people.map(one => one.person), ["carol"]);
+
+  const rev = (await world.finish(a.orbit.me.call(submitReview, { path: "rev.md", people: ["bob"] }))).out;
+  await meet();
+  await world.finish(b.orbit.me.call(sendBackReview, { path: "rev.md", version: rev.version, reason: "Fix intro" }, { press: b.orbit.press() }));
+  b.vault.seed("rev.md", "# Rev\nCorrected\n");
+  await world.finish(b.orbit.me.call(reviseReview, { path: "rev.md", note: "Corrected intro" }, { press: b.orbit.press() }));
+  const revised = (await world.finish(b.orbit.me.call(checkReview, { path: "rev.md" }))).out;
+  assert.deepEqual(revised.turn, ["bob"]);
+  assert.ok(!revised.can.includes("approve"));
+  const looker = { me: "bob", solo: false, today: "2026-12-30" as Day, nameOf: (p: string) => ({ zh: p, en: p }), agentOf: (p: string) => ({ zh: p, en: p }) };
+  assert.deepEqual(toldOf(revised, looker)?.words, { zh: "没有人可以审阅了，请另请一位。", en: "Nobody is left to review this. Ask somebody else." });
+});
+
+test("evaluateReview leaves an unanswered team asker out of people and missing but keeps stored decisions counting", { tags: ["review.approve", "review.people-decide"] }, () => {
+  const request = (by: string): ReviewRequest => ({ id: "req-" + by, round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by, agent: null, at: "2026-12-30T10:00:00.000Z" });
+  const approve = (by: string, id: string): ReviewDecision => ({ id, round: 1, kind: "approve", version: "v1", versionAt: 1, reason: "", by, at: "2026-12-30T10:05:00.000Z", supersedes: [] });
+  const team: ReviewTeam = { asked: ["alice", "bob"], enough: "every", asker: "alice" };
+  const afterBob = evaluateReview({ requests: [request("alice")], decisions: [approve("bob", "d-bob")] }, "v1", { team });
+  assert.equal(afterBob.state, "approved");
+  assert.equal(afterBob.approvedVersion, "v1");
+  assert.deepEqual(afterBob.people.map(one => one.person), ["bob"]);
+  assert.deepEqual(afterBob.turn, []);
+
+  const withAskerDecision = evaluateReview({ requests: [request("alice")], decisions: [approve("bob", "d-bob"), approve("alice", "d-alice")] }, "v1", { team });
+  assert.equal(withAskerDecision.state, "approved");
+  assert.ok(withAskerDecision.people.some(one => one.person === "alice" && one.is === "approved"));
+});
+
+test("a maintainer who did not ask can add himself as reviewer and approve", { tags: ["review.new-reviewer", "review.approve"] }, async t => {
+  const crew = await teamDesk(t, 412);
+  const { world, hub } = crew, first = await crew.openDevice("alice", { "m.md": "# M\n" }), second = await crew.openDevice("bob", { "m.md": "# M\n" });
+  first.orbit.setRole("maintainer");
+  await world.finish(first.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  second.orbit.setRole("maintainer");
+  const meet = async () => {
+    for (const side of [first.dev, second.dev, first.dev, second.dev]) await world.finish(hub.meet(side, "sync"));
+    await world.run();
+  };
+  await meet();
+  const { version } = (await world.finish(first.orbit.me.call(submitReview, { path: "m.md", people: ["carol"] }))).out;
+  await meet();
+  await world.finish(second.orbit.me.call(updateReview, { path: "m.md", people: { add: ["bob"] } }, { press: second.orbit.press() }));
+  await world.finish(second.orbit.me.call(approveReview, { path: "m.md", version }, { press: second.orbit.press() }));
+  assert.equal((await world.finish(second.orbit.me.call(checkReview, { path: "m.md" }))).out.approved, true);
 });

@@ -35,7 +35,7 @@ test("every record that comes out is one that the collection takes", () => {
 });
 
 test("a cycle that is no rule becomes a tag, whatever it says", () => {
-  assert.deepEqual(["daily", "Every 2 weeks", "every 0 days", "constructor", "Sprint 4", ""].map(text => repeatOf(text, false)?.rule ?? null), ["FREQ=DAILY", "FREQ=WEEKLY;INTERVAL=2", null, null, null, null]);
+  assert.deepEqual(["daily", "Every 2 weeks", "every 0 days", "constructor", "Sprint 4", ""].map(text => repeatOf(text, false)?.rule ?? null), [{ frequency: "daily" }, { frequency: "weekly", interval: 2 }, null, null, null, null]);
   assert.deepEqual(values(taken(page([old(1, { cycle: "Sprint 4", labels: ["a"] })])).tasks, 1).tags, ["a", "Sprint 4"]);
 });
 
@@ -217,6 +217,18 @@ test("whatever an old page holds, the store takes the record, and what doesn't f
   await device.close();
 });
 
+test("passage remark speaks plainly to people and repeatOf maps words straight to stored rules without YEARLY", () => {
+  const { remarks } = taken(page([old(1, { sourceId: uuid(60), note: "Docs/Source.md", sourceHeading: "Plan", sourceBlock: "abc" })]));
+  assert.deepEqual(remarks.find(one => one.field === "sourceId")!.says, {
+    zh: "这项任务由笔记中的一段原文转来，Orbit 无法自动找回这段原文。原来的位置附在这里，需要时可重新选中并补充到任务。",
+    en: "This task was made from a passage that Orbit can’t attach by itself. Its old location is kept here; select the passage again to add it to the task.",
+  });
+  assert.deepEqual(repeatOf("daily", true), { rule: { frequency: "daily" }, from: "due" });
+  assert.deepEqual(repeatOf("Every 2 weeks", false), { rule: { frequency: "weekly", interval: 2 }, from: "done" });
+  assert.equal(repeatOf("every year", false), null);
+  assert.equal(repeatOf("every 2 years", false), null);
+});
+
 test("legacy repeat cycles become active stored rules in values that survive takeover without later remarks", async () => {
   const cases = [
     { cycle: "daily", due: "2026-09-25", rule: { frequency: "daily" }, from: "due" },
@@ -246,4 +258,16 @@ test("legacy repeat cycles become active stored rules in values that survive tak
     assert.deepEqual(row.repeat, { rule: one.rule, from: one.from });
   }
   await device.close();
+});
+
+test("passage remark speaks plainly to people and repeatOf maps words straight to stored rules without YEARLY", () => {
+  const { remarks } = taken(page([old(1, { sourceId: uuid(60), note: "Docs/Source.md", sourceHeading: "Plan", sourceBlock: "abc" })]));
+  assert.deepEqual(remarks.find(one => one.field === "sourceId")!.says, {
+    zh: "这项任务由笔记中的一段原文转来，Orbit 无法自动找回这段原文。原来的位置附在这里，需要时可重新选中并补充到任务。",
+    en: "This task was made from a passage that Orbit can’t attach by itself. Its old location is kept here; select the passage again to add it to the task.",
+  });
+  assert.deepEqual(repeatOf("daily", true), { rule: { frequency: "daily" }, from: "due" });
+  assert.deepEqual(repeatOf("Every 2 weeks", false), { rule: { frequency: "weekly", interval: 2 }, from: "done" });
+  assert.equal(repeatOf("every year", false), null);
+  assert.equal(repeatOf("every 2 years", false), null);
 });

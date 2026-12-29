@@ -70,13 +70,14 @@ export function buildReviewerOptions(
   suggestedRaw: readonly string[],
   lockedAnswered: ReadonlySet<string>,
   me: string,
+  exclude: string | null = null,
 ): readonly PickerOption[] {
   const norm = (s: string) => s.trim().toLowerCase();
   const wanted = new Set(suggestedRaw.map(norm));
   const matchesSuggested = (m: Member) =>
     wanted.has(norm(m.key)) || wanted.has(norm(m.name)) || m.ids.some(id => wanted.has(norm(id)));
 
-  const active = members.filter(m => !m.left || lockedAnswered.has(m.key));
+  const active = members.filter(m => (!m.left || lockedAnswered.has(m.key)) && (exclude === null || (m.key !== exclude && !m.ids.includes(exclude))));
   const sorted = [...active].sort((a, b) => {
     const sa = matchesSuggested(a) ? 0 : 1;
     const sb = matchesSuggested(b) ? 0 : 1;
@@ -314,7 +315,8 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
             rosterMap.set(p.person, { key: p.person, name: label, ids: [], also: [], left: p.is === "left" });
           }
         }
-        const options = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me);
+        const excluded = mode === "update" ? out?.askedBy?.person ?? null : stay.me;
+        const options = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me, excluded);
         const lockedEvery = teamRequiresEvery();
         if (lockedEvery && enough.peek() !== "every") enough.value = "every";
         const chosen = selected.value;

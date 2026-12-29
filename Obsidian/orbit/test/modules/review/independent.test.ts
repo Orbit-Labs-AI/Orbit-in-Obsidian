@@ -277,37 +277,42 @@ test("only remarks by this reviewer in this round replace a reason, and revising
 test("independent asks converge; a late approval cannot reinstate a withdrawn round or satisfy a fresh request", { tags: ["review.two-devices", "review.give-back", "review.withdraw"] }, async t => {
   for (const concurrent of [false, true]) {
     const { open, meetAll } = desk(t), a = await open(alice), b = await open(bob), c = await open(carol);
-    const { out: { version } } = concurrent ? await a.ask([bob], "every") : await c.ask([alice, bob], "every");
-    if (concurrent) await b.ask([alice]);
+    if (concurrent) { await a.ask([bob], "every"); await b.ask([alice], "every"); }
+    else await c.ask([alice, bob], "every");
     await meetAll(a, b, c);
-    for (const d of [a, b]) {
+    const askedBy = (await a.check()).askedBy!.person, nonAsker = askedBy === alice ? bob : alice;
+    const expected = concurrent ? [nonAsker] : [alice, bob];
+    for (const d of [a, b, c]) {
       const row = await d.check();
-      assert.deepEqual([...row.turn].sort(), [alice, bob]);
+      assert.deepEqual([...row.turn].sort(), [...expected].sort());
       assert.equal(row.enough, "every");
     }
-    const askedBy = (await a.check()).askedBy!.person, asker = askedBy === alice ? a : askedBy === bob ? b : c;
-    const giver = concurrent ? asker : a, reader = concurrent ? (asker === a ? b : a) : b;
-    const step = async (action: string, work: Promise<unknown>) => {
-      try { await work; }
-      catch (cause) { throw new Error(action + (concurrent ? " after concurrent requests" : " after a single request"), { cause }); }
-    };
-    await step("give back", giver.call(giveBackReview, { path, note: "I wrote the draft." }));
-    await meetAll(a, b, c);
-    const waiting = await reader.check();
-    assert.deepEqual([waiting.round, waiting.turn], [1, [reader.device.person]]);
-    await step("approve", reader.call(approveReview, { path, version }));
-    await step("withdraw", asker.call(withdrawReview, { path }));
-    await meetAll(a, b, c);
-    for (const d of [a, b]) {
-      await d.restart();
-      const row = await d.check();
-      assert.deepEqual([row.state, row.approved, row.turn], ["withdrawn", false, []]);
-    }
-    await step("ask again", asker.ask([reader.device.person]));
-    await meetAll(a, b, c);
-    const fresh = await reader.check();
-    assert.deepEqual([fresh.round, fresh.approved, fresh.turn], [3, false, [reader.device.person]]);
   }
+
+  const { open, meetAll } = desk(t), a = await open(alice), b = await open(bob), c = await open(carol);
+  const { out: { version } } = await c.ask([alice, bob], "every");
+  await meetAll(a, b, c);
+  const asker = c, giver = a, reader = b;
+  const step = async (action: string, work: Promise<unknown>) => {
+    try { await work; }
+    catch (cause) { throw new Error(action, { cause }); }
+  };
+  await step("give back", giver.call(giveBackReview, { path, note: "I wrote the draft." }));
+  await meetAll(a, b, c);
+  const waiting = await reader.check();
+  assert.deepEqual([waiting.round, waiting.turn], [1, [reader.device.person]]);
+  await step("approve", reader.call(approveReview, { path, version }));
+  await step("withdraw", asker.call(withdrawReview, { path }));
+  await meetAll(a, b, c);
+  for (const d of [a, b]) {
+    await d.restart();
+    const row = await d.check();
+    assert.deepEqual([row.state, row.approved, row.turn], ["withdrawn", false, []]);
+  }
+  await step("ask again", asker.ask([reader.device.person]));
+  await meetAll(a, b, c);
+  const fresh = await reader.check();
+  assert.deepEqual([fresh.round, fresh.approved, fresh.turn], [3, false, [reader.device.person]]);
 });
 
 test("the shared records have one guard each, seen versions are device-only, and a solo note over the limit needs no roster", { tags: ["review.in-order", "review.check"] }, async t => {

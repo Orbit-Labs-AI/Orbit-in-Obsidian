@@ -145,8 +145,7 @@ test("each author of a simultaneous cross-request answers on the review record w
     for (const row of one.me.all(reviews)) for (const decision of row.decisions) assert.ok(row.asked.includes(decision.by));
   }
   await meet();
-  const after = await check();
-  assert.equal(after.people.find(one => one.person !== askerId)?.is, "approved");
+  assert.equal((await check()).approved, true);
 });
 
 test("a departed member cannot answer or silently approve; if the asker has left, a maintainer acts", {

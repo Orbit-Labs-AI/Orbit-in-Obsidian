@@ -152,10 +152,17 @@ test("publish plan sum and send recheck bind the approved review to the chosen r
   const fresh = await h.makePlan(inputA);
   const pubInput = { ...inputA, account: { host: "github.com", login: "alice", connection: 1 }, file: fresh.plan.file, sum: fresh.plan.sum };
 
-  h.onSend((method, requestPath) => {
-    if (method === "POST" && requestPath.endsWith("/git/refs")) h.setReview({ ...approvedOne, round: 2, revision: "rev-2" as ReviewCheckOutput["revision"] });
-  });
+  h.setReview({ ...approvedOne, round: 2, revision: "rev-2" as ReviewCheckOutput["revision"] });
   await assert.rejects(h.runSend(pubInput), { code: "changed" });
+  assert.equal(h.sent.length, 0, "press with an older review sum refuses before upload");
+
+  h.setReview(approvedOne);
+  h.onSend((method, requestPath) => {
+    if (method === "POST" && requestPath.endsWith("/git/refs")) {
+      h.setReview(reviewStatus({ exists: true, approved: false, state: "waiting", approvedVersion: null, waiting: true }));
+    }
+  });
+  await assert.rejects(h.runSend(pubInput), { code: "in-review" });
   assert.equal(h.sent.some(one => one.method === "POST" && one.path === `/repos/${repoA}/pulls`), false);
 
   h.onSend(null);
