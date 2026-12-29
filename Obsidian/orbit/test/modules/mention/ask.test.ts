@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  asks, digestOf, requestKey, type Ask, type CannotAsk, type Handle, type Instruction, type Known, type NewRequest, type Offer, type Outcome, type Picked, type RequestKey, type Send, type Sending, type Stopped,
+  asks, digestOf, requestKey, type Ask, type CannotAsk, type Handle, type Instruction, type Known, type NewRequest, type Offer, type Outcome, type Picked, type RequestKey, type Send, type Sending, type Stopped, type TermsShown,
 } from "../../../src/contracts/mention.ts";
 import { Asking, type Around, type Shown } from "../../../src/modules/mention/ask.ts";
+import { Offers, runsOf } from "../../../src/modules/mention/offers.ts";
 import { gone, standing, type Kept } from "../../../src/modules/mention/sendings.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 
@@ -16,6 +17,8 @@ const says = (over: Partial<Instruction> = {}): Instruction => ({ key: "k1", ask
 const lost: Picked = { trigger: "mention.at", value: "", text: "@{Bob@AlphainO}", from: 0, to: 15 };
 const sourceOf = (key: string): Key => `comment:${key}`;
 
+const NONE: TermsShown = new Map();
+
 class Crash extends Error {}
 class Device implements Around, Kept {
   disk = new Map<string, string>();
@@ -25,8 +28,10 @@ class Device implements Around, Kept {
   who: string | null = me;
   offers = new Map<string, Partial<Offer>>();
   cannot = new Map<string, CannotAsk>();
+  says: { readonly zh: string; readonly en: string } | undefined;
   refuses = new Map<string, "plan-changed" | CannotAsk>();
   hidden = new Set<string>();
+  line: string | null = null;
   passage: string | null = here.words;
   watchers = new Set<() => void>();
   exa = "exa.ai";
@@ -46,11 +51,11 @@ class Device implements Around, Kept {
     write();
     this.writes.push(what);
   }
-  #offer({ to: { person } }: Ask): Offer { return { device: "mac-1", pays: person, stays: "device", starts: "at-once", change: "suggest", ...this.offers.get(person) }; }
+  #offer({ to: { person } }: Ask): Offer { return { device: "mac-1", pays: person, stays: "device", starts: "at-once", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example", ...this.offers.get(person) }; }
   me() { return this.who; }
   async offer({ ask }: NewRequest) {
     const cannot = this.cannot.get(ask.to.person);
-    if (cannot) return { cannot };
+    if (cannot) return { cannot, ...(this.says && { says: this.says }) };
     const seal = `seal-${++this.seals}`, offer = this.#offer(ask);
     this.read.set(seal, JSON.stringify([ask, offer]));
     return { offer, seal };
@@ -68,6 +73,8 @@ class Device implements Around, Kept {
   known(request: RequestKey): Known { return this.loading.requests ? "unsure" : this.requests.has(request) || this.stopped.has(request) ? "here" : "never"; }
   async stop(request: RequestKey) { this.#write("stop", () => this.stopped.add(request)); }
   shares(ask: Ask) { return !this.hidden.has(ask.to.person); }
+  terms(): TermsShown { return new Map(); }
+  isShown(_ask: Ask, offer: Offer, _terms: TermsShown) { const same = !this.line || this.line === offer.account; this.line &&= offer.account; return same; }
   outside(tool: string) { return tool === "exa" ? this.exa : null; }
   made(source: Key): Known { return this.loading.sources ? "unsure" : this.sources.has(source) ? "here" : "never"; }
   stands({ words }: Handle) { return words === null || words === this.passage; }
@@ -93,11 +100,11 @@ class Device implements Around, Kept {
 const done = (out: Outcome | Stopped | null): Outcome => { assert.ok(out && "asked" in out, JSON.stringify(out)); return out; };
 const whys = (out: Outcome | Stopped | null): string[] => done(out).open.map(({ why }) => why);
 const box = (device: Device, from: Instruction, over: Partial<Send> = {}): Send =>
-  ({ ...from, dropped: [], source: sourceOf(from.key), at: NOW, leave: async () => device.commit(sourceOf(from.key)), ...over });
+  ({ ...from, dropped: [], source: sourceOf(from.key), at: NOW, terms: device.terms(), leave: async () => device.commit(sourceOf(from.key)), ...over });
 const send = async (device: Device, from: Instruction, asking = new Asking(device, device), over: Partial<Send> = {}) => device.survived(await asking.send(box(device, from, over)));
 async function askNow(device: Device, asking = new Asking(device, device), signal?: AbortSignal) {
   const [first] = await asking.unfinished();
-  return first ? device.survived(await asking.again(first.sending.key, signal)) : null;
+  return first ? device.survived(await asking.again(first.sending.key, device.terms(), signal)) : null;
 }
 async function broken(from = says(), left = 2): Promise<Device> {
   const device = new Device();
@@ -133,12 +140,51 @@ test("the question shows what the sealed dry run says, and the request carries t
   device.offers.set("gh-bob", { stays: "workspace", pays: "gh-bob", starts: "after-his-yes" });
   device.create = (request, seal) => { used.push(seal); return create(request, seal); };
   await send(device, says());
-  assert.deepEqual(device.asked[0]!.terms, [{ person: "gh-bob", agent: "alphaino", device: "mac-1", pays: "gh-bob", stays: "workspace", starts: "after-his-yes", change: "suggest", tools: [] }]);
+  assert.deepEqual(device.asked[0]!.terms, [{ person: "gh-bob", agent: "alphaino", device: "mac-1", pays: "gh-bob", stays: "workspace", starts: "after-his-yes", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example", tools: [] }]);
   assert.deepEqual([used, device.asked.length], [["seal-1"], 1]);
 });
 
+test("a successful request is not offered again while its receipt is still reaching the list; a refused sibling stays open", { tags: ["mention.unasked"] }, async () => {
+  for (const mixed of [false, true]) {
+    const device = new Device(), asking = new Asking(device, device), read = device.known.bind(device);
+    let caughtUp = false;
+    device.known = request => caughtUp ? read(request) : "never";
+    if (mixed) device.refuses.set(yining.agent.person, "unavailable");
+    const outcome = done(await send(device, says({ to: mixed ? [bob, yining] : [bob] }), asking));
+    assert.equal(outcome.asked.length, 1);
+    assert.deepEqual((await asking.unfinished()).map(row => row.open.map(ask => ask.to.person)), mixed ? [[yining.agent.person]] : []);
+    if (!mixed) assert.deepEqual(await asking.again("k1", NONE), { stopped: "sent" });
+    else assert.deepEqual(whys(await asking.again("k1", NONE)), ["unavailable"]);
+    assert.equal(device.writes.filter(step => step === "request").length, 1);
+    caughtUp = true;
+    assert.deepEqual((await asking.unfinished()).map(row => row.open.map(ask => ask.to.person)), mixed ? [[yining.agent.person]] : []);
+    assert.equal(device.disk.size, mixed ? 1 : 0);
+  }
+});
+
+test("a Send on other terms than those that were shown writes, stores and asks nothing; the next one goes out on the new ones", async () => {
+  const device = new Device();
+  device.line = "account-1";
+  device.offers.set(me, { account: "account-2" });
+  assert.deepEqual(await send(device, says({ to: [mine] })), { stopped: "terms", to: { to: "agent", person: me, agent: "alphaino" } });
+  assert.deepEqual([device.writes, device.asked], [[], []]);
+  assert.equal(done(await send(device, says({ to: [mine] }))).asked.length, 1);
+});
+
+test("what is asked later is held to its line too: one agent on other terms stops all, and the next press asks both", async () => {
+  const device = await broken(says({ to: [mine, yining] }), 1), asking = device.restart();
+  device.commit(sourceOf("k1"));
+  device.writes = [];
+  device.line = "account-1";
+  device.offers.set("gh-yining", { account: "account-2" });
+  assert.deepEqual(await asking.again("k1", NONE), { stopped: "terms", to: { to: "agent", person: "gh-yining", agent: "alphaino" } });
+  assert.deepEqual([device.writes, device.requests.size], [[], 0]);
+  device.line = null;
+  assert.equal(done(await asking.again("k1", NONE)).asked.length, 2);
+});
+
 test("what changes while the question is open is asked again with what holds now", async () => {
-  for (const change of [{ stays: "workspace" }, { pays: me }, { change: "act" }, { starts: "after-his-yes" }, { device: null }] as Partial<Offer>[]) {
+  for (const change of [{ stays: "workspace" }, { pays: me }, { change: "act" }, { starts: "after-his-yes" }, { device: null }, { model: "large-1" }, { destination: "elsewhere.example" }] as Partial<Offer>[]) {
     const device = new Device();
     device.answer = () => { device.offers.set("gh-bob", change); return true; };
     await send(device, says());
@@ -218,12 +264,12 @@ test("a dry run that hangs ends with closed when the window closes, and frees th
   const retryDev = await broken(), retryAsk = new Asking(retryDev, retryDev), retryClosed = new AbortController();
   const retryOffer = retryDev.offer.bind(retryDev);
   retryDev.offer = () => new Promise(() => { queueMicrotask(() => retryClosed.abort()); });
-  assert.deepEqual(await retryAsk.again("k1", retryClosed.signal), { stopped: "closed" });
+  assert.deepEqual(await retryAsk.again("k1", NONE, retryClosed.signal), { stopped: "closed" });
   let againOffers = 0;
   retryDev.offer = async request => { againOffers++; return retryOffer(request); };
-  assert.deepEqual(await retryAsk.again("k1", retryClosed.signal), { stopped: "closed" });
+  assert.deepEqual(await retryAsk.again("k1", NONE, retryClosed.signal), { stopped: "closed" });
   assert.equal(againOffers, 0);
-  assert.equal(done(await retryAsk.again("k1")).asked.length, 1);
+  assert.equal(done(await retryAsk.again("k1", NONE)).asked.length, 1);
 });
 
 test("closing a retry after yes either sends nothing or sends everything agreed and says so", async () => {
@@ -237,7 +283,7 @@ test("closing a retry after yes either sends nothing or sends everything agreed 
       return offer(request);
     };
     device.create = async (...args) => { aborted.push(closed.signal.aborted); return create(...args); };
-    const out = await asking.again("k1", closed.signal);
+    const out = await asking.again("k1", NONE, closed.signal);
     if ("stopped" in out) { stopped++; assert.deepEqual([out, aborted], [{ stopped: "closed" }, []], "turns=" + turns); }
     else { sent++; assert.equal(aborted[0], false, "turns=" + turns); assert.deepEqual([out.asked.length, out.open.length], [2, 0], "turns=" + turns); }
   }
@@ -323,7 +369,7 @@ test("once the words are committed, Ask now and a restored Send use the stored b
     const device = await broken(), kept = device.sendings()[0]!, asking = new Asking(device, device);
     device.edit("The limit is 45 days.");
     const changed = says({ words: "Something else", to: [mine, yining], about: [{ ...here, seen: "v2", words: "The limit is 45 days." }] });
-    done(how === "again" ? await asking.again("k1") : await send(device, changed, asking, { at: "2027-01-01T00:00:00.000Z", dropped: [lost], leave: async () => assert.fail("the words left twice") }));
+    done(how === "again" ? await asking.again("k1", NONE) : await send(device, changed, asking, { at: "2027-01-01T00:00:00.000Z", dropped: [lost], leave: async () => assert.fail("the words left twice") }));
     assert.deepEqual([[...device.requests.values()].map(line => JSON.parse(line)), device.writes, device.asked.length], [[{ ask: kept.asks[0], until: kept.until }], ["request", "settle"], 1]);
   }
 });
@@ -336,7 +382,7 @@ test("cancelling a retry neither rewrites nor forgets it: a no, or a window that
   ] as const) {
     const device = await broken(), before = device.disk.get("k1"), closed = new AbortController(), asking = new Asking(device, device);
     set(device, closed);
-    const out = how === "again" ? await asking.again("k1", closed.signal) : await send(device, says({ words: "Other" }), asking, { signal: closed.signal });
+    const out = how === "again" ? await asking.again("k1", NONE, closed.signal) : await send(device, says({ words: "Other" }), asking, { signal: closed.signal });
     assert.deepEqual([out, device.disk.get("k1"), device.writes, device.requests.size], [{ stopped: why }, before, [], 0]);
     assert.equal((await asking.unfinished()).length, 1);
   }
@@ -361,7 +407,7 @@ test("while the comments or the requests are still loading, nothing is cleaned u
     device.loading[what] = true;
     assert.deepEqual((await asking.unfinished()).map(({ open }) => open), [[]]);
     assert.deepEqual(await send(device, says({ words: "Other" }), asking), { stopped: "unsure" });
-    assert.deepEqual(await asking.again("k1"), { stopped: "unsure" });
+    assert.deepEqual(await asking.again("k1", NONE), { stopped: "unsure" });
     assert.deepEqual([device.disk.get("k1"), device.writes, device.asked], [before, [], []]);
     device.loading[what] = false;
     assert.equal((await asking.unfinished()).length, left - 1);
@@ -396,6 +442,8 @@ test("one agent that refuses or can't be asked any more doesn't hold back the ot
   const { asked, open } = done(await askNow(device, asking));
   assert.deepEqual([asked.length, open.map(({ ask, why }) => [ask.to.person, why]), device.requests.size, device.disk.size], [1, [["gh-bob", "off"]], 2, 1]);
   assert.deepEqual(await askNow(device, asking), { stopped: "off", to: asks(says())[0]!.to });
+  device.says = { zh: "没有密钥", en: "There is no key" };
+  assert.deepEqual(await askNow(device, asking), { stopped: "off", to: asks(says())[0]!.to, says: device.says });
 });
 
 test("when nobody can say what came of a request, it stays, the others are asked, and the error is handed on", async () => {
@@ -416,7 +464,7 @@ test("words that already left without a record ask nobody a second time", async 
 test("discarded it stays discarded, also when an old copy of the record comes back; somebody else can't discard it", async () => {
   const device = await broken(), asking = new Asking(device, device), kept = device.sendings()[0]!;
   device.who = "gh-bob";
-  assert.deepEqual([await asking.unfinished(), await asking.discard("k1"), await asking.again("k1")], [[], { stopped: "other-person" }, { stopped: "other-person" }]);
+  assert.deepEqual([await asking.unfinished(), await asking.discard("k1"), await asking.again("k1", NONE)], [[], { stopped: "other-person" }, { stopped: "other-person" }]);
   device.who = me;
   assert.equal(await asking.discard("k1"), null);
   assert.deepEqual([device.stopped.size, device.disk.size], [1, 0]);
@@ -433,8 +481,8 @@ test("a discard that breaks off keeps the record", async () => {
 
 test("a discard while another pane asks again stops nobody and says so", async () => {
   const device = await broken(), asking = new Asking(device, device);
-  device.answer = async () => { assert.deepEqual([await asking.discard("k1"), await asking.again("k1"), device.stopped.size], [{ stopped: "leaving" }, { stopped: "leaving" }, 0]); return true; };
-  assert.deepEqual([done(await asking.again("k1")).asked.length, device.requests.size], [1, 1]);
+  device.answer = async () => { assert.deepEqual([await asking.discard("k1"), await asking.again("k1", NONE), device.stopped.size], [{ stopped: "leaving" }, { stopped: "leaving" }, 0]); return true; };
+  assert.deepEqual([done(await asking.again("k1", NONE)).asked.length, device.requests.size], [1, 1]);
 });
 
 test("a second Send of the same source is refused while the first is leaving, wherever that is, and changes nothing about it", async () => {
@@ -501,7 +549,7 @@ test("discarding while anything about it is still loading stops nobody; afterwar
   for (const what of ["sources", "requests"] as const) {
     const device = await broken(from, 3), asking = new Asking(device, device), before = device.disk.get("k1");
     device.loading[what] = true;
-    assert.deepEqual([(await asking.unfinished())[0]!.open, await asking.discard("k1"), await asking.again("k1")], [[], { stopped: "unsure" }, { stopped: "unsure" }]);
+    assert.deepEqual([(await asking.unfinished())[0]!.open, await asking.discard("k1"), await asking.again("k1", NONE)], [[], { stopped: "unsure" }, { stopped: "unsure" }]);
     assert.deepEqual([device.stopped.size, device.asked.length, device.disk.get("k1")], [0, 0, before]);
     device.loading[what] = false;
     assert.equal(await asking.discard("k1"), null);
@@ -521,7 +569,7 @@ test("what belongs to another person is neither cleaned up nor offered to anybod
     device.offer = async () => assert.fail("his words were shown to the port");
     device.who = "gh-bob";
     assert.deepEqual(await asking.unfinished(), []);
-    for (const out of [await asking.again("k1"), await asking.discard("k1"), await send(device, says({ asker: "gh-bob" }), asking)]) assert.deepEqual(out, { stopped: "other-person" });
+    for (const out of [await asking.again("k1", NONE), await asking.discard("k1"), await send(device, says({ asker: "gh-bob" }), asking)]) assert.deepEqual(out, { stopped: "other-person" });
     assert.deepEqual([device.disk.get("k1"), device.writes], [before, []]);
   }
   const device = new Device();
@@ -568,6 +616,44 @@ test("3,000 times two panes, a cleaning and a discard at once, in any order: one
     sent += device.requests.size;
   }
   assert.ok(refused >= 3_000 && sent > 3_000 && nobody < 100, JSON.stringify({ refused, sent, nobody }));
+});
+
+test("4,000 orders of changing, renewing, pressing and answering, for two agents: each runs on what its line said at the press, or nothing leaves", async () => {
+  let seed = 23, sent = 0, stopped = 0, unread = 0, changed = 0;
+  const below = (n: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  const pause = async (): Promise<void> => { for (let left = below(14); left > 0; left--) await null; };
+  for (let round = 0; round < 4_000; round++) {
+    const device = new Device(), offer = device.offer.bind(device), wish = { model: null, thinking: null };
+    const offers = new Offers({ me: () => me, now: () => Date.parse(NOW), report: error => { throw error; }, offer: async request => { await pause(); const out = await offer(request); await pause(); return out; } });
+    device.offer = async request => { await pause(); const out = await offer(request); await pause(); return out; };
+    device.terms = () => offers.now();
+    device.isShown = (ask, now, terms) => offers.isShown(ask, now, terms);
+    const all = [mine, yining], lines = all.map(({ agent }) => offers.of(agent, wish)), ran: unknown[] = [];
+    const { create } = device;
+    device.create = async (request, seal) => {
+      const out = await create.call(device, request, seal);
+      if (out === null) ran.push([request.ask.to.person, runsOf((JSON.parse(device.read.get(seal)!) as [Ask, Offer])[1])]);
+      return out;
+    };
+    const change = async (): Promise<void> => {
+      for (let turns = below(9); turns > 0; turns--) await pause();
+      if (below(2)) return;
+      const { person } = all[below(2)]!.agent;
+      device.offers.set(person, below(2) ? { account: "account-2" } : { model: "large-1" });
+      if (below(2)) offers.renew();
+    };
+    const press = async (): Promise<void> => {
+      for (let turns = below(9); turns > 0; turns--) await pause();
+      const said = lines.map(line => line.peek()), out = await send(device, says({ to: all }), undefined, { leave: async () => { await pause(); device.commit(sourceOf("k1")); } });
+      if (said.includes(null)) unread++;
+      if (device.offers.size) changed++;
+      for (const [person, runs] of ran as [string, unknown][]) assert.deepEqual(runs, said[all.findIndex(({ agent }) => agent.person === person)]);
+      if ("stopped" in out) { stopped++; assert.deepEqual([out.stopped, device.writes, ran], ["terms", [], []]); } else sent += out.asked.length;
+      if (said.includes(null)) assert.ok("stopped" in out);
+    };
+    await Promise.all([press(), change(), change()]);
+  }
+  assert.ok(sent > 1_000 && stopped > 1_000 && unread > 500 && changed > 1_000, JSON.stringify({ sent, stopped, unread, changed }));
 });
 
 test("another device of the same person has the comment and not the record: it shows nothing and asks nobody", async () => {

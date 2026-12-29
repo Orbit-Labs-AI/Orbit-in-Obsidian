@@ -1,27 +1,19 @@
 import {
-  checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, setting, settings, shape, signal, text,
-  Refusal, updateSettings, whole, type Name,
+  checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
+  Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
 
-export interface Moving {
-  readonly path: string;
-  readonly gone: boolean;
-  readonly ignored: boolean | null;
-  readonly tracked: boolean;
-  readonly version?: string;
-  readonly device?: string | null;
-  readonly byOrbit?: true;
-}
+export type Moving = Readonly<{
+  path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
+  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
+}>;
+export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
-export interface PrivacyRules {
-  readonly folder: string | null;
-  readonly additional?: readonly string[];
-  readonly ignored: boolean | null;
-}
-
+export const portable = (part: string) => !!part && !/[\\/:*?"<>|\u0000-\u001f]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 export const validFolder = (name: unknown): name is string => typeof name === "string" && name.length <= 200
-  && name.trim() === name && !name.startsWith(".") && !name.endsWith(".") && !/[\\/:*?"<>|\u0000-\u001f]/.test(name);
-const folded = (name: string) => name.normalize("NFC").toLowerCase();
+  && (!name || name.trim() === name && !name.startsWith(".") && portable(name));
+export const ambiguousPart = (part: string) => !part || /^\.|[:\p{Cc}]|[.\s]$/u.test(part);
+const folded = (name: string) => name.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
   const parts = path.replaceAll("\\", "/").split("/");
@@ -30,7 +22,7 @@ export function pathPrivacy(path: string, { folder, additional = [], ignored }: 
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));
   })) return "private";
-  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(part => !part || part.startsWith(".") || part.includes("\0"))) return "unknown";
+  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(ambiguousPart)) return "unknown";
   return "shared";
 }
 
@@ -64,7 +56,7 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "advanced", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
   what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享。重置会暂停团队发送。如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Enter one folder name. Matching folders at any depth stay private. Reset pauses team uploads. Choose “No additional private folders” if there are none." },
   says: {
@@ -83,23 +75,23 @@ export const deletionDecided = signal<null>({
 });
 
 export const guardReasons = {
-  private: { zh: "在私有文件夹里，只留在这台设备上。", en: "This file is in a private folder and stays on this device." },
-  excluded: { zh: "Git 的忽略规则排除了它。", en: "Git’s ignore rules exclude this file." },
+  private: { zh: "此文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
+  excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
-  unknown: { zh: "还不清楚能否共享这个文件，暂不同步。", en: "This file waits until Orbit knows it can be shared." },
-  many: { zh: "这批删除触发了数量限额，请确认删除或恢复文件。", en: "This batch triggered the deletion limit. Review it and confirm or restore the files." },
-  unexpected: { zh: "共享记录在 Orbit 之外被删除，请检查后确认或恢复。", en: "A shared record disappeared outside Orbit. Review the deletions and confirm or restore the files." },
-  restore: { zh: "保留现有版本，等待恢复缺失的副本。", en: "The surviving version stays in place until the missing copy is restored." },
+  unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
+  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Review the files and confirm or restore." },
+  unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
+  restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
 } as const satisfies Record<string, Name>;
 
 export type GuardReason = keyof typeof guardReasons;
-export interface LogPieces {
-  readonly removed: ReadonlyMap<string, string>;
-  readonly kept: ReadonlyMap<string, string>;
-}
+export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
+  readonly limit: number;
+  excluded(path: string): boolean;
+  beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
@@ -113,30 +105,81 @@ export const transferGuard = point<null, Guard>({
 });
 
 const count = whole(0, Number.MAX_SAFE_INTEGER);
+const versionId = text(100, { zh: "保留版本的编号", en: "ID of the kept version" });
+const version = shape({
+  id: versionId, path: text(4096), bytes: count, at: moment(),
+  reason: one({
+    carrier: { zh: "同步", en: "Sync" }, takeover: { zh: "接管", en: "Takeover" },
+    module: { zh: "编辑", en: "Edit" }, merge: { zh: "合并", en: "Merge" }, restore: { zh: "恢复", en: "Restore" },
+  }),
+});
+export type Version = Of<typeof version>;
+const keptList = shape({ versions: list(version, 100), count, used: count, limit: count });
+const keptCopy = shape({ info: version, offset: count, base64: text(65536), text: orNull(text(49152)) });
+export interface KeptVersions {
+  keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<void>;
+  list(offset: number): Promise<Of<typeof keptList>>;
+  show(id: string, offset: number): Promise<Of<typeof keptCopy>>;
+  restore(id: string, signal: AbortSignal): Promise<Version>;
+}
+export const keptVersions = service<KeptVersions>("host.versions", {
+  zh: "本机的版本存储不可用。请先检查本机存储。", en: "Kept versions are unavailable. Check storage on this device.",
+}, ["guard"]);
+const kept = { feature: "guard.kept-versions", agent: "never", uses: [keptVersions] } as const;
+export const listKept = operation({
+  ...kept, id: "guard.list-versions", does: "read",
+  name: { zh: "列出保留版本", en: "List kept versions" },
+  what: { zh: "查看本机近 30 天保留的文件和已用空间，每次最多 100 个版本。", en: "List up to 100 versions kept on this device for 30 days and see how much space they use." },
+  input: shape({ offset: maybe(count) }), output: keptList, example: { input: {} },
+});
+export const showKept = operation({
+  ...kept, id: "guard.show-version", does: "read",
+  name: { zh: "查看保留版本", en: "Show a kept version" },
+  what: { zh: "从指定字节开始，最多读取 49152 个字节，返回原文预览和 Base64。", en: "Read up to 49152 bytes from the given offset as Base64, with a text preview when available." },
+  input: shape({ id: versionId, offset: maybe(count) }), output: keptCopy,
+});
+export const restoreKept = operation({
+  ...kept, id: "guard.restore-version", does: "reach",
+  name: { zh: "恢复保留版本", en: "Restore a kept version" },
+  what: { zh: "先保留当前文件，再把所选版本放回原处。", en: "Keep the current file first, then put the chosen version back at its original path." },
+  input: shape({ id: versionId }), output: version,
+  says: (_, language) => language === "zh" ? "恢复保留版本" : "Restore a kept version",
+});
+
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
-  at: "sync/method", order: 30, level: "advanced",
+  at: "sync/method", order: 30, level: "advanced", agent: "asks",
   name: { zh: "删除限额", en: "Deletion limit" },
   what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 
+export const rollback = { zh: "这批更改包含回退。确认将发送更改；恢复将采用服务器现状，包括已删除的文件。", en: "This batch includes earlier versions. Confirm to send the changes, or restore the server’s current state, including deletions." };
 const batch = text(160, { zh: "刚核对过的删除批次", en: "ID of the deletion batch just reviewed" });
 const words = shape({ zh: text(500), en: text(500) });
 const direction = one("going", "coming");
 const action = one({ confirm: { zh: "确认删除", en: "Confirm deletion" }, restore: { zh: "恢复文件", en: "Restore files" } });
 
+const heldFile = shape({
+  path: text(4096), device: orNull(text(256)), direction, since: moment(), why: one(guardReasons), says: words, role: one("person", "maintainer"),
+});
+export type HeldFile = Of<typeof heldFile>;
+export const filesHeld = signal<readonly HeldFile[]>({
+  id: "guard.files-held", feature: "guard.private-folder", name: { zh: "有文件暂不同步", en: "Files held back" },
+});
+
 export const guardStatus = operation({
   id: "guard.status", feature: "guard.private-folder", does: "read", agent: "may",
   name: { zh: "查看同步保护和待确认的删除", en: "Check sync protection and pending deletions" },
-  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began." },
+  what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。智能体只能按原因查看数量。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began. Agents see counts by reason instead of file details." },
   input: shape({ offset: maybe(whole(0, Number.MAX_SAFE_INTEGER, { zh: "每个方向跳过的文件数", en: "Number of files to skip in each direction" })) }),
   output: shape({
-    limit: count, git: words, obsidianSync: words, none: words,
+    limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
+    counts: list(shape({ why: one(guardReasons), count }), Object.keys(guardReasons).length),
     setup: orNull(shape({ says: words, operation: text(80), input: shape({ for: one("team"), set: shape({ "guard.private-folder": text(200) }) }), role: one("maintainer") })),
     waiting: list(shape({
-      batch, direction, since: moment(), count, says: words, decided: orNull(action),
-      files: list(shape({ path: text(4096), device: orNull(text(256)), record: flag() }), 100),
+      batch, direction, since: moment(), count, earlier: maybe(count), says: words, decided: orNull(action),
+      files: list(shape({ path: text(4096), device: orNull(text(256)), record: flag(), earlier: maybe(flag()) }), 100),
     }), 2),
   }),
   example: { input: {} },
@@ -155,16 +198,16 @@ export const decideDeletions = operation({
 
 export const setupFolder = {
   says: {
-    zh: "暂不发送文件，请维护者在团队设置中填写额外的私有文件夹名，或留空并确认没有其他私有文件夹。",
-    en: "Sending is paused until a maintainer sets the additional private folder in team settings or confirms there is none by saving an empty name.",
+    zh: "暂不发送文件，请维护者在团队设置中填写额外的私有文件夹名，或选择“没有额外的私有文件夹”。",
+    en: "Sending is paused until a maintainer sets the additional private folder in team settings or chooses “No additional private folders”.",
   },
   operation: updateSettings.id, input: { for: "team", set: { "guard.private-folder": "" } }, role: "maintainer",
 } as const;
 
 export const guardModule = contract({
-  id: "guard", name: { zh: "保护", en: "Protection" },
+  id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  operations: { decideDeletions, guardStatus },
-  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, policyChanged], points: [transferGuard],
+  operations: { decideDeletions, listKept, restoreKept, showKept, guardStatus },
+  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, filesHeld, policyChanged], points: [transferGuard],
   gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
 });

@@ -1,176 +1,251 @@
+// The line above a note under review and its dialog, in the real Obsidian: node test/modules/review/review.app.check.ts [folder for pictures] [en|zh|team]
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, installWith, walk } from "../../e2e/hand.ts";
+import { cases } from "./team.ts";
 
-const shots = process.argv[2];
-const mode = process.argv[3] ?? "both";
-const langs: readonly ("en" | "zh")[] = mode === "en" ? ["en"] : mode === "zh" ? ["zh"] : ["en", "zh"];
-
-const v1 = "---\ntitle: Plan\n---\n# Plan\nFirst draft of the rollout.\n";
-const v2 = "---\ntitle: Plan\n---\n# Plan\nFirst draft of the rollout.\n\n## Rollback\nRevert to the previous tag.\n";
-const v3 = "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian after sign-off.\n\n## Rollback\nRevert to the previous tag.\n";
-
+const [shots, mode = "en"] = process.argv.slice(2), team = mode === "team", zh = mode === "zh";
+const say = (chinese: string, english: string) => zh ? chinese : english;
+const plan = (body: string, title = "Plan") => `---\ntitle: ${title}\n---\n# Plan\n${body}\n`;
+const old = "> [!danger|orbit-review-6f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a] Agent 撰写 · 待 bob 审阅", warning = "> [!danger|orbit-review-7f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a] Do not use this page";
 const session = await openOrbitApp({
-  name: "review-" + mode,
-  deadlineMs: 120_000,
+  name: "review-" + mode, deadlineMs: 170_000,
   seedFiles: {
-    "Notes/Plan.md": v1,
-    "Notes/ZhPlan.md": v1,
-    "Notes/Other.md": "# Other\nAn unreviewed note.\n",
+    "Notes/Plan.md": plan("First draft of the rollout."), "Notes/Other.md": "# Other\nAn unreviewed note.\n", "Notes/Old.md": `${old}\n\n# Old\n\nWords of the note.\n`, "Notes/Warned.md": `${warning}\n\n# Warned\n\nWords of the note.\n`,
+    ...Object.fromEntries(Object.keys(cases).map(name => [`Team/${name}.md`, "# Plan\n\nThe fees are 12,400.\n"])),
   },
 });
-const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
-const baseHand = new Hand(send, shots && join(shots, "run-"));
+if (team) await installWith(session.pluginDir, "../../test/modules/review/team.ts", "modules", true);
+const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input), hand = new Hand(send, shots && join(shots, mode + "-"));
 
-const ready = () => baseHand.until("kernel and review module", () =>
-  !!(window as any).app?.plugins?.plugins?.orbit?.running
-  && !!(window as any).app.commands.commands["orbit:review.submit"]);
-
-const lineSel = ".orbit-note-top-slot > orbit-root:not(:empty)";
-const wider: string[] = [];
-
-async function runLanguage(language: "en" | "zh") {
-  const hand = new Hand(send, shots && join(shots, language + "-"));
-  const say = (zh: string, en: string) => language === "zh" ? zh : en;
-  const notePath = language === "zh" ? "Notes/ZhPlan.md" : "Notes/Plan.md";
-  const renamedPath = language === "zh" ? "Notes/ZhPlan-Final.md" : "Notes/Plan-Final.md";
-  const reasonText = say("请补全第二部分的回滚步骤。", "Add rollback steps in section 2.");
-
-  const openNote = (path: string) => hand.run(async path => {
-    const { app } = window as any;
-    app.workspace.leftSplit.collapse();
-    app.workspace.rightSplit.collapse();
-    const file = app.vault.getAbstractFileByPath(path);
-    await app.workspace.getLeaf(false).openFile(file);
-  }, path);
-
-  const agentCall = (id: string, input: object) => hand.run(async (id, input) => {
-    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-    const agent = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent");
-    return (await agent.call(orbit.named(id), input)).out;
-  }, id, input);
-
-  const checkState = (path: string, wanted: string) => hand.until("review.check " + wanted, async (path, wanted) => {
-    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-    return (await orbit.me.call(orbit.named("review.check"), { path })).out.state === wanted;
-  }, path, wanted);
-
-  const size = async (width: number) => {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: width === 360 ? 790 : 940, deviceScaleFactor: 1, mobile: false });
-    await new Promise(done => setTimeout(done, 180));
-  };
-
-  const matrix = async (name: string, rootSelector: string) => {
-    for (const dark of [false, true]) {
-      await hand.run(dark => {
-        document.body.classList.toggle("theme-dark", dark);
-        document.body.classList.toggle("theme-light", !dark);
-      }, dark);
-      for (const width of [1440, 760, 360]) {
-        await size(width);
-        await hand.picture(name + "-" + (dark ? "dark" : "light") + "-" + width);
-        const { text, overflow, bg } = await hand.run(sel => {
-          const el = document.querySelector<HTMLElement>(sel)!;
-          const { left, right } = el.getBoundingClientRect();
-          const overflow = [el, ...el.querySelectorAll<HTMLElement>(".orbit-action-row, .orbit-button, .orbit-dialog-body, .orbit-alert-bar, .orbit-diff, .orbit-diff-row")].flatMap(one => {
-            const box = one.getBoundingClientRect();
-            if (!box.width) return [];
-            const scroll = getComputedStyle(one).overflowX === "visible" ? 0 : one.scrollWidth - one.clientWidth;
-            const outside = Math.max(scroll, box.right - right, left - box.left);
-            return outside > 1 ? [one.className + ": " + Math.round(outside)] : [];
-          });
-          return { text: el.innerText, overflow, bg: getComputedStyle(el).backgroundColor };
-        }, rootSelector);
-        assert.doesNotMatch(text, /审阅人|审阅意见|成员|同事|团队|分配给|\b(reviewer|verdict|colleague|teammate|member|team)\b/i);
-        if (rootSelector.includes("orbit-note-top")) assert.equal(bg, "rgba(0, 0, 0, 0)");
-        wider.push(...overflow.map(item => language + " " + name + " " + width + " " + item));
-      }
-    }
-    await size(1440);
-  };
-
-  if (language === "zh") {
-    await hand.run(() => localStorage.setItem("language", "zh"));
-    await session.relaunch();
-    await ready();
+const LINE = ".workspace-leaf.mod-active .orbit-note-top-slot > orbit-root:not(:empty)";
+const call = (id: string, input: object, agent = false) => hand.run(async (id, input, agent) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running, who = agent ? orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent") : orbit.me;
+  return (await who.call(orbit.named(id), input, agent ? {} : { press: orbit.press() })).out;
+}, id, input, agent);
+const open = (path: string, reading = false, beside = false) => hand.run(async (path, reading, beside) => {
+  const { workspace, vault } = (window as any).app, leaf = beside ? workspace.getLeaf("split") : workspace.getLeaf(false);
+  workspace.leftSplit.collapse();
+  workspace.rightSplit.collapse();
+  await leaf.openFile(vault.getAbstractFileByPath(path), { state: { mode: reading ? "preview" : "source", source: false } });
+  if (!reading) leaf.view.editor.setCursor(leaf.view.editor.lastLine(), 0);
+}, path, reading, beside);
+const says = (words: string) => hand.until("the line says: " + words, (at, words) => document.querySelector<HTMLElement>(at)?.innerText.replace(/\s+/g, "").includes(words) ?? false, LINE, words.replace(/\s+/g, ""));
+const acts = () => hand.run(async at => {
+  for (const end = Date.now() + 3000; !document.querySelector(at + " button") && Date.now() < end;) await new Promise(done => setTimeout(done, 20));
+  return [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].map(one => one.innerText.trim());
+}, LINE);
+const stands = (path: string, state: string) => hand.until(`${path} is ${state}`, async (path, state) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("review.check"), { path })).out.state === state; }, path, state);
+const more = async (words: string) => { await hand.press("the rest of the acts", say("更多", "More")); await hand.press(words, words); };
+const closed = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog")); };
+const write = (path: string, text: string) => { writeFileSync(join(session.vault, path), text, "utf8"); };
+const width = async (px: number) => { await send("Emulation.setDeviceMetricsOverride", { width: px, height: px === 390 ? 844 : 800, deviceScaleFactor: 1, mobile: false }); await new Promise(done => setTimeout(done, 200)); };
+/** What is cut off or stands outside, how high the line is and how many acts one sees at once. */
+const measured = (at: string) => hand.run(at => {
+  const all = document.querySelector<HTMLElement>(at)!, { left, right, height } = all.getBoundingClientRect();
+  const wrong = [...all.querySelectorAll<HTMLElement>(".orbit-button, .orbit-unfolding-action, .orbit-disclosure, .orbit-diff, .orbit-list, .orbit-alert-bar")].flatMap(one => {
+    const box = one.getBoundingClientRect(), out = Math.max(box.right - right, left - box.left, one.matches(".orbit-button") ? one.scrollWidth - one.clientWidth : 0);
+    return box.width && out > 1 ? [`${one.className}: ${Math.round(out)}`] : [];
+  });
+  return { height: Math.round(height), acts: [...all.querySelectorAll<HTMLElement>(".orbit-action-row button")].filter(one => one.getClientRects().length).length, wrong, text: all.innerText };
+}, at);
+const everywhere = async (at: string, name: string) => {
+  const heights: Record<number, number> = {};
+  for (const px of [1100, 760, 390]) {
+    await width(px);
+    const { height, acts, wrong, text } = await measured(at);
+    assert.deepEqual(wrong, [], `${name} at ${px}`);
+    assert.ok(acts <= (at === LINE ? 2 : 4), `${name}: ${acts} acts at once`);
+    if (!team) assert.doesNotMatch(text, /审阅人|审阅意见|成员|同事|团队|分配给|\b(reviewers?|verdict|colleague|teammate|member|team|somebody else)\b/i, name);
+    heights[px] = height;
+    if (px === 390 || px === 1100) await hand.picture(`${name}-${px}`);
   }
-  await size(1440);
+  await width(1100);
+  return heights;
+};
 
-  const noteVisible = (snippet: string) => hand.until("note body visible: " + snippet, snippet => {
-    const content = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content");
-    if (!content) return false;
-    const box = content.getBoundingClientRect();
-    return box.height > 200 && box.top < window.innerHeight - 100 && content.innerText.includes(snippet);
-  }, snippet);
+const alone: [string, () => Promise<void>][] = [
+  ["a note under review has one line with one act and the rest behind one sign; another note has none", async () => {
+    await open("Notes/Other.md");
+    await hand.until("the note stands", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .cm-content")?.innerText.includes("An unreviewed note.") ?? false);
+    assert.equal(await hand.run(at => !!document.querySelector(at), LINE), false);
+    await call("review.submit", { path: "Notes/Plan.md", note: "The rollout is drafted." }, true);
+    await open("Notes/Plan.md");
+    await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
+    assert.deepEqual(await acts(), [say("通过", "Approve")]);
+    await everywhere(LINE, "line");
+  }],
+  ["requesting changes is asked right at the line, and Undo takes it back", async () => {
+    await more(say("要求修改", "Request changes"));
+    await hand.until("the question stands with its field ready", () => !!document.querySelector(".orbit-popover")?.contains(document.activeElement) && !!document.activeElement?.closest(".cm-content"));
+    await hand.type("Add the way back.");
+    await hand.picture("asked");
+    await hand.press("send it", say("要求修改", "Request changes"));
+    await stands("Notes/Plan.md", "sent-back");
+    await says(say("你要求修改：Add the way back.", "Changes requested by you: Add the way back."));
+    await hand.press("take it back", say("撤销", "Undo"));
+    await stands("Notes/Plan.md", "waiting");
+  }],
+  ["in the dialog the same question takes the keyboard as a press of the person", async () => {
+    await more(say("详情", "Details"));
+    await hand.until("the dialog stands", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, "The rollout is drafted.");
+    await everywhere(".orbit-dialog", "dialog-waiting");
+    await hand.press("request changes there", say("要求修改", "Request changes"));
+    await hand.until("the field is ready", () => !!document.activeElement?.closest(".orbit-dialog .cm-content"));
+    await hand.type("Add the way back.\n\n- who\n- when");
+    await hand.key("Enter", "Enter", 13, process.platform === "darwin" ? 4 : 2);
+    await stands("Notes/Plan.md", "sent-back");
+    await hand.until("the reason stands in full", () => /who[^]*when/.test(document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""));
+    await everywhere(".orbit-dialog", "dialog-sent-back");
+    await closed();
+  }],
+  ["a comment of mine stands behind the sign and folded in the dialog, and leads to its place", async () => {
+    const { file } = await call("review.check", { path: "Notes/Plan.md" });
+    await call("comment.create", { on: { item: file }, text: "Which tag exactly?" });
+    await hand.press("the rest", say("更多", "More"));
+    await hand.until("the thread is named", words => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.includes(words)), say("1 段讨论", "1 thread"));
+    await hand.key("Escape", "Escape", 27);
+    await more(say("详情", "Details"));
+    await hand.until("one folded line says it", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, say("1 段讨论未解决", "1 open thread"));
+    assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.includes("Which tag exactly?")), false, "folded at first");
+    await closed();
+  }],
+  ["after a revision the one act is what has changed, and approving stands beside the comparison", async () => {
+    write("Notes/Plan.md", plan("First draft of the rollout.\n\n## Way back\nThe previous tag."));
+    await call("review.revise", { path: "Notes/Plan.md", note: "The way back is in." }, true);
+    await says(say("AlphainO 已修改，请你再看一次。", "AlphainO has revised this and asks you to look again."));
+    assert.deepEqual(await acts(), [say("有什么变化", "What changed")]);
+    await hand.press("what changed", say("有什么变化", "What changed"));
+    await hand.until("the comparison stands", () => document.querySelector<HTMLElement>(".orbit-dialog .orbit-diff")?.innerText.includes("The previous tag.") ?? false);
+    await everywhere(".orbit-dialog", "dialog-changes");
+    await hand.press("approve beside it", say("通过", "Approve"));
+    await stands("Notes/Plan.md", "approved");
+    await closed();
+    await says(say("你已通过。", "Approved by you."));
+    assert.deepEqual(await acts(), [say("详情", "Details")]);
+  }],
+  ["typing in an approved note changes the words of the line and moves nothing", async () => {
+    const place = () => hand.run(at => [document.querySelector(at)!.getBoundingClientRect().height, document.querySelector(".workspace-leaf.mod-active .cm-content")!.getBoundingClientRect().top], LINE), before = await place();
+    await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.focus(); editor.setCursor(editor.lastLine(), 0); });
+    await hand.type("Typed after the approval.");
+    await says(say("你通过之后，笔记有修改。", "Approved by you, changed since."));
+    assert.deepEqual(await place(), before);
+    assert.equal(await hand.run(() => (window as any).app.workspace.activeEditor.editor.hasFocus()), true);
+    assert.deepEqual(await acts(), [say("有什么变化", "What changed")]);
+  }],
+  ["where only a property has changed one sentence says which", async () => {
+    await more(say("再次通过", "Approve again"));
+    await stands("Notes/Plan.md", "approved");
+    write("Notes/Plan.md", readFileSync(join(session.vault, "Notes/Plan.md"), "utf8").replace("title: Plan", "title: Rollout"));
+    await stands("Notes/Plan.md", "changed");
+    await says(say("笔记有修改", "changed since"));
+    await hand.press("what changed", say("有什么变化", "What changed"));
+    await hand.until("the property is named", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, say("只改了属性：title。", "Only properties have changed: title."));
+    await closed();
+  }],
+  ["a link is offered behind the same sign as soon as items have links, and a new name of the note changes nothing", async () => {
+    const can = await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return orbit.operations().some((one: any) => one.id === "detail.copy-link"); });
+    await hand.press("the rest", say("更多", "More"));
+    await hand.until("the menu stands", () => document.querySelectorAll(".orbit-menu-line").length > 1);
+    assert.equal(await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.trim() === words), say("复制链接", "Copy link")), can);
+    await hand.key("Escape", "Escape", 27);
+    await hand.run(async () => { const { vault, fileManager } = (window as any).app; await fileManager.renameFile(vault.getAbstractFileByPath("Notes/Plan.md"), "Notes/Rollout.md"); });
+    await stands("Notes/Rollout.md", "changed");
+    await says(say("笔记有修改", "changed since"));
+  }],
+  ["by keyboard alone: the acts are reached, Escape closes the question and gives the place back", async () => {
+    await hand.run(at => { document.querySelector<HTMLElement>(at + " .orbit-button")!.focus(); }, LINE);
+    await hand.key("Tab", "Tab", 9);
+    assert.equal(await hand.run(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim()), say("更多", "More"));
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("the menu has the focus", () => !!document.activeElement?.closest(".orbit-menu"));
+    const on = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-menu-line[data-on]")?.innerText.trim());
+    for (let turn = 0; turn < 8 && await on() !== say("要求修改", "Request changes"); turn += 1) await hand.key("ArrowDown", "ArrowDown", 40);
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("the question has the focus", () => !!document.activeElement?.closest(".orbit-popover .cm-content"));
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the question has closed", () => !document.querySelector(".orbit-popover"));
+    assert.equal(await hand.run(at => !!document.activeElement?.closest(at), LINE), true);
+  }],
+  ["two panes with the same note say the same", async () => {
+    await open("Notes/Rollout.md", false, true);
+    await hand.until("both have the line", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-top-slot > orbit-root:not(:empty)")].filter(one => one.getClientRects().length).length === 2);
+    const texts = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-top-slot > orbit-root:not(:empty)")].map(one => one.innerText));
+    assert.equal(texts[0], texts[1]);
+    await hand.run(() => { (window as any).app.workspace.activeLeaf.detach(); });
+  }],
+  ["the line that dev.23 keeps in a note is hidden where ours stands, in both modes, never taken out, and somebody's own words in it stay", async () => {
+    /* A note in reading mode keeps its other view beside it, hidden, with a callout of its own. */
+    const callout = () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .callout")].some(one => one.getClientRects().length > 0);
+    for (const reading of [false, true]) for (const [path, hidden] of [["Notes/Old.md", true], ["Notes/Warned.md", false]] as const) {
+      if (!reading) {
+        await open(path);
+        await hand.until("the old line stands before a review", callout);
+        await call("review.submit", { path }, true);
+      } else await open(path, true);
+      await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
+      if (reading) await hand.until("reading mode has drawn the note", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .markdown-reading-view")?.innerText.includes("Words of the note.") ?? false);
+      for (const end = Date.now() + 3000; await hand.run(callout) === hidden && Date.now() < end;) await new Promise(done => setTimeout(done, 60));
+      assert.equal(await hand.run(callout), !hidden, `${path}, ${reading ? "reading" : "live preview"}`);
+    }
+    assert.ok(readFileSync(join(session.vault, "Notes/Old.md"), "utf8").startsWith(old));
+  }],
+  ["after a restart of Obsidian the line stands above the open note before anybody does anything", async () => {
+    await open("Notes/Old.md");
+    await hand.run(() => (window as any).app.workspace.requestSaveLayout.run());
+    await session.relaunch();
+    await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
+  }],
+];
 
-  await openNote("Notes/Other.md");
-  await new Promise(done => setTimeout(done, 180));
-  assert.equal(await hand.run(sel => !!document.querySelector(sel), lineSel), false);
-  await noteVisible("An unreviewed note.");
+const together: [string, () => Promise<void>][] = [
+  ["each one reads his own sentence, in one line of the same height, with at most one act and the sign for the rest", async () => {
+    await hand.run(async () => {
+      const { plugins, vault: { adapter } } = (window as any).app, before = plugins.plugins.orbit;
+      await adapter.mkdir("Collaboration/team");
+      await plugins.disablePlugin("orbit");
+      await before.close();
+      let kept: any;
+      Object.defineProperty(plugins.plugins, "orbit", { configurable: true, enumerable: true, get: () => kept, set: next => { if (next) next.setup.workspace = { kind: "team", name: "Crew" }; kept = next; } });
+      await plugins.enablePlugin("orbit");
+    });
+    await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
+    const heights = new Set<string>();
+    for (const [name, words] of [
+      ["asked by Alice", "Alice asks you to review this by"], ["asked by her agent", "Alice’s AlphainO has revised this"], ["waits for others", "Waiting for Carol by"], ["one in a crowd", "and 8 others, approved by you and"],
+      ["changes requested of me", "Changes requested by Carol, waiting for you: The fees"], ["changes requested by Carol", "waiting for Alice: The fees"], ["approved by Bob", "Approved by Bob."], ["my approval lapsed", "Approved by you, changed since."],
+      ["somebody else's page", "Approved by Bob, changed since."], ["nobody left", "Nobody is left to review this."],
+    ] as const) {
+      await open(`Team/${name}.md`);
+      await says(words);
+      heights.add(JSON.stringify(await everywhere(LINE, name.replaceAll(/\W+/g, "-"))));
+    }
+    assert.equal(heights.size, 1, "the line has one height at each width: " + [...heights].join(" "));
+  }],
+  ["the dialog has the reason or the comparison in its middle, and who has answered on one line that opens", async () => {
+    for (const [name, words] of [["changes requested of me", "The sum should be 12,400."], ["my approval lapsed", "since you reviewed it"], ["one in a crowd", "2 approved, 10 still to answer, everybody has to approve"]] as const) {
+      await open(`Team/${name}.md`);
+      await hand.until("the line stands", at => !!document.querySelector(at), LINE);
+      if (name === "my approval lapsed") await hand.press("what changed", "What changed"); else if ((await acts())[0] === "Details") await hand.press("details", "Details"); else await more("Details");
+      await hand.until("the dialog says: " + words, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, words);
+      if (name === "one in a crowd") {
+        await hand.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-disclosure button")].find(one => one.innerText.startsWith("Reviewers"))!.click(); });
+        await hand.until("twelve people stand there", () => document.querySelectorAll(".orbit-dialog .orbit-person-mark").length === 12);
+      }
+      await everywhere(".orbit-dialog", "dialog-" + name.replaceAll(/\W+/g, "-"));
+      await closed();
+    }
+  }],
+];
 
-  await agentCall("review.submit", { path: notePath, note: say("初稿完成", "Initial draft ready") });
-  await openNote(notePath);
-  await hand.until("review line waiting", (sel, word) =>
-    document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("待审阅", "Needs review"));
-  await noteVisible("First draft of the rollout.");
-  await matrix("line-waiting", lineSel);
-
-  await hand.press("open send-back", say("退回修改", "Send back"));
-  await hand.until("review detail dialog", () => !!document.querySelector(".orbit-dialog"));
-  await hand.press("expand reason", say("退回修改", "Send back"), "left", -1);
-  await hand.until("reason field", () => !!document.querySelector(".orbit-dialog .orbit-plain-field input"));
-  await hand.clickOn(".orbit-dialog .orbit-plain-field input");
-  await hand.type(reasonText);
-  await hand.key("Enter", "Enter", 13, 4);
-  await checkState(notePath, "sent-back");
-  await hand.key("Escape", "Escape", 27);
-  await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
-  await hand.until("line shows sent-back", (sel, word) =>
-    document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("已退回", "Sent back"));
-
-  writeFileSync(join(session.vault, notePath), v2, "utf8");
-  await agentCall("review.revise", { path: notePath, note: say("已补充回滚步骤", "Added rollback steps") });
-  await hand.until("line shows revised", (sel, word) =>
-    document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("已修改", "Revised"));
-
-  await hand.press("approve from top line", say("通过", "Approve"));
-  await checkState(notePath, "approved");
-  await hand.until("approved state", (sel, word) =>
-    document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("已通过", "Approved"));
-
-  writeFileSync(join(session.vault, notePath), v3, "utf8");
-  await hand.until("line flips to changed after external edit", (sel, word) =>
-    document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("之后有修改", "changed since"));
-  await checkState(notePath, "changed");
-
-  await hand.press("view changes", say("查看修改", "View changes"));
-  await hand.until("diff rendered in dialog", word => {
-    const diff = document.querySelector<HTMLElement>(".orbit-dialog .orbit-diff");
-    return !!diff && diff.innerText.includes(word) && diff.innerText.includes("Edited outside Obsidian after sign-off.");
-  }, say("通过时的版本", "Approved version"));
-  await matrix("dialog-changed", ".orbit-dialog");
-
-  await hand.press("approve again", say("再次通过", "Approve again"));
-  await checkState(notePath, "approved");
-  await hand.key("Escape", "Escape", 27);
-  await hand.until("dialog closed again", () => !document.querySelector(".orbit-dialog"));
-
-  await hand.run(async (from, to) => {
-    const { app } = window as any;
-    const file = app.vault.getAbstractFileByPath(from);
-    await app.fileManager.renameFile(file, to);
-  }, notePath, renamedPath);
-  await checkState(renamedPath, "approved");
-  await hand.until("top line still shows approved after rename", (sel, word) =>
-    document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("已通过", "Approved"));
-}
-
-await walk(session, baseHand, "review-" + mode, ready, [[
-  "solo review end-to-end across languages, themes and widths",
-  async () => {
-    for (const lang of langs) await runLanguage(lang);
-    assert.deepEqual(wider, []);
-  },
-]]);
+if (zh) alone.unshift(["Obsidian speaks Chinese", async () => {
+  await hand.run(() => { localStorage.setItem("language", "zh"); });
+  await session.relaunch();
+  await hand.until("the kernel runs again", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && !!(window as any).app.commands.commands["orbit:review.submit"]);
+}]);
+await walk(session, hand, "review-" + mode, async () => {
+  await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+  await width(1100);
+}, team ? together : alone);

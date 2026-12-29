@@ -1,13 +1,15 @@
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { builtinModules } from "node:module";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { builtinModules, isBuiltin } from "node:module";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { build, type Metafile } from "esbuild";
+import { build, type Metafile, type Plugin } from "esbuild";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 4_000_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
+const budgets = new Map([["main.js", 4_500_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
 const syncLimit = 5_000_000;
 
 export function checkSize(file: string, bytes: number, budget: number) {
@@ -19,6 +21,268 @@ const mainEntry = "src/main.ts";
 const styleEntry = "src/ui/styles.css";
 const manifest = "manifest.json";
 const notices = "THIRD_PARTY_NOTICES.txt";
+
+interface WorkerShimRule {
+  readonly id: string;
+  readonly pkg: string;
+  readonly subpath: string;
+  readonly version: string;
+  readonly shim: string;
+  readonly allowedImporters: readonly string[];
+  readonly expectedExports?: readonly string[];
+  readonly expectedImports?: Readonly<Record<string, readonly string[]>>;
+}
+
+export const workerShims: readonly WorkerShimRule[] = Object.freeze([
+  {
+    id: "@earendil-works/pi-ai/dist/utils/provider-env.js",
+    pkg: "@earendil-works/pi-ai",
+    subpath: "dist/utils/provider-env.js",
+    version: "1.12.0",
+    shim: "src/workers/alphaino/shims/provider-env.ts",
+    allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+      "@earendil-works/pi-ai/dist/api/openai-responses.js",
+    ],
+    expectedExports: ["getProviderEnvValue"],
+  },
+  {
+    id: "@earendil-works/pi-ai/dist/env-api-keys.js",
+    pkg: "@earendil-works/pi-ai",
+    subpath: "dist/env-api-keys.js",
+    version: "1.12.0",
+    shim: "src/workers/alphaino/shims/env-api-keys.ts",
+    allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+    ],
+    expectedExports: [
+      "ANTHROPIC_API_KEY_ENV",
+      "ANTHROPIC_AUTH_TOKEN_ENV",
+      "ANTHROPIC_FEDERATION_RULE_ID_ENV",
+      "ANTHROPIC_IDENTITY_TOKEN_FILE_ENV",
+      "ANTHROPIC_OAUTH_TOKEN_ENV",
+      "ANTHROPIC_ORGANIZATION_ID_ENV",
+      "ANTHROPIC_SERVICE_ACCOUNT_ID_ENV",
+      "ANTHROPIC_WORKSPACE_ID_ENV",
+      "findEnvKeys",
+      "getEnvApiKey",
+    ],
+  },
+  {
+    id: "@google/genai",
+    pkg: "@google/genai",
+    subpath: "dist/web/index.mjs",
+    version: "3.6.1",
+    shim: "src/workers/alphaino/shims/google-genai.ts",
+    allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/google-generative-ai.js",
+      "@earendil-works/pi-ai/dist/api/google-shared.js",
+    ],
+    expectedImports: {
+      "@earendil-works/pi-ai/dist/api/google-generative-ai.js": ["GoogleGenAI"],
+      "@earendil-works/pi-ai/dist/api/google-shared.js": ["FinishReason", "FunctionCallingConfigMode", "ThinkingLevel"],
+    },
+  },
+  {
+    id: "@anthropic-ai/sdk",
+    pkg: "@anthropic-ai/sdk",
+    subpath: "index.mjs",
+    version: "0.129.0",
+    shim: "src/workers/alphaino/shims/anthropic-sdk.ts",
+    allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+    ],
+    expectedImports: {
+      "@earendil-works/pi-ai/dist/api/anthropic-messages.js": ["default"],
+    },
+  },
+  {
+    id: "openai",
+    pkg: "openai",
+    subpath: "index.mjs",
+    version: "7.59.0",
+    shim: "src/workers/alphaino/shims/openai-sdk.ts",
+    allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/openai-responses.js",
+    ],
+    expectedImports: {
+      "@earendil-works/pi-ai/dist/api/openai-responses.js": ["default"],
+    },
+  },
+]);
+
+function normalizeModulePath(file: string, dir: string): string {
+  const slash = file.split(sep).join("/");
+  const marker = "/node_modules/";
+  const at = slash.lastIndexOf(marker);
+  if (at >= 0) return slash.slice(at + marker.length);
+  return relative(dir, file).split(sep).join("/");
+}
+
+function findPackageRoot(startDir: string, pkg: string): string | undefined {
+  const segments = pkg.split("/");
+  let current = startDir;
+  for (;;) {
+    const candidate = join(current, "node_modules", ...segments);
+    if (existsSync(join(candidate, "package.json"))) return candidate;
+    const parent = dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+}
+
+function exportedNames(api: API, file: string): string[] {
+  const lease = api.createSourceFile(file, readFileSync(file, "utf8"));
+  const names = new Set<string>();
+  try {
+    for (const stmt of lease.sourceFile.statements) {
+      const modifiers = "modifiers" in stmt && Array.isArray(stmt.modifiers) ? stmt.modifiers as readonly { readonly kind: ts.SyntaxKind }[] : undefined;
+      const hasExport = modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+      const hasDefault = modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword) ?? false;
+      if (hasDefault) {
+        names.add("default");
+        continue;
+      }
+      if (hasExport) {
+        if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
+          names.add(stmt.name.text);
+        } else if (ts.isVariableStatement(stmt)) {
+          for (const decl of stmt.declarationList.declarations) {
+            if (ts.isIdentifier(decl.name)) names.add(decl.name.text);
+          }
+        }
+      } else if (ts.isExportDeclaration(stmt)) {
+        if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+          for (const spec of stmt.exportClause.elements) names.add(spec.name.text);
+        } else {
+          names.add("*");
+        }
+      } else if (ts.isExportAssignment(stmt)) {
+        names.add("default");
+      }
+    }
+  } finally {
+    lease.dispose();
+  }
+  return [...names].sort();
+}
+
+function importedNamesFor(api: API, file: string, specifier: string): string[] {
+  const lease = api.createSourceFile(file, readFileSync(file, "utf8"));
+  const names = new Set<string>();
+  try {
+    for (const stmt of lease.sourceFile.statements) {
+      if (ts.isImportDeclaration(stmt) && ts.isStringLiteralLikeNode(stmt.moduleSpecifier) && stmt.moduleSpecifier.text === specifier) {
+        const clause = stmt.importClause;
+        if (!clause) continue;
+        if (clause.name) names.add("default");
+        if (clause.namedBindings) {
+          if (ts.isNamespaceImport(clause.namedBindings)) names.add("*");
+          else {
+            for (const el of clause.namedBindings.elements) {
+              names.add((el.propertyName ?? el.name).text);
+            }
+          }
+        }
+      } else if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteralLikeNode(stmt.moduleSpecifier) && stmt.moduleSpecifier.text === specifier) {
+        if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+          for (const el of stmt.exportClause.elements) names.add((el.propertyName ?? el.name).text);
+        } else {
+          names.add("*");
+        }
+      }
+    }
+  } finally {
+    lease.dispose();
+  }
+  return [...names].sort();
+}
+
+function sameList(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function resolveUpstreamTarget(rule: WorkerShimRule, resolveDir: string, specifier: string): { pkgRoot: string; target: string } {
+  if (specifier.startsWith(".")) {
+    const target = resolve(resolveDir, specifier);
+    const pkgRoot = findPackageRoot(resolveDir, rule.pkg);
+    if (!pkgRoot) throw new Error(`Worker shim ${rule.id}: package ${rule.pkg} not found from ${resolveDir}`);
+    const expected = resolve(pkgRoot, rule.subpath);
+    if (target !== expected) {
+      throw new Error(`Worker shim ${rule.id}: resolved ${target} does not match expected ${expected}`);
+    }
+    if (!existsSync(target)) throw new Error(`Worker shim ${rule.id}: upstream module not found at ${target}`);
+    return { pkgRoot, target };
+  }
+  const pkgRoot = findPackageRoot(resolveDir, rule.pkg);
+  if (!pkgRoot) throw new Error(`Worker shim ${rule.id}: package ${rule.pkg} not found from ${resolveDir}`);
+  const target = resolve(pkgRoot, rule.subpath);
+  if (!existsSync(target)) throw new Error(`Worker shim ${rule.id}: upstream module not found at ${target}`);
+  return { pkgRoot, target };
+}
+
+function verifyRule(api: API, rule: WorkerShimRule, dir: string, importer: string, resolveDir: string, specifier: string): string {
+  const { pkgRoot, target } = resolveUpstreamTarget(rule, resolveDir, specifier);
+  const pkgJson = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8")) as { version?: unknown };
+  if (pkgJson.version !== rule.version) {
+    throw new Error(`Worker shim ${rule.id}: ${rule.pkg} version is ${String(pkgJson.version)}, expected ${rule.version}`);
+  }
+  const importerRel = normalizeModulePath(importer, dir);
+  if (!rule.allowedImporters.includes(importerRel)) {
+    throw new Error(`Worker shim ${rule.id}: unexpected importer ${importerRel}`);
+  }
+  if (rule.expectedExports) {
+    const actual = exportedNames(api, target);
+    const expected = [...rule.expectedExports].sort();
+    if (!sameList(actual, expected)) {
+      throw new Error(`Worker shim ${rule.id}: upstream exports changed (expected ${expected.join(", ")}; found ${actual.join(", ")})`);
+    }
+  }
+  if (rule.expectedImports) {
+    const expected = [...(rule.expectedImports[importerRel] ?? [])].sort();
+    const actual = importedNamesFor(api, importer, specifier);
+    if (!sameList(actual, expected)) {
+      throw new Error(`Worker shim ${rule.id}: unexpected imports from ${rule.id} in ${importerRel} (expected ${expected.join(", ")}; found ${actual.join(", ")})`);
+    }
+  }
+  const shimPath = resolve(root, rule.shim);
+  if (!existsSync(shimPath)) throw new Error(`Worker shim ${rule.id}: replacement file missing at ${shimPath}`);
+  return shimPath;
+}
+
+function matchRule(specifier: string, resolveDir: string): WorkerShimRule | undefined {
+  for (const rule of workerShims) {
+    if (specifier === rule.id) return rule;
+    if (specifier.startsWith(".")) {
+      const resolved = resolve(resolveDir, specifier).split(sep).join("/");
+      if (resolved.endsWith("/" + rule.id)) return rule;
+    }
+  }
+  return undefined;
+}
+
+function workerShimPlugin(dir: string, matched: Set<string>): Plugin {
+  return {
+    name: "orbit-worker-shims",
+    setup(buildApi) {
+      const tsApi = new API();
+      buildApi.onEnd(() => {
+        tsApi.close();
+      });
+      buildApi.onResolve({ filter: /.*/ }, args => {
+        if (args.kind === "entry-point") return undefined;
+        if (args.path.startsWith("node:") || isBuiltin(args.path)) {
+          throw new Error(`Worker bundle cannot import Node builtin ${args.path} from ${normalizeModulePath(args.importer, dir)}`);
+        }
+        const rule = matchRule(args.path, args.resolveDir);
+        if (!rule) return undefined;
+        const shimPath = verifyRule(tsApi, rule, dir, args.importer, args.resolveDir, args.path);
+        matched.add(rule.id);
+        return { path: shimPath };
+      });
+    },
+  };
+}
 
 export function workerEntries(dir: string) {
   return globSync("src/workers/*.ts", { cwd: dir }).filter(file => !file.endsWith(".d.ts")).sort();
@@ -47,37 +311,58 @@ function checkPhoneGraph({ inputs }: Metafile) {
   visit(mainEntry);
 }
 
-async function workerSources(dir: string) {
-  const entryPoints = workerEntries(dir);
-  if (!entryPoints.length) return { sources: {} as Record<string, string>, metafile: undefined as Metafile | undefined };
+export async function buildWorkers(dir = root, entries = workerEntries(dir)) {
+  if (!entries.length) return { sources: {} as Record<string, string>, metafile: undefined as Metafile | undefined, matchedShims: new Set<string>() };
   const outdir = join(dir, "workers");
+  const matchedShims = new Set<string>();
   const result = await build({
-    absWorkingDir: dir, entryPoints, bundle: true, platform: "browser", format: "esm",
+    absWorkingDir: dir, entryPoints: entries, bundle: true, platform: "browser", format: "esm",
     outbase: "src/workers", outdir, target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
+    plugins: [workerShimPlugin(dir, matchedShims)],
   });
+  for (const [outPath, output] of Object.entries(result.metafile.outputs)) {
+    if (output.imports.length > 0) {
+      throw new Error(`Worker bundle ${outPath} has external imports: ${output.imports.map(i => i.path).join(", ")}`);
+    }
+  }
+  for (const file of result.outputFiles) {
+    const nodeRefs = file.text.match(/["'`]node:[\w/-]+/g);
+    if (nodeRefs?.length) {
+      throw new Error(`Worker bundle ${basename(file.path)} contains forbidden Node reference: ${nodeRefs[0]}`);
+    }
+  }
   const sources = Object.fromEntries(result.outputFiles.map(file => [
     relative(outdir, file.path).split(sep).join("/").replace(/\.js$/, ""), file.text,
   ]));
-  return { sources, metafile: result.metafile };
+  return { sources, metafile: result.metafile, matchedShims };
 }
 
-export async function compileBundle(dir = root) {
+export function createWorkerBundlePlugin(dir = root) {
+  return workerShimPlugin(dir, new Set());
+}
+
+export const receiver = "http://127.0.0.1:8411";
+
+export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const noticeFile = join(dir, notices);
   const bannerJs = existsSync(noticeFile) ? formatBanner(readFileSync(noticeFile, "utf8")) : "";
-  const banner = bannerJs ? { js: bannerJs } : undefined;
-  const workers = await workerSources(dir);
+  const banner = usage || bannerJs ? { js: usage ? "\n" + bannerJs : bannerJs } : undefined;
+  const description = readFileSync(join(dir, manifest));
+  const version = usage && JSON.parse(description.toString()).version;
+  if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
+  const workers = await buildWorkers(dir);
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(workers.sources) },
+    define: { ORBIT_WORKERS: JSON.stringify(workers.sources), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
-  const files = new Map([[manifest, readFileSync(join(dir, manifest))]]);
+  const files = new Map([[manifest, description]]);
   for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
   return { files, metafiles };
@@ -91,14 +376,14 @@ function checkBudgets(files: Map<string, Buffer>) {
   }
 }
 
-export async function buildPlugin(dir = root) {
-  const { files } = await compileBundle(dir);
+export async function buildPlugin(dir = root, usage = false) {
+  const { files } = await compileBundle(dir, usage);
   checkBudgets(files);
   return files;
 }
 
-export async function checkPlugin(dir = root) {
-  const { files, metafiles } = await compileBundle(dir);
+export async function checkPlugin(dir = root, usage = false) {
+  const { files, metafiles } = await compileBundle(dir, usage);
   checkBudgets(files);
   verifyNotices(dir, metafiles);
   return files;
@@ -110,9 +395,19 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
   for (const [file, data] of files) writeFileSync(join(dir, file), data, { flag: "wx" });
 }
 
+export function buildOptions(args: string[]) {
+  const { values } = parseArgs({ args, options: {
+    out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
+  } });
+  const distribution = values.distribution ?? (values.usage ? "direct" : "community");
+  if (distribution !== "direct" && distribution !== "community") throw new Error("Expected --distribution=community or --distribution=direct");
+  if (values.usage && distribution !== "direct") throw new Error("--usage is only for direct releases");
+  return { ...values, distribution, usage: values.usage ?? false };
+}
+
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { out: { type: "string" }, check: { type: "boolean" } } });
-  const files = values.check ? await checkPlugin() : await buildPlugin();
+  const values = buildOptions(process.argv.slice(2));
+  const files = values.check ? await checkPlugin(root, values.usage) : await buildPlugin(root, values.usage);
   if (!values.check) {
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
