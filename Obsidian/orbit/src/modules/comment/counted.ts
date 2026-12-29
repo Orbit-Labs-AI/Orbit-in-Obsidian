@@ -15,7 +15,7 @@ export const countedComments: CountedSource = {
       if (row.thread && (!known || earlier(row, known) < 0)) first.set(row.thread, row);
     }
     for (const row of rows) {
-      const written = did("comment.written", row.$.made), start = row.thread ? first.get(row.thread) : undefined, began = start && start !== row ? authorOf(start.$.made) : null;
+      const written = did("comment.written", row.$.made, row.$), start = row.thread ? first.get(row.thread) : undefined, began = start && start !== row ? authorOf(start.$.made) : null;
       if (!written) continue;
       const asked = besides(written.by, began ? [began.person] : []);
       found.push(asked.length ? { ...written, to: asked, bond: "reply" } : written);
@@ -23,7 +23,7 @@ export const countedComments: CountedSource = {
       for (const person of besides(written.by, named.flatMap(one => one?.to === "person" ? [one.person] : one?.to === "everyone" ? ["everyone"] : []))) found.push({ ...written, metric: "metrics.mentions", to: [person], bond: "mention" });
       for (const one of named) if (one?.to === "agent") found.push({ ...written, metric: "metrics.mentions" });
     }
-    for (const row of look.all(threads)) if (row.resolved) found.push(did("comment.resolved", look.wrote(threads, row.thread, "resolved")));
+    for (const row of look.all(threads)) if (row.resolved) found.push(did("comment.resolved", look.wrote(threads, row.thread, "resolved"), row.$));
     return found.filter(one => one !== null);
   },
 };

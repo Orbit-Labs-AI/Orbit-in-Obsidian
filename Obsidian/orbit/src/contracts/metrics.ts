@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, day, either, flag, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, flag, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import type { About, By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { digest } from "../kernel/index.ts";
 import { vaultHistory, workers } from "./services.ts";
 
@@ -46,6 +46,8 @@ export interface Counted {
   readonly at: Moment;
   /** Null where the record can't say it. What an agent did stands under the person it worked for, with the agent named. */
   readonly by: By | null;
+  /** It comes from a private record, so it belongs into the person's own numbers and never into those of a team. */
+  readonly private?: true;
   /** The record says this from before the move to this Orbit, where only the last change of a thing kept its day. */
   readonly old?: true;
   /** The people it was meant for: asked, named or answered; `everyone` stands for all. Its author isn't among them, unless his agent did it for him. */
@@ -63,9 +65,9 @@ export interface CountedSource {
 /** Declares its metrics as data and gives the source as code. Switched off, a module takes its numbers along. */
 export const counted = point<{ readonly metrics: readonly Metric[] }, CountedSource>({ id: "metrics.counted", feature: "metrics.team-facts", name: { zh: "可以统计的内容", en: "What can be counted" } });
 
-/** Who did something and when, as the stamp of a record tells it. */
-export const did = (metric: MetricId, stamp: Stamp | null | undefined): Counted | null =>
-  stamp?.at ? { metric, at: stamp.at, by: stamp.by?.person.trim() ? stamp.by : null, ...(stamp.old && { old: true as const }) } : null;
+/** Who did something and when, as the stamp of a record tells it. `about` is the `$` of that record. */
+export const did = (metric: MetricId, stamp: Stamp | null | undefined, about: Pick<About, "private">): Counted | null =>
+  stamp?.at ? { metric, at: stamp.at, by: stamp.by?.person.trim() ? stamp.by : null, ...(about.private && { private: true as const }), ...(stamp.old && { old: true as const }) } : null;
 
 // Writing
 
@@ -105,7 +107,7 @@ const dayFields = {
   estimated: maybe(flag({ zh: "旧版按文件时间估计，没有字数", en: "Estimated by an older Orbit from the times of files, without words" })),
   notes: named(noteDay, limits.notes, noteKeyText, { zh: "每篇笔记写入和删除的字数", en: "Words written and taken away, note by note" }),
   rest: maybe(shape({ notes: count, ...noteDay.fields }, { zh: "超出 500 篇的部分合计", en: "What lies beyond 500 notes, in one sum" })),
-  arrived: maybe(shape({ notes: count, words: count, cut: count }, { zh: "这天同步过来的改动；只有当天没有别的设备统计时才算作外部写入", en: "Changes that arrived by sync; they count as from outside only on days that no other device has counted" })),
+  arrived: maybe(shape({ notes: count, words: count, cut: count }, { zh: "这天同步过来的修改；只有当天没有别的设备统计时才算作外部写入", en: "Changes that arrived by sync; they count as from outside only on days that no other device has counted" })),
   changes: maybe(count), attachments: maybe(count), commits: maybe(count),
   mentions: maybe(named(count, limits.people, text(80), { zh: "写下的文字提到了谁、几次", en: "Whom the written text names, and how often" })),
   counts: maybe(named(count, limits.metrics, text(100), { zh: "旧版记录中的任务、评论等数量，按指标编号", en: "Tasks, comments and the like from old records, by metric" })),
@@ -121,9 +123,9 @@ export const days = collection({
 });
 export type DayCount = Rec<typeof days>;
 export type CountKey = Key<"count">;
-/** The same for whoever counts the same: one record for each day, person and device, or for Git's part of a day. `apart` is what stays private. */
+/** The same for whoever counts the same: one record for each day, person and device. Git says the same on every computer, so its part of a day has one. `apart` is what stays private. */
 export const countKey = (day: Day, from: Source, person: string, device: string, apart = false): CountKey =>
-  `count:${day}-${digest(JSON.stringify([from, person, from === "counted" ? device : "", apart]))}`;
+  `count:${day}-${digest(JSON.stringify([from, person, from === "git" ? "" : device, apart]))}`;
 
 const { counts: _, estimated: __, ...told } = dayFields;
 export const updateDays = operation({
@@ -142,27 +144,27 @@ export const updateDays = operation({
 /** The metrics of this module: what is written into notes, and what follows from all others. */
 export const written: readonly Metric[] = [
   { id: "metrics.words", name: { zh: "成员写入的字数", en: "Words by members" }, unit: units.words, alone: { name: { zh: "我写的字数", en: "My words" } },
-    how: { zh: "在 Obsidian 里输入或粘贴的字，以及点按 Orbit 的按钮写进笔记的字。中文按字计，其他文字按词计；属性、标记符号和隐藏的注释不算。Git 历史里没有标明来源、不超过 200 字的改动也算在内。", en: "Words typed or pasted in Obsidian, or written into a note by a press in Orbit. Chinese counts by character, other scripts by word; properties, markup and hidden comments don’t count. From Git’s history, changes of up to 200 words without a named source count as well." } },
+    how: { zh: "在 Obsidian 里输入或粘贴的字，以及点按 Orbit 的按钮写进笔记的字。中文按字计，其他文字按词计；属性、标记符号和隐藏的注释不算。Git 历史里没有标明来源、不超过 200 字的修改也算在内。", en: "Words typed or pasted in Obsidian, or written into a note by a press in Orbit. Chinese counts by character, other scripts by word; properties, markup and hidden comments don’t count. From Git’s history, changes of up to 200 words without a named source count as well." } },
   { id: "metrics.words-cut", name: { zh: "成员删除的字数", en: "Words removed by members" }, unit: units.words, alone: { name: { zh: "我删除的字数", en: "Words I removed" } },
     how: { zh: "从笔记里删去的字，包括改写时被换掉的。整段移动不算。", en: "Words taken out of notes, also those that a rewording replaced. Moving a passage doesn’t count." } },
   { id: "metrics.agent-words", name: { zh: "Agent 写入的字数", en: "Words by agents" }, unit: units.words,
-    how: { zh: "Agent 通过 Orbit 写进笔记的字。从 Git 历史统计时，是标明由 Agent 协助的提交，以及在 Agent 笔记里的改动。", en: "Words that agents wrote into notes through Orbit. From Git’s history: commits marked as assisted, and changes in the notes of agents." } },
+    how: { zh: "Agent 通过 Orbit 写进笔记的字。从 Git 历史统计时，是标明由 Agent 协助的提交，以及在 Agent 笔记里的修改。", en: "Words that agents wrote into notes through Orbit. From Git’s history: commits marked as assisted, and changes in the notes of agents." } },
   { id: "metrics.agent-words-cut", name: { zh: "Agent 删除的字数", en: "Words removed by agents" }, unit: units.words, how: { zh: "Agent 从笔记里删去的字，包括改写时换掉的。", en: "Words that agents took out of notes, also those that a rewording replaced." } },
   { id: "metrics.outside-words", name: { zh: "外部写入的字数", en: "Words from outside" }, unit: units.words,
-    how: { zh: "其他程序直接写进文件的字、Obsidian 关闭期间出现的改动，以及从没有统计的设备同步来的改动。无法确定由谁写下，因此不算作 Agent 写入。", en: "Words that other programs wrote into the files, changes from while Obsidian was closed, and changes synced from a device that doesn’t count. Nobody can say who wrote them, so they aren’t called the work of agents." } },
+    how: { zh: "其他程序直接写进文件的字、Obsidian 关闭期间出现的修改，以及从没有统计的设备同步来的修改。无法确定由谁写下，因此不算作 Agent 写入。", en: "Words that other programs wrote into the files, changes from while Obsidian was closed, and changes synced from a device that doesn’t count. Nobody can say who wrote them, so they aren’t called the work of agents." } },
   { id: "metrics.outside-words-cut", name: { zh: "外部删除的字数", en: "Words removed from outside" }, unit: units.words, how: { zh: "其他程序从文件里删去的字，和 Obsidian 关闭期间消失的字。", en: "Words that other programs took out of the files, or that went while Obsidian was closed." } },
   { id: "metrics.bulk-words", name: { zh: "批量写入的字数", en: "Words in bulk" }, unit: units.words,
-    how: { zh: "来自外部、一次在一篇笔记里增加或删除超过 200 字的改动，例如导入的文件和脚本的输出。它们单独列出，不计入写作。", en: "Changes from outside that add or remove more than 200 words of a note at once, such as imports and the output of scripts. They stand apart and don’t count as writing." } },
-  { id: "metrics.bulk-words-cut", name: { zh: "批量删除的字数", en: "Words removed in bulk" }, unit: units.words, how: { zh: "来自外部、一次改动超过 200 字时删去的字。", en: "Words that went in a change from outside of more than 200 words." } },
-  { id: "metrics.notes", name: { zh: "改动的笔记", en: "Notes edited" }, unit: units.notes, how: { zh: "正文有改动的笔记，同一篇在一个时段里只算一次。只改属性不算。", en: "Notes whose text was changed. Each counts once in a period, and a change of properties alone doesn’t count." } },
+    how: { zh: "来自外部、一次在一篇笔记里增加或删除超过 200 字的修改，例如导入的文件和脚本的输出。它们单独列出，不计入写作。", en: "Changes from outside that add or remove more than 200 words of a note at once, such as imports and the output of scripts. They stand apart and don’t count as writing." } },
+  { id: "metrics.bulk-words-cut", name: { zh: "批量删除的字数", en: "Words removed in bulk" }, unit: units.words, how: { zh: "来自外部、一次修改超过 200 字时删去的字。", en: "Words that went in a change from outside of more than 200 words." } },
+  { id: "metrics.notes", name: { zh: "修改的笔记", en: "Notes edited" }, unit: units.notes, how: { zh: "正文有修改的笔记，同一篇在一个时段里只算一次。只改属性不算。", en: "Notes whose text was changed. Each counts once in a period, and a change of properties alone doesn’t count." } },
   { id: "metrics.new-notes", name: { zh: "新建的笔记", en: "New notes" }, unit: units.notes, how: { zh: "新建的笔记。移动、改名，或当天建了又删的不算。", en: "Notes that were made. Moved and renamed ones don’t count, nor those deleted on the same day." } },
   { id: "metrics.deleted-notes", name: { zh: "删除的笔记", en: "Deleted notes" }, unit: units.notes, how: { zh: "删除的笔记。移动、改名，或当天建了又删的不算。", en: "Notes that were deleted. Moved and renamed ones don’t count, nor those made on the same day." } },
-  { id: "metrics.agent-notes", name: { zh: "Agent 改动的笔记", en: "Notes edited by agents" }, unit: units.notes, how: { zh: "Agent 改动过正文的笔记，每篇只算一次。", en: "Notes whose text an agent changed, each once." } },
-  { id: "metrics.outside-notes", name: { zh: "外部改动的笔记", en: "Notes edited from outside" }, unit: units.notes, how: { zh: "被其他程序改动过，或在 Obsidian 关闭期间变化的笔记，每篇只算一次。", en: "Notes that another program changed, or that changed while Obsidian was closed, each once." } },
-  { id: "metrics.bulk-notes", name: { zh: "批量改动的笔记", en: "Notes edited in bulk" }, unit: units.notes, how: { zh: "有批量写入的笔记，每篇只算一次。", en: "Notes with a change in bulk, each once." } },
-  { id: "metrics.changes", name: { zh: "改动次数", en: "Note changes" }, unit: units.times, how: { zh: "笔记被改动的次数，不论来源；同一篇笔记在同一小时内只算一次。Git 历史中的日子没有这个数字。", en: "How often notes were changed, whoever did it. The same note counts once an hour. Days from Git’s history don’t have this number." } },
+  { id: "metrics.agent-notes", name: { zh: "Agent 修改的笔记", en: "Notes edited by agents" }, unit: units.notes, how: { zh: "Agent 修改过正文的笔记，每篇只算一次。", en: "Notes whose text an agent changed, each once." } },
+  { id: "metrics.outside-notes", name: { zh: "外部修改的笔记", en: "Notes edited from outside" }, unit: units.notes, how: { zh: "被其他程序修改过，或在 Obsidian 关闭期间变化的笔记，每篇只算一次。", en: "Notes that another program changed, or that changed while Obsidian was closed, each once." } },
+  { id: "metrics.bulk-notes", name: { zh: "批量修改的笔记", en: "Notes edited in bulk" }, unit: units.notes, how: { zh: "有批量写入的笔记，每篇只算一次。", en: "Notes with a change in bulk, each once." } },
+  { id: "metrics.changes", name: { zh: "修改次数", en: "Note changes" }, unit: units.times, how: { zh: "笔记被修改的次数，不论来源；同一篇笔记在同一小时内只算一次。Git 历史中的日子没有这个数字。", en: "How often notes were changed, whoever did it. The same note counts once an hour. Days from Git’s history don’t have this number." } },
   { id: "metrics.attachments", name: { zh: "附件", en: "Attachments" }, unit: units.files, how: { zh: "新增的非笔记文件，例如图片和 PDF。", en: "Files other than notes that were added, such as pictures and PDFs." } },
-  { id: "metrics.commits", name: { zh: "提交", en: "Commits" }, unit: units.times, how: { zh: "改动过笔记的 Git 提交，每个提交算一次，同一秒的也分别计算。", en: "Git commits that changed notes. Each counts, also two in the same second." } },
+  { id: "metrics.commits", name: { zh: "提交", en: "Commits" }, unit: units.times, how: { zh: "修改过笔记的 Git 提交，每个提交算一次，同一秒的也分别计算。", en: "Git commits that changed notes. Each counts, also two in the same second." } },
   { id: "metrics.mentions", name: { zh: "提及", en: "Mentions" }, unit: units.times, when: "team", how: { zh: "在笔记、评论和任务里提到成员或 Agent 的次数。提到自己不算。", en: "How often members or agents were named in notes, comments and tasks. Naming oneself doesn’t count." } },
   { id: "metrics.requests", name: { zh: "收到的请求", en: "Requests received" }, unit: units.times,
     how: { zh: "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论。按这些事本身计算，不是弹出过多少条通知。", en: "Mentions, assignments, review requests, invitations to vote, replies and verdicts that somebody received. The things themselves are counted, not the notices that appeared." },
@@ -206,8 +208,8 @@ const amount = orNull(number(-most, most), { zh: "null 表示没有统计到，�
 const points = orNull(whole(0, 100)), saying = shape({ zh: text(1_000), en: text(1_000) });
 const parts = {
   days: { zh: "每天的数字", en: "The numbers of each day" }, now: { zh: "当前状态：按状态的任务、逾期、待审阅、笔记总数和字数", en: "How things stand: tasks by status, overdue, waiting reviews, notes and words in all" },
-  score: { zh: "活跃度及其算法", en: "The activity score with its formula" }, folders: { zh: "改动最多的文件夹", en: "The folders with most changes" }, keywords: { zh: "关键词", en: "Keywords" },
-  hours: { zh: "按星期和钟点的分布", en: "Spread over weekdays and hours" }, pairs: { zh: "协作关系；个人空间里是同一天改动的文件夹", en: "Who works with whom; alone, folders changed on the same days" },
+  score: { zh: "活跃度及其算法", en: "The activity score with its formula" }, folders: { zh: "修改最多的文件夹", en: "The folders with most changes" }, keywords: { zh: "关键词", en: "Keywords" },
+  hours: { zh: "按星期和钟点的分布", en: "Spread over weekdays and hours" }, pairs: { zh: "协作关系；个人空间里是同一天修改的文件夹", en: "Who works with whom; alone, folders changed on the same days" },
   people: { zh: "每位成员的数字；团队允许按成员查看时才有", en: "The numbers of each member, if the team allows statistics by member" },
 } as const satisfies Record<string, Name>;
 export type Part = keyof typeof parts;

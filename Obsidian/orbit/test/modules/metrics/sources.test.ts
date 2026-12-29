@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
-import { counted, countKey, listDefinitions, metricsModule, noteKey, scores, type Counted } from "../../../src/contracts/metrics.ts";
+import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, type Counted } from "../../../src/contracts/metrics.ts";
 import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Context, type Eye, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { countedComments } from "../../../src/modules/comment/counted.ts";
@@ -37,6 +37,16 @@ test("a finished task counts for whoever finished it, also when it is archived, 
   ]);
   const [open, overdue] = countedTasks.now!(eye(alice!.orbit), "2030-01-01");
   assert.deepEqual([open!.n, open!.parts!.filter(one => one.n).map(one => [one.id, one.n]), overdue!.n], [1, [["todo", 1], ["done", 1]], 0]);
+});
+
+test("a stamp tells who and when, that a record is private or from before the move, and never makes up an author", { tags: ["metrics.team-facts"] }, () => {
+  const at = "2026-12-29T03:00:00.000Z", stamp = { act: "a.1" as never, n: 1, device: "a1", at, by: { person: "gh-alice" } }, shared = { private: false };
+  assert.deepEqual(did("task.done", stamp, shared), { metric: "task.done", at, by: { person: "gh-alice" } });
+  assert.deepEqual(did("task.done", stamp, { private: true }), { metric: "task.done", at, by: { person: "gh-alice" }, private: true });
+  assert.deepEqual(did("task.done", { ...stamp, old: { from: "team", place: "x" } }, shared), { metric: "task.done", at, by: { person: "gh-alice" }, old: true });
+  assert.equal(did("task.done", { ...stamp, by: { person: " " } }, shared)!.by, null);
+  assert.equal(did("task.done", { act: "a.1" as never, n: 1, device: null }, shared), null);
+  assert.equal(did("task.done", null, shared), null);
 });
 
 async function desk(...more: any[]) {
@@ -93,6 +103,7 @@ test("the count of a day has one key wherever it is made, and tells no path", { 
   assert.equal(key, countKey("2026-12-29", "counted", "gh-alice", "a1"));
   assert.equal(new Set([key, countKey("2026-12-29", "counted", "gh-alice", "b2"), countKey("2026-12-29", "counted", "gh-alice", "a1", true), countKey("2026-12-28", "counted", "gh-alice", "a1")]).size, 4);
   assert.equal(countKey("2026-12-29", "git", "gh-alice", "a1"), countKey("2026-12-29", "git", "gh-alice", "b2"));
+  assert.notEqual(countKey("2026-12-29", "old", "me", "a1"), countKey("2026-12-29", "old", "me", "b2"));
   assert.equal(noteKey("Notes/Cafe\u0301.md"), noteKey("Notes/Caf\u00e9.md"));
   assert.match(noteKey("Notes/Plan.md"), /^[0-9a-z]{12}$/);
 });

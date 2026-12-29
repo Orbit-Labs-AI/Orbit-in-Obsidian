@@ -6,8 +6,8 @@ export const countedDecisions: CountedSource = {
   read(look) {
     const found: (Counted | null)[] = [];
     for (const row of look.all(decisions)) {
-      found.push(did("decision.started", row.$.made));
-      if (standing(row)) found.push(did("decision.decided", look.wrote(decisions, row.key, "outcome")));
+      found.push(did("decision.started", row.$.made, row.$));
+      if (standing(row)) found.push(did("decision.decided", look.wrote(decisions, row.key, "outcome"), row.$));
     }
     return found.filter(one => one !== null);
   },
