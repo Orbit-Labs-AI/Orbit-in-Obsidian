@@ -262,6 +262,16 @@ export class Store {
       return scrubbed;
     }, signal);
   }
+  async #scrubAtOpening(): Promise<void> {
+    try { await this.scrubShared(); }
+    catch (error) {
+      if (!(error instanceof Error)) throw error;
+      this.#host.privacy?.tell?.({
+        en: "Orbit could not yet remove open tabs that an earlier build saved in shared history. It tries again before Git sends and when Orbit next opens.",
+        zh: "Orbit 暂时无法从共享历史中移除早期版本保存的已打开标签页。Git 发送前以及下次打开 Orbit 时会再次尝试。",
+      });
+    }
+  }
   async redactOwn(signal?: AbortSignal): Promise<RedactResult> {
     if (!this.#order.erased.size) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: 0 };
     return this.#work.do([IMAGES], "now", async () => {
@@ -597,7 +607,7 @@ export class Store {
     for (const id of head.skips) order.skipped.add(id);
     for (const [act, past] of head.blocked) this.#receive(act, past);
     this.#previous = JSON.stringify(head);
-    await this.scrubShared();
+    await this.#scrubAtOpening();
   }
   origin(act: Act): boolean { return this.log.owns(act); }
   async hash(value: unknown): Promise<string> { return (await this.#host.hash(canonical(value))).slice(0, 20); }
@@ -645,7 +655,7 @@ export class Store {
       this.#began = this.ready = true;
       await this.#scrubErased();
       if (this.#order.erased.size && !this.#stop.aborted) await this.redactOwn();
-      if (startup) await this.scrubShared();
+      if (startup) await this.#scrubAtOpening();
       this.#tell();
       if (this.#onAside) {
         let count = 0, newer = false;

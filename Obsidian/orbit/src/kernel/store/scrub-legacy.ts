@@ -1,4 +1,4 @@
-import { readLine, type Act, type Seal } from "./act.ts";
+import { readLine, type Act } from "./act.ts";
 
 export type Keep = (act: Act) => Act | undefined;
 export interface Rewritten { readonly text: string; readonly sums: readonly string[]; readonly dropped: number }
@@ -13,7 +13,6 @@ export async function rewriteLog(
   text: string,
   keep: Keep,
   hash: (text: string) => Promise<string>,
-  seal: (body: string, of: number, sum: string) => Promise<Seal>,
 ): Promise<Rewritten | "unchanged" | "invalid"> {
   const lines = text.split("\n"), parsed = lines.map(readLine), groups: string[] = [], sums: string[] = [];
   let start = 0, dropped = 0, changed = false;
@@ -35,7 +34,7 @@ export async function rewriteLog(
       const next = acts.map(act => JSON.stringify(act) + "\n");
       if (next.some(line => typeof readLine(line) === "string")) return "invalid";
       const nextBody = next.join(""), sum = await hash(nextBody);
-      groups.push(nextBody + JSON.stringify(await seal(nextBody, acts.length, sum)) + "\n");
+      groups.push(nextBody + JSON.stringify({ seal: "", of: acts.length, sum }) + "\n");
       sums.push(sum);
     }
     start = i + 1;

@@ -605,7 +605,7 @@ export class Log {
       if (pointers && !pointers.some(([, targets]) => targets.some(([of]) => never.has(of)))) continue;
       const content = await this.#read(oldName);
       if (typeof content === "string" || content.warning) continue;
-      const result = await rewriteLog(content.text, keep, text => this.#hash(text), async (_, of, sum) => ({ seal: "", of, sum }));
+      const result = await rewriteLog(content.text, keep, text => this.#hash(text));
       if (typeof result === "string") continue;
       if (result.text) {
         const newName = this.#replacementName(oldName, await this.#hash(result.text));
