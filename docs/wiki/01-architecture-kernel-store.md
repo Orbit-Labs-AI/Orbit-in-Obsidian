@@ -163,7 +163,7 @@ Live views use the same stream: a board or a task block in a note redraws when a
 
 ### Alone and in a team
 
-Both delivery rules change in a personal workspace: change events come only from enabled transports and local services, and the stream carries local record and readiness events without team status. A team space adds team status, sync state and readiness events on the same stream. A change that arrives from another device behaves like a local one: the board redraws and counters update when the act is applied.
+In a personal workspace, change events come only from enabled transports and local services, and the stream carries local record and readiness events without team status. A team space adds team status and sync state on the same stream. A change that arrives from another device behaves like a local one: the board redraws and counters update when the act is applied.
 
 ### Signals on this device
 
@@ -256,7 +256,7 @@ Merge works field by field. Two edits to different fields both stand; two differ
 
 Permanent erasure starts with a preview and a person's press. **Preview erasing for good** lists the records, their exact revision, dependents, attachments, local copies and the external places Orbit cannot reach. **Erase for good** writes an erase act, rewrites this device's own log files while keeping untouched signatures, removes unreferenced private attachments and scrubs copies from local images, drafts, indexes, request receipts and kept versions. A scheduled erasure waits under **Scheduled erasures** and runs after the undo window, which is at most 30 days; undoing the change, editing a target or adding a dependent cancels it. Only the author or a verified maintainer may erase a shared record; alone, the person on this device may erase any record.
 
-Deleting a comment or decision writes a receipt that hides its records, so removing the receipt restores everything. Unsent drafts are committed on input by account and target, and the device identifier names files while keeping earlier per-plugin identifiers as aliases. A local record image lets a tab show its saved view at once, before newly arrived log files are scanned.
+Deleting a comment or decision writes a receipt that hides its records, so removing the receipt restores everything. Unsent drafts are saved on input by account and target, and the device identifier names files while keeping earlier per-plugin identifiers as aliases. A local record image lets a tab show its saved view at once, before newly arrived log files are scanned.
 
 ### What an agent can do
 
@@ -308,7 +308,9 @@ If an earlier plugin list arrives while Orbit is awake, Orbit stops at once; bec
 
 ### What comes over
 
-With Orbit awake, **Check only** counts the earlier records and **Import records** writes them once with their original author and date; **Stop import** pauses, and a new check continues without duplicating records. Source files are never changed. The import runs only on request; it does not follow later edits made by an old plugin. Old Markdown task lists, quarterly archived task notes, legacy task fields and damaged thread histories are read one by one; an unreadable note is set aside with its path, line and reason while its last known tasks stay usable. **Needs review** lists what needs a look, and **Reviewed, leave unchanged** dismisses one remark without editing the old file. Recognized records in `Orbit/` are copied once into `Orbit-Ob/` while the originals stay as backups; a collision keeps both versions and says where to look.
+With Orbit awake, **Check only** counts the earlier records and **Import records** writes them once with their original author and date; **Stop import** pauses, and a new check continues without duplicating records. Source files are never changed. The import runs only on request; it does not follow later edits made by an old plugin.
+
+Old Markdown task lists, quarterly archived task notes, legacy task fields and damaged thread histories are read one by one; an unreadable note is set aside with its path, line and reason while its last known tasks stay usable. **Needs review** lists what needs a look, and **Reviewed, leave unchanged** dismisses one remark without editing the old file. Recognized records in `Orbit/` are copied once into `Orbit-Ob/` while the originals stay as backups; a collision keeps both versions and says where to look.
 
 **Import old drafts on this device** recovers unsent comments, replies and drafts for the current account after a person's press, leaves newer text in place and never sends the queue. Migration also records each device's Orbit build and the format it can read, and checks for a compatible device of every member before a team format upgrade; a store upgrade also waits for recently active devices. On a phone or tablet the plugin switch uses Obsidian's own plugin list, and records arrive by sync from a computer. In a personal workspace device identifiers stay local and the team format check is hidden. A device report counts only after the device is confirmed as one member's, and devices silent for more than 180 days are listed separately.
 
