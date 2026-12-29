@@ -73,6 +73,7 @@ for (const blocked of [true, false]) test((blocked ? "a blocked local database" 
   };
   if (blocked) await check();
   else await navigator.locks.request("orbit:image:held-image", check);
+  await turn();
   const locks = await navigator.locks.query();
-  assert.equal([...locks.pending ?? [], ...locks.held ?? []].some(lock => lock.name === "orbit:image:held-image"), false);
+  assert.deepEqual([...locks.pending ?? [], ...locks.held ?? []].filter(lock => lock.name === "orbit:image:held-image"), []);
 });
