@@ -26,7 +26,12 @@ export class FakeGitHub {
   items = [issue()];
   comments = [comment(1)];
   reviews: (ReturnType<typeof comment> & { state: string; submitted_at?: string })[] = [];
-  requests: { path: string; method: string; validator: string; user: string; follow: boolean }[] = [];
+  #base = "https://api.github.com";
+  set base(value: string) {
+    this.#base = value;
+    for (const item of this.items) item.repository_url = value + "/repos/" + repo;
+  }
+  requests: { origin: string; path: string; method: string; validator: string; user: string; follow: boolean }[] = [];
   next: "answer" | "refuse" | "drop" | "lose" | "hang" = "answer";
   readonly reactions = new Map<string, { id: number; user: { login: string }; content: string }[]>();
   readonly threads = new Map<string, boolean>();
@@ -180,16 +185,17 @@ export class FakeGitHub {
     signal: new AbortController().signal,
     isOnline: () => this.online,
     transport: async (request, signal, follow) => {
-      const url = new URL(request.url), path = url.pathname;
+      const url = new URL(request.url), base = new URL(this.#base);
+      const path = url.pathname === "/api/graphql" ? "/graphql" : url.pathname.slice(base.pathname.replace(/\/$/, "").length);
       const headers = new Headers(request.headers), validator = headers.get("if-none-match") ?? "";
       const user = headers.get("authorization") === "Bearer synthetic-first-entry" ? "alice" : headers.get("authorization") === "Bearer synthetic-second-entry" ? "bob" : "";
-      this.requests.push({ path: path + url.search, method: request.method ?? "GET", validator, user, follow });
-      if (url.origin !== "https://api.github.com" || !user) return response(401);
+      this.requests.push({ origin: url.origin, path: path + url.search, method: request.method ?? "GET", validator, user, follow });
+      if (url.origin !== base.origin || !user) return response(401);
       const method = request.method ?? "GET", data = request.body ? JSON.parse(String(request.body)) : {};
       this.#seed ??= this.items[0]?.number ?? 1;
       const route = path.replace(/^\/repos\/[^/]+\/[^/]+/, "");
       let value: unknown;
-      if (path === "/user") value = { login: user };
+      if (path === "/user") value = { login: user, id: user === "alice" ? 101 : 102 };
       else if (path === "/graphql" && method === "POST" && data.query?.includes("statusCheckRollup")) {
         value = { data: { nodes: data.variables.ids.map((id: string) => {
           const pull = this.#pull(Number(id.slice(1)));

@@ -8,11 +8,15 @@ import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
 import { doings } from "./once.ts";
-import { account, Session } from "./session.ts";
+import { Session } from "./session.ts";
+import { copiesCleared } from "../../contracts/forge-act.ts";
+import { accountLines, clearLines, connectDialog } from "./connection/page.ts";
 
 export default implement(forgeModule, ctx => {
   const session = new Session(ctx), observers = new Set<() => void>();
-  ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
+  const refreshTies = () => { for (const refresh of observers) refresh(); };
+  ctx.hear(changed, refreshTies);
+  ctx.hear(copiesCleared, refreshTies);
   return {
     operations: {
       ...doings,
@@ -26,19 +30,29 @@ export default implement(forgeModule, ctx => {
       async copyLink({ repository: repo, number }, eye) {
         const item = session.find(repo, number);
         if (!item || eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        await ctx.use(clipboard).write({ text: urlOf(repo, item) });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item, session.host) });
       },
-      rotate(tx) {
+      rotate(tx, { old }) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
-        const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
-        if (row) tx.change(connection, account, { revision, copies: [] });
-        else tx.create(connection, { revision }, { key: account });
+        const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
+        const fields = { revision, copies: [], blocked: true, active: null, old: !!(old || row?.old) };
+        if (row) tx.change(connection, session.key, fields);
+        else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
         return { revision };
       },
       keepCopies(tx, { revision }) {
-        const copies = session.copies;
-        if (copies && tx.by.person === ctx.me && tx.get(connection, account)?.revision === revision)
-          tx.change(connection, account, { copies });
+        const row = tx.get(connection, session.key);
+        if (tx.by.person !== ctx.me || (row?.revision ?? 1) !== revision) return;
+        if (row) tx.change(connection, session.key, session.saved);
+        else tx.create(connection, { ...session.saved, revision, cleared: 0, old: false }, { key: session.key });
+      },
+      getAccount(_, eye) {
+        return { account: eye.by.person === ctx.me && eye.get(connection, session.key) ? session.info : null };
+      },
+      clearCopies(tx) {
+        if (tx.by.person !== ctx.me) throw new Refusal("not-allowed", "Only the current member can clear these copies.");
+        const row = tx.get(connection, session.key);
+        if (row) tx.change(connection, session.key, { copies: [], cleared: row.cleared + 1 });
       },
       readGitHub: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
         ? session.read(input.repository, input.number, input.mode) : empty("denied"),
@@ -59,7 +73,10 @@ export default implement(forgeModule, ctx => {
       },
     },
     gives: {
-      "forge.entry": { change: session.change },
+      "forge.entry": { change: session.change, opened: session.opened },
+      "forge.account": accountLines(ctx, session),
+      "forge.maintenance": clearLines,
+      "forge.connect": connectDialog(ctx, session),
       "forge.github": view(ctx, session),
       "forge.item": detail(ctx, session),
       "forge.ties": {

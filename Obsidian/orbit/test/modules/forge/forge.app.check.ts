@@ -116,6 +116,16 @@ try {
     const { out } = await orbit.me.call(orbit.named("task.list"), { in: "all" });
     return out.tasks.some((row: any) => row.title === "orbit/tools#1");
   });
+  await hand.key("Escape", "Escape", 27);
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("config.open"), { page: "github" });
+  });
+  await hand.until("GitHub settings show the account without the key", () => {
+    const text = document.body.innerText;
+    return text.includes("@alice") && text.includes("github.com") && text.includes("断开连接") && !text.includes("synthetic-first-entry");
+  });
+  await hand.picture("settings");
   assert.ok(fake.requests.every(req => req.user === "alice"));
   assert.equal(session.host.consoleErrors.length, 0);
 } catch (error) {
