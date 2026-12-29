@@ -228,8 +228,8 @@ export class GitHub {
     return this.#rejected();
   }
 
-  line(account: Account, current: () => boolean) {
-    return this.#wire.line(account, this.#scope(), current, () => this.#reject());
+  line(account: Account, current: () => boolean, verify?: () => void) {
+    return this.#wire.line(account, this.#scope(), current, () => this.#reject(), verify);
   }
 
   retryUntil(): number | null {

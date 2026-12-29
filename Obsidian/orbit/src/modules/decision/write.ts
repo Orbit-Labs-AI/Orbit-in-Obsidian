@@ -1,3 +1,4 @@
+import type { MayChange } from "../../contracts/access.ts";
 import {
   CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type NoteOperation, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
@@ -7,8 +8,7 @@ import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from 
 import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
-import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, poll, settled } from "./poll.ts";
-import { authorOf } from "../../shared/author.ts";
+import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, personOf, poll, settled, type Who } from "./poll.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
@@ -38,7 +38,7 @@ const added = (before: readonly Cast[] = [], next: readonly Cast[] = []) =>
 /** What an agent prepares while people vote. */
 const prepared: readonly string[] = ["points", "background", "related", "follows", "priority", "question", "options", "asked", "several", "own", "closes"];
 
-export function mayChangeDecision(change: DecisionChange, by: Actor): May {
+export function mayChangeDecision(change: DecisionChange, by: Actor, who?: Who): May {
   const denied = (code: keyof typeof decisionRefusals) => ({ yes: false, code, says: decisionRefusals[code] } as const);
   const yes = { yes: true } as const;
   if (!by.solo && !known(by.person)) return denied("unknown-person");
@@ -50,7 +50,8 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
     const personal = field === "ballots" || field === "objections";
     const count = { wrote: (_: unknown, _key: unknown, field: FieldOf<typeof decisions>, member?: string) => change.wrote(field, member) };
     if (by.agent && field !== "archived" && field !== "applied" && (personal || field === "same" || field === "outcome" || row.outcome ||
-      row.asked && !prepared.includes(field) || settled(row, count, by.now, !by.solo))) return denied("decided");
+      row.asked && !prepared.includes(field) || settled(row, count, by.now, !by.solo, who))) return denied("decided");
+    if (!by.solo && !ownerOf(row, who)) return denied("not-owner");
     if (personal) {
       if (field === "ballots" && !eligible(row, by.person)) return denied("not-a-voter");
       const next = (change.is === "change" && change.new || {}) as Record<string, unknown>, before = row[field];
@@ -60,15 +61,15 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
       return field === "objections" || added(row.ballots[by.person], next[by.person] as readonly Cast[]) ? yes : denied("ballot-stays");
     }
     if (!by.solo) {
-      const owns = ownerOf(row) === by.person, breaks = breakerOf(row) === by.person, value = change.is === "change" ? change.new : undefined;
-      const mine = authorOf(change.wrote(field))?.person === by.person, noted = ["reason", "again", "applied"].includes(field);
+      const owns = ownerOf(row, who) === by.person, breaks = breakerOf(row, who) === by.person, value = change.is === "change" ? change.new : undefined;
+      const mine = personOf(change.wrote(field), who) === by.person, noted = ["reason", "again", "applied"].includes(field);
       if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
       const apart = !!row.outcome && row.applied === answerId(row, row.outcome) && change.wrote("applied")?.act !== change.wrote("outcome")?.act;
       if (by.restores && mine && (noted || field === "outcome" && !apart && (row.outcome?.tie ? breaks : owns))) return yes;
       if (!owns && !(by.maintains && !by.agent && field !== "tieBreaker" && field !== "outcome") &&
-        !(noted && breaks && !by.restores && !settled(row, count, by.now, true))) return denied("not-owner");
+        !(noted && breaks && !by.restores && !settled(row, count, by.now, true, who))) return denied("not-owner");
       if (by.restores && counted.includes(field)) {
-        const { state, outcome } = poll(row, count, by.now);
+        const { state, outcome } = poll(row, count, by.now, who);
         if (outcome) return denied("decided");
         const goesOn = state === "counting" && field === "closes" && (typeof value !== "string" || Date.parse(value) > by.now);
         if (!goesOn && (state === "incomplete" ? !row.$.open.some(one => "field" in one && one.field.split("/")[0] === field) : state !== "draft" && state !== "open")) return denied("over");
@@ -82,10 +83,14 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
       const row = change.other(decisions, key);
       if (!row || row === "new") continue;
       if (by.agent && (row.before.outcome || row.before.asked)) return denied("decided");
-      if (!by.solo && !by.maintains && ownerOf(row.before) !== by.person) return denied("not-owner");
+      if (!by.solo && (!ownerOf(row.before, who) || (!by.maintains || by.agent) && ownerOf(row.before, who) !== by.person)) return denied("not-owner");
     }
   }
   return yes;
+}
+
+export function decisionRules(who?: Who): { readonly [K in typeof decisions.id]: MayChange<typeof decisions> } {
+  return { [decisions.id]: (change, by) => mayChangeDecision(change, by, who) };
 }
 
 function clean(tx: Tx, row: Decision) {
@@ -165,10 +170,10 @@ function active(tx: Tx, key: DecisionKey, wording?: string) {
   return row;
 }
 
-function cast(tx: Tx, key: DecisionKey, wording: string, options: readonly string[], words?: string) {
+function cast(tx: Tx, key: DecisionKey, wording: string, options: readonly string[], words?: string, who?: Who) {
   const row = active(tx, key, wording), person = tx.by.person;
   if (!eligible(row, person)) refuse("not-a-voter");
-  const current = poll(row, tx, Date.parse(tx.now));
+  const current = poll(row, tx, Date.parse(tx.now), who);
   if (current.state !== "open") refuse("not-voting");
   if (words && !row.own) refuse("no-own-words");
   if (!row.several && options.length + Number(!!words) > 1) refuse("one-answer");
@@ -228,27 +233,27 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
   for (const title of create) tx.do(createTask, { title, related: [row.key] });
 }
 
-export function writes(context: Context, receipts: ProposalReads): Writes {
+export function writes(context: Context, receipts: ProposalReads, who?: Who): Writes {
   const { device } = context, team = context.workspace.kind === "team";
   const owned = (tx: Tx, row: Decision) => {
-    if (team && !managesDecision(row, context, tx.by)) refuse("not-owner");
+    if (team && !managesDecision(ownerOf(row, who), context, tx.by)) refuse("not-owner");
     return row;
   };
   const undecided = (tx: Tx, row: Decision) => {
-    if (settled(row, tx, Date.parse(tx.now), team)) refuse("decided");
+    if (settled(row, tx, Date.parse(tx.now), team, who)) refuse("decided");
     return row;
   };
   return {
     importTeam: oldDecisionWriter.take, importSolo: oldDecisionWriter.take,
     vote(tx, { decision, wording, options, words }) {
       if (!options.length && !words?.trim()) refuse("nothing-chosen");
-      return cast(tx, decision, wording, options, words?.trim());
+      return cast(tx, decision, wording, options, words?.trim(), who);
     },
     withdraw(tx, { decision, wording }) {
-      return cast(tx, decision, wording, []);
+      return cast(tx, decision, wording, [], undefined, who);
     },
     objectToDecision(tx, { decision, wording, words, review }) {
-      const row = active(tx, decision, wording), current = poll(row, tx, Date.parse(tx.now));
+      const row = active(tx, decision, wording), current = poll(row, tx, Date.parse(tx.now), who);
       if (row.$.revision !== review) refuse("changed");
       if (!current.outcome) return refuse("not-voting");
       tx.change(decisions, decision, { objections: words.trim() ? { words: words.trim(), answer: answerId(row, current.outcome) } : null });
@@ -264,7 +269,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
     },
     correctWording(tx, { decision, wording, question, options }) {
       const row = undecided(tx, owned(tx, active(tx, decision, wording)));
-      if (tx.by.agent && poll(row, tx, Date.parse(tx.now)).count.tally.ballots.length) refuse("ballots-cast");
+      if (tx.by.agent && poll(row, tx, Date.parse(tx.now), who).count.tally.ballots.length) refuse("ballots-cast");
       const change = alternatives(device, { options: { words: options ?? [] } }, row);
       tx.change(decisions, decision, { options: change.options, ...question !== undefined && { question: question.trim() } });
       const updated = tx.need(decisions, decision), to = wordingOf(updated);
@@ -310,7 +315,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
       for (const earlier of set?.replaces?.add ?? []) read(tx, earlier);
       if (tx.by.agent && row.asked && closes !== undefined) refuse("not-voting");
       const fixed = set?.question !== undefined || set?.reason !== undefined || options || rules;
-      if (team && (fixed || closes !== undefined) && undecided(tx, row).asked && (fixed || poll(row, tx, Date.parse(tx.now)).state !== "open")) refuse("not-voting");
+      if (team && (fixed || closes !== undefined) && undecided(tx, row).asked && (fixed || poll(row, tx, Date.parse(tx.now), who).state !== "open")) refuse("not-voting");
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
       const patch = { ...set, ...ruleChanges(row, rules), ...options && { options: change.options }, ...(options || points) && { points: change.points }, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
@@ -335,7 +340,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
       return said(key);
     },
     propose(tx, { decision, wording, review, outcome = [], words, reason, apply }) {
-      const row = active(tx, decision, wording), current = team ? poll(row, tx, Date.parse(tx.now)) : null;
+      const row = active(tx, decision, wording), current = team ? poll(row, tx, Date.parse(tx.now), who) : null;
       if (row.$.revision !== review) refuse("changed");
       if (current ? current.outcome : standing(row)) refuse("decided");
       checkChoice(row, outcome, words);
@@ -355,7 +360,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
       let tie = false;
       if (team) {
         if (review !== row.$.revision) refuse("changed");
-        const current = poll(row, tx, Date.parse(tx.now));
+        const current = poll(row, tx, Date.parse(tx.now), who);
         if (current.state === "tie") {
           if (current.tieBreaker !== tx.by.person) refuse("tied");
           tie = true;
@@ -385,7 +390,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
         clean(tx, row);
       }
       const chosen = checkChoice(row, outcome, words);
-      const version = (useDraft || preparedVersion) && receipts.reviewed(row, team ? poll(row, tx, Date.parse(tx.now)) : null, tx, preparedVersion);
+      const version = (useDraft || preparedVersion) && receipts.reviewed(row, team ? poll(row, tx, Date.parse(tx.now), who) : null, tx, preparedVersion);
       if (preparedVersion && !version) refuse("changed");
       const result: Outcome = { options: outcome, wording, chosen, ...version && { preparedBy: { agent: version.agent } }, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
       tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });
@@ -395,7 +400,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
     applyDecision(tx, { decision, review, ...steps }) {
       const row = owned(tx, active(tx, decision));
       if (row.$.revision !== review) refuse("changed");
-      const current = poll(row, tx, Date.parse(tx.now));
+      const current = poll(row, tx, Date.parse(tx.now), who);
       if (current.state === "applied") refuse("decided");
       if (!current.outcome) return refuse("not-voting");
       tx.change(decisions, decision, { applied: answerId(row, current.outcome) });
@@ -405,7 +410,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
     reopenDecision(tx, { decision, closes }) {
       const row = owned(tx, editable(tx, decision, team));
       if (team) {
-        const { state } = poll(active(tx, decision), tx, Date.parse(tx.now));
+        const { state } = poll(active(tx, decision), tx, Date.parse(tx.now), who);
         if (!["tie", "unanswered", "decided", "applied"].includes(state)) refuse("not-voting");
         if (row.asked && closes === undefined && !ahead(row, tx.now)) refuse("deadline");
       }
