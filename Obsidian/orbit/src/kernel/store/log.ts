@@ -231,7 +231,7 @@ export class Log {
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
     const previous = this.files.get(name), length = bytes(content.text);
-    if (previous?.directory && previous.length === length && holds.toString() === previous.holds.toString() && !warning) return;
+    if (previous?.directory && previous.length === length && holds.toString() === previous.holds.toString() && !content.warning) return;
     this.changed.add(name);
     this.files.set(name, { holds, length, directory: Directory.of(content.acts), ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
