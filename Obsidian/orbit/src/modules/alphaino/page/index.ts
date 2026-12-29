@@ -74,7 +74,7 @@ function wordsOf(stay: Stay, life: Life) {
 
 function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surface: Surface<any, Stay>): () => Child {
   const { stay, screen, life, live, ground } = surface, { host } = ground, service = context.use(fields), say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
-  const around: Around = { surface, screens, fields: service, box, subjects };
+  const around: Around = { context, surface, screens, fields: service, box, subjects, ...(parts.probe ? { probe: parts.probe } : {}) };
   const shown = state<Shown | null>(null), at = state<TurnKey | null>(null), listing = state(false), problem = state<Words | null>(null), trouble = state<{ readonly on: TurnKey; readonly says: Words } | null>(null);
   /** Obsidian writes the title of a view into the layout of the vault, so the title of a private chat never stands there. */
   surface.title(words.name);
@@ -154,13 +154,14 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
 
   const write = (now: Shown, onEnter: "send" | "line") => (element: HTMLElement, end: Life) => {
     const place_ = element.ownerDocument.createElement("div"), others = state(false);
-    let ask: ComposerOptions["send"] | null = null;
+    let ask: ComposerOptions["send"] | null = null, made: ComposerHandle | null = null;
     const asks: AskingField = {
       source: turnOf,
-      about: () => [...always.peek(), ...along.now.peek().about.filter(one => !always.peek().some(other => isSame(one, other)))],
+      busy: () => made?.state === "sending" || made?.state === "asking",
+      about: () => [...always.peek(), ...along.sendable.peek().about.filter(one => !always.peek().some(other => isSame(one, other)))],
       otherwise: own,
       async write({ words: text, names, source }, sending) {
-        const turn = source as TurnKey, had = stay.get(turns, turn), { about, files } = had ?? along.now.peek(), chosen = wish.peek();
+        const turn = source as TurnKey, had = stay.get(turns, turn), { about, files } = had ?? along.sendable.peek(), chosen = wish.peek();
         const { out } = await stay.call(createQuestion, {
           turn, words: text, names: names as readonly Named[], about, files, ...now === NEW ? { ...chosen.model && { model: chosen.model }, ...chosen.thinking && { thinking: chosen.thinking } } : { chat: now },
         }, { key: sending });
@@ -173,7 +174,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       ask = asker?.send(element, own, asks) ?? null;
       return () => { ask = null; own.end(); };
     });
-    const made = service(end).composer(element, {
+    const currentMade = made = service(end).composer(element, {
       draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(now === NEW ? words.hint : words.on), sendLabel: say(words.send),
       note: () => { const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
@@ -183,11 +184,12 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
         return done;
       },
     });
-    mounted = { of: now, composer: made };
+    mounted = { of: now, composer: currentMade };
+    along.hear(element, end);
     element.classList.add("orbit-chat-writing");
     place_.className = "orbit orbit-chat-line";
     element.append(place_);
-    end.own(() => { if (mounted?.composer === made) mounted = null; });
+    end.own(() => { if (mounted?.composer === currentMade) mounted = null; });
     end.effect(() => {
       const from = box.value, chosen = wish.value;
       if (!from || others.value) return;
@@ -196,10 +198,10 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       const stop = from.line({ ...own(), wish: chosen }, line, choose);
       return () => { stop(); line.remove(); };
     });
-    end.effect(() => { const all = working.value; made.atWork(all.length ? { label: say(words.stop), stop: () => { void attempt(async () => { for (const request of all) await stay.call(stopRequest, { request }); }); } } : null); });
+    end.effect(() => { const all = working.value; currentMade.atWork(all.length ? { label: say(words.stop), stop: () => { void attempt(async () => { for (const request of all) await stay.call(stopRequest, { request }); }); } } : null); });
     void place();
-    if (wantsFocus) end.frame(() => { wantsFocus = false; made.field.focus("end"); });
-    return () => { made.field.focus("end"); };
+    if (wantsFocus) end.frame(() => { wantsFocus = false; currentMade.field.focus("end"); });
+    return () => { currentMade.field.focus("end"); };
   };
 
   const views = surface.items<Item<Record<never, never>, { readonly draw: Draw }>>(requestsView), belows = surface.items<Item<{ readonly order: number }, { readonly draw: Draw }>>(belowAnswer);
@@ -267,18 +269,20 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     const gone = goneChat(chat);
     return h(EmptyState, { reason: gone ? words.deleted : words.absent, ...gone && { exits: [{ label: words.restore, onPress: () => attempt(() => stay.call(restoreChat, { chat }, { expect: gone.$.revision })) }] } });
   };
-  const list = parts.list?.(around, chat => { open(chat ?? NEW); focus(); });
+  const list = parts.list?.(around, chat => { list?.find.value && (list.find.value.value = ""); open(chat ?? NEW); focus(); });
   return () => {
     const now = shown.value, row = chat.value, isNew = now === NEW, title = row ? asWritten(row.title) : isNew || now === null ? words.fresh : asWritten(goneChat(now)?.title ?? say(words.name));
     if (now === null) return null;
     return h(Page, {
       title: listing.value ? words.all : title,
+      ...listing.value && list && { find: list.find },
       ...row && !listing.value && { heading: h(Button, { label: title, onPress: renaming(stay, row.chat, row.title) }) },
       tools: [
+        list && listing.value && h(UnfoldingAction, { key: "back", icon: "arrow-left", words: "icon", toward: "start", label: words.backToChat, onPress: () => { listing.value = false; list.find.value.value = ""; } }),
         list && !listing.value && h(UnfoldingAction, { key: "all", icon: "history", words: "icon", toward: "start", label: words.all, onPress: () => { listing.value = true; } }),
         (listing.value || !isNew) && h(UnfoldingAction, { key: "fresh", icon: "square-pen", words: "icon", toward: "start", label: words.fresh, onPress: () => { open(NEW); focus(); } }),
       ],
-    }, listing.value && list ? list() : isNew || row ? thread(now, title) : deleted(now));
+    }, listing.value && list ? list.draw() : isNew || row ? thread(now, title) : deleted(now));
   };
 }
 const pair2 = ([zh, en]: Words): { readonly zh: string; readonly en: string } => ({ zh, en });
