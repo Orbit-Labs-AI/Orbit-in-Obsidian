@@ -2,6 +2,7 @@ import {
   byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import { registeredFiles } from "./document.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -89,7 +90,7 @@ export const commentRefusals = {
   stale: { zh: "笔记已变，请重新读取", en: "The note has changed; read it again" },
   unsure: { zh: "有几处可能是这段原文，请写得更明确", en: "Several places could be this passage; name it more exactly" },
   gone: { zh: "找不到这段原文", en: "This passage can’t be found" },
-  private: { zh: "私密笔记暂时不能写评论，以免内容离开这台设备", en: "Private notes can’t have comments yet, so that nothing leaves this device" },
+  private: { zh: "无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。", en: "Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again." },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
 } as const satisfies Record<string, Name>;
 
@@ -238,6 +239,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
+  reads: [registeredFiles],
   operations: { createComment, openThread, openNew, reopenThread, replyTo, resolveThread },
   gives: [
     command(openNew, {

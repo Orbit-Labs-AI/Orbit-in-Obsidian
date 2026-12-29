@@ -1,4 +1,4 @@
-import { commentModule } from "../../../contracts/comment.ts";
+import { commentModule, commentRefusals } from "../../../contracts/comment.ts";
 import { Refusal, type Name } from "../../../kernel/index.ts";
 import type { Words } from "../../../ui/index.ts";
 
@@ -6,6 +6,13 @@ const both = ({ zh, en }: Name): Words => [zh, en], { labels } = commentModule;
 
 export const words = {
   placeholder: both(labels.placeholder),
+  unknown: both(commentRefusals.private),
+  privateHere: ["这段讨论只保存在这台设备上。", "This discussion stays on this device."],
+  privateStart: ["新讨论只保存在这台设备上。", "New discussions stay on this device."],
+  formerlyShared: ["这段讨论仍在共享记录里，只能阅读。新讨论会保存在这台设备上。", "This discussion is still in the shared log and is now read-only. New discussions stay on this device."],
+  formerlyPrivate: ["这段讨论仍是私密的，只能阅读。新讨论会写入共享记录。", "This discussion is still private and is now read-only. New discussions go in the shared log."],
+  startPrivate: ["新建私密讨论", "Start a private discussion"],
+  startShared: ["新建共享讨论", "Start a shared discussion"],
   answer: both(labels.answer),
   send: both(labels.send),
   reply: both(labels["send-reply"]),

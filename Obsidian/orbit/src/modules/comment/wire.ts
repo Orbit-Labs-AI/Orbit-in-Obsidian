@@ -1,5 +1,5 @@
 import { commentRefusals, commentWindowDialog } from "../../contracts/comment.ts";
-import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { ensureFile, fileRegister, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { fields } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
@@ -95,25 +95,29 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const privacy = (target: Key): TargetPrivacy | Promise<TargetPrivacy> => {
-    if (readySettled) return classifyTarget(context.workspace, register, target);
-    return registerReady.then(() => classifyTarget(context.workspace, register, target));
+  const currentPrivacy = (target: Key): TargetPrivacy => {
+    void registerTick.value;
+    const scope = classifyTarget(context.workspace, register, target);
+    if (scope === "unknown" || !target.startsWith("file:")) return scope;
+    const row = context.get(registeredFiles, target as FileKey);
+    return row?.$.private === (scope === "private") ? scope : "unknown";
   };
+  const privacy = (target: Key) => readySettled ? currentPrivacy(target) : registerReady.then(() => currentPrivacy(target));
 
   const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
     await registerReady;
-    const existing = register?.keyOf(path);
+    if (!register || context.workspace.kind !== "solo" || pagePrivacy(context.workspace, path) === "unknown") throw new Refusal("private", commentRefusals.private);
+    const existing = register.keyOf(path);
     if (existing) return existing;
-    if (classifyTarget(context.workspace, register, null) !== "shared") throw new Refusal("private", commentRefusals.private);
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
-  const about = (on: Key): { readonly name: string; readonly path: string; readonly keys: readonly FileKey[] } | null => {
+  const about = (on: Key): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[] } | null => {
     void registerTick.value;
     if (!register || !on.startsWith("file:")) return null;
     const info = register.about(on as FileKey);
     if (info.is === "unknown" || !info.path) return null;
-    return { path: info.path, name: noteNameOf(info.path), keys: info.keys };
+    return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys };
   };
 
   const same = (one: Key, other: Key): boolean => {
@@ -143,10 +147,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       fields: boundFields,
       about,
       same,
+      privacy: currentPrivacy,
     })(screen, stay);
   };
 
-  return createCommentModule({ window: pane, draw, privacy, same })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same })(context, caller);
 };
 
 export default wireCommentModule;

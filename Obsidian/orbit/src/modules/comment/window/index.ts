@@ -5,6 +5,8 @@ import {
   ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
   type Child, type Host, type Life, type Surface, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
+import type { TargetPrivacy } from "../../../shared/privacy.ts";
+import { matchesScope } from "../privacy.ts";
 import { standingOf } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
@@ -20,7 +22,8 @@ export interface WindowInput {
 export interface Around {
   readonly host: Host;
   readonly fields: FieldsService;
-  about(on: Key): { readonly name: string; readonly path: string } | null;
+  about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
+  privacy(on: Key): TargetPrivacy;
   same(one: Key, other: Key): boolean;
 }
 
@@ -29,11 +32,14 @@ type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
 
-function windowOf({ host, fields, about, same }: Around, { stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
+function windowOf({ host, fields, about, same, privacy }: Around, { stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
   const shown = state<ThreadKey | null>(wanted), selected = state(input.selected === true), problem = state<Words | null>(null);
-  const all = live<ThreadRow>(threads, () => { const note = on.value; return { where: (row: ThreadRow) => row.thread === wanted || note !== null && same(row.on, note) }; });
+  const all = live<ThreadRow>(threads, () => {
+    const note = on.value, keys = note && about(note)?.keys;
+    return { where: (row: ThreadRow) => row.thread === wanted || note !== null && (keys?.includes(row.on) || same(row.on, note)) };
+  });
   const ids = derived(() => all.value.map(row => row.thread).join(" "));
   const said = live<CommentRow>(comments, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: CommentRow) => row.thread !== null && mine.has(row.thread) }; });
   life.effect(() => { on.value ??= all.value.find(row => row.thread === wanted)?.on ?? null; });
@@ -80,10 +86,12 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
 
   const notePage = (about: Key): Child => {
     const rows = all.value.filter(row => said.value.some(one => one.thread === row.thread)), resolved = rows.filter(row => standingOf(row).is === "resolved");
+    const scope = privacy(about);
     return [
-      selected.value
+      scope === "private" && h(AlertBar, { key: "private", text: words.privateStart }),
+      scope === "unknown" ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, (one, other) => same(one, other) && privacy(one) === scope), show), words.placeholder, words.send, 0)(element, own) }),
       list("open", words.open, rows.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
     ];
@@ -97,17 +105,23 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
       return [back, h(EmptyState, { key: "absent", reason: fate === "deleted" ? words.deleted : fate === "here" ? words.wordless : words.absent })];
     }
     const standing = standingOf(row).is, resolved = standing === "resolved";
+    const target = about(row.on)?.key ?? row.on, scope = privacy(target), writable = matchesScope(scope, row) && matchesScope(privacy(row.on), row);
     return [
       h(ActionRow, {
         key: "about", label: words.doable,
-        ...standing === "resolved-unseen" ? {} : { end: h(Button, { icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) }) },
+        ...!writable || standing === "resolved-unseen" ? {} : { end: h(Button, { icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) }) },
       }, back),
-      resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
-      standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
+      !writable && (scope === "unknown"
+        ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
+        : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : words.formerlyShared,
+            exits: [{ label: row.$.private ? words.startShared : words.startPrivate, onPress: () => { on.value = target; show(null); } }] })),
+      writable && row.$.private && h(AlertBar, { key: "private", text: words.privateHere }),
+      writable && resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
+      writable && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
       h(Thread, {
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: rows.map(entry), place: thread, ...at ? { at } : {},
-        composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) },
+        ...writable ? { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } } : {},
       }),
     ];
   };
