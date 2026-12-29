@@ -1,0 +1,233 @@
+import type { IdentityReads } from "../../contracts/identity.ts";
+import { limits, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
+import type { Name } from "../../kernel/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
+import type { Language, Words } from "../../ui/index.ts";
+
+export const words = {
+  title: ["消息板", "Message board"],
+  search: ["查找消息", "Find messages"],
+  filter: ["筛选", "Filter"],
+  clearFilter: ["清除筛选", "Clear filter"],
+  clearSearch: ["清除搜索", "Clear search"],
+  audience: ["范围", "Audience"],
+  all: ["全部", "All"],
+  toMe: ["写给我的", "To me"],
+  toMyAgents: ["写给我的 Agent 的", "To my agents"],
+  fromMe: ["我写的", "From me"],
+  unreadOnly: ["仅未读", "Unread only"],
+  putAwayAllRead: ["收起 {n} 条已读", "Put away {n} read"],
+  putAway: ["收起", "Put away"],
+  putBack: ["放回消息板", "Put back"],
+  markRead: ["标为已读", "Mark as read"],
+  markUnread: ["标为未读", "Mark as unread"],
+  withdraw: ["撤回", "Withdraw"],
+  withdrawn: ["已撤回", "Withdrawn"],
+  putAwayDone: ["已收起 {n} 条已读消息", "Put away {n} read messages"],
+  putAwayOne: ["已收起", "Put away"],
+  putBackOne: ["已放回消息板", "Put back on the board"],
+  undo: ["撤销", "Undo"],
+  undoPartly: ["有些改动无法撤销。", "Some changes could not be undone."],
+  from: ["来自", "From"],
+  when: ["时间", "Time"],
+  today: ["今天", "Today"],
+  yesterday: ["昨天", "Yesterday"],
+  week: ["本周更早", "Earlier this week"],
+  month: ["本月更早", "Earlier this month"],
+  undated: ["更早", "Earlier"],
+  sentGroup: ["我写的", "Written by me"],
+  awayGroup: ["已收起", "Put away"],
+  pastGroup: ["不再在消息板上显示", "No longer on the board"],
+  none: ["还没有消息", "No messages yet"],
+  noneWithAgents: ["你的 Agent 完成工作后的报告，以及 Orbit 的提醒会按天显示在这里。消息只供阅读，不会启动任何 Agent。", "Reports from your agents and notices from Orbit appear here by day. Messages are only read and start no agent."],
+  noneNoAgents: ["这里保存你和你的 Agent 写给对方的话。消息只供阅读，不会启动任何 Agent；添加 Agent 后，它们的报告会出现在这里。", "What you and your agents write to each other appears here. Messages are only read and start no agent; once an agent is added, its reports appear here."],
+  noFit: ["没有符合的消息", "No matching messages"],
+  readOnlyHint: ["消息只供阅读，不会启动任何 Agent。", "Messages are only read and start no agent."],
+  shown: ["共 {n} 条。消息只供阅读，不会启动任何 Agent。", "{n} in all. Messages are only read and start no agent."],
+  shownUnread: ["共 {n} 条，{unread} 条未读。消息只供阅读，不会启动任何 Agent。", "{n} in all, {unread} unread. Messages are only read and start no agent."],
+  failed: ["没有完成：{why}", "That did not work: {why}"],
+  orbit: ["Orbit", "Orbit"],
+  everyone: ["所有人", "Everyone"],
+  asWrittenLabel: ["原记录写法：{who}", "as written: {who}"],
+  asWrittenUnsure: ["原记录写法（待确认）：{who}", "as written (uncertain): {who}"],
+  asWrittenNote: ["旧版记录中的写法", "As an earlier version wrote it"],
+  itemDeleted: ["已删除", "Deleted"],
+  itemAway: ["还没到这台设备", "Not on this device yet"],
+  itemMissing: ["找不到", "Can’t be found"],
+  noAbout: ["没有关联笔记或条目。", "No linked notes or items."],
+  openOffer: ["Agent 想让你看消息板", "Your agent wants to show you the message board"],
+  openAction: ["打开消息板", "Open the message board"],
+  stateUnread: ["未读", "Unread"],
+  stateRead: ["已读", "Read"],
+  stateAway: ["已收起", "Put away"],
+  stateWithdrawn: ["已撤回", "Withdrawn"],
+  withdrawnLine: ["这条消息已撤回，这里是它最后的内容。", "This message has been withdrawn; this is what it said last."],
+  oldUnsureLine: ["这条消息来自旧版记录，收件人按原记录文字显示，未关联到具体身份。", "This message came from an earlier version; recipients are shown as written without resolving to known identities."],
+  write: ["写消息", "Write a message"],
+  me: ["我", "Me"],
+  onDevice: ["在 {device}", "On {device}"],
+  toField: ["收件人", "To"],
+  toPlaceholder: ["选择收件人", "Choose recipients"],
+  toNoAgentsNote: ["还没有配置 Agent；你仍可以写给自己。", "No agents are set up yet; you can still write to yourself."],
+  addTitle: ["添加标题", "Add a title"],
+  titleField: ["标题", "Title"],
+  titlePlaceholder: ["标题（可留空）", "Title (optional)"],
+  titleTooLong: ["请将标题缩短到 {max} 个字符以内。", "Shorten the title to {max} characters or fewer."],
+  draftRequired: ["草稿尚未保存，请重试。", "The draft hasn’t been saved yet. Try again."],
+  draftFailed: ["无法保存消息草稿：{why}", "Couldn’t save the message draft: {why}"],
+  bodyField: ["消息内容", "Message"],
+  bodyHint: ["写给你的 Agent 或自己，支持 Markdown…", "Write to your agents or yourself in Markdown…"],
+  send: ["发送", "Send"],
+  composeReadOnly: ["你的 Agent 会在下次工作时读到这条消息，不会因此启动。", "Your agent reads this the next time it works and isn’t started by it."],
+  daysAdvancedHolds: ["消息在消息板上显示的天数。", "How many days this message stays on the board."],
+  daysField: ["显示天数", "Days on the board"],
+  daysNote: ["到期后离开消息板，但不会删除；有权限的读者仍可通过搜索和链接找到。", "Leaving the board does not delete it; authorised readers can still find it by search and links."],
+  daysInvalid: ["请输入 1 到 90 之间的整数。", "Enter a whole number from 1 to 90."],
+  postedPlain: ["消息已发布。", "Message posted."],
+  postedOnlyHere: ["消息已发布，目前仅在本机。", "Message posted — only here."],
+  postedOnItsWay: ["消息已发布，正在发送途中。", "Message posted — on its way."],
+  postedArrived: ["消息已发布，已到达。", "Message posted — arrived."],
+  postedHeld: ["消息已保存，但暂未发出：{why}", "Message saved here, but held: {why}"],
+  alreadyPlain: ["这条消息之前已发布。", "This message was already posted."],
+  alreadyOnlyHere: ["这条消息之前已发布，目前仅在本机。", "This message was already posted; only here so far."],
+  alreadyOnItsWay: ["这条消息之前已发布，正在发送途中。", "This message was already posted and is on its way."],
+  alreadyArrived: ["这条消息之前已发布，已到达。", "This message was already posted and has arrived."],
+  alreadyHeld: ["这条消息之前已发布，但暂未发出：{why}", "This message was already posted, but is held: {why}"],
+} as const satisfies Record<string, Words>;
+
+export const pair = ({ zh, en }: Name): Words => [zh, en];
+export const nameOfWords = ([zh, en]: Words): Name => ({ zh, en });
+
+export interface NamingContext {
+  readonly me: string;
+  readonly workspace: "solo" | "team";
+  readonly device?: string | null | undefined;
+  readonly identity?: IdentityReads | undefined;
+  readonly nameOf?: ((key: string) => string) | undefined;
+}
+
+export function mineOf(workspace: "solo" | "team", me: string, identity?: IdentityReads): Mine {
+  if (workspace === "solo") return () => true;
+  return (person, written) => !written.old && (person === me || identity?.who(person, { device: written.device, old: written.old }) === me);
+}
+
+export function clip(raw: string, most: number): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  const chars = Array.from(clean);
+  return chars.length > most ? chars.slice(0, most - 1).join("") + "…" : clean;
+}
+
+export function deriveTitle(title: string | undefined, text: string): string {
+  if (title && title.trim()) return clip(title, limits.title);
+  const firstLine = text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? text.trim();
+  const stripped = firstLine.replace(/^#+\s+/, "").trim();
+  return clip(stripped || firstLine, limits.title);
+}
+
+export function bodyStart(row: Pick<Message, "title" | "said">): string {
+  const raw = row.said.text.trim();
+  if (!raw || raw === row.title.trim()) return "";
+  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const first = lines[0]?.replace(/^#+\s+/, "").trim() ?? "";
+  const body = first === row.title.trim() ? lines.slice(1).join(" ") : lines.join(" ");
+  if (!body || body === row.title.trim()) return "";
+  return clip(body, limits.start);
+}
+
+function deviceLabel(device: string | null | undefined, identity?: IdentityReads): string | null {
+  if (!device || !identity) return null;
+  const here = identity.here();
+  if (here.device === device && here.name.trim()) return here.name.trim();
+  for (const place of identity.places()) {
+    if (place.device === device && place.name.trim()) return place.name.trim();
+  }
+  return null;
+}
+
+export function senderWords(row: Pick<Message, "automatic" | "asWritten" | "$">, ctx: NamingContext): Words {
+  if (row.automatic) {
+    const dev = deviceLabel(row.$.made.device, ctx.identity);
+    return dev ? [`Orbit（${dev}）`, `Orbit (${dev})`] : words.orbit;
+  }
+  const base = authorLabel(nameAuthor(row.$.made, {
+    me: ctx.me,
+    workspace: ctx.workspace,
+    device: ctx.device,
+    identity: ctx.identity,
+    nameOf: ctx.nameOf,
+  }));
+  const co = row.asWritten?.with?.map(one => one.trim()).filter(Boolean) ?? [];
+  if (!co.length) return base;
+  return [`${base[0]}、${co.join("、")}`, `${base[1]}, ${co.join(", ")}`];
+}
+
+export function recipientWords(one: Recipient, made: Message["$"]["made"], ctx: NamingContext): Words {
+  if (one.to === "everyone") return words.everyone;
+  const input = one.to === "agent"
+    ? { person: one.person, agent: one.agent, old: made.old }
+    : { person: one.person, old: made.old };
+  return authorLabel(nameAuthor(input, {
+    me: ctx.me,
+    workspace: ctx.workspace,
+    device: ctx.device,
+    identity: ctx.identity,
+    nameOf: ctx.nameOf,
+  }));
+}
+
+export function recipientsWords(row: Pick<Message, "to" | "asWritten" | "$">, ctx: NamingContext): Words {
+  const parts: Words[] = row.to.map(one => recipientWords(one, row.$.made, ctx));
+  const raw = row.asWritten?.to?.map(one => one.trim()).filter(Boolean) ?? [];
+  if (raw.length) {
+    const joinedZh = raw.join("、");
+    const joinedEn = raw.join(", ");
+    const tpl = row.asWritten?.sure ? words.asWrittenLabel : words.asWrittenUnsure;
+    parts.push([tpl[0].replace("{who}", joinedZh), tpl[1].replace("{who}", joinedEn)]);
+  }
+  if (!parts.length) return ["—", "—"];
+  return [parts.map(p => p[0]).join("、"), parts.map(p => p[1]).join(", ")];
+}
+
+export function formatMoment(at: string, language: Language): string {
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) return at;
+  return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(ms));
+}
+
+export function dayBucket(at: string | undefined, now: number): string {
+  const ms = at ? Date.parse(at) : Number.NaN;
+  if (Number.isNaN(ms)) return "day:undated";
+  const d = new Date(ms), today = new Date(now);
+  const start = (offset: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset).getTime();
+  if (ms >= start(0)) return "day:today";
+  if (ms >= start(1)) return "day:yesterday";
+  const weekday = (today.getDay() + 6) % 7;
+  if (ms >= start(weekday)) return "day:week";
+  if (ms >= new Date(today.getFullYear(), today.getMonth(), 1).getTime()) return "day:month";
+  return `day:${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function dayBucketName(id: string): Words {
+  if (id === "day:today") return words.today;
+  if (id === "day:yesterday") return words.yesterday;
+  if (id === "day:week") return words.week;
+  if (id === "day:month") return words.month;
+  if (id === "day:undated") return words.undated;
+  const match = /^day:(\d{4})-(\d{2})$/.exec(id);
+  if (!match) return [id, id];
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+  return [
+    new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long" }).format(date),
+    new Intl.DateTimeFormat("en", { year: "numeric", month: "long" }).format(date),
+  ];
+}
+
+export function noteTitle(path: string): string {
+  const base = path.split("/").at(-1) ?? path;
+  return base.endsWith(".md") ? base.slice(0, -3) : base;
+}
