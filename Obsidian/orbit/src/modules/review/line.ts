@@ -3,7 +3,7 @@ import { comments, openThread, threads } from "../../contracts/comment.ts";
 import { fields } from "../../contracts/editor.ts";
 import { remember } from "./seen.ts";
 import { oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
-import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
+import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name } from "../../kernel/index.ts";
 import {
   ActionRow, asWritten, Button, counted, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
@@ -33,8 +33,9 @@ const short: Readonly<Record<string, Words>> = { revise: ["已改好", "Revised"
 interface Doing { readonly id: string; readonly icon: string; readonly label: Words; readonly note?: Words; readonly onPress: ((from: From) => unknown) | Opens }
 
 /** One line above a note under review: how it stands for the one who looks, and what he can do about it. */
-export function attachReviewLine(context: Context, ui: Screens, stay: Stay, reads: Reviews, names: Names, opener?: ReviewDraftOpener): () => void {
+export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, names: Names, opener?: ReviewDraftOpener): () => void {
   if (!ui.noteTop) return () => {};
+  const stay = ui.stay(context.signal);
   const send = sends(stay, ui.pressed), hearing = new Set<(news: News) => void>(), talk = state(0);
   const hear = (tell: (news: News) => void) => { hearing.add(tell); return () => { hearing.delete(tell); }; };
   const stops = [follow(stay, news => { for (const tell of [...hearing]) tell(news); }), ...[threads, comments].map(of => stay.live(of, {}, () => { talk.value = talk.peek() + 1; }))];

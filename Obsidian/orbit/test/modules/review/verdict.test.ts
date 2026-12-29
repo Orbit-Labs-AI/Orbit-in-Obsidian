@@ -286,6 +286,7 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   let liveCount = 0, rightsCount = 0, itemsCount = 0;
   let noteTopCb: any;
   const fakeUi: any = {
+    stay: () => fakeStay,
     noteTop(cb: any) { noteTopCb = cb; return () => {}; },
     pressed: () => undefined,
     notes: { text: async () => null },
@@ -322,7 +323,7 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   const reads = new Reviews(fakeContext, async () => undefined);
   const names = new Names(fakeContext);
 
-  const stopLine = attachReviewLine(fakeContext, fakeUi, fakeStay as Stay, reads, names);
+  const stopLine = attachReviewLine(fakeContext, fakeUi, reads, names);
   const countOn = () => [...onListeners.values()].reduce((n, s) => n + s.size, 0);
   const baseOn = countOn();
   const baseLive = liveCount;
