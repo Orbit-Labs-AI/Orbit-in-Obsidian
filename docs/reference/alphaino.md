@@ -15,7 +15,8 @@ The agent that lives in Orbit: reads what the question is about and writes the a
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
-| `alphaino.open` | Open a chat with AlphainO | — | — | — |
+| `alphaino.open` | Open AlphainO | — | `alphaino.open` | — |
+| `alphaino.open-new` | Ask AlphainO about this | — | `alphaino.open-new` | A note is open |
 
 ## Settings
 
@@ -38,23 +39,23 @@ Guidance for AlphainO; what the question itself asks for comes first.
 
 ### Enter sends (`alphaino.enter-sends`)
 
-Decides whether Enter sends or makes a new line in a chat.
+In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with Enter sends. On a touch keyboard Enter always makes a line.
 
 | Property | Value |
 | --- | --- |
 | Normal | `true` |
 | Type and limits | `boolean` |
-| Who may set it | Person (all devices) |
+| Who may set it | This device only |
 | Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |
-| `true` | In a chat with AlphainO, Enter sends and Shift+Enter makes a new line. |
-| `false` | In a chat with AlphainO, Enter makes a new line and Mod+Enter sends. |
+| `true` | In a chat Enter sends. |
+| `false` | In a chat Enter makes a line. |
 
 ### Instructions for AlphainO (`alphaino.instructions`)
 
-It reads them before every question.
+Sent to the selected model with every question. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history.
 
 | Property | Value |
 | --- | --- |
@@ -250,6 +251,40 @@ Gives the newest entries that fit, in reading order; left says how many are olde
 }
 ```
 
+### See what an answer rests on (`alphaino.get-sources`)
+
+Lists what was read for an answer and whether it has changed since. A source that you may not see now comes without title and place.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `alphaino.answer-sources` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | Which request |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sources` | `array<object> (<= 1000)` | Yes | — |
+| `left` | `integer (0..1000000)` | Yes | — |
+| `earlier` | `integer (0..1000000)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "request": "request:k7m2q9xd4p"
+  }
+}
+```
+
 ### Record what was read (`alphaino.keep-reading`)
 
 Recorded only by Orbit itself, before the answer is written: the sources that went to the model, with their versions.
@@ -310,6 +345,73 @@ By their last question or answer, found by letters of the title. Words inside a 
 {
   "input": {
     "words": "harbour"
+  }
+}
+```
+
+### Open AlphainO (`alphaino.open`)
+
+Opens a chat beside the notes, at one of its entries if wanted; without a name it is the last one. Writes nothing.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `alphaino.chat` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `key(chat)` | No | Which chat |
+| `turn` | `key(turn)` | No | Which question or answer |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "chat": "chat:k7m2q9xd4p"
+  }
+}
+```
+
+### Ask AlphainO about this (`alphaino.open-new`)
+
+Opens a new chat on what is selected, else on the note, or on what is given, with a question already written if wanted. The question only stands in the field: the person reads and sends it, and a draft that is there stays before it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `alphaino.chat` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1000)` | No | Which note |
+| `about` | `array<object> (<= 1000)` | No | — |
+| `words` | `string (<= 20000)` | No | The question as it is written, for the person to send |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Projects/Delta.md"
   }
 }
 ```

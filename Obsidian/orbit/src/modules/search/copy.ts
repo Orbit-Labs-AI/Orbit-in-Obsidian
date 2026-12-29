@@ -28,7 +28,7 @@ export function copy(context: Context): Implementation<typeof searchModule>["ope
         if (!local) return { copied: 0, links: lines, ...(out.next && { next: out.next }) };
         after = out.next;
       } while (after && !turn.signal.aborted);
-      if (turn.signal.aborted) throw new Refusal("cancelled", { zh: "已取消复制。", en: "Copy cancelled." });
+      if (turn.signal.aborted) throw new Refusal("cancelled", { zh: "已取消复制。", en: "Copy canceled." });
       if (lines.length) await context.use(clipboard, turn).write({ text: lines.join("\n") });
       return { copied: lines.length };
     },
