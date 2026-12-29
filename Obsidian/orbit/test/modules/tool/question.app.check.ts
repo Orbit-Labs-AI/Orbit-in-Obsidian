@@ -199,7 +199,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       row?.focus();
     });
     await hand.key("Enter", "Enter", 13);
-    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog-title"));
+    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason"));
     await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO wants to"));
 
     const counts = await hand.run(() => {
@@ -331,7 +331,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog-title"));
+    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason"));
     const openState = await hand.run(() => ({
       expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded"),
       boxes: document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length,
@@ -473,7 +473,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("50 changes dialog open", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("49"));
+    await hand.until("50 changes dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason") && document.querySelector(".orbit-dialog-title")?.textContent?.includes("49"));
     await hand.press("unfold 50 changes", "50 changes");
     await hand.until("50 checkboxes rendered", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 50);
 
