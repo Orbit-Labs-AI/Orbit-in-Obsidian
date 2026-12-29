@@ -363,6 +363,7 @@ export class Orbit {
   }
 
   #bind(owner: AbortSignal, turn: Caller): Caller {
+    if (turn.own) return turn;
     const turns = slot(this.#turns, owner, () => new Set());
     turns.add(turn);
     turn.signal.addEventListener("abort", () => turns.delete(turn), { once: true });
@@ -375,7 +376,7 @@ export class Orbit {
     if (active) return active;
     let from: Caller | undefined;
     for (const turn of this.#turns.get(owner.signal) ?? []) {
-      if (owner.via !== "window" && from && (from.run !== turn.run || from.own !== turn.own)) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
+      if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
     if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0 };
@@ -682,7 +683,7 @@ export class Orbit {
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>, from?: Speaker): T => {
         living();
-        if (from ? this.#callers.get(from)?.own : [...this.#turns.get(signal) ?? []].some(turn => turn.own)) throw denied();
+        if (from && this.#callers.get(from)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
           drew: speaker => {

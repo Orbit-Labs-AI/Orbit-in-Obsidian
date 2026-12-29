@@ -38,6 +38,7 @@ function receipts() {
   const save = operation({ ...base("save"), id: "mail.save", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(rows, { create: true })] });
   const publish = operation({ ...base("publish"), id: "mail.publish", does: "write", agent: "may", input: given, says: () => "publish", writes: [kernel.writes(shared, { create: true })] });
   const deliver = operation({ ...base("deliver"), id: "mail.deliver", does: "reach", agent: "may", input: given, says: () => "deliver" });
+  const saved = kernel.signal<string>("mail.saved");
   const of = contract({ id: "mail", collections: [rows, shared], reads: [notes], operations: { save, publish, deliver } });
   let context: kernel.Context;
   const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
@@ -51,11 +52,12 @@ function receipts() {
       deliver: { async run({ id }) {
         await ctx.work.run({ lane: "now", from: ctx.own }, async turn => {
           await turn.call(id === "publish" ? publish : save, { id });
+          if (id === "notify") ctx.emit(saved, id);
         });
       } },
     } };
   }) }) };
-  return { module, rows, shared, save, publish, deliver, get context() { return context; } };
+  return { module, rows, shared, save, publish, deliver, saved, get context() { return context; } };
 }
 
 test("an agent can cause a device receipt, not a shared write, a reach or another module's operation in the module's name", { tags: ["ops.operator-attribution"] }, async () => {
@@ -96,9 +98,36 @@ test("the module's voice cannot pass a private record on through a silent transa
   orbit.store.table(notes).rows.get(key)!.shown = { ...row, $: { ...row.$, private: true } };
   const denied = { code: "not-allowed" };
   assert.throws(() => own.get(notes, key), denied);
-  await assert.rejects(world.finish(work.run({ from: own }, () => mail.context.get(notes, key))), denied);
+  await assert.rejects(world.finish(work.run({ from: own }, turn => turn.call(mail.save, { id: "copy" }))), denied);
   await assert.rejects(world.finish(run.call(mail.deliver, { id: "copy" })), denied);
   assert.equal([...me.all(mail.rows)].length, 0);
+});
+
+test("a pending module receipt does not change the caller of a separate save or bind its services", { tags: ["ops.operator-attribution"] }, async () => {
+  const { context, world, me } = await setup(), hold = Promise.withResolvers<void>();
+  const waiting = context.work.run({ lane: "now", from: context.own }, () => hold.promise);
+  await world.run(world.now + 1);
+  try {
+    const [key] = await Promise.all([
+      context.work.run({ lane: "now" }, async caller => (await caller.call(add, { title: "saved" })).out.id),
+      world.run(world.now + 50),
+    ]);
+    assert.equal(me.get(notes, key)?.title, "saved");
+    assert.ok(context.use(agentEntry));
+  } finally {
+    hold.resolve();
+    await world.finish(waiting);
+  }
+});
+
+test("an implicit notification during a receipt belongs to the active agent, not the module", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit, run } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const heard: string[] = [];
+  mail.context.hear(mail.saved, (_, by) => { heard.push(by.by.agent?.id ?? "person"); });
+  await world.finish(run.call(mail.deliver, { id: "notify" }));
+  assert.deepEqual(heard, [agent.id]);
+  assert.throws(() => mail.context.emit(mail.saved, "wrong", mail.context.own), { code: "not-allowed" });
 });
 
 test("only agent and tool can obtain the declared entry, and only a live caller of this Orbit can launch it", { tags: ["ops.operator-attribution"] }, async () => {
