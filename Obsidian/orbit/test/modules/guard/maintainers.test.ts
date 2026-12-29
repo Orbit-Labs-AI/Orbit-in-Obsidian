@@ -4,6 +4,7 @@ import {
   contract, give, implement, list, maybe, named, offer, one, operation, Refusal, shape, text, view, writes,
   type Module, type Revision, type Screen, type Setup, type Stamp, type Stay, type When,
 } from "../../../src/kernel/index.ts";
+import { privateFolder as privateRoot } from "../../../src/shared/orbit-root.ts";
 import { pathPrivacy, privateFolder } from "../../../src/contracts/guard.ts";
 import {
   guardGit, handOverMaintainers, maintainerRoster, maintainers, maintainersChanged,
@@ -217,7 +218,7 @@ function makeGuardTestModule(options: {
   return { module: mod, getApi: () => api, snapshot: () => getSnap?.(), refreshGit: () => refresh ? refresh() : Promise.resolve(), getStats: () => stats };
 }
 
-function fakeGitService(snapshots: () => Promise<GitMaintainerSnapshot>): { service: ReturnType<typeof offer>; calls(): number } {
+function fakeGitService(snapshots: () => Promise<GitMaintainerSnapshot>, methods: Partial<GuardGit> = {}): { service: ReturnType<typeof offer>; calls(): number } {
   let count = 0;
   const impl: GuardGit = {
     replayMaintainers: async () => { count++; return snapshots(); },
@@ -226,6 +227,7 @@ function fakeGitService(snapshots: () => Promise<GitMaintainerSnapshot>): { serv
     syncPreCommitHook: async () => { throw new Error("unused"); },
     checkBinaryAttributes: async () => [],
     sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
+    ...methods,
   };
   return { service: offer(guardGit, impl), calls: () => count };
 }
@@ -954,6 +956,29 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     stopC.abort();
     await alice.dev.close();
     await cold.dev.close();
+  });
+
+  test("a Git pass automatically sorts into the active private root without needing an additional private folder", { tags: ["guard.private-sort"] }, async () => {
+    const world = new World(207);
+    let pass: ((signal: AbortSignal) => Promise<void>) | undefined;
+    const folders: string[] = [];
+    const git = fakeGitService(async () => ({ verified: true, genesis: null, maintainers: ["alice"], diverged: false, terms: [] }), {
+      onPass(run) { pass = run; },
+      async sortPrivate(folder, options) {
+        if (!options.dryRun) folders.push(folder);
+        return { moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 };
+      },
+    });
+    const dev = new WorkspaceDevice(world, modules.filter(m => m.of.id === "guard"), "alice", "team", { services: [git.service] });
+    const orbit = await dev.open();
+    try {
+      await world.finish(orbit.part("guard").start());
+      ok(pass);
+      await world.finish(pass(new AbortController().signal));
+      deepStrictEqual(folders, [privateRoot.slice(0, -1)]);
+    } finally {
+      await dev.close();
+    }
   });
 
   test("real guardModule from modules/index.ts wires guard.maintainers, handOverMaintainers, and all 5 oldKinds", { tags: ["guard.maintainer-chain", "guard.hand-over-maintainers"] }, async () => {
