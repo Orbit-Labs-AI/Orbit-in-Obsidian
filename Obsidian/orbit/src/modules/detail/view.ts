@@ -19,11 +19,11 @@ import { BlankView } from "./blank-view.ts";
 
 export { BlankView, pair, sentOf, type DetailForm };
 
-function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>) {
+function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>, begun?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
   const filled = new Set(page.parts.filter(({ name, data }) => {
     if (drafts?.has(`add:${name}`)) return true;
-    if (data.as === "text") return Boolean(page.text(name)?.text);
+    if (data.as === "text") return Boolean(page.text(name)?.text || drafts?.has(name) || begun?.has(name));
     const rows = page.rows[name];
     return rows ? (rows.value?.length ?? 0) > 0 : data.as === "own" && page.says[name]?.value !== null;
   }).map(part => part.name));
@@ -40,6 +40,8 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
 
 export class PageView extends View {
   readonly page: Page;
+  /** What was asked for under Add: a text that has no words yet, or a part that is being changed. */
+  readonly #begun = state<ReadonlySet<string>>(new Set());
   /** What a link leads to stands open, whatever this person has folded. */
   readonly #unfolded = state<Unfolded>(undefined);
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
@@ -144,14 +146,14 @@ export class PageView extends View {
   go(item: Key, beside = false) { return this.screen.pair.open({ item, beside }, false, this.screen.desk); }
 
   written(name: string, shape: "line" | "long"): Child {
-    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
-    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
+    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name);
+    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined;
     if (!base) return sentence(words.loading, {}, "side");
     if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (this.otherAccount || !field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${this.otherAccount ? "other:" : ""}${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
-        shape, label: at, draft: this.draft(name), base, ...(asked && { hint: asked }),
+        shape, get label() { return screen.say(label); }, draft: this.draft(name), base, get hint() { return hint ? screen.say(pair(hint)) : ""; },
         send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
         ...(shape === "long" && { onTick: async tick => {
           const now = page.text(name), next = now && ticked(now.text, tick);
@@ -163,6 +165,7 @@ export class PageView extends View {
       let last = base.revision;
       page.writes(kept);
       if (field.in === "title") { element.tabIndex = -1; element.setAttribute("data-first", ""); }
+      if (this.#begun.peek().has(name) && !base.text) kept.edit();
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });
     } });
   }
@@ -279,10 +282,10 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
     return [
       h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-        const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
+        const label = () => screen.say(pair(asked!.name)), press = lastPress(element, life);
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
-          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          shape: "short", get label() { return label(); }, get hint() { return label(); }, draft: this.draft(slot), get sendLabel() { return screen.say(pair(step.name)); }, get sendEmpty() { return asked!.needed ? "" : screen.say(pair(step.name)); }, onCancel: () => { page.drop(); },
           send: async (typed, sending) => await page.confirm(typed, press(), sending.key) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
         });
         this.#stepComposer = composer;
@@ -432,7 +435,7 @@ export class PageView extends View {
     if (!this.page.rows[name]) return pair(this.page.says[name]?.value ?? data.name);
     const active = data.waits ? all.filter(row => row.mark !== "canceled") : all;
     const n = active.length, done = active.filter(row => row.over).length;
-    const said = data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
+    const said = !n ? pair(data.name) : data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
   folds(): readonly Fold[] {
@@ -444,9 +447,9 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part;
-    if (data.as === "text") return page.data.fields[name]?.shown !== "set" || page.text(name)?.text || this.hasDraft(name) ? this.written(name, "long") : undefined;
+    if (data.as === "text") return this.written(name, "long");
     if (data.as === "own") {
-      const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
+      const at = this.editing() === name ? `${name}/edit` : screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
       const turn = here ? screen.desk.atTurn.value : 0;
       const load = async () => {
         const loaded = code ?? await part.load?.();
@@ -493,12 +496,16 @@ export class PageView extends View {
     });
   }
 
-  readonly arranged = derived(() => arrangedOf(this.page, this.otherAccount ? undefined : this.drafts.entries.value, this.otherAccount ? undefined : this.focusedRestored.value));
+  readonly arranged = derived(() => arrangedOf(this.page, this.otherAccount ? undefined : this.drafts.entries.value, this.otherAccount ? undefined : this.focusedRestored.value, this.#begun.value));
+  override begin(name: string): void { this.#begun.value = new Set([...this.#begun.peek(), name]); }
+  /** The part that is being changed, until the person says that he is done. */
+  editing(): string | undefined { const { centre, folded } = this.arranged.value; return this.page.parts.find(({ name, data }) => data.edit && this.#begun.value.has(name) && this.page.may(name) && [...centre, ...folded].includes(name))?.name; }
+  finish(name: string): void { this.#begun.value = new Set([...this.#begun.peek()].filter(one => one !== name)); }
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
-    const { words: said, centre, add } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
+    const { words: said, centre, add } = this.arranged.value, editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
     const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
@@ -509,7 +516,7 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
+      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
     ];
   }

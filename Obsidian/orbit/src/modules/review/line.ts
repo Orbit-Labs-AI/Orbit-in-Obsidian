@@ -4,7 +4,7 @@ import { fields } from "../../contracts/editor.ts";
 import { keepSeen, oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, asWritten, Button, counted, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
 import { comparedWith } from "./diff.ts";
@@ -55,9 +55,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const { act } = await send({ by, input, expect }, event);
       tell("done", pair(after), act ? { action: { label: words.undo, onPress: undoing(act) } } : {});
     };
-    const calls = (by: AnyOperation, input: object, after?: Words) => async ({ event }: From) => {
+    const call = async (by: AnyOperation, input: object, event: Event | null, after?: Words) => {
       try { await send({ by, input }, event); if (after) tell("done", after); } catch (error) { tell("failed", why(error), { tone: "crit" }); }
     };
+    const calls = (by: AnyOperation, input: object, after?: Words) => ({ event }: From) => call(by, input, event, after);
     const inWords = (step: Step): Opens => popover({ title: pair(step.words!.name), draw: close => h(Native, { mount: (element: HTMLElement, own: Life) => {
       const label = stay.say(step.words!.name), press = lastPress(element, own), name = stay.say(step.name);
       const { field } = context.use(fields)(own).composer(element, {
@@ -125,15 +126,19 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
       /* When another note has come into this pane, the line keeps its height until the answer for that one is there, and offers nothing for the one before. */
       const looker = lookerOf(context, stay, names), told = (narrow.value ? shortToldOf(out, looker) : toldOf(out, looker))!, { first, main } = offers(out), current = out.path === path.value;
+      /* Where there is no room for all the words, a press on them opens the review, in which they stand in full. */
+      const whole = (text: string): Child => h(ItemLink, { title: text, to: "message", bare: true, onOpen: () => { void call(openItem, { item: out.review! }, null); } });
+      const asks = current && (out.state === "waiting" || out.state === "revised") ? out.note.split("\n").find((line: string) => line.trim())?.trim() : undefined;
       return h(ActionRow, {
         label: words.label,
         end: current && [
           first && h(Button, { key: first.id, ...narrow.value ? { label: short[first.id] ?? first.label } : { label: first.label, icon: first.icon }, tone: main ? "main" : "quiet", onPress: first.onPress }),
-          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, toward: "start", onPress: rest }),
+          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, words: "icon", toward: "start", onPress: rest }),
         ],
       },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
-        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words] => [name, typeof value === "string" ? asWritten(value) : [value.zh.trim(), value.en]]))),
+        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words | Child] => [name, typeof value !== "string" ? [value.zh.trim(), value.en] : name === "reason" ? whole(value) : asWritten(value)]))),
+        asks && sentence(["{asks}", "{asks}"], { asks: whole(asks) }, "side"),
         current && first?.note && sentence(first.note, {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),
         h(Native, { key: "watch", mount: watch }));

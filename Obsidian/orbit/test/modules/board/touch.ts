@@ -16,7 +16,7 @@ export const board: TouchStep = ["a tap opens a task, a long press opens only it
   });
   await hand.command("board.open");
   await hand.until("the board has a task", selector => document.querySelector(selector), row);
-  await hand.visible("board last line", ".orbit-page-foot .orbit-foot-line");
+  await hand.visible("board choices", ".orbit-page-more button");
   const title = await hand.run(selector => document.querySelector<HTMLElement>(selector)!.innerText.trim(), row);
   await hand.target("board row", line);
   await hand.tap(row);
@@ -26,10 +26,13 @@ export const board: TouchStep = ["a tap opens a task, a long press opens only it
   await hand.until("a row menu", selector => document.querySelector(selector), menu);
   const result = await hand.run(() => ({ selection: getSelection()?.toString(), opened: !!document.querySelector(".orbit-dialog") }));
   await hand.dismiss(menu);
-  await hand.action(list, "switch to List", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
+  await hand.tap(".orbit-page-more button");
+  await hand.action('[data-line="page.view.list"]', "switch to List", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
   await hand.target("board show finished button on List", showDone);
-  await hand.action(today, "switch back to Today", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", today);
-  await hand.action(list, "switch to List again", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
+  await hand.tap(".orbit-page-more button");
+  await hand.action('[data-line="page.view.today"]', "switch back to Today", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", today);
+  await hand.tap(".orbit-page-more button");
+  await hand.action('[data-line="page.view.list"]', "switch to List again", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
   await hand.target("board show finished button after Today to List", showDone);
   await hand.until("the list fills more than one screen", () => {
     const body = document.querySelector(".orbit-page-body")!;

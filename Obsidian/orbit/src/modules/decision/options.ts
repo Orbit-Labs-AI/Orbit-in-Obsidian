@@ -1,11 +1,11 @@
 import {
   conclude, decisionFields, decisionLimits, decisionRefusals, decisions, proposals, sides, standing, turned, updateDecision, vote, wordingOf, type Decision, type DecisionKey, type Point,
 } from "../../contracts/decision.ts";
-import { sends } from "../../contracts/detail.ts";
+import { sends, type Place } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
+  AlertBar, Answers, asWritten, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
   type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
@@ -16,7 +16,7 @@ import { poll, showPoll } from "./poll.ts";
 import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
-  other: ["写下别的答案", "Something else"], edit: ["编辑选项和优缺点", "Edit options and points"], ready: ["编辑完了", "Done editing"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
+  other: ["写下别的答案", "Something else"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
   undo: ["撤销", "Undo"], partly: ["部分修改无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
   decided: ["已决定。", "Decided."], done: ["已决定，后续修改也已完成。", "Decided, and follow-up changes are done."], carried: ["后续修改已完成。", "Follow-up changes are done."],
   carry: ["落实结果", "Carry it out"], why: { zh: "为什么这样决定？可以不写", en: "Why? You can leave it out" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
@@ -28,7 +28,7 @@ type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
 export const options = (context: Context, people: People, receipts: ProposalReads): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface, team = stay.workspace.kind === "team";
-    const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
+    const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = (screen.input as Place).at === "options/edit";
     const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
     const keep = (id: string): Keep => ({
@@ -74,7 +74,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       const answer = receipts.suggestion(row, now, stay, incoming);
       if (!answer) return;
       offered = incoming.$.revision;
-      if (choice.peek().length || editing.peek()) return;
+      if (choice.peek().length || editing) return;
       prepared.value = incoming;
       if (answer.words) ownWords.value = answer.words;
       choice.value = answer.words ? [now?.state === "tie" ? OWN + answer.words : OTHER] : answer.outcome!;
@@ -116,15 +116,9 @@ export const options = (context: Context, people: People, receipts: ProposalRead
 
       const ballots = info?.ballots ?? [], tally = (voters: readonly string[]) => now && !draft ? { count: counted(voters.length, "票", "vote", "votes"), share: ballots.length ? voters.length / ballots.length : 0, names: voters.map(name) } : undefined;
       const own = [...new Set([...ballots.flatMap(one => one.words ? [one.words] : []), ...outcome?.words ? [outcome.words] : []])];
-      const note = (id: string): Words | undefined => {
-        const both = (["zh", "en"] as const).map(language => (["for", "against"] as const).flatMap(side => {
-          const all = row.points.filter(one => one.option === id && one.side === side).map(one => one.words);
-          return all.length ? [`${sides[side][language]}${language === "zh" ? "：" : ": "}${all.join(language === "zh" ? "；" : "; ")}`] : [];
-        }).join(" · ")) as [string, string];
-        return both[0] ? both : undefined;
-      };
+      const points = (id: string) => (["for", "against"] as const).flatMap(side => row.points.filter(one => one.option === id && one.side === side).map(one => ({ side, words: asWritten(one.words) })));
       const answers: Answer[] = [
-        ...row.options.map(one => ({ id: one.id, words: asWritten(one.words), note: note(one.id), tally: tally(ballots.filter(b => b.options.includes(one.id)).map(b => b.voter)), out: deciding && !!tied && !tied.includes(one.id), won: !!outcome?.options.includes(one.id) })),
+        ...row.options.map(one => ({ id: one.id, words: asWritten(one.words), points: points(one.id), tally: tally(ballots.filter(b => b.options.includes(one.id)).map(b => b.voter)), out: deciding && !!tied && !tied.includes(one.id), won: !!outcome?.options.includes(one.id) })),
         ...own.map(text => ({ id: OWN + text, words: asWritten(text), tally: tally(ballots.filter(b => b.words === text).map(b => b.voter)), out: deciding && !!tied && !(tied.includes(OTHER) && info!.other === text), won: outcome?.words === text })),
         ...voting && row.own || deciding && !tied ? [{ id: OTHER, words: words.other }] : [],
       ];
@@ -141,7 +135,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       };
       const several = row.several && (voting || deciding && !tied) || deciding && (choice.value.length > 1);
       const choose = (id: string) => {
-        changed.value = editing.value = false;
+        changed.value = false;
         const had = choice.peek(), free = (one: string) => one === OTHER || one.startsWith(OWN);
         choice.value = had.includes(id) ? had.filter(one => one !== id) : several && !free(id) ? [...had.filter(one => !free(one)), id] : [id];
       };
@@ -191,26 +185,29 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       const input = (id: string, label: Words, change: (text: string) => Changes, drop?: Changes) => {
         if (!entries.has(id)) entries.set(id, state(""));
         return h(PlainField, {
-          key: id, label, first: id === "new", kind: "words", value: entries.get(id)!, keep: keep(id), clears: !drop,
+          key: id, label, place: "cell", first: id === (row.options[0]?.id ?? "new"), kind: "words", ...!drop && { placeholder: label }, value: entries.get(id)!, keep: keep(id), clears: !drop,
           validate: (text: string) => !text.trim() && drop ? ["请写下内容", "Enter some text"] : undefined,
           onCommit: async (text: string) => { if (text.trim()) await update(change(text)); },
         });
       };
-      const change = (id: string, label: Words, point = false) => {
-        const field = point ? "points" : "options", drop = { [field]: { remove: [id] } };
-        return h(ActionRow, { key: id, label, end: h(UnfoldingAction, { label: words.remove, icon: "minus", onPress: ({ event }: From) => update(drop, event) }) },
-          input(id, label, text => ({ [field]: { words: [{ id, words: text }] } }), drop));
+      const change = (id: string, label: Words, of: "options" | "points") => {
+        const drop = { [of]: { remove: [id] } };
+        return { words: label, field: input(id, label, text => ({ [of]: { words: [{ id, words: text }] } }), drop), end: h(UnfoldingAction, { label: words.remove, icon: "x", words: "icon", onPress: ({ event }: From) => update(drop, event) }) };
       };
-      const pointFields = (id: string, side: Point["side"]) => [
-        ...row.points.filter(one => one.option === id && one.side === side).map(one => change(one.id, pair(sides[side]), true)),
-        input(id + side, side === "for" ? ["添加优点", "Add a point for"] : ["添加缺点", "Add a point against"], text => ({ points: { add: [{ option: id, side, words: text }] } })),
+      const fresh = (id: string, label: Words, change: (text: string) => Changes) => ({ words: label, field: input(id, label, change) });
+      const inWriting = (): readonly Answer[] => [
+        ...row.options.map(({ id }) => ({ id, ...change(id, pair(decisionFields.options), "options"), points: (["for", "against"] as const).flatMap(side => [
+          ...row.points.filter(one => one.option === id && one.side === side).map(one => ({ side, ...change(one.id, pair(sides[side]), "points") })),
+          { side, ...fresh(id + side, side === "for" ? ["添加优点", "Add a point for"] : ["添加缺点", "Add a point against"], text => ({ points: { add: [{ option: id, side, words: text }] } })) },
+        ]) })),
+        { id: "new", ...fresh("new", ["新选项，按回车添加", "New option, Enter to add"], text => ({ options: { add: [{ words: text }] } })) },
       ];
-      const chosen = choice.value, settling = deciding && chosen.length > 0, writes = owner && !frozen && (now ? draft : !outcome), empty = writes && !row.options.length && !settling;
+      const chosen = choice.value, settling = deciding && chosen.length > 0, writes = owner && !frozen && (now ? draft : !outcome), written = writes && !settling && (editing || !row.options.length);
       return [
         error.value && h(AlertBar, { text: error.value, tone: "crit", onDismiss: () => { error.value = null; } }),
         changed.value && deciding && h(AlertBar, { text: pair(decisionRefusals.reworded), onDismiss: () => { changed.value = false; } }),
-        (row.options.length > 0 || own.length > 0 || deciding) && h(Answers, {
-          label: pair(decisionFields.options), answers, several, chosen: deciding ? chosen : voting && writing.value ? [...several ? idsOf(stands) : [], OTHER] : idsOf(stands), ...voting ? { onPick: press } : deciding ? { onPick: choose } : {},
+        written ? h(Answers, { key: "written", label: pair(decisionFields.options), answers: inWriting(), chosen: [] }) : (row.options.length > 0 || own.length > 0 || deciding) && h(Answers, {
+          key: "answers", label: pair(decisionFields.options), answers, several, chosen: deciding ? chosen : voting && writing.value ? [...several ? idsOf(stands) : [], OTHER] : idsOf(stands), ...voting ? { onPick: press } : deciding ? { onPick: choose } : {},
         }),
         voting && writing.value && h(Native, { key: "own", mount: (element: HTMLElement, active: Life) => {
           const pressed = lastPress(element, active), label = stay.say({ zh: words.other[0], en: words.other[1] });
@@ -226,12 +223,8 @@ export const options = (context: Context, people: People, receipts: ProposalRead
         settling && chosen[0] === OTHER && h(PlainField, { key: "words", kind: "words", value: ownWords, label: words.other, keep: keep("own") }),
         (settling || carries) && follows.draw(row, settling && !row.again ? again : null, preparedBy && pair(people.name(stay.me, stay, preparedBy.agent))),
         (settling || carries && follows.changes) && settle(),
-        writes && !settling && [
-          editing.value && row.options.map(one => [change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against")]),
-          (editing.value || empty) && input("new", ["新选项，按回车添加", "New option, Enter to add"], text => ({ options: { add: [{ words: text }] } })),
-          (editing.value || empty) && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => { active.frame(() => screen.el.querySelector<HTMLElement>("input[data-first]")?.focus()); } }),
-          row.options.length > 0 && h(ActionRow, { label: pair(decisionFields.options) }, h(Button, { label: editing.value ? words.ready : words.edit, icon: editing.value ? "check" : "pencil", onPress: () => { editing.value = !editing.value; } })),
-        ],
+        /* Under a finger the keyboard covers half of what is there, so it comes only where there is nothing to read yet. */
+        written && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => { active.frame(() => { if (!row.options.length || screen.el.ownerDocument.defaultView?.matchMedia("(hover: hover)").matches) screen.el.querySelector<HTMLElement>("input[data-first]")?.focus(); }); } }),
       ];
     };
   });

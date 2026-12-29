@@ -47,10 +47,13 @@ export class BlankView extends View {
     return saved;
   }
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
-    const { blank, screen } = this, label = screen.say(this.nameOf(name));
+    const { blank, screen } = this, label = this.nameOf(name);
     return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
-      const both = { label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); } };
-      const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
+      const field = screen.writing(life).field(element, {
+        get label() { return screen.say(label); }, get hint() { return screen.say(hint ? pair(hint) : label); },
+        text: String(blank.values.peek()[name] ?? ""), onInput: () => { blank.change(name, field.text); },
+        ...(shape === "line" ? { shape, onSubmit: () => { this.#text?.focus(); } } : { shape }),
+      });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }
@@ -78,7 +81,7 @@ export class BlankView extends View {
   heading(): Child {
     if (this.otherAccount && this.#hasDraftContent) return sentence(pair(this.blank.data.creates!.name), {});
     const [name] = Object.entries(this.blank.data.fields).find(([, field]) => field.in === "title")!;
-    return this.typing(name, "line", this.source.data.fields[name]!.name);
+    return this.typing(name, "line", this.blank.data.creates!.asks);
   }
   tools(): readonly ToolbarAction[] { return []; }
   create(event: unknown): Promise<unknown> {
