@@ -21,7 +21,7 @@ const pair = ({ zh, en }: Name): Words => [zh, en];
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
 const words = {
   label: ["审阅状态", "Review status"], more: ["更多", "More"], undo: ["撤销", "Undo"], details: ["详情", "Details"], changes: ["有什么变化", "What changed"], link: ["复制链接", "Copy link"], linked: ["已复制链接", "Link copied"],
-  kept: ["之后又有改动，所以没有撤销。", "It has been changed since, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
+  kept: ["之后又有修改，所以未撤销。", "It changed after that, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
 } as const satisfies Record<string, Words>;
 /** Below this width the sentence has two lines, and only what is waited for stands beside it. */
 const NARROW_PX = 560;
