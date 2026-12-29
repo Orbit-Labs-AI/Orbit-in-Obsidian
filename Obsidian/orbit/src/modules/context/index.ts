@@ -1,5 +1,5 @@
 import { anchors } from "../../contracts/anchor.ts";
-import { contextModule, privacy } from "../../contracts/context.ts";
+import { contextModule, privacy, type Visibility } from "../../contracts/context.ts";
 import { noteMoments } from "../../contracts/docmodel.ts";
 import { fileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Item, type Key, type Point, type Words } from "../../kernel/index.ts";
@@ -37,18 +37,22 @@ export default implement(contextModule, async context => {
     };
   }
 
+  function scope(path: string): Visibility {
+    return registers()[0]?.code?.privacy(path, context) ?? "unknown";
+  }
   async function classified(key: Key, path?: string): Promise<boolean> {
-    let shared = false;
-    for (const item of classifiers()) {
+    const teamNote = !!path && context.workspace.kind === "team";
+    const checks = classifiers();
+    if (teamNote && !checks.length) return true;
+    for (const item of checks) {
       try {
         const visibility = await (item.code ?? await item.load()).classify(key, path);
-        if (visibility === "private") return true;
-        if (visibility === "shared") shared = true;
+        if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
       } catch {
         return true;
       }
     }
-    return !!path && !shared && context.workspace.kind === "team";
+    return false;
   }
 
   const standingDeps = {
@@ -67,7 +71,7 @@ export default implement(contextModule, async context => {
     },
     gives: {
       "context.pack": {
-        pack: (as, ask, limit, takes) => pack(context, as, ask, limit, classified, notesNow, takes),
+        pack: (as, ask, limit, takes) => pack(context, as, ask, limit, { classify: classified, scope }, notesNow, takes),
         isCurrent,
         check: (as, sources) => checkStanding(standingDeps, as, sources),
       },
