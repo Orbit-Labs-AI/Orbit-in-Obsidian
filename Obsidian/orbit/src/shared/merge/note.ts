@@ -11,15 +11,51 @@ function time(raw: string) {
   return isDay(d.slice(0, 10)) && /^(T[\d:.]+Z)?$/.test(d.slice(10)) ? Date.parse(d) : NaN
 }
 
-function items(raw = "") {
+function unquote(raw: string) {
+  const s = raw.trim()
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(s)
+      return typeof parsed === "string" ? parsed.trim() : null
+    } catch { return null }
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+    return /^'(?:[^']|'')*'$/.test(s) ? s.slice(1, -1).replaceAll("''", "'").trim() : null
+  }
+  return /["']/.test(s) ? null : s
+}
+
+function splitFlow(content: string) {
+  const parts: string[] = []
+  let start = 0, quote = ""
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i]!
+    if (quote) {
+      if (quote === '"' && ch === "\\") { i++; continue }
+      if (quote === "'" && ch === "'" && content[i + 1] === "'") { i++; continue }
+      if (ch === quote) quote = ""
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === ",") {
+      parts.push(content.slice(start, i))
+      start = i + 1
+    }
+  }
+  if (quote) return null
+  parts.push(content.slice(start))
+  return parts
+}
+
+function items(raw = "", quoted = false) {
   const v = value(raw)
-  if (/["']/.test(v)) return null
+  if (!quoted && /["']/.test(v)) return null
   const flow = v.startsWith("[") && v.endsWith("]")
   const content = flow ? v.slice(1, -1).trim() : v
   if (!content) return []
-  const parts = flow ? content.split(",") : content.startsWith("- ") ? content.slice(2).split(/\n[ \t]*- /) : [content]
-  const names = parts.map(p => p.trim())
-  return names.every(s => /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. /+-]*$/u.test(s)) ? names : null
+  const parts = flow ? (quoted ? splitFlow(content) : content.split(",")) : content.startsWith("- ") ? content.slice(2).split(/\n[ \t]*- /) : [content]
+  if (!parts) return null
+  const names = parts.map(p => quoted ? unquote(p) : p.trim())
+  return names.every((s): s is string => s !== null && /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. /+-]*$/u.test(s)) ? names : null
 }
 
 function union(base?: string, a?: string, b?: string) {
@@ -47,7 +83,7 @@ function page(s: string) {
   }
   if (cursor < props.body.to) fields.set("\n\n", s.slice(cursor, props.body.to - 1))
   const review = hasBanner && !(fields.has("orbit_reviewers") && value(fields.get("origin") ?? "") === "agent")
-    ? banner(s, tree, items(fields.get("Reviewer") ?? fields.get("orbit_reviewers"))) : undefined
+    ? banner(s, tree, items(fields.get("Reviewer") ?? fields.get("orbit_reviewers"), true)) : undefined
   return { fields, body: s.slice(props.to + 1), review, props, duplicate }
 }
 
