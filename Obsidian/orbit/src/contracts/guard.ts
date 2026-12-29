@@ -5,7 +5,7 @@ import {
 
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
-  version?: string; device?: string | null; byOrbit?: true;
+  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -87,6 +87,7 @@ export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: R
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
+  readonly limit: number;
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;

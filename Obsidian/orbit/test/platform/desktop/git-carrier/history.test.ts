@@ -18,10 +18,10 @@ test("one window owns a vault; the other cannot publish an undo", { tags: ["sync
   assert.deepEqual([await first.read("Plan.md"), await s.there("Plan.md")], ["one\n", "first"]);
   await first.stop();
   await second.now();
-  assert.equal(second.carrier.place("Plan.md")?.why, "restored");
+  assert.equal(await s.there("Plan.md"), "one");
 });
 
-test("Git restore and reset to the old checkout do not publish a rollback", { tags: ["sync.exact-commit"] }, async t => {
+test("Git restore and reset keep the last shared bytes", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A");
   await a.now();
   for (const verb of [["restore", "Plan.md"], ["reset", "--hard", "HEAD"]]) {
@@ -30,9 +30,41 @@ test("Git restore and reset to the old checkout do not publish a rollback", { ta
     await a.git(...verb);
     await a.now();
     assert.equal(await s.there("Plan.md"), verb[0]);
-    assert.equal(await a.read("Plan.md"), "one\n");
-    assert.equal(a.carrier.place("Plan.md")?.why, "restored");
+    assert.equal(await a.read("Plan.md"), verb[0]);
+    assert.equal(await a.git("status", "--porcelain"), "");
   }
+});
+
+test("discard removes only unshared work, not an incoming page", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.write("New.md", "peer");
+  await b.now();
+  await a.now();
+  assert.equal(await a.git("status", "--porcelain"), "");
+  await a.write("New.md", "unsent");
+  await a.git("reset", "--hard", "HEAD");
+  await a.git("clean", "-fd");
+  await a.now();
+  assert.equal(await a.read("New.md"), "peer");
+  assert.equal(await s.there("New.md"), "peer");
+});
+
+test("an unpushed commit shares its contents without its private history; staging is untouched", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A");
+  await a.now();
+  await a.write("Plan.md", "manual");
+  await a.git("commit", "-qam", "unpublished history");
+  const head = await a.git("rev-parse", "HEAD");
+  await a.write("Only.txt", "staged");
+  await a.git("add", "Only.txt");
+  const index = await a.git("write-tree");
+  await a.write("Only.txt", "worktree");
+  await a.now();
+  assert.deepEqual([await s.there("Plan.md"), await s.there("Only.txt")], ["manual", "worktree"]);
+  assert.equal(await a.git("rev-parse", "HEAD"), head);
+  assert.equal(await a.git("write-tree"), index);
+  assert.doesNotMatch(await s.at(s.server, "log", "--oneline", "main"), /unpublished history/);
 });
 
 test("a new exclusion in either copy never enters even the private snapshot", { tags: ["sync.skipped-files"] }, async t => {
@@ -74,7 +106,7 @@ test("a zero-filled canvas and a note stripped down to properties do not replace
   assert.equal(a.carrier.place("a.canvas")?.why, "emptied");
 });
 
-test("restoring an intermediate backup also keeps newer shared work", { tags: ["sync.exact-commit"] }, async t => {
+test("restoring one old version is an ordinary edit", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A");
   await a.now();
   for (const words of ["intermediate", "latest"]) {
@@ -85,9 +117,8 @@ test("restoring an intermediate backup also keeps newer shared work", { tags: ["
   await a.write("Plan.md", "intermediate");
   const again = await s.open("A");
   await again.now();
-  assert.equal(await s.there("Plan.md"), "latest");
+  assert.equal(await s.there("Plan.md"), "intermediate");
   assert.equal(await again.read("Plan.md"), "intermediate");
-  assert.equal(again.carrier.place("Plan.md")?.why, "restored");
 });
 
 test("a checkout after incoming bytes are prepared invalidates the landing", { tags: ["sync.exact-commit"] }, async t => {
