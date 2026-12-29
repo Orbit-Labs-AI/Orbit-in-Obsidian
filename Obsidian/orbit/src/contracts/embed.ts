@@ -157,8 +157,10 @@ export const embedModule = contract({
   operations: { getLink, listItems, listPlaces, openHere, openPicker, updateLink, updateTitles },
   points: [linkedKinds],
   gives: [
-    give(managedNotes, { id: "embed.notes", feature: "embed.read", data: {} }),
     give(noteMarks, { id: "embed.marks", feature: "embed.link", data: { order: 70 } }),
+    give(managedNotes, { id: "embed.notes", feature: "embed.read", data: {} }),
+    command(openHere, { needs: "note", icon: "square-arrow-out-up-right" }),
+    command(openPicker, { needs: "note", icon: "list-plus" }),
     give(lintRules, { id: "embed.rules", feature: "embed.titles", data: { rules: embedRules } }),
     give(detailParts, {
       id: "embed.where",
@@ -172,8 +174,6 @@ export const embedModule = contract({
         says: { one: { zh: "1 篇笔记提到它", en: "1 note names it" }, many: { zh: "{n} 篇笔记提到它", en: "{n} notes name it" } },
       },
     }),
-    command(openHere, { needs: "note", icon: "square-arrow-out-up-right" }),
-    command(openPicker, { needs: "note", icon: "list-plus" }),
   ],
   skill: {
     zh: "笔记里提到任务、决策或讨论时，用 embed.get 取它的 Markdown 照抄进去，不要自己抄标题和状态，它们会过时。读到一篇有很多条目的笔记时，用 embed.list 一次看完它们现在的状态。",
