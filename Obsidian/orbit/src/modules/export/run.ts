@@ -1,6 +1,6 @@
 import type { DesktopExportFiles, ExportHostAdapter, ExportNoteRef, PdfMultiMode } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
-import type { ExportOmission } from "./note.ts";
+import type { ExportOmission, NoteExportWays } from "./note.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
@@ -51,6 +51,7 @@ export interface ExportRunOutput {
 }
 
 export interface ExportRunDeps {
+  readonly orbit?: NoteExportWays["orbit"];
   readonly adapter: ExportHostAdapter;
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings">;
@@ -224,7 +225,7 @@ export async function runExportOperation(
     };
     checkAborted(signal, zh);
     progress("freeze");
-    const inspected = await inspectNotesForWord(group, adapter, wordAdapter, name);
+    const inspected = await inspectNotesForWord(group, adapter, wordAdapter, name, { orbit: deps.orbit });
     omissions.push(inspected.omissions);
     checkAborted(signal, zh);
 

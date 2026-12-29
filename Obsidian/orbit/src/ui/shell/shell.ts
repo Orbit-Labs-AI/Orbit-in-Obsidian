@@ -32,6 +32,7 @@ import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
+import { standing } from "./stands.ts";
 import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
@@ -318,9 +319,13 @@ export class Shell extends Component {
     this.#fences.set(declared, () => { for (const end of ends) end(); });
     owner.registerMarkdownCodeBlockProcessor(fence, guardBlock((text, place, context) => {
       const ending = new AbortController(), child = new MarkdownRenderChild(place);
+      const { app } = this.#plugin, ignored = app.metadataCache as unknown as { isUserIgnored?(path: string): boolean };
+      let path = context.sourcePath;
       child.register(() => ending.abort());
+      child.registerEvent(app.vault.on("rename", (file, old) => { if (old === path) path = file.path; }));
       context.addChild(child);
-      this.#stage(place, declared, { signal: ending.signal, input: undefined, density: "inline", title() {}, close() {}, draw: (code, screen, stay) => code(text, screen, stay) });
+      const stands = standing(place, context, { path: () => path, excluded: path => ignored.isUserIgnored?.(path) === true, orbit: () => this.#running, pressed: this.pressed });
+      this.#stage(place, declared, { signal: ending.signal, input: undefined, density: "inline", title() {}, close() {}, draw: (code, screen, stay) => code(text, { ...screen, stands }, stay) });
     }, error => {
       const orbit = this.#running;
       if (orbit) orbit.report(declared.what.id, error);

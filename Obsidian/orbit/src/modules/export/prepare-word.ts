@@ -17,19 +17,26 @@ export interface WordInspectionResult {
   readonly omissions: readonly ExportOmission[];
 }
 
+interface WordOptions {
+  readonly isLook?: boolean;
+  readonly orbit?: NoteExportWays["orbit"];
+}
+
 function buildNoteWays(
   note: ExportNoteRef,
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
   later?: Map<StillImageData, () => Promise<Still>>,
+  options?: WordOptions,
 ): NoteExportWays {
   return {
     path: note.path,
+    ...(options?.orbit ? { orbit: options.orbit } : {}),
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
-    note: async ref => {
-      const targetPath = adapter.resolveLink(ref.target, note.path);
+    note: async (ref, from) => {
+      const targetPath = adapter.resolveLink(ref.target, from);
       if (!targetPath) return null;
       const targetNote = adapter.getNoteByPath(targetPath);
       if (!targetNote) return null;
@@ -152,7 +159,7 @@ export async function inspectNotesForWord(
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
   title?: string,
-  options?: { readonly isLook?: boolean },
+  options?: WordOptions,
 ): Promise<WordInspectionResult> {
   const later = new Map<StillImageData, () => Promise<Still>>();
   const docs: StillDocument[] = [];
@@ -160,7 +167,7 @@ export async function inspectNotesForWord(
 
   for (const file of files) {
     const md = await adapter.readNoteMarkdown(file);
-    const ways = buildNoteWays(file, adapter, wordAdapter, options?.isLook ? later : undefined);
+    const ways = buildNoteWays(file, adapter, wordAdapter, options?.isLook ? later : undefined, options);
     const result = await fromNote(parse(md), ways);
     docs.push(result.doc);
     omissionLists.push(result.omissions);

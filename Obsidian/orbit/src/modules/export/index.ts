@@ -1,3 +1,6 @@
+import { getBlock } from "../../contracts/component.ts";
+import { parse } from "../../shared/markdown/parser.ts";
+import { fromNote } from "./note.ts";
 import { exportHost, exportMemory, exportModule, noNotes, rememberExport } from "../../contracts/export.ts";
 import { implement, Refusal, type Json } from "../../kernel/index.ts";
 import type { ExportHostAdapter } from "../../platform/export-adapter.ts";
@@ -17,6 +20,10 @@ export default implement(exportModule, async context => {
     write: async options => {
       try { await me.call(rememberExport, { options: options as unknown as Json }); } catch (error) { ui.host.report(error, ui.here); }
     },
+  }, async ({ file, at }) => {
+    const { out } = await me.call(getBlock, { file, at });
+    if (!out.markdown) return null;
+    return (await fromNote(parse(out.markdown))).doc.blocks;
   });
   context.defer(() => { module.stop(); host.runs(undefined); });
   let loaded = false, loading: Promise<void> | null = null;
