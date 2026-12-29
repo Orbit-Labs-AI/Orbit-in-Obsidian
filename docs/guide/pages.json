@@ -2444,9 +2444,10 @@
           ],
           "owns": [
             "identity.agents",
-            "alphaino.program"
+            "alphaino.program",
+            "agent.rules"
           ],
-          "says": "On which device each one runs, and which answers your other devices."
+          "says": "On which device each agent runs, which of your other devices may ask it to reply, and how to withdraw permission."
         },
         {
           "id": "may",
