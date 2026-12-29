@@ -1,4 +1,5 @@
 import { createElement } from "preact";
+import { ChartCursor } from "../../chart-cursor.ts";
 import { chartFrame } from "../../chart-frame.ts";
 import {
   binDateBars,
@@ -119,48 +120,8 @@ export const BarChart = component({
   },
 }, ui => {
   const frame = chartFrame(ui, 520);
-  const active = state<number | null>(null);
+  const cursor = new ChartCursor();
   const expanded = state(false);
-  let currentBars: readonly BarItem[] = [];
-
-  const pickAt = (index: number, list: readonly BarItem[] = currentBars) => {
-    const { onPick } = ui.props.peek();
-    const item = list[index];
-    if (item && onPick) onPick(item, index);
-  };
-
-  const startColIndex = (list: readonly BarItem[]) => {
-    if (!list.length) return null;
-    const { selected } = ui.props.peek();
-    if (selected) {
-      const found = list.findIndex(item => item.id === selected);
-      if (found >= 0) return found;
-    }
-    return 0;
-  };
-
-  const onColKey = (event: KeyboardEvent) => {
-    if (composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const { frozen } = ui.props.peek();
-    const count = currentBars.length;
-    if (frozen || count === 0) return;
-    const cur = active.peek() ?? startColIndex(currentBars) ?? 0;
-    let next: number | null = null;
-    if (event.key === "ArrowLeft") next = clamp(cur - 1, 0, count - 1);
-    else if (event.key === "ArrowRight") next = clamp(cur + 1, 0, count - 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = count - 1;
-    else if (event.key === "Enter") { event.preventDefault(); active.value = cur; pickAt(cur); return; }
-    else return;
-    event.preventDefault();
-    active.value = next;
-  };
-
-  const onColFocus = () => {
-    const { frozen } = ui.props.peek();
-    if (frozen || !currentBars.length) return;
-    if (active.peek() === null) active.value = startColIndex(currentBars);
-  };
 
   const onRowKey = (event: KeyboardEvent, index: number, visibleCount: number) => {
     if (composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -171,7 +132,7 @@ export const BarChart = component({
     else if (event.key === "End") next = visibleCount - 1;
     else return;
     event.preventDefault();
-    active.value = next;
+    cursor.move(next);
     const items = frame.root.current?.querySelectorAll<HTMLElement>("[data-bar-row]");
     items?.[next]?.focus();
   };
@@ -254,7 +215,6 @@ export const BarChart = component({
           }
         }
       }
-      currentBars = plotted;
 
       const n = plotted.length;
       const extents = plotted.map(itemExtents);
@@ -299,7 +259,7 @@ export const BarChart = component({
       const svgH = padTop + plotH + padBottom;
       const firstTickY = round1(padTop + plotH + Math.ceil(fontPx * 1.05) + 4);
 
-      const idx = active.value !== null && active.value < n ? active.value : null;
+      const idx = cursor.index(n);
       const shownItem = idx !== null ? plotted[idx] : null;
       const plottedTotal = plotted.reduce((sum, item) => sum + item.value, 0);
 
@@ -308,12 +268,6 @@ export const BarChart = component({
         if (rect.width <= 0) return 0;
         const localX = ((clientX - rect.left) / rect.width) * svgW;
         return clamp(Math.floor((localX - padLeft) / Math.max(0.5, band)), 0, n - 1);
-      };
-
-      const scrub = (event: PointerEvent) => {
-        if (frozen) return;
-        if (event.type === "pointermove" && event.pointerType !== "mouse" && event.buttons === 0 && event.pointerType !== "touch") return;
-        active.value = hitIndex(event.currentTarget as Element, event.clientX);
       };
 
       const shownShare = (item: BarItem): string | null => {
@@ -337,21 +291,11 @@ export const BarChart = component({
         createElement("div", {
           ...ui.at("plot", { scroll: needsScroll }),
           role: "img",
-          tabIndex: frozen ? undefined : 0,
           "aria-labelledby": ui.id("title"),
-          onKeyDown: onColKey,
-          onFocus: onColFocus,
-          onPointerMove: frozen ? undefined : scrub,
-          onPointerDown: frozen ? undefined : scrub,
-          onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") active.value = null; },
-          onBlur: frozen ? undefined : () => { active.value = null; },
-          onClick: frozen ? undefined : (event: MouseEvent) => {
-            const hit = event.detail > 0 ? hitIndex(event.currentTarget as Element, event.clientX) : (active.peek() ?? startColIndex(plotted));
-            if (hit !== null) {
-              active.value = hit;
-              if (onPick) pickAt(hit, plotted);
-            }
-          },
+          ...cursor.controls({
+            items: plotted, frozen, hit: hitIndex, pick: onPick,
+            start: () => selected ? Math.max(0, plotted.findIndex(item => item.id === selected)) : 0,
+          }),
         },
         createElement("svg", {
           ...ui.at("svg"),
@@ -429,8 +373,6 @@ export const BarChart = component({
                 class: "orbit-bar-chart-tick",
               }, tick.text))))),
       ];
-    } else {
-      currentBars = clean;
     }
 
     const renderHorizontal = () => {
@@ -493,7 +435,7 @@ export const BarChart = component({
                     ...ui.at("row-btn", { selected: isSelected }),
                     "data-bar-row": "",
                     "aria-pressed": isSelected ? "true" : undefined,
-                    onClick: () => pickAt(idx, clean),
+                    onClick: () => onPick?.(item, idx),
                     onKeyDown: (event: KeyboardEvent) => onRowKey(event, idx, shown.length),
                   }, ...content)
                 : createElement("div", {
