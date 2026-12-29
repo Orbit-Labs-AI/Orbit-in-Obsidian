@@ -1,5 +1,7 @@
 import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
@@ -51,6 +53,29 @@ interface Parts {
 const away = (error: unknown): never => {
   throw error instanceof GitError && error.kind === "not-repository" ? new GitError("offline") : error;
 };
+const insideVault = (path: string) => path.length > 0 && !path.includes("\\") && !path.includes("\0")
+  && !(process.platform === "win32" && path.includes(":"))
+  && path.split("/").every(part => part && part !== "." && part !== ".." && !/^\.git$/i.test(part))
+  && Buffer.from(path).toString() === path;
+async function soundPath(root: string, path: string): Promise<boolean> {
+  const parts = path.split("/");
+  try {
+    for (let at = 0; at < parts.length; at++) {
+      const current = join(root, ...parts.slice(0, at + 1));
+      const info = await lstat(current);
+      if (info.isSymbolicLink()) return false;
+      if (!info.isDirectory()) { if (at < parts.length - 1) return false; continue; }
+      const nested = await lstat(join(current, ".git")).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+      if (nested) return false;
+    }
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
 const foldPath = (path: string) => path.normalize("NFC").toLowerCase();
 function sharesCaseRename(from: string, to: string): boolean {
   if (foldPath(from) === foldPath(to)) return true;
@@ -87,6 +112,9 @@ export class Exchange {
 
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
+  readonly #wanted = new Set<string>();
+  #warming: Promise<void> | undefined;
+  #epoch = 0;
   #refresh = true;
   #generation = -1;
   #guard?: Guard;
@@ -119,9 +147,46 @@ export class Exchange {
 
   readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
 
-  invalidateRules() {
+  async ask(path: string, signal: AbortSignal): Promise<boolean | null> {
+    if (!insideVault(path) || !await soundPath(this.#is.repo.root, path)) return null;
+    if (this.#coverage.has(path)) return this.#coverage.get(path)!;
+    const epoch = this.#epoch;
+    const ignored = await ignoredPaths(this.#is, [path], this.#rules, signal).catch(() => null);
+    if (!ignored) return null;
+    const answer = ignored.has(path);
+    if (epoch === this.#epoch) this.#coverage.set(path, answer);
+    return answer;
+  }
+
+  warm(path: string, signal: AbortSignal): void {
+    if (this.#coverage.has(path) || !insideVault(path) || this.#wanted.has(path) || this.#wanted.size >= 5000) return;
+    this.#wanted.add(path);
+    this.#warming ??= this.#drain(signal).finally(() => { this.#warming = undefined; });
+  }
+
+  async #drain(signal: AbortSignal): Promise<void> {
+    while (this.#wanted.size && !signal.aborted) {
+      const paths = [...this.#wanted].splice(0, 500);
+      for (const path of paths) this.#wanted.delete(path);
+      const ready = (await Promise.all(paths.map(path => soundPath(this.#is.repo.root, path))))
+        .flatMap((ok, at) => ok ? [paths[at]!] : []);
+      if (!ready.length) continue;
+      const epoch = this.#epoch;
+      const ignored = await ignoredPaths(this.#is, ready, this.#rules, signal).catch(() => null);
+      if (!ignored) { this.#wanted.clear(); return; }
+      if (epoch === this.#epoch) for (const path of ready) this.#coverage.set(path, ignored.has(path));
+    }
+  }
+
+  #forget() {
+    this.#epoch++;
+    this.#wanted.clear();
     this.#coverage.clear();
     this.#refresh = true;
+  }
+
+  invalidateRules() {
+    this.#forget();
     this.#is.ignoresChanged();
   }
 
@@ -180,7 +245,7 @@ export class Exchange {
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
-        if (this.#started && !this.#refresh && policy !== folder.policy) this.invalidateRules();
+        if (policy !== folder.policy) { if (this.#started) this.invalidateRules(); else this.#forget(); }
         for (const [path, why] of folder.blocked) { this.#open.add(path); this.held.set(path, why); }
         if (copy.points.shared && copy.moves.dirty) await copy.save();
         await this.#ask(signal);
@@ -244,8 +309,10 @@ export class Exchange {
     const why = neverMoves(path);
     if (why === "excluded") return false;
     if (/(^|\/)\.gitignore$/.test(path)) {
-      if (this.#started && !this.#refresh) this.invalidateRules();
-      if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
+      if (oid !== (this.#rules.get(path) ?? null)) {
+        if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
+        if (this.#started) this.invalidateRules(); else this.#forget();
+      }
     }
     if (/(^|\/)\.gitattributes$/.test(path)) {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);

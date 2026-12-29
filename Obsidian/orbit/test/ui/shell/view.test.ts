@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { App, ViewState, WorkspaceLeaf } from "obsidian";
 import type { Setting, Stay } from "../../../src/kernel/index.ts";
 import type { Declared } from "../../../src/ui/shell/stage.ts";
+import type { Around } from "../../../src/ui/shell/view.ts";
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -11,12 +12,12 @@ registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
-    if (url === "orbit-test://view-obsidian") return { format: "module", shortCircuit: true, source: "export class ItemView {}\nexport const Keymap = {};\n" };
+    if (url === "orbit-test://view-obsidian") return { format: "module", shortCircuit: true, source: "export class ItemView { constructor(leaf) { this.leaf = leaf; this.app = leaf.app; this.contentEl = leaf.contentEl; } getState() { return {}; } async setState(state) { this.state = state; } }\nexport const Keymap = {};\n" };
     return next(url, context);
   },
 });
 
-const { substitute } = await import("../../../src/ui/shell/view.ts");
+const { substitute, viewOf } = await import("../../../src/ui/shell/view.ts");
 
 const settled = () => new Promise<void>(done => { setImmediate(done); });
 
@@ -73,4 +74,30 @@ test("a view that stands in for another ends both of its subscriptions when its 
   assert.deepEqual([itemShows.length, settingShows.length], [0, 0]);
   assert.deepEqual(calls, ["orbit-sample.side", "old-sample-list"]);
   assert.deepEqual([state, detached, errors], [{ type: "old-sample-list", active: false, state: { filter: "x" } }, false, []]);
+});
+test("activity.startup: a tab with Activity that was open when Obsidian closed is open again at the next start, with its filters", { tags: ["activity.startup"] }, async () => {
+  const { activityMain } = await import("../../../src/contracts/activity.ts");
+  const { Looks } = await import("../../../src/ui/shell/looks.ts");
+  const filters = { period: "week", who: ["me"] }, kept = new Map<string, unknown>(), inputs: unknown[] = [], looks: unknown[] = [];
+  const around = {
+    host: { clock: { now: () => 0 }, report: (error: unknown) => { throw error; } },
+    looks: new Looks({ read: (key: string) => kept.get(key) ?? null, write: (key: string, value: unknown) => { kept.set(key, value); } } as never),
+    stage: (_place: unknown, _declared: unknown, seat: { readonly input: unknown; draw(code: (screen: { readonly look?: unknown; keep(value: unknown): void }) => unknown, screen: object, stay: unknown): unknown }) => {
+      inputs.push(seat.input);
+      seat.draw(screen => { looks.push(screen.look); screen.keep({ filters: { period: "month" } }); }, {}, {});
+    },
+    places: () => ({ value: [] }),
+  } as unknown as Around;
+  type Opened = { onOpen(): Promise<void>; setState(state: unknown, result: unknown): Promise<void>; getState(): Record<string, unknown>; onClose(): Promise<void> };
+  const leaf = () => ({ id: "tab", app: { workspace: { requestSaveLayout() {} } }, contentEl: { ownerDocument: { hidden: false }, addClass() {} } });
+  const View = viewOf({ module: "activity", what: activityMain } as unknown as Declared, () => "zh", () => true, around) as unknown as new (leaf: unknown) => Opened;
+  const open = new View(leaf());
+  await open.setState({ input: filters }, {});
+  const saved = open.getState();
+  await open.onClose();
+  const again = new View(leaf());
+  await again.setState(saved, {});
+  assert.deepEqual([saved.input, typeof saved.look], [filters, "string"]);
+  assert.deepEqual(inputs, [filters, filters], "the new view gets the filters of the tab that was open");
+  assert.deepEqual(looks, [undefined, { filters: { period: "month" } }], "and what the page kept under its look");
 });
