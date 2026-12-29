@@ -280,7 +280,7 @@ export class Board {
     const now = this.now(item)
     if (now?.fate !== "here") return []
     return now.steps.filter(step => {
-      const call = step.act({ words: "", along: step.along?.whole ? step.along.items : [] })
+      const call = step.act({ words: "", along: step.along?.items ?? [] })
       return this.stay.may(call.by, call.input).yes
     })
   }

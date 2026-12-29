@@ -31,8 +31,6 @@ export type DialogSpec<V extends Values> = {
   /** What is stored. As a live value it also brings what others write while the dialog is open. */
   readonly start: V | Live<V>;
   readonly draw: (form: Form<V>) => Child;
-  /** The facts and the talk: beside the text where there is room, else below it. */
-  readonly aside?: (form: Form<V>) => Child;
   /** Drawn in the place of the title, for one that can be changed there. */
   readonly heading?: (form: Form<V>) => Child;
   /** Where it belongs: a path, above the title. */
@@ -312,7 +310,7 @@ class DialogWindow {
         return createElement(Dialog, {
           title, layer, place, width, news: top.news(), foot: top.foot(), heading: heading?.(top.form), path: path?.(top.form), tools: tools?.(top.form),
           back: below && { title: below.spec.title, onPress: () => { this.back(); } },
-          pages: pages.map(({ spec, form, returns }) => ({ key: spec.key, returns, body: spec.draw(form), ...spec.aside ? { aside: spec.aside(form) } : {} })),
+          pages: pages.map(({ spec, form, returns }) => ({ key: spec.key, returns, body: spec.draw(form) })),
         });
       },
       holds: go => this.#pages.peek().some(({ spec }) => spec.holds?.(go) === true),
