@@ -349,11 +349,24 @@
     inline-size: calc(100cqi - 2 * var(--orbit-page-side));
   }
 
+  .orbit-page[data-margin] > .orbit-page-body {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
+    gap: 24px 40px;
+  }
+
+  .orbit-page[data-margin] > .orbit-page-body > .orbit-page-main {
+    inline-size: auto;
+  }
+
   .orbit-page-foot {
     padding-inline: var(--orbit-page-side);
   }
 
   @container orbit (inline-size < 860px) {
+    .orbit-page[data-margin] > .orbit-page-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
     .orbit-page {
       --orbit-page-edge: 24px;
     }

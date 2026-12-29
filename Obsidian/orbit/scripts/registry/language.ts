@@ -54,6 +54,7 @@ const names: Readonly<Record<string, string>> = {
   Codex: "The coding assistant",
   Pi: "The assistant runtime",
   "Claude Code": "The terminal application",
+  "Assisted-by": "Git's trailer for the agent that helped with a commit",
   "GitHub Enterprise": "GitHub's enterprise product",
   "Git LFS": "Git's large file extension",
   "https://api.github.com": "The address of GitHub's public API",

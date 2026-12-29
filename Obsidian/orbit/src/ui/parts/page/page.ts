@@ -64,6 +64,8 @@ export const Page = component({
     find: s.optional(s.own<Find>()),
     more: s.optional(s.own<Lines>()),
     news: s.optional(s.slot()),
+    /** A list beside the one thing that somebody opened from it. */
+    margin: s.optional(s.slot()),
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
@@ -76,6 +78,7 @@ export const Page = component({
     long: ["正文很长，只有它滚动", "Long, and only the content scrolls"],
     narrow: ["窄处只留标题、搜索、更多和主操作", "In a narrow place title, search, More and the main act stay"],
     finding: ["搜索铺满一行", "Search over the whole line"],
+    margin: ["旁边还有一栏", "With a second column beside it"],
   },
 }, ui => {
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), bar = createRef<HTMLElement>(), second = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
@@ -257,9 +260,9 @@ export const Page = component({
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
     return [...lines, ...(typeof more === "function" ? more() : more)];
   });
-  return ({ title: name, beside, turns, views, counts, act, find, more, wide, news, foot, children }) => {
+  return ({ title: name, beside, turns, views, counts, act, find, more, wide, news, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length), all = tools(), searched = find?.value.value.trim();
-    return createElement("section", { ...ui.at(undefined, { wide }), ref: root, "aria-labelledby": ui.id("title") },
+    return createElement("section", { ...ui.at(undefined, { wide, margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
         createElement("div", { ...ui.at("bar"), ref: bar }, createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
@@ -280,7 +283,7 @@ export const Page = component({
           createElement("div", ui.at("counts"),
             searched && createElement("div", ui.at("searched"), createElement(FilterChip, { label: [searched, searched], onRemove: () => { find!.value.value = ""; } })), counts)),
         news && createElement("div", ui.at("news"), news)),
-      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children)),
+      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children), margin && createElement("aside", ui.at("margin"), margin)),
       foot && createElement("div", ui.at("foot"), foot));
   };
 });
