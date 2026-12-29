@@ -34,7 +34,7 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names): readon
   for (const pick of [...picks, ...lapsed]) {
     const choice = choiceOf(pick.value);
     if (choice?.target.to !== "agent") continue;
-    const key = addressKey(choice.target), had = all.get(key), how = asked.has(key) ? "asked" : had?.how === "lost" || dropped.includes(pick) ? "lost" : "named";
+    const key = addressKey(choice.target), had = all.get(key), how = had?.how === "lost" || dropped.includes(pick) ? "lost" : asked.has(key) ? "asked" : "named";
     const wish = asked.get(key), sent = wish ? { target: choice.target, wish, ask: true } : had?.choice.ask ? had.choice : choice;
     all.set(key, { agent: choice.target, how, choice: sent, picks: [...had?.picks ?? [], pick] });
   }

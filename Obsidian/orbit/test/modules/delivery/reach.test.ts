@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { agentModule, BUILT_IN, drivers, requests, type Handoff, type Why } from "../../../src/contracts/agent.ts";
+import { agentModule, BUILT_IN, drivers, receiveRequest, requests, type Handoff, type Why } from "../../../src/contracts/agent.ts";
 import { answering, type Answering } from "../../../src/contracts/answer.ts";
-import { below, commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
+import { below, commentModule, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, send, status, stop } from "../../../src/contracts/delivery.ts";
 import { triggers, type TriggerCode } from "../../../src/contracts/editor.ts";
-import { getIdentity, identityModule, identitySeed, thisDevice, trustDevice, unlinkRecords, updateAgent, type ThisDevice } from "../../../src/contracts/identity.ts";
+import { getIdentity, identityModule, identityReads, identitySeed, thisDevice, trustDevice, unlinkRecords, updateAgent, type IdentityReads, type ThisDevice } from "../../../src/contracts/identity.ts";
 import { asking, asks, digestOf, mentionModule, sendings, TRIGGER, type Asker, type RequestKey } from "../../../src/contracts/mention.ts";
+import { workers } from "../../../src/contracts/services.ts";
+import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { contract, give, implement, offer, Orbit, type Module, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { verify } from "../../../src/modules/delivery/proof.ts";
 import { startOn } from "../../../src/modules/comment/window/sending.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { device } from "../../../src/platform/host/device.ts";
@@ -18,6 +21,7 @@ import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 import { inlay, screens, state, type Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Program } from "../agent/bench.ts";
+import { Lab } from "../alphaino/lab.ts";
 
 const agent = BUILT_IN;
 const text = "@Alice/AlphainO please check this table", note = "file:table";
@@ -34,7 +38,10 @@ class Mac {
   orbit!: Orbit;
   host!: ThisDevice;
   answers!: Answering;
+  identity!: IdentityReads;
   ui?: ReturnType<typeof domHost>;
+  worker?: Lab;
+  tasks = false;
   kind: "team" | "solo" = "team";
   constructor(name: string, seed: number) {
     this.person = name;
@@ -61,12 +68,17 @@ class Mac {
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of || front && of === mentionModule),
-      { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: target => target === note ? "shared" : "private" }) }) }, sample,
+      ...this.tasks ? modules.filter(({ of }) => ["detail", "editor", "project", "task"].includes(of.id)) : [],
+      { of: commentModule, load: async () => ({ default: createCommentModule({
+        privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
+      }) }) },
+      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule) : [sample],
     ], { workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
-      services: [...front ? [offer(screens, front)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.person + " Mac", called: this.person, form: "computer" })] });
+      services: [...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.person + " Mac", called: this.person, form: "computer" })] });
     await this.orbit.caughtUp();
     await this.orbit.me.call(getIdentity, {});
     this.orbit.me.items(answering, ([item]) => { if (item?.code) this.answers = item.code; });
+    this.orbit.me.items(identityReads, ([item]) => { if (item?.code) this.identity = item.code; });
     this.orbit.me.live(comments, {}, () => {});
     await this.rest();
   }
@@ -107,9 +119,10 @@ class Mac {
   }
 }
 
-async function pair(t: TestContext, ui?: ReturnType<typeof domHost>) {
+async function pair(t: TestContext, ui?: ReturnType<typeof domHost>, worker?: Lab) {
   const bob = new Mac("Bob", 1), alice = new Mac("Alice", 2);
   if (ui) bob.ui = ui;
+  if (worker) { alice.worker = worker; alice.tasks = bob.tasks = true; t.after(() => worker.workers.dispose()); }
   for (const mac of [bob, alice]) { await mac.open(); t.after(() => mac.orbit.close()); }
   await alice.press(updateAgent, { name: "AlphainO", agent, answers: true });
   await bob.copy(alice); await alice.copy(bob);
@@ -159,6 +172,47 @@ test("a damaged file then a whole request before the comment and a second copy s
   await alice.copy(bob); await alice.copy(bob);
   assert.equal(alice.program.runs.length, 1);
   assert.equal((await alice.state(request)).state, "answered");
+});
+
+test("a driver returning the expected reply key cannot earn an answered receipt without the actual agent reply", { tags: ["delivery.proof", "delivery.reach"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  alice.program.work = async handoff => {
+    await handoff.publish(async () => commentOf(handoff.request + "/reply"));
+    return null;
+  };
+  const { request } = await bob.send(alice);
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(request)).state, "refused");
+  assert.equal((await bob.state(request)).events.at(-1)?.why, "not-placed");
+});
+
+test("a signature for a different purpose, an altered address and a forged agent admission give no authority", { tags: ["delivery.proof", "agent.rules"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { ask, until } = bob.ask(alice);
+  await assert.rejects(async () => alice.orbit.me.call(receiveRequest, { ask, until }), { code: "not-trusted" });
+  await bob.send(alice);
+  const [signed] = [...bob.orbit.me.all(letters)];
+  assert.ok(signed);
+  assert.equal((await verify(alice.identity, signed))?.state, "sent");
+  assert.equal(await verify(alice.identity, await bob.host.sign("identity", signed.line)), null);
+  assert.equal(await verify(alice.identity, { ...signed, line: signed.line.replace(alice.address.key, bob.address.key) }), null);
+  assert.equal(await verify(alice.identity, await bob.host.sign("delivery", "null")), null);
+  assert.equal(await verify(alice.identity, await bob.host.sign("delivery", signed.line.replace('"sent"', '"answered"'))), null);
+  assert.equal(alice.program.runs.length, 0);
+});
+
+test("the final receipt arriving before the earlier two never moves back to working", { tags: ["delivery.reach", "delivery.once"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  await alice.copy(bob);
+  for (const name of ["answered", "started", "arrived"]) {
+    await bob.copy(alice, line => line.includes(letters.id) && line.includes(name));
+    assert.equal((await bob.state(request)).state, "answered");
+  }
+  assert.equal((await bob.state(request)).events.length, 4);
 });
 
 test("without Alice’s rule a request waits, then one yes only covers that question", { tags: ["delivery.check", "agent.rules"] }, async t => {
@@ -374,6 +428,7 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   assert.match(line.textContent!, /shared discussion/);
   assert.match(line.textContent!, /Alice.*account/);
   const shown = asker.terms();
+  assert.equal([...bob.orbit.me.all(letters)].length, 0);
   await alice.press(updateAgent, { agent, name: "Alice’s helper" });
   await bob.copy(alice); await redraw();
   assert.ok("failed" in await write(shown), "a changed agent name cannot be accepted with the earlier terms");
@@ -392,6 +447,51 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   assert.equal([...bob.orbit.me.all(letters)].length, 1);
   assert.equal([...bob.orbit.me.all(sendings)].length, 0);
   assert.deepEqual(ui.errors.map(String), []);
+  const conflict = { ...pick, id: "second", from: name.length + 1, to: name.length * 2 + 1,
+    value: JSON.stringify({ ...JSON.parse(pick.value), wish: { model: null, thinking: null, at: bob.address } }) };
+  const picks = [pick, conflict], changes: string[] = [];
+  const other = ui.win.document.createElement("div");
+  ui.win.document.body.append(other);
+  list.strip!(picks, other, id => { changes.push(id); }, { text: name + " " + name, picks, lapsed: [] });
+  await redraw();
+  assert.deepEqual(changes, [], "two different devices must not be silently collapsed into one");
+});
+
+for (const withdraw of [false, true]) test("the real worker answers a shared task reply unless the owner's rule changes in the last wait: " + withdraw, { tags: ["delivery.proof", "agent.rules", "alphaino.program"] }, async t => {
+  const lab = new Lab();
+  const { alice, bob } = await pair(t, undefined, lab);
+  await alice.permit(bob);
+  const task = (await bob.press(createTask, { title: "Check table totals" })).tasks[0]!;
+  const { thread } = await bob.press(createComment, { on: { item: task }, text: "Check the monthly totals." });
+  const input = bob.ask(alice);
+  const anchor = { ...input.ask.about[0], on: { to: "item", item: thread } } as const;
+  const changed = { ...input.ask, about: [input.ask.about[0], anchor, { ...anchor, on: { to: "item", item: task } }] as const };
+  const ask = { ...changed, digest: digestOf(changed) };
+  const { plan } = await bob.orbit.me.call(send, { ...input, ask }, { dry: true });
+  await bob.press(replyTo, { comment: commentOf("sending"), thread, text, names: ask.names });
+  await bob.press(send, { ...input, ask }, plan?.seal);
+  if (withdraw) lab.door.between = () => alice.orbit.me.call(allow, { agent, key: bob.address.key, allow: false }, { press: alice.orbit.press() });
+  await alice.copy(bob);
+  for (let step = 0; step < 80; step++) {
+    const answer = await alice.state(ask.request);
+    if (answer.state === "answered" || answer.state === "refused") break;
+    alice.clock.advance(10);
+    await new Promise(resolve => setImmediate(resolve));
+    await alice.rest();
+  }
+  const result = await alice.state(ask.request);
+  assert.equal(result.state, withdraw ? "refused" : "answered", JSON.stringify({ events: result.events, worker: lab.heard }));
+  assert.ok(lab.door.asked > 0);
+  assert.equal(lab.door.sent.length, withdraw ? 0 : 1);
+  await bob.copy(alice);
+  const answer = bob.orbit.me.get(comments, commentOf(ask.request + "/reply"));
+  if (withdraw) assert.equal(answer?.comment, undefined);
+  else {
+    assert.match(lab.door.sent[0]!.event.body, /Check the monthly totals/);
+    assert.equal(answer?.thread, thread);
+    assert.equal(answer?.after, commentOf("sending"));
+    assert.equal(answer?.$.made.by?.agent?.id, agent);
+  }
 });
 
 test("an interrupted run is not launched again, even if its receipt has not crossed yet", { tags: ["delivery.catch-up", "delivery.once"] }, async t => {

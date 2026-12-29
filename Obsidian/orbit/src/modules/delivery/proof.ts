@@ -3,7 +3,7 @@ import { comments, threads, threadOf, type CommentKey } from "../../contracts/co
 import { choices, evidence, letter, type Letter, type Route } from "../../contracts/delivery.ts";
 import type { IdentityReads, Signed } from "../../contracts/identity.ts";
 import { aboutOf, asked, canonical, isWhole, type Ask, type Handle, type RequestKey } from "../../contracts/mention.ts";
-import { digest, type Key, type Look, type Tx } from "../../kernel/index.ts";
+import { digest, type Key, type Look, type Rec, type Tx } from "../../kernel/index.ts";
 
 type Reader = Pick<Look, "get" | "all">;
 export const same = (a: Route, b: Route) => canonical(a) === canonical(b);
@@ -35,10 +35,11 @@ const handle = (item: Key): Handle => ({
 export function restore(look: Reader, { comment, request, from, to, digest, picked }: Route): Ask | "changed" | null {
   const row = look.get(comments, comment);
   if (!row) return null;
+  if (row.$.open.some(issue => issue.is === "incomplete")) return null;
   const { made } = row.$;
   if (!row.thread || row.$.private || row.$.open.length || made.by?.agent || made.by?.person !== from.person || made.device !== from.device) return "changed";
   const thread = look.get(threads, row.thread);
-  if (!thread) return null;
+  if (!thread || thread.$.open.some(issue => issue.is === "incomplete")) return null;
   if (thread.$.private || thread.$.open.length || thread.resolved) return "changed";
   const here: [Handle, ...Handle[]] = [handle(comment)];
   if (row.thread !== threadOf(comment)) here.push(handle(row.thread));
@@ -68,15 +69,18 @@ export async function verify(identity: IdentityReads, signed: Signed): Promise<L
   const { state, route: { to, from } } = message;
   const issuer = state === "sent" || state === "stop-requested" ? from : to;
   if (state !== "stop-requested" && (issuer.device !== message.device || issuer.key !== message.key || state === "sent" && issuer.person !== message.by.person)) return null;
+  if (!identity.isHere(to) && !identity.isHere(from) && !identity.owner(from.key)?.mine) return null;
   const checked = await identity.verify("delivery", signed);
   if (!checked.ok || checked.agent !== null || checked.person !== identity.owner(issuer.key)?.person) return null;
-  if (!identity.isHere(to) && !identity.isHere(from) && !identity.owner(from.key)?.mine) return null;
   return message;
 }
 
 const order = ["sent", "arrived", "stop-requested", "started", "refused", "answered"];
 export function history(look: Reader, request: RequestKey, device: string): Letter[] {
-  const all = Array.from(look.all(evidence), row => row.letter).filter(item => item.route.request === request);
+  return eventsOf(look.all(evidence), request, device);
+}
+export function eventsOf(records: Iterable<Rec<typeof evidence>>, request: RequestKey, device: string): Letter[] {
+  const all = Array.from(records, row => row.letter).filter(item => item.route.request === request);
   const sent = all.filter(item => item.state === "sent");
   const origin = sent.find(item => item.device === device) ?? sent.find(item => item.route.to.device === device) ?? sent[0];
   if (!origin) return [];

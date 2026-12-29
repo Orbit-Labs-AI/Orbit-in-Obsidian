@@ -1,4 +1,4 @@
-import { agentModule, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
+import { agentModule, BUILT_IN, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
 import { comments } from "../../contracts/comment.ts";
 import { deliveryModule, evidence, send } from "../../contracts/delivery.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
@@ -56,7 +56,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     return [...local, ...reads.places().filter(place => place.mine || context.workspace.kind === "team").map((place): AgentRow => {
       const { agent, person, device } = place;
       const owner = reads.byline({ by: { person }, device }).name || place.on;
-      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, name: owner + "/" + place.name, can: true };
+      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, name: owner + "/" + place.name, can: agent === BUILT_IN };
     })];
   });
   const names = derived(() => {

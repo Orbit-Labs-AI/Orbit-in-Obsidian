@@ -72,6 +72,15 @@ export default implement(deliveryModule, context => {
     return ask && ask !== "changed" ? null : "changed";
   };
 
+  const answered = (route: Route, row: RequestRow) => {
+    const expected = commentOf(route.request + "/reply");
+    if (row.state !== "answered" || row.answer !== expected) return false;
+    const answer = context.get(comments, expected), made = answer?.$.made, agent = made?.by?.agent;
+    return !!answer?.thread && !answer.$.private && !answer.$.open.length && answer.after === route.comment
+      && answer.thread === context.get(comments, route.comment)?.thread && made?.device === route.to.device
+      && made.by?.person === context.me && agent?.id === route.to.agent && agent.session === row.run;
+  };
+
   const process = async (caller: Speaker, sent: Letter) => {
     const { route } = sent, { request, to, until } = route;
     if (!identity || !identity.isHere(to)) return;
@@ -97,7 +106,7 @@ export default implement(deliveryModule, context => {
     if (row?.from?.letter === idOf(sent)) {
       await receipt("started", null, row.$.made.at);
       if (isActive(row.state)) return;
-      if (row.state === "answered" && row.answer === commentOf(request + "/reply")) await receipt("answered", null, row.$.last.at);
+      if (answered(route, row)) await receipt("answered", null, row.$.last.at);
       else await receipt("refused", row.state === "stopped" ? "stopped" : valid(route) ?? row.why ?? "not-placed");
       return;
     }
