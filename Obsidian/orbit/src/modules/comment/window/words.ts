@@ -31,6 +31,7 @@ export const words = {
   deleted: ["这段讨论已删除", "This thread was deleted"],
   copy: both(labels.copy),
   copied: ["已复制", "Copied"],
+  moreActions: ["更多操作", "More actions"],
   deleteComment: ["删除评论", "Delete comment"],
   deleteThread: ["删除整段讨论", "Delete thread"],
   restore: ["恢复", "Restore"],

@@ -7,8 +7,8 @@ import type { Asker } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, confirm, derived, fill,
-  h, inlay, mount, state, toast,
+  ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, UnfoldingAction, asWritten, confirm,
+  derived, fill, h, inlay, menu, mount, state, toast,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorOf, samePerson, writtenAt } from "../../../shared/author.ts";
@@ -383,17 +383,24 @@ function windowOf(
       endActions.push(h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) }));
     }
     if (canDeleteThread) {
-      endActions.push(h(Button, {
-        key: "delete-thread",
-        icon: "trash-2",
-        label: words.deleteThread,
-        tone: "danger",
-        onPress: confirm({
-          title: confirmTitle,
-          says: words.deleteSays,
-          act: { label: words.deleteThread, onPress: () => doDeleteThread(row) },
-          tone: "danger",
-        }),
+      endActions.push(h(UnfoldingAction, {
+        key: "thread-more",
+        icon: "ellipsis",
+        words: "icon",
+        toward: "start",
+        label: words.moreActions,
+        onPress: menu([{
+          id: "delete-thread",
+          icon: "trash-2",
+          label: words.deleteThread,
+          section: "danger",
+          onPress: confirm({
+            title: confirmTitle,
+            says: words.deleteSays,
+            act: { label: words.deleteThread, onPress: () => doDeleteThread(row) },
+            tone: "danger",
+          }),
+        }], { label: words.moreActions }),
       }));
     }
     return [

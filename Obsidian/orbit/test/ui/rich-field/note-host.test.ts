@@ -602,7 +602,7 @@ test("moving the same file keeps the waiting name, and reusing its old path does
   const host = createNoteHost();
   host.activate({ triggers: () => [trigger], noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false });
   const pane = new NotePaneHarness("@Ada ", host.extension);
-  const file = (pane.state.field(editorInfoField) as unknown as { file: { path: string } }).file;
+  const file = (pane.state.field(editorInfoField as never) as unknown as { file: { path: string } }).file;
   pane.dispatch({ effects: addPicks.of([ada]) });
   file.path = "Folder/Moved.md";
   pane.dispatch({ changes: { from: 5, insert: "x" } });
