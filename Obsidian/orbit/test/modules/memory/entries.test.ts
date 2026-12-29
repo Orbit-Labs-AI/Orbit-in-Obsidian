@@ -4,7 +4,7 @@ import { createEntry, entries, forgetEntries, forgotten, memoryLimits, mergeEntr
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
 import type { Day } from "../../../src/kernel/index.ts";
 import * as days from "../../../src/shared/day.ts";
-import { desk, memory, refused } from "./fixture.ts";
+import { asking, desk, memory, refused } from "./fixture.ts";
 
 const localDay = (at: number) => days.localDay(at) as Day, addDays = (day: Day, count: number) => days.addDays(day, count) as Day;
 const lin = { text: "Lin is away until 4 January.", about: ["people/Lin"], until: "2027-01-04" as Day, sources: [{ at: "comment:c1", title: "Comment on Harbour plan", words: "I'm away until the 4th" }] };
@@ -148,8 +148,9 @@ test("renaming a dimension or a name in it changes every entry, joins it with on
 });
 
 test("an agent names its source with the exact words, keeps at most 5 with one answer and 20 in a day, and never writes again what was taken back or forgotten", { tags: ["memory.write"] }, async () => {
-  const first = await desk({ of: [memory] }), { world, agent, row, undo } = first;
-  const from = (n: number | string) => ({ text: `Fact ${n}.`, sources: [{ at: "comment:c" + n, title: "Comment", words: "fact " + n }] });
+  const first = await desk({ of: [memory, asking] }), { world, agent, row, undo } = first;
+  const source = await first.write({ text: "Witness", details: [...Array.from({ length: memoryLimits.day }, (_, i) => i + 1), "x", "y"].map(n => "fact " + n).join("; ") });
+  const from = (n: number | string) => ({ text: `Fact ${n}.`, sources: [{ at: source, title: "Witness", words: "fact " + n }] });
   await assert.rejects(agent("run:1")(createEntry, { text: "Lin is quick." }), refused("no-source"));
   await assert.rejects(agent("run:1")(createEntry, { text: "Lin is quick.", sources: [{ at: "comment:c1", title: "Comment" }] }), refused("no-source"));
   const made = await agent("run:1")(createEntry, from(1));
@@ -177,29 +178,30 @@ test("an agent names its source with the exact words, keeps at most 5 with one a
 });
 
 test("a comment that is read again in another answer brings nothing back that was corrected, has ended or was merged; one answer may take two facts from one sentence", { tags: ["memory.write", "memory.correct"] }, async () => {
-  const { agent, correct, replace, merge, write, words, me, close } = await desk();
-  const from = (text: string, said: string, at = "comment:c1") => ({ text, sources: [{ at, title: "Comment", words: said }] }), first = agent("run:1"), next = agent("run:2");
+  const { agent, correct, replace, merge, write, words, me, close } = await desk({ of: [memory, asking] });
+  const quote = await write("away until the 4th, Ben covers. I lead Atlas. I reply at once.");
+  const from = (text: string, said: string) => ({ text, sources: [{ at: quote, title: "Comment", words: said }] }), first = agent("run:1"), next = agent("run:2");
   const until = (await first(createEntry, from("Lin is away until 4 January.", "away until the 4th, Ben covers"))).out.entry, covers = (await first(createEntry, from("Ben covers for Lin.", "away until the 4th, Ben covers"))).out;
   assert.equal(covers.already, false);
   await correct(until, { text: "Lin is away until 5 January." });
   assert.deepEqual((await next(createEntry, from("Lin is away until 4 January.", "away until the 4th, Ben covers"))).out, { entry: until, already: true });
-  const leads = (await first(createEntry, from("Lin leads Atlas.", "I lead Atlas", "comment:c2"))).out.entry;
+  const leads = (await first(createEntry, from("Lin leads Atlas.", "I lead Atlas"))).out.entry;
   await replace(leads, { text: "Ann leads Atlas.", since: "2026-12-01" });
-  assert.deepEqual((await next(createEntry, from("Lin leads Atlas.", "I lead Atlas", "comment:c2"))).out, { entry: leads, already: true });
+  assert.deepEqual((await next(createEntry, from("Lin leads Atlas.", "I lead Atlas"))).out, { entry: leads, already: true });
   const kept = await write("Lin is quick."), gone = await write("Lin answers at once.");
   await merge([kept, gone], { text: "Lin is quick and answers by phone." });
-  assert.deepEqual((await next(createEntry, from("lin answers AT ONCE.", "at once", "comment:c3"))).out, { entry: kept, already: true });
+  assert.deepEqual((await next(createEntry, from("lin answers AT ONCE.", "at once"))).out, { entry: kept, already: true });
   assert.equal(await write("Lin answers at once."), kept);
-  assert.deepEqual([(await words()).length, [...me.all(entries)].length], [4, 5]);
+  assert.deepEqual([(await words()).length, [...me.all(entries)].length], [5, 6]);
   await close();
 });
 
 test("an agent changes a person's words only after it has seen them, and may follow a change with its source", { tags: ["memory.correct", "memory.now"] }, async () => {
-  const { agent, write, revision, row, close } = await desk(), entry = await write("Lin leads Atlas.");
+  const { agent, write, revision, row, close } = await desk({ of: [memory, asking] }), entry = await write("Lin leads Atlas.");
   await assert.rejects(agent()(updateEntry, { entry, set: { text: "Ann leads Atlas." } }), refused("unseen"));
   await agent()(updateEntry, { entry, set: { text: "Lin leads Atlas and Harbour." } }, { expect: revision(entry) });
   await assert.rejects(agent()(replaceEntry, { entry, text: "Ann leads both." }, { expect: revision(entry) }), refused("no-source"));
-  const { out } = await agent()(replaceEntry, { entry, text: "Ann leads both.", sources: [{ at: "decision:d1", title: "Who leads", words: "Ann" }] }, { expect: revision(entry) });
+  const { out } = await agent("run:1")(replaceEntry, { entry, text: "Ann leads both.", sources: [{ at: await write("Ann now leads"), title: "Who leads", words: "Ann" }] }, { expect: revision(entry) });
   assert.deepEqual([row(out.entry)!.replaces, row(out.entry)!.$.private], [[entry], true]);
   await close();
 });

@@ -197,7 +197,7 @@ export const drivers = point<DriverData, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
-export const desk = point<Record<never, never>, { readonly session: string }>({
+export const desk = point<Record<never, never>, { readonly session: string; askedByOwner(by: By): boolean }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 

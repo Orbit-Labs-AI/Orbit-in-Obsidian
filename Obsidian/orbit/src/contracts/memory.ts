@@ -456,12 +456,12 @@ export const memoryModule = contract({
   when: { workspace: "solo" }, needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns],
   collections: [entries, forgotten, looks],
   operations: { checkForget, confirmEntries, createEntry, forgetEntries, getEntry, listEntries, listFitting, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, updateEntry },
-  settings: [goesAlong, mostAlong],
+  settings: [goesAlong, remembersItself, mostAlong],
   gives: [give(beside, { id: "memory.along", feature: "memory.along", data: {} })],
   labels: dimensions,
   skill: {
-    zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。",
-    en: "When an answer touches a person, a project or an earlier arrangement, first see with memory.list-subjects what is remembered and look it up with memory.list, so that the person needn't say things twice. An entry that has ended only tells the past; where look is true, check its source first; where more is true, read it whole with memory.get before you change its details.",
+    zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.create 记下，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话，再在回答里接着说正事。事情变了用 memory.replace，原来记错了用 memory.update。不要记猜测、一时的状态、健康和家庭等私事，也不要记密码；本人撤销过的不再记。",
+    en: "When an answer touches a person, a project or an earlier arrangement, first see with memory.list-subjects what is remembered and look it up with memory.list, so that the person needn't say things twice. An entry that has ended only tells the past; where look is true, check its source first; where more is true, read it whole with memory.get before you change its details. When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), keep it with memory.create: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words; then go on with the answer. If the matter has changed use memory.replace, and if it was wrong from the start memory.update. Never keep guesses, passing states, private matters such as health or family, or passwords, nor again what the person took back.",
   },
 });
 
@@ -480,11 +480,4 @@ export const toBuild = {
     ],
   },
   team: { operations: { endCopy, lendEntries, shareEntry, unshareEntry } },
-  byItself: {
-    settings: [remembersItself],
-    skill: {
-      zh: "本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.create 记下，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话，再在回答里接着说正事。事情变了用 memory.replace，原来记错了用 memory.update。不要记猜测、一时的状态、健康和家庭等私事，也不要记密码；本人撤销过的不再记。",
-      en: "When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), keep it with memory.create: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words; then go on with the answer. If the matter has changed use memory.replace, and if it was wrong from the start memory.update. Never keep guesses, passing states, private matters such as health or family, or passwords, nor again what the person took back.",
-    },
-  },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;

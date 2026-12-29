@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
+import { desk as activeDesk } from "../../../src/contracts/agent.ts";
 import {
   createEntry, entries, getEntry, listEntries, listSubjects, memoryModule, mergeEntries, renameSubject, replaceEntry, updateEntry, type MemoryKey,
 } from "../../../src/contracts/memory.ts";
-import { contract, implement, operation, Refusal, shape, undo, writes, type Caller, type Day, type Language, type Module, type Of, type Operation, type Options, type Setup, type Values } from "../../../src/kernel/index.ts";
+import { contract, give, implement, operation, Refusal, shape, undo, writes, type Caller, type Day, type Language, type Module, type Of, type Operation, type Options, type Setup, type Values } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 export const memory: Module = { of: memoryModule, load: () => import("../../../src/modules/memory/index.ts") };
+const agentDesk = contract({
+  id: "agent", name: { zh: "提问", en: "Questions" }, points: [activeDesk],
+  gives: [give(activeDesk, { id: "agent.here", feature: "agent.progress", data: {} })],
+});
+export const asking: Module = { of: agentDesk, load: async () => ({ default: implement(agentDesk, context => ({
+  gives: { "agent.here": { session: "window", askedByOwner: by => by.person === context.me && !!by.agent?.session?.startsWith("run:") } },
+})) }) };
 export const around = modules.filter(({ of }) => ["access", "detail", "editor", "project"].includes(of.id));
 
 /** Puts many entries into the log in one act, as an earlier life of the module would have left them. */
@@ -24,6 +32,7 @@ class Reader extends Device {
 }
 export async function desk({ world = new World(24), of = [memory], language = "en", device = Object.assign(new Reader(world, [...around, ...of], "ada"), { language }) }: { readonly world?: World; readonly of?: readonly Module[]; readonly language?: Language; readonly device?: Device } = {}) {
   const orbit = await device.open(), { me } = orbit;
+  if (device.modules.includes(asking)) await world.finish(orbit.part("agent").start());
   await world.finish(orbit.part("memory").start());
   const as = (who: Caller) => <I, O, P>(operation: Operation<I, O, P>, input: NoInfer<I>, options: Options = {}) => world.finish(who.call(operation, input, options));
   const call = as(me), agent = (session?: string) => as(orbit.as({ person: device.person, agent: { id: "alphaino", ...(session && { session }) } }, "agent"));

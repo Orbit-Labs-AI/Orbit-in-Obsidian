@@ -17,6 +17,7 @@ type Write = Parameters<Handoff["publish"]>[0];
 /** `planned`: when the terms were shown that the press agreed to. */
 interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms }
 interface Run {
+  readonly ownerAsked: boolean;
   readonly request: RequestKey;
   readonly run: RunKey;
   readonly driver: string | undefined;
@@ -30,6 +31,11 @@ interface Run {
 
 export class Runs {
   readonly session: string;
+  askedByOwner({ person, agent }: By): boolean {
+    const live = this.#live;
+    return person === this.#context.me && agent?.id === BUILT_IN && !!live && live.run === agent.session &&
+      live.ownerAsked && !live.ended && !live.stop.signal.aborted;
+  }
   readonly #context: Context;
   readonly #previews = new Map<string, { readonly run: RunKey; readonly terms: Terms }>();
   readonly #asked = new Map<RunKey, Asked>();
@@ -143,7 +149,7 @@ export class Runs {
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {
     const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
-    const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
+    const live: Run = this.#live = { request, run, ownerAsked: asked?.ask.asker === this.#context.me, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal]);
     work.after(LONGEST, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));

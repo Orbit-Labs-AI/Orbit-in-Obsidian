@@ -4,7 +4,7 @@ import { createEntry, entries, getEntry, listEntries, listSubjects, mergeEntries
 import { createProject } from "../../../src/contracts/project.ts";
 import type { Of } from "../../../src/kernel/index.ts";
 import { assertLocalBudget } from "../../kit/timing.ts";
-import { desk, filling, memory, refused } from "./fixture.ts";
+import { asking, desk, filling, memory, refused } from "./fixture.ts";
 
 test("a short form is never enough to replace details that it doesn't show, not with a current revision either; everything else can be changed and the details stay", { tags: ["memory.correct"] }, async () => {
   const { agent, call, correct, list, read, revision, write, close } = await desk();
@@ -102,13 +102,14 @@ test("what memory is about is listed with names a person reads in his language: 
 });
 
 test("one entry is read whole: its details, who wrote it, where it comes from, what held before and what was made from it", { tags: ["memory.look-up"] }, async () => {
-  const { agent, call, read, replace, write, close } = await desk();
+  const { agent, call, read, replace, write, close } = await desk({ of: [memory, asking] });
   const old = await write({ text: "Lin leads.", about: ["people/Lin"], details: "Since spring." }), now = (await replace(old, { text: "Ann leads.", since: "2027-01-01" })).entry;
   const summary = await write({ text: "Who leads.", sources: [{ at: now, title: "Ann leads." }] }), whole = await read(old);
   assert.deepEqual([whole.details, whole.by, whole.agent, whole.shared, whole.next, whole.after, whole.until, whole.holds], ["Since spring.", "Me", false, false, [now], [], "2026-12-31", true]);
   assert.deepEqual([(await read(now)).before.map(({ entry, more }) => [entry, more]), (await read(now)).after, (await read(now)).holds], [[[old, true]], [summary], false]);
-  const own = await read((await agent("run:1")(createEntry, { text: "Ben prints.", sources: [{ at: "comment:c1", title: "Comment", words: "I print" }] })).out.entry);
-  assert.deepEqual([own.by, own.agent, own.sources], ["AlphainO", true, [{ at: "comment:c1", title: "Comment", words: "I print", state: "unchecked" }]]);
+  const quoted = await write("I print");
+  const own = await read((await agent("run:1")(createEntry, { text: "Ben prints.", sources: [{ at: quoted, title: "Comment", words: "I print" }] })).out.entry);
+  assert.deepEqual([own.by, own.agent, own.sources], ["AlphainO", true, [{ at: quoted, title: "Comment", words: "I print", state: "same" }]]);
   await assert.rejects(call(getEntry, { entry: "memory:gone" }), refused("missing"));
   await close();
 });

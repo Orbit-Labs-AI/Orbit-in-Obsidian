@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkForget, forgetEntries, forgotten, listFitting, type MemoryKey } from "../../../src/contracts/memory.ts";
-import { desk, refused } from "./fixture.ts";
+import { checkForget, createEntry, forgetEntries, forgotten, listFitting, type MemoryKey } from "../../../src/contracts/memory.ts";
+import { asking, desk, memory, refused } from "./fixture.ts";
+
+test("automatic memory requires the current owner's request and verbatim words the caller can still read", { tags: ["memory.by-itself"] }, async () => {
+  const { agent, write, read, close } = await desk({ of: [asking, memory] });
+  try {
+    const at = await write("I prefer tea."), input = (words: string) => ({ text: "Tea", sources: [{ at, title: "Drinks", words }] });
+    await assert.rejects(agent("other")(createEntry, input("tea")), refused("not-asked"));
+    await assert.rejects(agent("run:1")(createEntry, input("coffee")), refused("not-there"));
+    const made = (await agent("run:1")(createEntry, input("tea"))).out;
+    assert.ok((await read(made.entry)).agent);
+  } finally { await close(); }
+});
 
 test("forget follows summaries transitively through a merge and a cycle, rejects new dependants and supports Undo", { tags: ["memory.forget"] }, async () => {
   const { call, write, merge, correct, row, revision, orbit, undo, me, close } = await desk();

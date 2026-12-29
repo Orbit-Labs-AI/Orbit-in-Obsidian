@@ -23,15 +23,11 @@ function checkSecret({ text = "", details = "", about = [], sources = [] }: Kept
 function checkVersions({ $ }: Memory, fields?: readonly string[]): void {
   if ($.open.some(one => one.is === "other-value" && (!fields || fields.includes(one.field.split("/", 1)[0]!)))) refuse("two-versions");
 }
-/** An agent says where it has a new entry from, with the words that stand there. */
-function checkSourced({ by }: Tx, sources: readonly Source[]): void {
-  if (by.agent && (!sources.length || sources.some(one => !one.words?.trim()))) refuse("no-source");
-}
 export const tracesOf = (text: string, sources: readonly SourceKept[]): string[] => [traceOf(text), ...sources.flatMap(({ at, words }) => words ? [traceOf(words, at)] : [])];
 const earliest = (days: readonly (Day | null)[]): Day | null => days.reduce((a, b) => !a || b && b < a ? b : a, null);
 const latest = (days: readonly (Day | null)[]): Day | null => days.reduce((a, b) => !a || !b ? null : b > a ? b : a);
 
-async function checkUndo({ do: changes }: Act, eye: Eye) {
+export async function checkUndo({ do: changes }: Act, eye: Eye) {
   for (const { in: of, id } of changes) if (of === entries.id && eye.fate(entries, id as MemoryKey) === "unknown") throw missing();
 }
 
@@ -96,7 +92,6 @@ export function entryWrites(context: Context, check: CheckSources) {
       checkSecret({ text: words, details, about, sources });
       if (shared && tx.by.agent) refuse("own-act");
       if (shared && context.workspace.kind === "solo") refuse("alone");
-      checkSourced(tx, sources);
       const there = sameThere(tx, words, !shared, { since, until }) ?? takenBefore(tx, sources);
       if (there) return { entry: there.key, already: true };
       checkTaken(tx, words, sources);
@@ -136,7 +131,6 @@ export function entryWrites(context: Context, check: CheckSources) {
       if (until && until < since) refuse("backwards");
       if (row.since && row.since > last) refuse("not-before");
       checkSecret({ text: words, details, about, sources });
-      checkSourced(tx, sources);
       const isPrivate = row.$.private, subjects = about && new Subjects(tx.visible, context.me), resolved = about?.map(one => subjects!.resolve(one));
       // An entry that says so already can take in where it comes from, but no other details and no other end.
       const there = details === undefined && until === undefined ? sameThere(tx, words, isPrivate, { since }) : undefined;
