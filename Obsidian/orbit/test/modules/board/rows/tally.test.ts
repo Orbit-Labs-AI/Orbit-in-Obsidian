@@ -73,7 +73,7 @@ const tasks: Task[] = [
   { id: "t10", status: "todo", project: "extra", assignees: ["carol"], overdue: true },
 ]
 
-test("tally chip counts agree with boardRows across open, done limits, search, and ref filters", () => {
+test("tally chip counts agree with boardRows across open, done limits, search, and ref filters", { tags: ["board.filter"] }, () => {
   const chipFilters: Record<string, Readonly<Record<string, Filter>>> = {
     overdue: { overdue: [true] },
     accept: { status: ["in-review"], acceptor: [{ ref: "me" }] },
@@ -110,7 +110,7 @@ test("tally chip counts agree with boardRows across open, done limits, search, a
   assert.deepEqual(tally(tasks, source, { done: 1 }, { chips: { book: { project: ["book"] }, away: { archived: [true] } } }).chips, { book: 3, away: 1 })
 })
 
-test("tally field values report open and overdue in field order, deduplicating multi-values and ignoring only own field filter", () => {
+test("tally field values report open and overdue in field order, deduplicating multi-values and ignoring only own field filter", { tags: ["board.filter"] }, () => {
   const result = tally(tasks, source, {}, { fields: ["project", "assignees", "status", "missing"] })
   assert.deepEqual(result.values.project, [
     { value: "book", label: "Book", open: 2, overdue: 1 },

@@ -53,6 +53,23 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until((a: TaskKey, b: TaskKey) => detail.get(a)?.title === "First twice" && detail.get(b)?.title === "Second!", a!, b!);
   }));
 
+  test("with nothing at its right side it opens as wide as the dialog for a new task; moving it sizes nothing, and a width that a person has set stays", t => use(t, async ({ screen, make, open, until }) => {
+    const [alone] = await make({ title: "Alone" }), [waits] = await make({ title: "Waits", prerequisites: [alone] }), wide = () => screen.run(() => Math.round(document.querySelector(".orbit-dialog")!.getBoundingClientRect().width));
+    const shown = async (item: TaskKey) => { await open(item); await until(() => getComputedStyle(document.querySelector(".orbit-dialog")!).visibility === "visible"); await screen.rest(250); const now = await wide(); return now; };
+    const close = async () => { await screen.key("Escape"); await until(() => !document.querySelector(".orbit-dialog")); };
+    const byKeys = async (...keys: string[]) => { await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-move button")!.focus(); }); for (const key of keys) await screen.key(key); await screen.rest(60); };
+    const [last] = await make({ title: "Alone as well" });
+    strictEqual(await shown(last!), 640);
+    await byKeys("ArrowRight", "ArrowDown");
+    await close();
+    strictEqual(await shown(waits!), 920);
+    await byKeys("Shift+ArrowLeft");
+    const his = await wide();
+    ok(his < 920 && his > 640);
+    await close();
+    strictEqual(await shown(last!), his);
+  }));
+
   test("a press beside it and Escape close it, and fifty times over nothing is left", t => use(t, async ({ screen, make, open, until }) => {
     const [a] = await make({ title: "First", description: "Words", subtasks: [{ title: "Part" }] });
     await open(a!);
@@ -84,7 +101,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until((all: TaskKey[]) => all.every(key => detail.get(key)?.status === "done"), [book!, one!, two!]);
   }));
 
-  test("a new task is written, put into a new project by its name and created with the keyboard; a subtask is typed and stands there", t => use(t, async ({ screen, open, press, until }) => {
+  test("a new task is written, put into a new project by its name and created with the keyboard; a subtask is typed and stands there", { tags: ["detail.subtasks"] }, t => use(t, async ({ screen, open, press, until }) => {
     await screen.run(async () => { await detail.openNew(); });
     await until(() => document.activeElement?.closest(".orbit-dialog-title") !== null);
     await screen.type("Order the labels");

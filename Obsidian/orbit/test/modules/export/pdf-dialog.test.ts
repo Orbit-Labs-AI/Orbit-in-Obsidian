@@ -69,7 +69,7 @@ describe("exporting from the PDF dialog", () => {
     }
   });
 
-  it("counts a page range against the paper chosen right before Export", async () => {
+  it("counts a page range against the paper chosen right before Export", { tags: ["export.pdf-dialog"] }, async () => {
     const app = await dialogApp();
     try {
       app.dialog.setRange("2-");
@@ -83,7 +83,7 @@ describe("exporting from the PDF dialog", () => {
     }
   });
 
-  it("exports in the theme chosen while a preview was still rendering", async () => {
+  it("exports in the theme chosen while a preview was still rendering", { tags: ["export.pdf-dialog"] }, async () => {
     const printing = createGate<void>();
     const building = createGate<void>();
     const chosen = createGate<string | null>();
@@ -140,7 +140,7 @@ describe("exporting from the PDF dialog", () => {
     }
   });
 
-  it("syncs custom width across Custom and Single modes, clamps out-of-range input, and fills scale slider track", async () => {
+  it("syncs custom width across Custom and Single modes, clamps out-of-range input, and fills scale slider track", { tags: ["export.pdf-paper"] }, async () => {
     const app = await dialogApp(["Set/One.md"], { settings: { scale: 115 } });
     try {
       const slider = app.root.querySelector('input[type="range"]') as HTMLInputElement;
@@ -162,7 +162,7 @@ describe("exporting from the PDF dialog", () => {
     }
   });
 
-  it("hides page range in separate mode, stops after current note on cancel, and reports partial failures", async () => {
+  it("hides page range in separate mode, stops after current note on cancel, and reports partial failures", { tags: ["export.pdf-batch"] }, async () => {
     const app = await dialogApp(["Set/One.md", "Set/Two.md"]);
     try {
       app.dialog.setRange("2-3");

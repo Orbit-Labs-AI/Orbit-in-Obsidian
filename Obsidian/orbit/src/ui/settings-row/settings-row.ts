@@ -1,8 +1,9 @@
 import { createElement, createRef } from "preact";
-import { component, state, type Child } from "../component.ts";
+import { component, type Child } from "../component.ts";
 import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
+import type { Keep } from "../draft.ts";
 import { composing } from "../layers.ts";
 import type { From } from "../press.ts";
 import { s } from "../schema.ts";
@@ -92,6 +93,9 @@ export const SettingListEditor = component({
     max: s.preset(s.number({ min: 1 }), 100),
     /** The most characters that one entry may have. */
     length: s.preset(s.number({ min: 1 }), 200),
+    /** The new entry. It belongs to the list and not to its slip, so that an entry which was refused is there when the slip opens again. */
+    entry: s.bound(s.text()),
+    keep: s.optional(s.own<Keep>()),
     /** Answers whether it was taken. */
     onAdd: s.own<(entry: string) => Promise<boolean>>(),
     onRemove: s.act<[at: number]>(),
@@ -109,7 +113,7 @@ export const SettingListEditor = component({
   keys: [{ press: "Enter", does: ["添加这一条，可以接着写下一条", "Adds the entry; the next can follow"] }],
   states: { rest: ["平时，焦点在新条目上", "At rest, with the focus on a new entry"], full: ["已满，不能再添加", "Full, nothing more can be added"] },
 }, ui => {
-  const box = createRef<HTMLDivElement>(), stored = state("");
+  const box = createRef<HTMLDivElement>();
   const field = () => box.current?.querySelector<HTMLElement>("[data-first]");
   const check = (raw: string): Words | undefined => {
     const { items, length } = ui.props.peek(), entry = raw.trim();
@@ -124,13 +128,14 @@ export const SettingListEditor = component({
     ui.props.peek().onRemove(at);
     (ui.ground.win.peek().matchMedia("(hover: none)").matches ? box.current : field())?.focus({ preventScroll: true });
   };
-  return ({ label, items, max }) => {
+  return ({ label, items, max, entry, keep }) => {
     const full = items.length >= max;
     return createElement("div", { ...ui.at(), ref: box, tabIndex: -1 },
       createElement("div", ui.at("add"),
         createElement(PlainField, {
           label,
-          value: stored,
+          value: entry,
+          ...keep && { keep },
           kind: "literal",
           place: "slip",
           placeholder: ui.words("entry"),

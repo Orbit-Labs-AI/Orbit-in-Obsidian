@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChangeSet, Text } from "@codemirror/state";
 import { pickStands } from "../../../src/ui/rich-field/picks.ts";
-import { diffHunks, mergePicks, remapPicks } from "../../../src/ui/rich-field/remap.ts";
+import { diffHunks, mergePicks, remapAllPicks, remapPicks } from "../../../src/ui/rich-field/remap.ts";
 import type { Picked } from "../../../src/ui/rich-field/types.ts";
 import { standInMergeThree } from "./test-standins.ts";
 
@@ -70,12 +70,28 @@ test("remapPicks keeps picks across edits on both sides and drops picks whose bo
 
   const prefixedEmail = "hello foo@AlphainO world";
   assert.equal(remapPicks(before, prefixedEmail, [pick]).length, 0);
+  const prefixedAll = remapAllPicks(before, prefixedEmail, [pick]);
+  assert.equal(prefixedAll.picks.length, 0);
+  assert.equal(prefixedAll.lapsed.length, 1);
+  assert.equal(prefixedEmail.slice(prefixedAll.lapsed[0]!.from, prefixedAll.lapsed[0]!.to), "@AlphainO");
+
+  const escaped = "hello \\@AlphainO world";
+  const escapedAll = remapAllPicks(before, escaped, [pick]);
+  assert.equal(escapedAll.picks.length, 0);
+  assert.equal(escapedAll.lapsed.length, 1);
+  assert.equal(escaped.slice(escapedAll.lapsed[0]!.from, escapedAll.lapsed[0]!.to), "@AlphainO");
 
   const suffixed = "hello @AlphainOx world";
   assert.equal(remapPicks(before, suffixed, [pick]).length, 0);
+  const suffixedAll = remapAllPicks(before, suffixed, [pick]);
+  assert.equal(suffixedAll.picks.length, 0);
+  assert.equal(suffixedAll.lapsed.length, 1);
 
   const mutatedInterior = "hello @AlphaXino world";
   assert.equal(remapPicks(before, mutatedInterior, [pick]).length, 0);
+  const mutatedAll = remapAllPicks(before, mutatedInterior, [pick]);
+  assert.equal(mutatedAll.picks.length, 0);
+  assert.equal(mutatedAll.lapsed.length, 0);
 });
 
 test("remapPicks preserves both sides across fallback newline concatenation", () => {
