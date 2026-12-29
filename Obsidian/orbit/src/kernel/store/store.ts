@@ -1378,14 +1378,8 @@ export class Store {
     const loaded: AnyCollection[] = [];
     try {
       for (const of of this.#schemas.values()) if (of.teamRight && !this.has(of)) { await this.load(of); loaded.push(of); }
-      return this.teamRights.signed();
+      return this.teamRights.acts();
     } finally { for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id)); }
-  }
-  /** The highest shared act of each run that another device has written, as far as it is here. */
-  heldFrom(device: string): Record<string, number> {
-    const held = new Map<string, number>();
-    for (const [name, { holds }] of this.log.files) if (name.startsWith("log/" + device + "/")) for (const [writer, , to] of holds.runs()) held.set(writer, Math.max(held.get(writer) ?? 0, to));
-    return Object.fromEntries([...held].sort(([a], [b]) => a < b ? -1 : 1));
   }
 
   #publish(table: Table): void {

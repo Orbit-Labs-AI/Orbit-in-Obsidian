@@ -59,7 +59,7 @@ const steps: [string, () => Promise<void>][] = [
     await closed();
   }],
   ["one press adds the first automation from the ready example, and the dialog says who answers and who pays", async () => {
-    await below("add", "Add the first one");
+    await below("add", "Add");
     await hand.until("the terms", shows, "paid by “Google”");
     await hand.picture("1-dialog");
     await hand.clickOn(".orbit-dialog .cm-content");

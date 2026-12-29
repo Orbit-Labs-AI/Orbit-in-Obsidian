@@ -55,7 +55,7 @@ Agents can privately remember useful details as they answer; you can see and und
 
 ### Memories with one question (`memory.most-along`)
 
-More of them say more, cost more and distract more.
+Sets how many memories may go along with one question. More of them give more context and cost more.
 
 | Property | Value |
 | --- | --- |

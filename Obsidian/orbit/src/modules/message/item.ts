@@ -226,9 +226,6 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           return;
         }
         const lines: Line[] = [];
-        if (row.to.some(one => one.to === "agent" || one.to === "agents-of")) {
-          lines.push({ words: nameOfWords(words.readOnlyHint) });
-        }
         if (row.asWritten && !row.asWritten.sure) {
           lines.push({ tone: "warn", words: nameOfWords(words.oldUnsureLine) });
         }

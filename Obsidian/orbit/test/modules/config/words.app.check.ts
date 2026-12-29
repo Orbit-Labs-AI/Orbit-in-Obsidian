@@ -6,13 +6,19 @@ import { Touch } from "../../e2e/touch.ts";
 const session = await openOrbitApp({ name: "unsent-words", deadlineMs: 200_000 });
 const hand = new Touch(session);
 const field = ".orbit-popover input.orbit-plain-field-input, .orbit-dialog input.orbit-text-field-input, .orbit-dialog .orbit-plain-field input[data-first], .orbit-dialog .orbit-writing-field [contenteditable][data-first]";
-const read = () => hand.run(selector => {
-  const found = document.querySelector<HTMLElement>(selector);
+const pick = `(selector => {
+  const visible = one => one.getClientRects().length > 0;
+  const marked = [...document.querySelectorAll("[data-field-check]")].find(visible);
+  if (marked) return marked.matches("input, textarea, [contenteditable='true']") ? marked : marked.querySelector("input.orbit-plain-field-input");
+  return [...document.querySelectorAll(selector)].filter(visible).at(-1) ?? null;
+})`;
+const read = () => hand.run((selector: string, pickSource: string) => {
+  const found = (0, eval)(`(${pickSource})`)(selector) as HTMLElement | null;
   if (!found?.isContentEditable) return (found as HTMLInputElement | null)?.value;
   const shown = found.cloneNode(true) as HTMLElement;
   for (const hint of shown.querySelectorAll(".cm-placeholder")) hint.remove();
   return shown.innerText.replace(/[\u200b\n]/g, "");
-}, field);
+}, field, pick);
 const places = ["dialog", "decision", "list", "setting"] as const;
 type Place = typeof places[number];
 const open = async (place: Place) => {
@@ -27,26 +33,31 @@ const open = async (place: Place) => {
     } else {
       app.setting.open();
       const tab = app.setting.pluginTabs.find((tab: any) => tab.id === "orbit");
-      const filePage = tab.getSettingDefinitions().flatMap((group: any) => group.items).find((item: any) => item.id === "files");
-      const advanced = filePage?.items.some((group: any) => group.items.some((item: any) => item.id === "files.advanced"));
-      const filePath = advanced ? ["files", "files.advanced"] : ["files"];
-      app.setting.openPagePath("orbit", place === "list" ? filePath : ["general"], true);
+      app.setting.openPagePath("orbit", place === "list" ? ["files"] : ["general"], true);
     }
   }, place);
+  if (place === "list") await hand.run(() => {
+    const tab = (window as any).app.setting.pluginTabs.find((tab: any) => tab.id === "orbit");
+    const fold = tab?.renderedItems.flatMap((group: any) => group.children ?? []).find((row: any) => row.def.id === "files.advanced")?.settingEl.querySelector("button.orbit-setting-fold") as HTMLElement | null;
+    if (fold && fold.getAttribute("aria-expanded") !== "true") fold.click();
+  });
   if (place === "setting" || place === "list") {
     const id = place === "setting" ? "layout.text-width-default" : "document.excluded-folders";
     await hand.until(id, id => {
       const tab = (window as any).app.setting.pluginTabs.find((tab: any) => tab.id === "orbit");
       const row = tab?.renderedItems.flatMap((group: any) => group.children ?? []).find((row: any) => row.def.id === id);
-      const word = row?.settingEl.querySelector(".orbit-editable-word");
-      if (!word?.getClientRects().length) return false;
-      word.dataset.fieldCheck = "";
-      word.scrollIntoView({ block: "center" });
+      const control = row?.settingEl.querySelector(id === "layout.text-width-default" ? "input.orbit-plain-field-input" : ".orbit-setting-row-control") as HTMLElement | null;
+      if (!control?.getClientRects().length) return false;
+      document.querySelectorAll("[data-field-check]").forEach(one => one.removeAttribute("data-field-check"));
+      control.dataset.fieldCheck = "";
+      control.scrollIntoView({ block: "center" });
       return true;
     }, id);
-    await hand.tap("[data-field-check]");
-  }
-  await hand.until(place, selector => !!document.querySelector(selector)?.getClientRects().length, field);
+  } else await hand.run(() => { document.querySelectorAll("[data-field-check]").forEach(one => one.removeAttribute("data-field-check")); });
+  await hand.until(place, selector => {
+    const visible = (one: Element) => one.getClientRects().length > 0;
+    return [...document.querySelectorAll<HTMLElement>(selector)].some(visible) || [...document.querySelectorAll<HTMLElement>("[data-field-check]")].some(marked => visible(marked) && (marked.matches("input, textarea, [contenteditable='true']") || Boolean(marked.querySelector("input.orbit-plain-field-input"))));
+  }, field);
   await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 };
 
@@ -56,7 +67,11 @@ for (const age of [0, 50, 300]) for (const place of places) {
     await hand.run(() => { (window as any).app.setting.close(); });
     await open(place);
     const summary = () => hand.run(async place => {
-      if (place === "setting" || place === "list") return document.querySelector<HTMLElement>("[data-field-check]")?.innerText;
+      if (place === "setting") {
+        const at = document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="layout.text-width-status"]');
+        return at ? at.getAttribute("aria-label") || at.innerText : null;
+      }
+      if (place === "list") return document.querySelector<HTMLElement>("[data-field-check]")?.innerText;
       if (place === "decision") {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
         return JSON.stringify((await orbit.me.call(orbit.named("decision.list"), {})).out.decisions[0].options);
@@ -65,11 +80,11 @@ for (const age of [0, 50, 300]) for (const place of places) {
     }, place);
     const stored = await summary();
     const before = await read(), typed = place === "setting" ? String(900 + age) : age === 300 ? "候鸟手册-" + place : place + "-" + age;
-    await hand.run(selector => {
-      const input = document.querySelector<HTMLElement>(selector)!;
+    await hand.run((selector: string, pickSource: string) => {
+      const input = (0, eval)(`(${pickSource})`)(selector) as HTMLElement;
       input.focus();
       if (input.isContentEditable) getSelection()!.selectAllChildren(input); else (input as HTMLInputElement).select();
-    }, field);
+    }, field, pick);
     if (age === 300 && place !== "setting") {
       await session.host.cdp!.send("Input.imeSetComposition", { text: typed, selectionStart: typed.length, selectionEnd: typed.length });
     } else await hand.type(typed);

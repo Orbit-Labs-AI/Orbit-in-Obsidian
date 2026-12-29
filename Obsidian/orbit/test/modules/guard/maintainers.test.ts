@@ -1159,7 +1159,7 @@ test("a maintainer who replaces her Mac and removes the old one keeps the folder
     return { annMaintains: api.maintains("ann"), maintained, bobMayEdit: may.yes || may.code };
   };
   const before = look();
-  const seen = { acts: { oldmac: 7 }, sums: [] };
+  const seen = { acts: "oldmac:7-7", sums: [] };
   put(rules.remove(list, me, oldMac.key!, undefined, seen));
 
   await world.finish(orbit.still());
@@ -1167,5 +1167,5 @@ test("a maintainer who replaces her Mac and removes the old one keeps the folder
   deepStrictEqual(after, before);
   strictEqual(api.maintained({ ...wrote, act: "oldmac.8", n: 8 }), null, "what the removed Mac writes afterwards has no author");
   const unnamed = new Map(list).set(oldMac.key!, { ...list.get(oldMac.key!)!, until: null });
-  strictEqual(rules.author(unnamed, me, wrote), "ann", "a removal by an older Orbit names nothing and takes nothing away here");
+  strictEqual(rules.author(unnamed, me, wrote), null, "a removal by an older Orbit names nothing, so nothing of that Mac counts until she confirms it");
 });

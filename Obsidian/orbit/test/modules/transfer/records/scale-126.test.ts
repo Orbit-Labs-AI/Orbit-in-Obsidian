@@ -61,7 +61,7 @@ class MemoryVault implements Files {
 }
 
 const neededModules = modules.filter(({ of }) =>
-  ["transfer", "sync", "guard", "document", "docmodel", "task", "project", "anchor", "detail", "editor", "access"].includes(of.id),
+  ["transfer", "sync", "guard", "document", "docmodel", "task", "project", "anchor", "detail", "editor", "access", "identity"].includes(of.id),
 );
 
 test("core-126: transfer.start migrates 10,000 real legacy tasks across 15,001 notes, yields to the scheduler, and returns every task via listTasks", { tags: ["transfer.import-task-list", "task.legacy-records", "task.query"] }, async t => {
@@ -174,6 +174,7 @@ test("core-126: transfer.start migrates 10,000 real legacy tasks across 15,001 n
   const migrateMs = performance.now() - startMs;
 
   assert.equal(migrated.whole, true);
+  assert.equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
   assert.equal(noteReads, NOTE_COUNT);
   assert.ok(frameYields > 0, `expected scheduler frame yields during migration, saw ${frameYields}`);
 

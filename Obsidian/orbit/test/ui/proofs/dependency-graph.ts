@@ -74,7 +74,8 @@ const sound = (width: number, language: Language): Proof => ({ name: `at ${width
       for (const id of looks) { await choose(screen, id); assert.deepEqual(await faults(screen), [], `${goal}, ${id ?? "nothing"} chosen, text ${size}`); }
     }
     await open(screen, width, { crowd: 74 });
-    for (const id of [null, "C-18", "C-60"]) { await choose(screen, id); assert.deepEqual(await faults(screen), [], `37 steps, ${id ?? "nothing"} chosen, text ${size}`); }
+    for (const id of [null, "C-18", "C-60"]) { await choose(screen, id); assert.deepEqual(await faults(screen), [], `37 steps, ${id ?? "nothing"} chosen, text ${size}`);
+}
   }
 } });
 
@@ -87,9 +88,13 @@ export const dependencyGraph: readonly Proof[] = [
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
     assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
     const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
-    assert.match(says!, /^能开始 2日期矛盾 39 步已结束 15 项$/);
+    assert.match(says!, /^日期矛盾 3已结束 15 项$/);
     const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
     assert.deepEqual(levels, { frames: 0, acts: 5 }, "no card in a card, and at most five things to press beside the cards");
+    assert.deepEqual(await screen.run(root => { const at = document.querySelector<HTMLElement>(`${root}-now`); return at ? [at.textContent, at.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length] : null; }, root), ["现在可以开始", "false", 0]);
+    await screen.click(await screen.at(`${root}-now`));
+    await screen.rest();
+    assert.deepEqual(await screen.run(root => [document.querySelector(`${root}-now`)?.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length, document.querySelector(`${root}-says`)?.textContent], root), ["true", 2, "日期矛盾 3已结束 15 项"], "the caption above the first column marks what can be done now");
   } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
@@ -323,7 +328,7 @@ export const dependencyGraph: readonly Proof[] = [
     await open(screen, 820, { map: "looped", ties: true });
     await screen.size(820, 900, true);
     await screen.rest(150);
-    const tap = async (at: string) => { const { x, y } = await screen.at(at); await screen.send("Input.synthesizeTapGesture", { x, y }); await screen.rest(150); };
+    const tap = async (at: string) => { const { x, y } = await screen.at(at); await screen.send("Input.synthesizeTapGesture", { x, y, duration: 50, gestureSourceType: "touch" }); await screen.rest(150); };
     const low = () => screen.run(root => [...document.querySelectorAll<HTMLElement>(`${root} [role="button"], ${root} button, ${root}-word, ${root}-explains ${root}-name`)].map(at => ({ says: at.textContent!.slice(0, 30), high: Math.max(...[...at.getClientRects()].map(box => box.height)) })).filter(({ high }) => high < 43.5).map(({ says, high }) => `${says}: ${Math.round(high)}`), root);
     await tap(name("U-111"));
     assert.deepEqual([await chosen(screen), await calls(screen), await low()], ["U-111", [], []]);
