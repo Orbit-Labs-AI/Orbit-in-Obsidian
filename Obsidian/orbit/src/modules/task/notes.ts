@@ -56,7 +56,7 @@ export function notes(work: Work) {
     if (hasTasks) changed();
   };
   work.onBeside();
-  async function publish(turn: Turn, request: ManagedWork) {
+  async function publish(turn: Turn, request: ManagedWork, retry = true): Promise<void> {
     const [notes, expected, sources] = await Promise.all([open(), declared.promise, work.discussions()]);
     if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
     const compose = () => readable({
@@ -70,25 +70,25 @@ export function notes(work: Work) {
         return all;
       },
     });
-    let started = generation, body = await compose();
-    if (started !== generation) { started = generation; body = await compose(); }
-    const check = () => {
-      if (started !== generation) throw new Refusal("changed", { en: "Tasks changed while the page was being prepared.", zh: "生成任务页期间任务已有变化。" });
-    };
-    check();
+    const started = generation, body = await compose();
+    const stale = new Refusal("changed", { en: "Tasks changed while the page was being prepared.", zh: "生成任务页期间任务已有变化。" });
     try {
+      if (started !== generation) throw stale;
       await notes.write({
         file: path, key: turn.key, undo: "none",
         make({ text }) {
-          check();
+          if (started !== generation) throw stale;
           const saved = context.say({ en: "Manual edits saved at ", zh: "保留的手动修改，时间：" }) + new Date(context.now()).toISOString();
           const edit = pageChange(text, body, saved);
           return text.slice(edit.from, edit.to) === edit.insert ? [] : [edit];
         },
       }, request);
     } catch (error) {
-      if (!(error instanceof Refusal && error.code === "no-note")) throw error;
-      check();
+      if (error !== stale && !(error instanceof Refusal && error.code === "no-note")) throw error;
+      if (started !== generation) {
+        if (retry) return publish(turn, request, false);
+        throw stale;
+      }
       await notes.create({ path, text: firstPage(body), key: turn.key }, request);
     }
   }

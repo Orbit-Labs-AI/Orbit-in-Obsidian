@@ -23,6 +23,9 @@ test("shared task discussions are copied in order, only while readable and never
   assert.match(now(), /Look here[^]*Try this/);
   await one.finish(me.call(resolveThread, { thread }, { expect: current() }));
   assert.match(now(), /Resolved|已解决/);
+  one.orbit.rightsChanged();
+  await one.finish(me.call(writePage, {}));
+  assert.match(now(), /Look here/);
   state = "unknown";
   const before = now();
   await assert.rejects(one.finish(me.call(writePage, {})), { code: "not-ready" });
