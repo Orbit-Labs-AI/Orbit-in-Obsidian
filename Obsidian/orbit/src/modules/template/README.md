@@ -10,7 +10,7 @@ Declared in `Obsidian/orbit/src/contracts/template.ts`:
 
 - `template.list`: lists templates in the configured, Obsidian or Templater template folder with counts of blanks, tasks and left-out parts.
 - `template.get`: previews the filled note, blanks, planned tasks and skipped Templater parts without writing. Above 500,000 characters, the preview omits the text and keeps the blanks editable. Creation and insertion refuse the whole result rather than cutting it short.
-- `template.create-note`: creates a note and links each selected `{{task}}` checkbox to its task. Ticking the line submits the task for review; finishing the task ticks its line. For creation and insertion, if the template or any nested include is private or its sharing status is unknown, choose a private destination and deselect all team tasks.
+- `template.create-note`: creates a note and links each selected `{{task}}` checkbox to its task. Ticking the line submits the task for review; finishing the task ticks its line. If Orbit cannot identify one editable checkbox without changing its wording or signs, the task links to the note instead and the line stays as written. For creation and insertion, if the template or any nested include is private or its sharing status is unknown, choose a private destination and deselect all team tasks.
 - `template.insert`: inserts a template at a block or end of an existing note, adding only missing frontmatter properties.
 - `template.undo`: reverses a template run in one step (tasks first, then note if unchanged since).
 - `template.create`: saves an existing note as a template or writes one of the 5 ready-made examples. If the source is private or its sharing status is unknown, the template folder must be private.

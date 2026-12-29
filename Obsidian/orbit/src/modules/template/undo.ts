@@ -34,7 +34,7 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
       if (error instanceof Refusal && error.code === "no-note") return null;
       throw error;
     });
-    if (current && current.version !== row.version && !unmark(current.text)?.length) {
+    if (current && current.version !== row.version && unmark(current.text) === null) {
       return { path: row.path, note: "kept", tasks: 0, kept: [...row.tasks] };
     }
 
