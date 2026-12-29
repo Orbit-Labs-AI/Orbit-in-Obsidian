@@ -34,6 +34,8 @@ export type Yes = {
   readonly already: boolean
   /** What the note was right after that. */
   readonly wrote?: Version
+  /** Only in a dry run with a key: what was noted about the write that had it. */
+  readonly kept?: Intent["state"]
 }
 export type Patched = Yes | No
 
@@ -58,8 +60,11 @@ export interface Host {
   readonly pages: Pages
   readonly signal: AbortSignal
   readonly guards: () => readonly Guard[]
-  readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent): Promise<void> }
+  /** `drop`: it is certain that nothing was written. */
+  readonly intents: { get(key: string): Intent | undefined; set(key: string, intent: Intent): Promise<void>; drop(key: string): Promise<void> }
   exists(path: string): boolean
+  /** The file as it is on the disk, also while the note is open. */
+  disk(path: string): Promise<string>
   /** Runs once, soon, however often it is asked for under this name. */
   soon(name: string, run: () => void): void
   /** What stands above an answer whose block is gone. */
@@ -77,6 +82,8 @@ export interface PatchRequest {
   readonly by: By
   readonly key?: string | undefined
   readonly dryRun?: boolean | undefined
+  readonly life?: AbortSignal | undefined
+  ask?(): void
 }
 export interface WriteRequest {
   readonly path: string
@@ -84,5 +91,18 @@ export interface WriteRequest {
   readonly key?: string | undefined
   readonly module: string
   readonly undo: "own step" | "none"
-  make(tree: MarkdownTree): readonly Change[]
+  /** What is done, in the same words whenever it is asked for again. */
+  readonly work: string
+  /** The operation it is for. Once that has ended nothing is written any more; what is written by then gets its receipt all the same. */
+  readonly life?: AbortSignal | undefined
+  /** Throws if the caller may not do it any more. Asked at every turn. */
+  ask(): void
+  /** The same for what changes outside the regions of the module, said as edits. */
+  askFor(edits: readonly Edit[], since: Version): void
+  make(tree: MarkdownTree, version: Version): readonly Change[]
+}
+export interface CreateRequest extends Pick<WriteRequest, "path" | "by" | "key" | "module" | "work"> {
+  readonly text: string
+  /** Makes the file, or false if one is there. */
+  put(path: string, text: string): Promise<boolean>
 }

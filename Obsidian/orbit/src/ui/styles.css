@@ -50,6 +50,7 @@
 @import "./parts/interactive-block/interactive-block.css";
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
+@import "../modules/agent/compare.css";
 @import "../modules/export/pdf/styles.css";
 @import "../modules/export/styles.css";
 @import "../modules/layout/styles.css";
