@@ -43,7 +43,10 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [写作和调整内容](guide/write.zh-CN.md) | 写作时怎样插入、粘贴、移动和复用内容？ |
 | [给笔记写评论](guide/comment.zh-CN.md) | 怎样在文字旁边写下想法，而不修改正文？ |
 | [把链接显示成卡片](guide/cards.zh-CN.md) | 怎样把链接显示成卡片，Orbit 会为它读取什么？ |
+| [在笔记里放交互块](guide/live-parts.zh-CN.md) | 怎样用笔记里的表单给表格加一行？ |
 | [绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md) | 怎样画示意图、热力图或文件夹图？ |
+| [从模板开始写笔记](guide/templates.zh-CN.md) | 怎样不用每次都从头写同一类笔记？ |
+| [检查笔记](guide/check-note.zh-CN.md) | 这篇笔记有没有问题，怎样修好？ |
 | [导出 PDF、Word 或 Markdown](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
 
 ## 任务和决策
@@ -78,6 +81,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 
 | 页面 | 回答的问题 |
 | --- | --- |
+| [整理文件](guide/files.zh-CN.md) | 怎样归档、删除或恢复一篇笔记和它的任务？ |
 | [找回以前的版本](guide/versions.zh-CN.md) | 这篇笔记以前怎么写的，怎样找回来？ |
 | [让几台设备保持同步](guide/devices.zh-CN.md) | 笔记和任务怎样到另一台电脑或手机上？ |
 | [两台设备改了同一处时](guide/two-versions.zh-CN.md) | 两台设备都改过，会不会丢内容，以哪个为准？ |
