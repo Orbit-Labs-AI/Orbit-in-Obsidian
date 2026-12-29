@@ -26,6 +26,14 @@ Select an underlined name while editing or reading a note, or in a finished fiel
 
 Use `mention.reads` to read text. For a task, keep the additions from `writeInto` in `task.names` and use `readWith` when reading it. If two offline edits assign the same spelling to different people, both choices survive and neither is selected.
 
+## When a teammate is notified
+
+The team inbox keeps a reminder for each passage that names you, one of your groups or everyone. Moving the passage or making a small correction keeps its read state. A rewrite can notify you again. Set `orbit_notify_rewrites: false` to notify only when a name is added or appears more often. Quoted passages, code, your own edits and agents are excluded. Callouts count.
+
+**Send mentions again** is available from the command palette and the note’s file menu. It posts one whole-note comment naming each current recipient once, without the sender. It neither changes note properties nor starts an agent. You need permission to edit the current shared note and must be its owner, a contributor, a maintainer or allowed by `orbit_notify_senders`. The value `all` allows any teammate who can edit. Earlier round numbers are ignored.
+
+Use `mention.reads.called` to compare two texts. Call `mention.resend` with the note’s `file` key or `path`; include `seenVersion` to refuse a changed note. The operation returns the recipients and the comment key. The Inbox uses `mention.note-calls` on this device, with the same passage identifiers as `mention.list`.
+
 ## Finding a passage
 
 Use the right arrow in the @ list to open a note, a heading and a paragraph. Choose a sentence to insert a link that selects its words when opened. Orbit may register the note in its store but never edits it to make the link.

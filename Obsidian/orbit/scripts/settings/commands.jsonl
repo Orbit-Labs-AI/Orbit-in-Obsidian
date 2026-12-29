@@ -1,4 +1,6 @@
+{"id":"access.lock","name":{"zh":"锁定这篇笔记","en":"Lock this note"},"when":"a note is open"}
 {"id":"access.open","name":{"zh":"查看谁能修改这篇笔记","en":"Show who can edit this note"},"when":"a note is open; team","replaces":["team/orbit-identity/command/open-access","team/orbit-identity/command/set-document-policy"]}
+{"id":"access.unlock","name":{"zh":"解锁这篇笔记","en":"Unlock this note"},"when":"a note is open"}
 {"id":"activity.open","name":{"zh":"打开动态","en":"Open Activity"},"replaces":["team/orbit-notify/command/open-bulletin","personal/orbit-notify/command/open-activity"]}
 {"id":"alphaino.open","name":{"zh":"打开与 AlphainO 的对话","en":"Open a chat with AlphainO"}}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
@@ -80,7 +82,7 @@
 {"old":"team/orbit-notify/command/send-test-banner","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
 {"old":"team/orbit-notify/command/retry-banners","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
 {"old":"personal/orbit-notify/command/send-test-banner","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
-{"old":"team/orbit-notify/command/resend-mentions","fate":"place","says":{"zh":"在笔记的菜单里：再通知一次被提到的人。","en":"In the menu of the note: Tell the people named here again."}}
+{"id":"mention.resend","name":{"zh":"重新发送本页提及","en":"Send mentions again"},"when":"a note is open; team","replaces":["team/orbit-notify/command/resend-mentions"]}
 {"old":"team/orbit-projects/command/connect","fate":"place","says":{"zh":"设置，GitHub。","en":"Settings, GitHub."}}
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"personal/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}

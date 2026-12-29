@@ -4,10 +4,10 @@ import {
 } from "../kernel/index.ts";
 import { createAnchor } from "./anchor.ts";
 import { comments, createComment, threads } from "./comment.ts";
+import { ensureFile, registeredFiles } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 import { waiting as inboxWaiting } from "./inbox.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
-import { registeredFiles } from "./document.ts";
 import { readLink } from "./links.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
@@ -475,6 +475,7 @@ export interface MentionReads {
   written(target: Address, everyone?: string): string;
   writeInto(target: Address, meant: Meant, everyone?: string): { readonly text: string; readonly add: Meant };
   readWith(text: string, meant: Meant): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
+  called(before: string, after: string, by: string | null, opts?: { readonly again?: boolean }): readonly Address[];
   open(target: Address, event?: Event): void;
 }
 export const mentionReads = point<Record<never, never>, MentionReads>({
@@ -690,6 +691,18 @@ export const deleteSending = operation({
   says: (_, language) => language === "zh" ? "放弃未发出的请求" : "Discard unasked request",
 });
 
+const source = {
+  source: text(400), file: maybe(key("file")), words: text(2_000),
+  reminder: maybe(shape({ entry: text(400), round: text(400) })),
+};
+export const openConvert = operation({
+  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may",
+  when: { workspace: "team" },
+  name: { zh: "把提及变成任务", en: "Make a task of a mention" },
+  what: { zh: "查看原文和任务标题，或选一个已有任务。", en: "Review the passage and task title, or choose an existing task." },
+  input: shape(source),
+});
+
 export const convertMention = operation({
   id: "mention.convert",
   feature: "mention.convert",
@@ -745,6 +758,35 @@ export const unlinkMention = operation({
   says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
 });
 
+const noteMention = shape({
+  source: text(100), words: text(4_000), targets: list(either(toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) })), 1_000),
+  entry: text(100), round: text(80), since: orNull(moment()),
+});
+export const noteCalls = collection({
+  id: "mention.note-calls", feature: "mention.called", place: "device",
+  name: { zh: "这台设备上的提及提醒", en: "Mention reminders on this device" },
+  key: { file: key("file") },
+  fields: {
+    person: id, parts: list(noteMention, 10_000), version: text(80),
+  },
+});
+
+export const rememberCall = operation({
+  id: "mention.remember", feature: "mention.called", does: "write", silent: true, agent: "may", when: { workspace: "team" },
+  name: { zh: "更新本机提及提醒", en: "Update a local mention reminder" },
+  what: { zh: "只在这台设备上记住共享笔记里提到自己的段落，避免重复提醒。", en: "Keep track of passages that name me in shared notes on this device, so a small edit does not notify me twice." },
+  input: shape({ file: key("file"), version: text(80) }),
+  writes: [writes(noteCalls, { create: true, fields: ["person", "parts", "version"] })],
+});
+
+export const resendRefusals = {
+  "not-allowed": { zh: "你没有权限重新发送本页提及", en: "You don’t have permission to send mentions on this note again" },
+  changed: { zh: "笔记刚刚有变化，请再看一次后发送", en: "The note changed meanwhile; review it and send again" },
+  nobody: { zh: "这篇笔记里没有可通知的其他人", en: "Nobody else is named in this note" },
+  "too-many": { zh: "一条评论里放不下这些名字，尚未发送。", en: "These names do not fit in one comment. Nothing was sent." },
+  "other-person": stops["other-person"],
+};
+
 export const resendMentions = operation({
   id: "mention.resend",
   feature: "mention.resend",
@@ -754,20 +796,16 @@ export const resendMentions = operation({
   name: { zh: "重新发送本页提及", en: "Send mentions again" },
   what: { zh: "检查编辑与重发权限后，向本页提到的所有成员（不含本人）发一条整页评论，不修改笔记属性。", en: "After checking edit and resend rights, posts one whole-note comment naming the distinct people mentioned on the page (excluding self) without editing note properties." },
   input: shape({
-    file: key("file"),
+    file: maybe(key("file")),
+    path: maybe(text(1_000)),
     seenVersion: maybe(text(80)),
   }),
   output: shape({
     told: list(addressShape, 500),
     comment: orNull(key("comment")),
   }),
-  with: [createComment],
-  refuses: {
-    "not-allowed": { zh: "你没有权限重新发送本页提及", en: "You don’t have permission to send mentions on this note again" },
-    changed: { zh: "笔记刚刚有变化，请再看一次后发送", en: "The note changed meanwhile; review it and send again" },
-    nobody: { zh: "这篇笔记里没有可通知的其他人", en: "Nobody else is named in this note" },
-    "other-person": stops["other-person"],
-  },
+  with: [createComment, ensureFile],
+  refuses: resendRefusals,
   replaces: ["team/orbit-notify/operation/notify.resend"],
   says: (_, language) => language === "zh" ? "重新发送本页提及" : "Send mentions again",
 });
@@ -793,11 +831,7 @@ export const convertDialog = dialog({
   icon: "check-square",
   size: "medium",
   when: { workspace: "team" },
-  input: shape({
-    source: text(400),
-    file: maybe(key("file")),
-    words: text(2_000),
-  }),
+  input: openConvert.input,
 });
 
 export const openMention = operation({
@@ -822,17 +856,21 @@ export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
-  collections: [mentionLinks, putAway, sendings],
+  collections: [mentionLinks, noteCalls, putAway, sendings],
   reads: [comments, registeredFiles, tasks, threads],
-  operations: { listPlaces, openMention, putAwayRequest, settleSending, showPlace, showRequest, storeSending },
+  operations: { listPlaces, openMention, putAwayRequest, rememberCall, resendMentions, settleSending, showPlace, showRequest, storeSending },
+  properties: [notifyRewrites, notifyRound, notifySenders],
   points: [asking, mentionReads],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
+    give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     mentionLink,
     placeLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
+    command(resendMentions, { needs: "note", when: { workspace: "team" }, icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
+    way("menu", resendMentions, { id: "mention.resend-menu", at: "file", only: ["note"], when: { workspace: "team" }, group: "change", icon: "bell" }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
   labels: {
@@ -883,15 +921,6 @@ export const toBuild = {
       askBoxDialog,
       command(openAskBox, { needs: "note", icon: "at-sign" }),
       way("menu", openAskBox, { id: "mention.ask-here-menu", at: "editor", group: "open", icon: "at-sign" }),
-    ],
-  },
-  "team-notify": {
-    operations: { resendMentions },
-    properties: [notifyRewrites, notifyRound, notifySenders],
-    gives: [
-      give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", data: {} }),
-      command(resendMentions, { needs: "note", icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
-      way("menu", resendMentions, { id: "mention.resend-menu", at: "file", group: "change", icon: "bell" }),
     ],
   },
   convert: {

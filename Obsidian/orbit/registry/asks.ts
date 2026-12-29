@@ -63,6 +63,11 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "access.clear-crossings", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently erases the local audit entries a maintainer has reviewed; there is no Undo." },
+  { kind: "operation", id: "access.confirm-people", gate: "never", zone: "talk", rule: "rights", why: "A maintainer confirms inherited names before they can grant editing rights." },
+  { kind: "operation", id: "access.delete-rule", gate: "asks", zone: "talk", rule: "rights", why: "Removing a restriction can let everyone covered by the parent folder edit." },
+  { kind: "operation", id: "access.protect", gate: "never", zone: "talk", rule: "rights", why: "Only a person may unlock a note or folder or let agents edit again." },
+  { kind: "operation", id: "access.update", gate: "asks", zone: "talk", rule: "rights", why: "Changing owners or editors can grant access to a note or an entire folder." },
   { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },

@@ -3964,6 +3964,7 @@
           "owns": [
             "access.rules",
             "access.lock",
+            "access.protect",
             "access.explorer-hints",
             "card.respect-rules"
           ]
@@ -4693,6 +4694,7 @@
       "features": [
         "access.lock",
         "access.note-policy",
+        "access.protect",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",
