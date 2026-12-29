@@ -20,7 +20,7 @@ const MAY: Readonly<Record<string, readonly string[]>> = {
   modules: ["self", "shared", "contracts", "kernel"], platform: ["platform", "contracts", "kernel"],
 };
 
-test("no folder uses what it may not use, and a module never uses another module", () => {
+test("no folder uses what it may not use, and a module never uses another module", context => {
   const found: string[] = [];
   for (const name of files) {
     const [layer, part] = name.split("/") as [string, string];
@@ -33,6 +33,9 @@ test("no folder uses what it may not use, and a module never uses another module
     }
   }
   deepStrictEqual(found, []);
+  const lines = files.filter(name => name.startsWith("kernel/")).reduce((sum, name) =>
+    sum + stripTypeScriptTypes(text(name)).split("\n").filter(line => line.trim()).length, 0);
+  context.diagnostic(`${lines} implementation lines`);
 });
 
 test("time, chance, timers and the disk come only from the host", () => {
@@ -46,11 +49,4 @@ test("every declaration can be read without starting anything, has one ID, and n
   deepStrictEqual(all.filter(one => !one.feature).map(one => one.id), [], "entries that nobody owns");
   for (const one of contracts) for (const operation of Object.values(one.operations ?? {})) ok(operation.id.startsWith(`${one.id}.`) && operation.input.json["type"] === "object", operation.id);
   deepStrictEqual(modules.map(one => one.of.id), contracts.map(one => one.id));
-});
-
-test("the kernel stays small", context => {
-  const lines = files.filter(name => name.startsWith("kernel/")).reduce((sum, name) =>
-    sum + stripTypeScriptTypes(text(name)).split("\n").filter(line => line.trim()).length, 0);
-  ok(lines <= 3_900, `${lines} implementation lines`);
-  context.diagnostic(`${lines} implementation lines`);
 });

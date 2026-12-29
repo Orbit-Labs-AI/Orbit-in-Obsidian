@@ -10,8 +10,13 @@
 - `released-team.txt` 与 `released-personal.txt`：冻结的旧团队版（504 条）与旧个人版（285 条）9 类已发布键。
 - `old/<module>.jsonl`：按模块拆分的来源映射与退役说明，按 `old` 键排序，避免并行分支合并时在单一文件冲突。
 - `old.jsonl`：可选的共享来源/退役文件（各模块拆分到 `old/` 目录后保持为空）。
+- `asks.ts`：受限操作（`agent: "never"`、`agent: "asks"`、`shown: true`）与确认弹窗使用点的唯一清单（`stays` 列明允许依据的规则，`goes` 按分区列出待移除项且只减不增），由 `test/registry/asks.test.ts` 校验。
 
 各模块的产品功能清单位于 `Obsidian/orbit/src/modules/<module>/features.ts`。位于 `src/contracts/<module>.ts`、`src/modules/<module>/contract.ts` 或 `src/kernel/own.ts` 的契约文件也可导出 `retired: readonly { key: OldKey; why: string }[]` 来声明已退役的发布键。
+
+## 平台兼容声明（`platforms`）
+
+`features.ts` 中的每条功能记录包含 `platforms` 字段，取值为 `"all"` 或覆盖 `mac`、`windows`、`linux`、`tablet`、`phone` 与 `mobile`（代表 `tablet` 与 `phone` 两者，且不能与其中任一并列）的例外对象。仅记录例外平台，未列出的平台表示按设计正常工作。每条例外须以 `"another way: "` 或 `"no: "` 开头并附一句英文说明；将全部五个平台标为 `"no"` 会被拒绝。尚未填写 `platforms` 的条目当前按模块计数，但同一模块只要有一条填写了 `platforms`，其余未填条目即被拒绝；在 `--release` 下全局拒绝未填条目。与 `what` 一样，`platforms` 只供开发者使用：`src/` 里没有代码引用 `features.ts`，两者都不会进入 `main.js`。
 
 ## 导入下一个已完成的模块清单
 

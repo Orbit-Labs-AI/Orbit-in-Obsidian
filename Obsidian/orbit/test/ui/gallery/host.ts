@@ -32,6 +32,7 @@ export function pageHost(language: Language = "zh"): Watched {
     get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
+    get mod() { return document.body.classList.contains("mod-macos") ? "⌘" : "Ctrl"; },
     clock,
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
     icon(name) {
