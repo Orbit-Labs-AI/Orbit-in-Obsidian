@@ -1,3 +1,4 @@
+export { isOrbitRoot, isPrivateVaultPath, orbitFolder, orbitRoot } from "../shared/orbit-root.ts";
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
 export { same } from "./store/table.ts";

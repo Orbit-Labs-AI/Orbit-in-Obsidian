@@ -43,7 +43,7 @@ test("two windows use one image; another profile reconstructs its view from real
   assert.ok(done.act);
   assert.equal((await two.me.travel(done.act)).is, "on-its-way");
   assert.equal(await two.store.log.proven(done.act), true);
-  const names = await readdir(join(root, "Orbit/log", host.device.id));
+  const names = await readdir(join(root, "Orbit-Ob/log", host.device.id));
   assert.equal(names.length, 1);
   await host.disk.read("log/" + host.device.id + "/" + names[0]!);
   assert.equal((await two.me.travel(done.act)).is, "on-its-way");

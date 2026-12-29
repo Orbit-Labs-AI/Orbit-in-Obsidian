@@ -24,7 +24,7 @@ test("a quiet hour starts no program; activity checks at the selected interval",
   const quiet = ann.carrier.processes;
   ann.carrier.touched("Collaboration/log/staging/event.json.tmp");
   ann.carrier.touched("Collaboration/state/accounts/me/read.json");
-  ann.carrier.touched("Orbit/log/me/.part.tmp");
+  ann.carrier.touched("Orbit-Ob/log/me/.part.tmp");
   await pass(3_600_000);
   assert.equal(ann.carrier.processes, quiet);
   const attend = async (ms: number) => {
@@ -95,7 +95,7 @@ test("four record windows run fast in a rolling minute; a fifth or a mixed edit 
     await settle(ann);
   };
   for (let n = 0; n < 5; n++) {
-    ann.carrier.touched("Orbit/log/other/latest.jsonl");
+    ann.carrier.touched("Orbit-Ob/log/other/latest.jsonl");
     await pass(100);
     ann.carrier.nudge();
     await after(n < 4 ? 300 : 3_000);
@@ -114,9 +114,9 @@ test("internal state takes the first applicable deadline and can ride with a not
   const ann = await add("Ann", { clock });
   await ann.now();
   for (const [name, ms] of [
-    ["Orbit/state/devices/me.json", 60_000],
-    ["Orbit/state/accounts/me/read.json", 600_000],
-    ["Orbit/log/diagnostics/2026-11/example.jsonl", 14_400_000],
+    ["Orbit-Ob/state/devices/me.json", 60_000],
+    ["Orbit-Ob/state/accounts/me/read.json", 600_000],
+    ["Orbit-Ob/log/diagnostics/2026-11/example.jsonl", 14_400_000],
   ] as const) {
     const first = ann.carrier.processes;
     ann.carrier.touched(name);
@@ -128,7 +128,7 @@ test("internal state takes the first applicable deadline and can ride with a not
     await settle(ann);
     assert.ok(ann.carrier.processes > first, name);
   }
-  ann.carrier.touched("Orbit/state/accounts/me/read.json");
+  ann.carrier.touched("Orbit-Ob/state/accounts/me/read.json");
   ann.carrier.touched("Plan.md");
   await pass(3_000);
   await settle(ann);

@@ -1144,7 +1144,7 @@ test("deleteComment, restoreComment, and restoreThread re-check checkedTask insi
         .filter(([name, body]) => body !== beforeLog[name])
         .flatMap(([, body]) => (body ?? "").split("\n").filter(l => l.startsWith("{")).map(l => (JSON.parse(l) as { op?: string }).op))
         .filter(op => op?.startsWith("comment."));
-      assert.deepEqual(commentOps, [], which + " must write nothing to Orbit/log after task deleted");
+      assert.deepEqual(commentOps, [], which + " must write nothing to Orbit-Ob/log after task deleted");
     } finally {
       await device.close();
     }

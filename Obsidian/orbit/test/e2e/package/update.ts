@@ -225,7 +225,7 @@ await it.all(async () => {
     await it.leave();
   });
   {
-    const open = [...it.holding("Quillwarden"), ...it.holding("Second.md"), ...it.holding("now sent")].filter(path => path.startsWith("Orbit/") && !path.startsWith("Orbit/private/"));
+    const open = [...it.holding("Quillwarden"), ...it.holding("Second.md"), ...it.holding("now sent")].filter(path => path.startsWith("Orbit-Ob/") && !path.startsWith("Orbit-Ob/private/"));
     ok("nothing new about a private note stands in the common log", !open.length, open);
     say("files with the private words", [it.holding("zephyrine"), it.holding("Quillwarden")]);
   }

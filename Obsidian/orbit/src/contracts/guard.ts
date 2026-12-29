@@ -1,4 +1,5 @@
 import {
+  isPrivateVaultPath,
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
@@ -19,7 +20,7 @@ export const vaultParts = (path: string) => path.split(/[\\/]/);
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
   const parts = vaultParts(path);
-  if (ignored || parts.slice(0, -1).some(part => {
+  if (ignored || isPrivateVaultPath(path) || parts.slice(0, -1).some(part => {
     const name = folded(part);
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));

@@ -76,7 +76,7 @@ function attachModule(capture: (svc: PrivateFiles) => void): Module {
   };
 }
 
-test("computer() stores real Orbit/private/files/<hash>.bin files and real Git team vaults leave zero trace in Git", async t => {
+test("computer() stores real Orbit-Ob/private/files/<hash>.bin files and real Git team vaults leave zero trace in Git", async t => {
   const root = await mkdtemp(join(tmpdir(), "orbit-pf-git-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = {
@@ -121,18 +121,18 @@ test("computer() stores real Orbit/private/files/<hash>.bin files and real Git t
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
   await assert.rejects(svc.put(bytes), { code: "private" });
 
-  await writeFile(join(root, ".gitignore"), "/Orbit/private/\n");
+  await writeFile(join(root, ".gitignore"), "/Orbit-Ob/private/\n/Orbit/private/\n");
   await git.text(["add", ".gitignore"]);
-  await git.text(["commit", "-m", "Exclude Orbit/private"]);
+  await git.text(["commit", "-m", "Exclude Orbit-Ob/private"]);
   const name = await svc.put(bytes);
   await orbit.me.call(save, { title: "Private screenshot", file: name, secret: true });
 
-  const diskFile = join(root, "Orbit", "private", "files", name + ".bin");
+  const diskFile = join(root, "Orbit-Ob", "private", "files", name + ".bin");
   assert.deepEqual(new Uint8Array(await readFile(diskFile)), bytes);
   assert.deepEqual(await svc.get(name), bytes);
   assert.equal(await git.text(["status", "--porcelain"]), "");
-  assert.equal(await git.text(["ls-files", "--", "Orbit/private"]), "");
-  assert.equal(await git.text(["rev-list", "--all", "--", "Orbit/private"]), "");
+  assert.equal(await git.text(["ls-files", "--", "Orbit-Ob/private"]), "");
+  assert.equal(await git.text(["rev-list", "--all", "--", "Orbit-Ob/private"]), "");
 
   await writeFile(diskFile, new Uint8Array([9, 9, 9]));
   assert.equal(await svc.get(name), undefined);
@@ -225,8 +225,8 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
   const outer = new Uint8Array([99, 99, 10, 20, 30, 40, 99]);
   const payload = outer.subarray(2, 6);
   const name = await svc.put(payload);
-  assert.ok(binFiles.has("Orbit/private/files/" + name + ".bin"));
-  assert.equal(binFiles.get("Orbit/private/files/" + name + ".bin")!.data.byteLength, 4);
+  assert.ok(binFiles.has("Orbit-Ob/private/files/" + name + ".bin"));
+  assert.equal(binFiles.get("Orbit-Ob/private/files/" + name + ".bin")!.data.byteLength, 4);
   assert.deepEqual(await svc.get(name), new Uint8Array([10, 20, 30, 40]));
 
   failBinaryWrite = true;
@@ -247,7 +247,7 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
     const bytes = new Uint8Array([3, 4, 5]);
     const file = await svc.put(bytes);
     await orbit.me.call(save, { title: "Field notes", secret: true, file });
-    const path = "private/files/" + file + ".bin", target = "Orbit/" + path;
+    const path = "private/files/" + file + ".bin", target = "Orbit-Ob/" + path;
     clock.advance(26 * 86_400_000);
     now = clock.now();
     const rename = adapter.rename;
@@ -271,7 +271,7 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
     const rename = adapter.rename;
     adapter.rename = async (from, to) => {
       await rename(from, to);
-      if (to === "Orbit/" + path && from.endsWith(".part")) binFiles.set(to, { data: new ArrayBuffer(0), mtime: now });
+      if (to === "Orbit-Ob/" + path && from.endsWith(".part")) binFiles.set(to, { data: new ArrayBuffer(0), mtime: now });
     };
     try {
       await assert.rejects(rawStorage.writeBytes!(path, new Uint8Array([1, 2, 3])));
@@ -284,7 +284,7 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
     await t.test("A phone restores the original if rename reports failure after " + after, async () => {
       const original = new TextEncoder().encode(after);
       const saved = await svc.put(original);
-      const path = "private/files/" + saved + ".bin", target = "Orbit/" + path;
+      const path = "private/files/" + saved + ".bin", target = "Orbit-Ob/" + path;
       const rename = adapter.rename;
       adapter.rename = async (from, to) => {
         await rename(from, to);
@@ -311,7 +311,7 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
   assert.equal(teamSvc.reach, "this-device");
   const teamBytes = new Uint8Array([7, 8, 9, 10]);
   const teamName = await teamSvc.put(teamBytes);
-  assert.equal(binFiles.has("Orbit/private/files/" + teamName + ".bin"), false);
+  assert.equal(binFiles.has("Orbit-Ob/private/files/" + teamName + ".bin"), false);
   assert.deepEqual(await teamSvc.get(teamName), teamBytes);
 
   await orbit.close();

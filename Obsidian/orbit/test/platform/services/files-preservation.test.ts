@@ -93,7 +93,7 @@ test("normal notes remain readable but invalid and reserved names never reach va
       assert.equal(await v.read("计划.md"), "one");
       v.calls.length = 0;
       for (const path of ["/notes.md", "\\\\server\\share\\notes.md", "D:\\notes.md", "D:notes.md",
-        "Notes/../notes.md", "a\0b.md", "a\u001fb.md", ".obsidian/app.json", ".git/index", "Orbit/log.json"]) {
+        "Notes/../notes.md", "a\0b.md", "a\u001fb.md", ".obsidian/app.json", ".git/index", "Orbit-Ob/log.json"]) {
         await assert.rejects(async () => v.read(path), JSON.stringify(path));
         assert.deepEqual(v.calls, [], JSON.stringify(path));
       }
@@ -238,10 +238,10 @@ test("a second device publishes a file before the vault index notices it", async
 
 test("only the readable tasks page is public inside Orbit on disk", async t => {
   const v = await fixture(t, "desktop");
-  await mkdir(join(v.root, "Orbit"));
-  await v.seed("Orbit/Tasks.md", "readable");
-  assert.equal(await v.read("Orbit/Tasks.md"), "readable");
-  await assert.rejects(v.read("Orbit/private.md"), { code: "forbidden" });
+  await mkdir(join(v.root, "Orbit-Ob"));
+  await v.seed("Orbit-Ob/Tasks.md", "readable");
+  assert.equal(await v.read("Orbit-Ob/Tasks.md"), "readable");
+  await assert.rejects(v.read("Orbit-Ob/private.md"), { code: "forbidden" });
 });
 
 test("a missing parent cannot make a draft disappear", async t => {

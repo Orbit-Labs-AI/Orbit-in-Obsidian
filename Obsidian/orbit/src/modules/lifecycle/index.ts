@@ -1,3 +1,4 @@
+import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, listFinds, moves, outcomes, receipt, retryMove, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
@@ -20,7 +21,7 @@ async function proof(vault: Files, path: string) {
 }
 
 function target(vault: Files, path: string, action: Away, archive: string) {
-  if (!/\.md$/i.test(path) || /[\\\0]/.test(path) || path.split("/").some(part => !part || part.startsWith(".") || /^(?:private|私人|私有|Collaboration|Orbit)$/i.test(part)) || inArchive(path, archive))
+  if (!/\.md$/i.test(path) || /[\\\0]/.test(path) || path.split("/").some(part => !part || part.startsWith(".") || isOrbitRoot(part) || /^(?:private|私人|私有|Collaboration)$/i.test(part)) || inArchive(path, archive))
     throw new Refusal("invalid", { en: "Select a note outside the archive and protected folders.", zh: "请选择归档和受保护文件夹之外的笔记。" });
   if (action === "delete") return "";
   const base = archive + "/" + path;

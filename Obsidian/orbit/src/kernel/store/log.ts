@@ -1,3 +1,4 @@
+import { privateFolder } from "../../shared/orbit-root.ts";
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
 import { anonymous, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
@@ -286,8 +287,8 @@ export class Log {
     else if (!this.#warned && unknown.some(path => !this.unread.get(path)!.startsWith(HIDDEN))) {
       this.#warned = true;
       this.#host.privacy?.tell?.({
-        en: "Some work in Orbit/private/ is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.",
-        zh: "Orbit 无法确认 Orbit/private/ 中的部分内容归你所有，已将其隐藏。文件未作更改。",
+        en: `Some work in ${privateFolder} is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.`,
+        zh: `Orbit 无法确认 ${privateFolder} 中的部分内容归你所有，已将其隐藏。文件未作更改。`,
       });
     }
   }

@@ -1,3 +1,4 @@
+import { logFolder } from "../../../shared/orbit-root.ts";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
@@ -203,7 +204,7 @@ export class GitCarrier implements Carrier, Transport {
     signal.throwIfAborted();
   }
 
-  nudge(): void { this.#touch("Orbit/log/"); }
+  nudge(): void { this.#touch(logFolder); }
 
   #touch(path: string) {
     if (!this.#run && !this.#backup) return;

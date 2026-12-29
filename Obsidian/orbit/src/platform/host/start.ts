@@ -1,3 +1,4 @@
+import { orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
@@ -24,7 +25,7 @@ import { guarded, offline, recover } from "./storage.ts";
 function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
-  const brought = (path: string) => { if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6)); else arrived(path); };
+  const brought = (path: string) => { if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length)); else arrived(path); };
   const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
@@ -80,7 +81,7 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
 }
 
 async function location(app: App, tell: Tell, desktop: boolean) {
-  const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
+  const skip = (path: string) => tell({ en: `Orbit skipped an unreadable entry: ${orbitFolder}` + path, zh: `Orbit 已跳过无法读取的条目：${orbitFolder}` + path });
   const { adapter } = app.vault;
   const info = app as App & { appId?: string };
   if (!desktop) {
@@ -178,8 +179,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const time = options.clock;
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
-      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
+      tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder} and its history before sharing this vault.`,
+        zh: `检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 ${privateFolder} 及其历史。` });
       options.restart();
     });
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
@@ -223,12 +224,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       get keeps() { return files.keeps; },
       async write(path, text) {
         await files.write(path, text);
-        git?.touched("Orbit/" + path);
+        git?.touched(orbitFolder + path);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
       async remove(path) {
         await files.remove(path);
-        git?.touched("Orbit/" + path, { byOrbit: true, deleted: true });
+        git?.touched(orbitFolder + path, { byOrbit: true, deleted: true });
       },
       async list(folder, _, also) {
         const before = cleanBefore;

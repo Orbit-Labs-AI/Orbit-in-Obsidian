@@ -96,7 +96,7 @@ describe("transfer Q3: dev.23 peer interaction across all three community-plugin
     const folderA = new DeviceFolder();
     const folderB = new DeviceFolder();
     const commPath = ".obsidian/community-plugins.json";
-    const teamRecordPath = "Orbit/log/devA/act-1.jsonl";
+    const teamRecordPath = "Orbit-Ob/log/devA/act-1.jsonl";
 
     folderB.write(commPath, Buffer.from(JSON.stringify([...TEAM_LEGACY_PLUGINS])));
     folderA.write(commPath, Buffer.from(JSON.stringify(["orbit"])));
@@ -137,9 +137,9 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       runGit(root, ["clone", bare, devC]);
 
       writeFileSync(join(devA, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2));
-      mkdirSync(join(devA, "Orbit", "log", "devA"), { recursive: true });
-      writeFileSync(join(devA, "Orbit", "log", "devA", "day1.jsonl"), '{"act":"day1","title":"New dev.24 task"}\n');
-      runGit(devA, ["add", "Orbit/"]);
+      mkdirSync(join(devA, "Orbit-Ob", "log", "devA"), { recursive: true });
+      writeFileSync(join(devA, "Orbit-Ob", "log", "devA", "day1.jsonl"), '{"act":"day1","title":"New dev.24 task"}\n');
+      runGit(devA, ["add", "Orbit-Ob/"]);
       runGit(devA, ["commit", "-m", "orbit: day 1 record (community-plugins.json kept local)"]);
       runGit(devA, ["push", "origin", "main"]);
 
@@ -168,7 +168,7 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       const cPlugins = JSON.parse(readFileSync(join(devC, ".obsidian", "community-plugins.json"), "utf8")) as string[];
       assert.deepEqual(cPlugins, [...TEAM_LEGACY_PLUGINS]);
       assert.equal(JSON.parse(readFileSync(join(devC, "Collaboration", "log", "events", "2026-09", "day7.json"), "utf8")).id, "ev-7");
-      assert.ok(readFileSync(join(devC, "Orbit", "log", "devA", "day1.jsonl"), "utf8").includes("New dev.24 task"));
+      assert.ok(readFileSync(join(devC, "Orbit-Ob", "log", "devA", "day1.jsonl"), "utf8").includes("New dev.24 task"));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

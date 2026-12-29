@@ -1,3 +1,4 @@
+import { isOrbitRoot, legacyOrbitRoot, orbitRoot, taskPage } from "../../shared/orbit-root.ts";
 import { Refusal } from "../../kernel/index.ts";
 import { vaultPathInput } from "../../shared/path.ts";
 
@@ -68,7 +69,7 @@ export function portableParts(path: string): string[] {
   if (!names.every(part => portable(part) && !part.startsWith("."))) {
     throw new Refusal("invalid", { en: `Invalid Orbit path: ${path}`, zh: `无效的 Orbit 路径：${path}` });
   }
-  return ["Orbit", ...names];
+  return [orbitRoot, ...names];
 }
 
 function cleanSuggestedBase(raw: string): string {
@@ -123,8 +124,8 @@ export function isProtectedVaultPath(cleanPath: string, configDir = ".obsidian",
   if (parts.slice(0, -1).some(part => nameKey(part).startsWith("."))) return true;
   const first = parts[0]!;
   const firstKey = nameKey(first);
-  if (firstKey === "orbit") return target !== "Orbit/Tasks.md" || (cleanPath !== "Orbit" && cleanPath !== target);
-  if (shortNameTwin(first, [configDir, ".obsidian", ".git"])) return true;
+  if (isOrbitRoot(firstKey)) return target !== taskPage || (cleanPath !== orbitRoot && cleanPath !== target);
+  if (shortNameTwin(first, [configDir, ".obsidian", ".git", orbitRoot, legacyOrbitRoot])) return true;
   for (const part of parts) {
     const key = nameKey(part);
     if (key === ".git" || key === ".obsidian" || key === ".trash") return true;
@@ -177,7 +178,7 @@ export function pathClashes(
   const configDir = typeof options === "string" ? options : options?.configDir ?? ".obsidian";
   const guardedRaw = typeof options === "object" && options.guarded
     ? options.guarded
-    : [configDir, "Tools/obsidian", "Orbit"];
+    : [configDir, "Tools/obsidian", orbitRoot, legacyOrbitRoot];
   const guardedKeys = guardedRaw.map(item => pathKey(vaultPathInput(item))).filter(Boolean);
   const isGuarded = (key: string) => guardedKeys.some(folder => key === folder || key.startsWith(folder + "/"));
 
@@ -212,7 +213,7 @@ export function pathClashes(
     if (changedSet.has(item)) continue;
     walk(item, ({ exact }) => { if (exact !== item) priorFolders.add(exact); });
   }
-  for (const item of [configDir, "Orbit", ...listed, ...changed]) {
+  for (const item of [configDir, orbitRoot, legacyOrbitRoot, ...listed, ...changed]) {
     if (!item) continue;
     walk(item, ({ parent, seg, exact, key }) => {
       note(spellings, key, exact);

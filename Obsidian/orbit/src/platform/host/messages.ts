@@ -1,14 +1,15 @@
+import { logRoot, orbitFolder } from "../../shared/orbit-root.ts";
 import type { Name } from "../../kernel/index.ts";
 
 export type Tell = (words: Name) => void;
 
 export const unavailable = {
-  en: "Orbit cannot open device storage. Records in Orbit/ are read-only. Allow local storage or free space and reload Orbit.",
-  zh: "Orbit 无法打开本机存储，Orbit/ 中的记录仅供查看。请允许本机存储或腾出空间，然后重新加载 Orbit。",
+  en: `Orbit cannot open device storage. Records in ${orbitFolder} are read-only. Allow local storage or free space and reload Orbit.`,
+  zh: `Orbit 无法打开本机存储，${orbitFolder} 中的记录仅供查看。请允许本机存储或腾出空间，然后重新加载 Orbit。`,
 };
 export const lost = {
-  en: "Orbit lost access to device storage. Your files are still in Orbit/. Check free space and reload Orbit to read them again.",
-  zh: "Orbit 无法继续访问本机存储。文件仍在 Orbit/ 中，请检查可用空间，重新加载 Orbit 以再次读取。",
+  en: `Orbit lost access to device storage. Your files are still in ${orbitFolder}. Check free space and reload Orbit to read them again.`,
+  zh: `Orbit 无法继续访问本机存储。文件仍在 ${orbitFolder} 中，请检查可用空间，重新加载 Orbit 以再次读取。`,
 };
 export const rebuilt = {
   en: "No local copy was found. Orbit will read the records again. Check this device before asking another device to act.",
@@ -23,12 +24,12 @@ export const blocked = {
   zh: "本机存储的打开请求受阻。请关闭使用此仓库的其他窗口。",
 };
 export const changed = {
-  en: "A saved record differs from this device’s copy. Orbit kept both. Check the file in Orbit/log before restoring it.",
-  zh: "一条已保存的记录与本机副本不同，Orbit 已保留两份。请检查 Orbit/log 中的文件再还原。",
+  en: `A saved record differs from this device’s copy. Orbit kept both. Check the file in ${logRoot} before restoring it.`,
+  zh: `一条已保存的记录与本机副本不同，Orbit 已保留两份。请检查 ${logRoot} 中的文件再还原。`,
 };
 export const failed = {
-  en: "Orbit could not open the records. Check access to Orbit/ and reload the plugin.",
-  zh: "Orbit 无法打开记录。请检查 Orbit/ 的访问权限，重新加载插件。",
+  en: `Orbit could not open the records. Check access to ${orbitFolder} and reload the plugin.`,
+  zh: `Orbit 无法打开记录。请检查 ${orbitFolder} 的访问权限，重新加载插件。`,
 };
 export function writeError(error: unknown): Name {
   const code = (error as { code?: string; name?: string } | null)?.code;
@@ -39,7 +40,7 @@ export function writeError(error: unknown): Name {
     };
   }
   return {
-    en: "Orbit could not confirm the save. Existing records are still on disk. Check write access to Orbit/ and reload before retrying.",
-    zh: "Orbit 无法确认是否已保存，原有记录仍在磁盘上。请检查 Orbit/ 的写入权限，重新加载后再试。",
+    en: `Orbit could not confirm the save. Existing records are still on disk. Check write access to ${orbitFolder} and reload before retrying.`,
+    zh: `Orbit 无法确认是否已保存，原有记录仍在磁盘上。请检查 ${orbitFolder} 的写入权限，重新加载后再试。`,
   };
 }

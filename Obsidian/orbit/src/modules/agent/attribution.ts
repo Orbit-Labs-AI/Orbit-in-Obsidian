@@ -7,7 +7,7 @@ import { digest, type Context, type Eye, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 
 const ASSISTED_BY = /^Assisted-by:[ \t]*([^\r\n]+)$/im;
-const AGENT_PAGE = /(?:^|\/)(?:agents|orbit\/agents)\/([^/]+)(?:\/|$)/i;
+const AGENT_PAGE = /(?:^|\/)agents\/([^/]+)(?:\/|$)/i;
 const CLEAN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 export interface ParsedTrailer {

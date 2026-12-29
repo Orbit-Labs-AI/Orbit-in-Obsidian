@@ -95,7 +95,7 @@ test("a caller that ends while the folder of a new note is made gets no note", a
     app, signal: life.signal, clock: new Device(new World(28), []).clock, emit() {},
     protection: { check() {}, async keep() { assert.fail("no previous version of a new note"); } },
   });
-  await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit/Tasks.md", null, "x"), { code: "stopped" });
-  assert.deepEqual(made, ["Orbit"]);
+  await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit-Ob/Tasks.md", null, "x"), { code: "stopped" });
+  assert.deepEqual(made, ["Orbit-Ob"]);
   life.abort();
 });

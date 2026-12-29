@@ -21,14 +21,14 @@ test("a completed write is a whole UTF-8 file; a crash leaves no visible fragmen
   const path = "log/device/one.jsonl";
   const text = "你好🌻\n";
   await disk.write(path, text);
-  const dir = join(root, "Orbit/log/device");
+  const dir = join(root, "Orbit-Ob/log/device");
   assert.deepEqual(await readdir(dir), ["one.jsonl"]);
   assert.equal(await readFile(join(dir, "one.jsonl"), "utf8"), text);
   await writeFile(join(dir, ".unpublished.part"), "cut");
   const abandoned = partial();
   await writeFile(join(dir, abandoned), "cut");
   const after = computer(root);
-  const elsewhere = join(root, "Orbit", partial());
+  const elsewhere = join(root, "Orbit-Ob", partial());
   await writeFile(elsewhere, "cut");
   await utimes(elsewhere, 1, 1);
   await after.list("log", 2_000);
@@ -45,10 +45,10 @@ test("a completed write is a whole UTF-8 file; a crash leaves no visible fragmen
 
 test("do not follow a link or accept a path outside Orbit, even for a read or a removal", { tags: ["host.safe-path"] }, async t => {
   const { root, disk } = await vault(t);
-  await mkdir(join(root, "Orbit"));
+  await mkdir(join(root, "Orbit-Ob"));
   await writeFile(join(root, "note.md"), "keep");
-  await symlink(root, join(root, "Orbit/leak"), "dir");
-  await symlink(join(root, "note.md"), join(root, "Orbit/note.md"), "file");
+  await symlink(root, join(root, "Orbit-Ob/leak"), "dir");
+  await symlink(join(root, "note.md"), join(root, "Orbit-Ob/note.md"), "file");
   for (const path of ["../note.md", "dir/../../note.md", "/note.md", "..\\note.md", "leak/note.md", "note.md"]) {
     await assert.rejects(disk.read(path));
     await assert.rejects(disk.write(path, "overwrite"));
@@ -59,9 +59,9 @@ test("do not follow a link or accept a path outside Orbit, even for a read or a 
 
 test("a failed replacement leaves the old entry intact, cleans up and rejects", async t => {
   const { root, disk } = await vault(t);
-  await mkdir(join(root, "Orbit/old"), { recursive: true });
+  await mkdir(join(root, "Orbit-Ob/old"), { recursive: true });
   await assert.rejects(disk.write("old", "new"));
-  assert.deepEqual(await readdir(join(root, "Orbit")), ["old"]);
+  assert.deepEqual(await readdir(join(root, "Orbit-Ob")), ["old"]);
 });
 
 test("folder identity includes birthtimeNs when known and omits it when unavailable", async t => {

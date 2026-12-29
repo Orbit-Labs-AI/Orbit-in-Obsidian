@@ -13,7 +13,7 @@ While Orbit runs solo, an arriving Team path pauses vault writes immediately, in
 
 ## What survives
 
-[File writes](disk.ts) stage UTF-8 text under a unique hidden name beside the destination. On a phone, Orbit moves an existing file aside before publishing the new one. If interrupted, it restores the old file when the destination is missing. The first scan cleans Orbit’s own staging files throughout `Orbit/` after a day. An invalid entry is reported and skipped.
+[File writes](disk.ts) stage UTF-8 text under a unique hidden name beside the destination. On a phone, Orbit moves an existing file aside before publishing the new one. If interrupted, it restores the old file when the destination is missing. The first scan cleans Orbit’s own staging files throughout `Orbit-Ob/` after a day. An invalid entry is reported and skipped.
 
 [Desktop](../desktop/disk.ts) flushes the file, renames it and flushes its folder where supported. If the filesystem does not support flushing a folder, Orbit uses the same recovery copies as on Windows and phones. On these devices the guarantee covers an app exit, not a power cut. Orbit retries other folder flush errors once before reporting a failed save. [Recovery](storage.ts) checks a local copy of each new log file on the next start. It restores a missing file. It replaces a damaged file only when the copy matches the digest in the name and the file does not. Otherwise it keeps both and tells you. Reading a file locally never proves delivery to another device. Unless the sync method is known, small files stay.
 
@@ -21,9 +21,9 @@ While Orbit runs solo, an arriving Team path pauses vault writes immediately, in
 
 ## Private work
 
-In a solo workspace, Obsidian Sync can carry `Orbit/private/` to the owner’s devices. Git backup must omit it unless the owner explicitly includes it. Sharing this vault or its history later exposes whatever it contains, including older copies of that folder. Show `beforeSharing` before connecting a team. Separating folders is not encryption.
+In a solo workspace, Obsidian Sync can carry `Orbit-Ob/private/` to the owner’s devices. Git backup must omit it unless the owner explicitly includes it. Sharing this vault or its history later exposes whatever it contains, including older copies of that folder. Show `beforeSharing` before connecting a team. Separating folders is not encryption.
 
-Team Git never carries the folder, including attachments. Before a private write the host must prove the folder is ignored, absent from the index and absent from history. The [Git check](../desktop/git/private.ts) accepts an explicit directory rule such as `/Orbit/private/`, not a wildcard for its children. Without that proof, private writes in a Git team are blocked. The host checks the current carrier at each write. With team Sync or an unverified shared folder, Orbit tells you before the first write and keeps private work on this device. It reads your private log from the device first, then the vault. A phone keeps an unconfirmed private save readable locally without copying it into the team folder. Once the file matches, the phone discards the recovery copy.
+Team Git never carries the folder, including attachments. Before a private write the host must prove the folder is ignored, absent from the index and absent from history. The [Git check](../desktop/git/private.ts) accepts an explicit directory rule such as `/Orbit-Ob/private/` and `/Orbit/private/`, not a wildcard for its children. Without that proof, private writes in a Git team are blocked. The host checks the current carrier at each write. With team Sync or an unverified shared folder, Orbit tells you before the first write and keeps private work on this device. It reads your private log from the device first, then the vault. A phone keeps an unconfirmed private save readable locally without copying it into the team folder. Once the file matches, the phone discards the recovery copy.
 
 ## Which device opens the folder
 

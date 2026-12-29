@@ -1,3 +1,4 @@
+import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
@@ -405,7 +406,7 @@ export class Exchange {
   }
 
   #pendingLog(path: string) {
-    return !!this.#is.receive && path.startsWith("Orbit/log/") && this.#there.has(path) && this.#apart.has(path);
+    return !!this.#is.receive && path.startsWith(logFolder) && this.#there.has(path) && this.#apart.has(path);
   }
 
   async #readLog(signal: AbortSignal) {
@@ -420,7 +421,7 @@ export class Exchange {
     for (const path of pending) if (!this.held.has(path) && !this.#touched.has(path) && this.#way(path) === "settled" && await folder.unchanged(path)) ready.push(path);
     if (ready.length) {
       try {
-        await receive(ready.map(path => path.slice(6)));
+        await receive(ready.map(path => path.slice(orbitFolder.length)));
         for (const path of ready) if (!this.#touched.has(path) && await folder.unchanged(path)) {
           this.#apart.delete(path);
           this.#dirty = true;
@@ -498,12 +499,12 @@ export class Exchange {
 
   async #logs(files: Moving[], signal: AbortSignal) {
     const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && /^Orbit\/log\/[^/]+\/[^/]+\.jsonl$/.test(file.path)
+    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
       ? [[file.path, file.version] as const] : []));
     if (!missing.size) return;
     const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
     const versions = new Map(missing);
-    for (const [path, oid] of this.#there) if (path.startsWith("Orbit/log/") && devices.has(path.split("/")[2])
+    for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
       && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
     const removed = new Map<string, string>(), kept = new Map<string, string>();
     const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
@@ -618,7 +619,7 @@ export class Exchange {
       for (const path of names) {
         const pick = this.#picks.get(path);
         if (pick?.version === this.#version(path) && pick.action === "send") pick.applied = true;
-        this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
+        this.#newLog ||= path.startsWith(logFolder) && folder.files.has(path);
         this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
         this.#apart.delete(path);
       }
@@ -732,7 +733,7 @@ export class Exchange {
         }
         if (chosen) { pick.applied = true; folder.resolved(path); }
         await passed("landed");
-        this.#newLog ||= path.startsWith("Orbit/log/") && !!bytes;
+        this.#newLog ||= path.startsWith(logFolder) && !!bytes;
         brought.push(bytes ? { path } : { path, gone: true });
       } catch (error) {
         this.held.set(path, fileIssue(error));

@@ -31,12 +31,12 @@ async function tempVault(t: TestContext) {
   await mkdir(join(vault, "Notes"), { recursive: true });
   await mkdir(join(vault, ".obsidian"), { recursive: true });
   await mkdir(join(vault, ".git"), { recursive: true });
-  await mkdir(join(vault, "Orbit/log"), { recursive: true });
+  await mkdir(join(vault, "Orbit-Ob/log"), { recursive: true });
   await writeFile(join(outside, "secret.txt"), "outside-secret", "utf8");
   await writeFile(join(vault, "Notes/hello.txt"), "hello-vault", "utf8");
   await writeFile(join(vault, ".obsidian/app.json"), "{}", "utf8");
   await writeFile(join(vault, ".git/config"), "[core]\n", "utf8");
-  await writeFile(join(vault, "Orbit/log/1.jsonl"), "{}\n", "utf8");
+  await writeFile(join(vault, "Orbit-Ob/log/1.jsonl"), "{}\n", "utf8");
   t.after(() => rm(outer, { recursive: true, force: true }));
   return { outer, vault, outside };
 }
@@ -173,9 +173,9 @@ test("rejects protected roots and disguised spellings while allowing local punct
     ".git /config",
     "GIT~1/config",
     "sub/.git/config",
-    "Orbit/log/me/1.jsonl",
-    "orbit/Tasks.md",
-    "ORBIT/data.json",
+    "Orbit-Ob/log/me/1.jsonl",
+    "orbit-ob/Tasks.md",
+    "ORBIT-OB/data.json",
     "Orbit./log/1.jsonl",
     "Orbit /log/1.jsonl",
     "Orbit\ufeff/log/1.jsonl",
@@ -253,7 +253,7 @@ test("portable checks Windows reserved stems, punctuation, trailing dots or spac
   for (const badOrbit of ["NUL.md", "CON", "foo?", "x<", "a.", "COM3.txt", "../note.md", "/note.md", "..\\note.md", ".hidden/a.jsonl", "log/a//b.jsonl"]) {
     assert.throws(() => portableParts(badOrbit), { code: "invalid" }, badOrbit);
   }
-  assert.deepEqual(portableParts("log/device/one.jsonl"), ["Orbit", "log", "device", "one.jsonl"]);
+  assert.deepEqual(portableParts("log/device/one.jsonl"), ["Orbit-Ob", "log", "device", "one.jsonl"]);
 
   assert.equal(portablePath("Notes/report.pdf"), true);
   assert.equal(portablePath("Notes/Cafe\u0301.pdf"), false);
@@ -297,7 +297,7 @@ test("detects case twins, Unicode normalization twins, trailing dots, ignored ch
   assert.deepEqual(clash(["Tools/obsidian/sync.json", "TOOLS/obsidian/sync.json"], ["TOOLS/obsidian/sync.json"]), [["TOOLS/obsidian/sync.json", "Tools/obsidian"]]);
   assert.deepEqual(clash(["Tools/obsidian/sync.json", "TOOLS/obsidian/new.json"], ["TOOLS/obsidian/new.json"]), [["TOOLS/obsidian/new.json", "Tools/obsidian"]]);
   assert.deepEqual(clash(["Notes/Plan.md", "Notes/plan.md"], ["Notes/plan.md"]), [["Notes/plan.md", "Notes/Plan.md"]]);
-  assert.deepEqual(clash(["Orbit/log/a.jsonl", "ORBIT/log/b.jsonl"], ["ORBIT/log/b.jsonl"]), [["ORBIT/log/b.jsonl", "Orbit"]]);
+  assert.deepEqual(clash(["Orbit-Ob/log/a.jsonl", "ORBIT-OB/log/b.jsonl"], ["ORBIT-OB/log/b.jsonl"]), [["ORBIT-OB/log/b.jsonl", "Orbit-Ob"]]);
 
   assert.deepEqual(clash([".Obsidian/plugins/p/main.js"], [".Obsidian/plugins/p/main.js"]), [[".Obsidian/plugins/p/main.js", ".obsidian"]]);
   assert.deepEqual(clash([".OBS/x.json"], [".OBS/x.json"], ".obs"), [[".OBS/x.json", ".obs"]]);
@@ -350,7 +350,7 @@ test("validates physical parents before every desktop I/O and rejects escaping, 
   await symlink(join(outside, "created-outside.txt"), join(vault, "dangling.txt"), "file");
   await symlink(join(vault, ".obsidian"), join(vault, "obsidian-alias"), "dir");
   await symlink(join(vault, ".git"), join(vault, "git-alias"), "dir");
-  await symlink(join(vault, "Orbit"), join(vault, "orbit-alias"), "dir");
+  await symlink(join(vault, "Orbit-Ob"), join(vault, "orbit-alias"), "dir");
 
   for (const bad of [
     "escape.txt",
@@ -393,7 +393,7 @@ test("validates physical parents before every desktop I/O and rejects escaping, 
   await assert.rejects(ctrl.service.move("Notes/hello.txt", "linkdir/stolen.txt"), { code: "forbidden" });
   await assert.rejects(ctrl.service.move("escape.txt", "Notes/inside.txt"), { code: "forbidden" });
   await assert.rejects(ctrl.service.move("Notes/hello.txt", ".obsidian/pwn.txt"), { code: "forbidden" });
-  await assert.rejects(ctrl.service.move("Notes/hello.txt", "Orbit/pwn.txt"), { code: "forbidden" });
+  await assert.rejects(ctrl.service.move("Notes/hello.txt", "Orbit-Ob/pwn.txt"), { code: "forbidden" });
   await assert.rejects(ctrl.service.trash("escape.txt"), { code: "forbidden" });
   assert.equal(await readFile(join(outside, "secret.txt"), "utf8"), "outside-secret");
 
@@ -411,7 +411,7 @@ test("on mobile without getBasePath normal vault paths work while traversal and 
   host.seed("Notes/Why?.md", "why-ok");
   host.seed("Private/diary.md", "private-local");
   host.seed(".obsidian/app.json", "{}");
-  host.seed("Orbit/log/1.jsonl", "{}");
+  host.seed("Orbit-Ob/log/1.jsonl", "{}");
   const stop = new AbortController();
   const ctrl = createObsidianFiles({
     app: host.app,
@@ -427,14 +427,14 @@ test("on mobile without getBasePath normal vault paths work while traversal and 
   assert.equal(await ctrl.service.read("Notes/Why?.md"), "why-ok");
   assert.equal(await ctrl.service.read("Private/diary.md"), "private-local");
   assert.equal(ctrl.service.get(".obsidian/app.json"), undefined);
-  assert.equal(ctrl.service.get("Orbit/log/1.jsonl"), undefined);
-  assert.equal([...ctrl.service.all()].some(item => item.path.startsWith(".obsidian") || item.path.startsWith("Orbit")), false);
+  assert.equal(ctrl.service.get("Orbit-Ob/log/1.jsonl"), undefined);
+  assert.equal([...ctrl.service.all()].some(item => item.path.startsWith(".obsidian") || item.path.startsWith("Orbit-Ob")), false);
   await assert.rejects(ctrl.service.read("/etc/passwd"), { code: "invalid" });
   await assert.rejects(ctrl.service.read("C:a.md"), { code: "invalid" });
   await assert.rejects(ctrl.service.read("\\\\server\\share\\a.md"), { code: "invalid" });
   await assert.rejects(ctrl.service.read(".obsidian/app.json"), { code: "forbidden" });
   await assert.rejects(ctrl.service.read(".git/config"), { code: "forbidden" });
-  await assert.rejects(ctrl.service.read("Orbit/log/1.jsonl"), { code: "forbidden" });
+  await assert.rejects(ctrl.service.read("Orbit-Ob/log/1.jsonl"), { code: "forbidden" });
 });
 
 test("a desktop files controller whose adapter cannot establish a base path fails closed", { tags: ["host.safe-path"] }, async t => {

@@ -1166,21 +1166,21 @@ test("day-of-work: judge verifies vault-equal, all 20 changes, lid-closed precon
   assert.ok(dayReadPaths(actions).length >= 5);
 });
 
-test("day-of-work: scanSharedVault excludes local device folders and retains Orbit/log", async () => {
+test("day-of-work: scanSharedVault excludes local device folders and retains Orbit-Ob/log", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-scan-vault-"));
   try {
     await mkdir(join(dir, ".git"), { recursive: true });
     await mkdir(join(dir, ".obsidian"), { recursive: true });
-    await mkdir(join(dir, "Orbit/log/dev1"), { recursive: true });
-    await mkdir(join(dir, "Orbit/private"), { recursive: true });
+    await mkdir(join(dir, "Orbit-Ob/log/dev1"), { recursive: true });
+    await mkdir(join(dir, "Orbit-Ob/private"), { recursive: true });
     await mkdir(join(dir, "Notes"), { recursive: true });
     await writeFile(join(dir, ".git/HEAD"), "ref: refs/heads/collab\n");
     await writeFile(join(dir, ".obsidian/app.json"), "{\"userName\":\"maint\"}\n");
-    await writeFile(join(dir, "Orbit/private/secret.jsonl"), "secret\n");
-    await writeFile(join(dir, "Orbit/log/dev1/2026-12.jsonl"), "{\"ok\":true}\n");
+    await writeFile(join(dir, "Orbit-Ob/private/secret.jsonl"), "secret\n");
+    await writeFile(join(dir, "Orbit-Ob/log/dev1/2026-12.jsonl"), "{\"ok\":true}\n");
     await writeFile(join(dir, "Notes/a.md"), "hello\n");
     const entries = await scanSharedVault(dir);
-    assert.deepEqual(entries.map(e => e.path), ["Notes/a.md", "Orbit/log/dev1/2026-12.jsonl"]);
+    assert.deepEqual(entries.map(e => e.path), ["Notes/a.md", "Orbit-Ob/log/dev1/2026-12.jsonl"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -46,7 +46,7 @@ const give = async (seat: Seat) => {
   await hand.run(async files => {
     const { vault } = (window as any).app;
     for (const [rel, body] of files) {
-      const path = "Orbit/" + rel, parts = path.split("/");
+      const path = "Orbit-Ob/" + rel, parts = path.split("/");
       for (let at = 1; at < parts.length; at += 1) { const folder = parts.slice(0, at).join("/"); if (!(await vault.adapter.exists(folder))) await vault.createFolder(folder).catch(() => {}); }
       const there = vault.getAbstractFileByPath(path);
       if (!there) await vault.create(path, body).catch(() => vault.adapter.write(path, body));
@@ -59,7 +59,7 @@ const feed = async (seat: Seat) => {
   const files = await hand.run(async () => {
     const { adapter } = (window as any).app.vault, found: [string, string][] = [];
     const walk = async (folder: string) => { const { files, folders } = await adapter.list(folder); for (const file of files) found.push([file.slice(6), await adapter.read(file)]); for (const one of folders) await walk(one); };
-    await walk("Orbit");
+    await walk("Orbit-Ob");
     return found;
   });
   for (const [path, text] of files) if ((seat.disk.data.get(path)?.length ?? -1) < text.length) seat.disk.data.set(path, text);
