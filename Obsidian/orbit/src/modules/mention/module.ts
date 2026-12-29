@@ -5,6 +5,8 @@ import { state, type Live } from "../../ui/index.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
 import { reader } from "./reads.ts";
+import { resend } from "./resend.ts";
+import type { Team } from "./team.ts";
 import { Asking, type Around } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
 
@@ -24,7 +26,7 @@ export interface Front {
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
-export const createMentionModule = (around: Around, front?: Front, names: Live<Names> = state(new Names([], false))) => implement(mentionModule, context => {
+export const createMentionModule = (around: Around, front?: Front, names: Live<Names> = state(new Names([], false)), team?: Team) => implement(mentionModule, context => {
   const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
   const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
   const asker: Asker = {
@@ -43,6 +45,7 @@ export const createMentionModule = (around: Around, front?: Front, names: Live<N
       "mention.reader": reads, "mention.buttons": buttons(names, reads.open, front?.everyone),
     },
     operations: {
+      resendMentions: resend(context, team, reads),
       async openMention({ target }) {
         if (!await front?.openName(target)) throw new Refusal("missing", openMention.refuses.missing);
       },

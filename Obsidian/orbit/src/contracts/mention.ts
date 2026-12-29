@@ -4,6 +4,7 @@ import {
 } from "../kernel/index.ts";
 import { createAnchor } from "./anchor.ts";
 import { comments, createComment, threads } from "./comment.ts";
+import { ensureFile } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 import { waiting as inboxWaiting } from "./inbox.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
@@ -745,6 +746,14 @@ export const unlinkMention = operation({
   says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
 });
 
+export const resendRefusals = {
+  "not-allowed": { zh: "你没有权限重新发送本页提及", en: "You don’t have permission to send mentions on this note again" },
+  changed: { zh: "笔记刚刚有变化，请再看一次后发送", en: "The note changed meanwhile; review it and send again" },
+  nobody: { zh: "这篇笔记里没有可通知的其他人", en: "Nobody else is named in this note" },
+  "too-many": { zh: "一条评论里放不下这些名字，尚未发送。", en: "These names do not fit in one comment. Nothing was sent." },
+  "other-person": stops["other-person"],
+};
+
 export const resendMentions = operation({
   id: "mention.resend",
   feature: "mention.resend",
@@ -754,20 +763,16 @@ export const resendMentions = operation({
   name: { zh: "重新发送本页提及", en: "Send mentions again" },
   what: { zh: "检查编辑与重发权限后，向本页提到的所有成员（不含本人）发一条整页评论，不修改笔记属性。", en: "After checking edit and resend rights, posts one whole-note comment naming the distinct people mentioned on the page (excluding self) without editing note properties." },
   input: shape({
-    file: key("file"),
+    file: maybe(key("file")),
+    path: maybe(text(1_000)),
     seenVersion: maybe(text(80)),
   }),
   output: shape({
     told: list(addressShape, 500),
     comment: orNull(key("comment")),
   }),
-  with: [createComment],
-  refuses: {
-    "not-allowed": { zh: "你没有权限重新发送本页提及", en: "You don’t have permission to send mentions on this note again" },
-    changed: { zh: "笔记刚刚有变化，请再看一次后发送", en: "The note changed meanwhile; review it and send again" },
-    nobody: { zh: "这篇笔记里没有可通知的其他人", en: "Nobody else is named in this note" },
-    "other-person": stops["other-person"],
-  },
+  with: [createComment, ensureFile],
+  refuses: resendRefusals,
   replaces: ["team/orbit-notify/operation/notify.resend"],
   says: (_, language) => language === "zh" ? "重新发送本页提及" : "Send mentions again",
 });
@@ -815,7 +820,8 @@ export const mentionModule = contract({
   what: { zh: "把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。", en: "Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents." },
   collections: [putAway, sendings],
   reads: [comments, threads],
-  operations: { openMention, putAwayRequest, settleSending, showRequest, storeSending },
+  operations: { openMention, putAwayRequest, resendMentions, settleSending, showRequest, storeSending },
+  properties: [notifyRewrites, notifyRound, notifySenders],
   points: [asking, mentionReads],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
@@ -823,6 +829,8 @@ export const mentionModule = contract({
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
     mentionLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
+    command(resendMentions, { needs: "note", when: { workspace: "team" }, icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
+    way("menu", resendMentions, { id: "mention.resend-menu", at: "file", only: ["note"], when: { workspace: "team" }, group: "change", icon: "bell" }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
   labels: {
@@ -877,15 +885,6 @@ export const toBuild = {
   },
   places: {
     operations: { listPlaces },
-  },
-  "team-notify": {
-    operations: { resendMentions },
-    properties: [notifyRewrites, notifyRound, notifySenders],
-    gives: [
-      give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", data: {} }),
-      command(resendMentions, { needs: "note", icon: "bell", replaces: ["team/orbit-notify/command/resend-mentions"] }),
-      way("menu", resendMentions, { id: "mention.resend-menu", at: "file", group: "change", icon: "bell" }),
-    ],
   },
   convert: {
     collections: [mentionLinks],
