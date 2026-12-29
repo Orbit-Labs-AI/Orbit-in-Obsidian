@@ -78,7 +78,7 @@ import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
 import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
-import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
+import { createNoteVersions, desktopBackups, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 declare const ORBIT_USAGE: false | { readonly to: string };
@@ -284,6 +284,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
   const noteVersionsCtrl = createNoteVersions({
     app,
+    backupHistory: desktop && vault ? await desktopBackups() : undefined,
     desktop,
     ...(vault !== undefined ? { root: vault } : {}),
     versions: options.versions,

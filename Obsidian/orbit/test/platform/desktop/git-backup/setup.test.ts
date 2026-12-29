@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
 import { setup } from "../../../../src/platform/desktop/git-backup/setup.ts";
 import { gitSource } from "../../../../src/platform/desktop/history/git.ts";
-import { bindBackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
+import { BackupHistory } from "../../../../src/platform/desktop/history/backup.ts";
 import { importGitTimers } from "../../../../src/platform/desktop/git-backup/automation.ts";
 import type { GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
 import { lab, openLocalGit } from "../git/lab.ts";
@@ -240,6 +240,22 @@ test("a guarded ignore update preserves surrounding rules, refuses a race, and n
   assert.equal(await readFile(file, "utf8"), "private");
 });
 
+test("a displaced desk cannot approve an in-flight read or revoke its successor", { tags: ["git.live-backup", "history.git-source"] }, async t => {
+  const { root, repo } = await fixture(t);
+  const history = new BackupHistory(), pending = Promise.withResolvers<string>();
+  const approve = () => pending.promise;
+  const detach = history.bind(root, approve);
+  const reading = history.binding(root, repo, t.signal);
+  const release = history.bind(root, approve);
+  detach();
+  pending.resolve("a".repeat(64));
+  assert.equal(await reading, null);
+  assert.equal(await history.binding(root, repo, t.signal), await pending.promise);
+  assert.equal(await history.binding(root + "/other", repo, t.signal), null);
+  release();
+  assert.equal(await history.binding(root, repo, t.signal), null);
+});
+
 async function approvedHistory(t: TestContext) {
   const { root, home, desk, repo, git, write, commit, head } = await fixture(t);
   const review = await desk.review(t.signal);
@@ -252,8 +268,9 @@ async function approvedHistory(t: TestContext) {
   const saved = await commit("backup");
   await git("update-ref", "refs/orbit/backup/" + binding + "/history/confirmed", saved);
   await git("switch", "-q", "main");
-  t.after(bindBackupHistory(root, desk.approved));
-  const source = gitSource(root);
+  const backupHistory = new BackupHistory();
+  t.after(backupHistory.bind(root, desk.approved));
+  const source = gitSource(root, { backupHistory });
   t.after(() => source.dispose());
   const list = () => source.list("note.md", { most: 10, after: null, since: null }, t.signal);
   return { root, home, desk, repo, binding, list, head, saved, source };

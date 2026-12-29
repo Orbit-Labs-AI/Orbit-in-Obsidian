@@ -506,7 +506,7 @@ export default class OrbitPlugin extends Plugin {
         const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
           language: current, version: this.manifest.version, pages,
           device: services.surroundings.service, clock: services.clock,
-          sync: services.obsidianSync,
+          sync: services.obsidianSync, backupHistory: services.noteVersions.backupHistory,
           restart,
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
