@@ -5,7 +5,7 @@ import { createProject, noPerson, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
 
@@ -518,15 +518,30 @@ export const restored = event({ id: "task.restored", feature: "task.delete", nam
 export class TieSources {
   readonly #sources = new Map<string, TieSource>();
   readonly #changes = new Set<() => void>();
+  readonly #listed = Promise.withResolvers<void>();
+  #entry: Item<Record<string, never>, FileRegister> | undefined;
   #register: FileRegister | undefined;
+  async ready() {
+    await this.#listed.promise;
+    const item = this.#entry;
+    if (item && !this.#register) {
+      const register = item.code ?? await item.load();
+      if (this.#entry === item) this.#setRegister(register);
+    }
+  }
+  #setRegister(register?: FileRegister) {
+    if (this.#register === register) return;
+    this.#register = register;
+    for (const changed of this.#changes) changed();
+  }
   get register() { return this.#register; }
   present(row: Task) { return !row.home || this.#register?.about(row.home.file).is !== "deleted"; }
 
   constructor(watch: Watch) {
     watch.items(fileRegister, items => {
-      if (this.#register === items[0]?.code) return;
-      this.#register = items[0]?.code;
-      for (const changed of this.#changes) changed();
+      this.#entry = items[0];
+      this.#setRegister(this.#entry?.code);
+      this.#listed.resolve();
     });
     watch.items(ties, items => {
       this.#sources.clear();

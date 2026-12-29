@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { createTask, getTask, listTasks, promoteCheckbox, tasks, TieSources } from "../../../src/contracts/task.ts";
-import { checkboxes, makeNoteTask, readSource } from "../../../src/contracts/task-notes.ts";
+import { checkboxes, makeNoteTask, readSource, writePage } from "../../../src/contracts/task-notes.ts";
 import { filesChanged } from "../../../src/kernel/index.ts";
 import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
@@ -77,6 +77,7 @@ test("a second device gets the same whole-note task and key, including after a r
   await other.close();
   await other.open();
   const me = other.orbit.me;
+  await other.finish(me.call(writePage, {}));
   const after = await other.finish(me.call(makeNoteTask, { file }));
   assert.equal(after.task, task);
   assert.equal((await other.finish(me.call(listTasks, {}))).tasks.length, 1);

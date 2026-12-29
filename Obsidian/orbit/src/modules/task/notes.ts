@@ -16,7 +16,10 @@ export function notes(work: Work) {
   const { context } = work;
   const first = Promise.withResolvers<ManagedNotes>();
   let provider: ManagedNotes | undefined;
-  const open = async () => provider ?? first.promise;
+  const open = async () => {
+    await work.sources.ready();
+    return provider ?? first.promise;
+  };
   let hasTasks = false, generation = 0;
   const changed = () => {
     generation++;
