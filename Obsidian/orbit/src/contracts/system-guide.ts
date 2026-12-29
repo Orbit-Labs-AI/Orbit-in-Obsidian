@@ -131,7 +131,7 @@ export const moduleGuides = setting({
   type: flag(),
   normal: true,
   name: { zh: "首次进入时引导操作", en: "Guide on first entry" },
-  what: { zh: "第一次打开每个模块时，用浮动提示逐步指出主要按钮和操作。看过的模块记在这台设备上，可随时在指南里重看或重置。", en: "The first time a module opens, a floating card points at its main buttons and controls step by step. What you have seen stays on this device; replay or reset it from the guide at any time." },
+  what: { zh: "第一次打开每个模块时，用浮动卡片逐步指出主要按钮和操作。看过的模块记在这台设备上，可随时在指南里重看或重置。", en: "The first time a module opens, a floating card points at its main buttons and controls step by step. What you have seen stays on this device; replay or reset it from the guide at any time." },
   says: {
     on: { zh: "在这台设备上第一次打开模块时，{自动显示操作引导}。", en: "On this device, the first time a module opens, {show its guide automatically}." },
     off: { zh: "在这台设备上打开模块时，{不自动显示操作引导}。", en: "On this device, opening a module {does not show its guide automatically}." },
@@ -152,7 +152,7 @@ export type ModuleGuideStatus = Of<typeof moduleGuideStatus>;
 export const startModuleGuide = operation({
   id: "system.start-module-guide", feature: onboarding, does: "read", agent: "may",
   name: { zh: "开始模块操作引导", en: "Start a module guide" },
-  what: { zh: "打开或重播指定模块的交互引导，逐步指出它的主要按钮和操作。", en: "Opens or replays the interactive guide of a module, pointing at its main buttons and controls step by step." },
+  what: { zh: "打开或重看指定模块的交互引导，逐步指出它的主要按钮和操作。", en: "Opens or replays the interactive guide of a module, pointing at its main buttons and controls step by step." },
   input: shape({ module: text(40, { zh: "模块", en: "Module" }) }),
   output: moduleGuideStatus,
   example: { input: { module: "board" }, output: { active: true, module: "board", steps: 3, seen: false } },
