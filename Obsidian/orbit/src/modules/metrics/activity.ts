@@ -126,7 +126,7 @@ export function activity(span: readonly Day[], writing: ReturnType<typeof writin
         }
         if (day < from || !related) continue;
         related.folder(key, note, top);
-        if (related.team && person) {
+        if (related.team && person && (note.own !== undefined || note.ownCut !== undefined)) {
           const people = together.get(key) ?? new Set();
           people.add(person);
           together.set(key, people);
@@ -156,7 +156,7 @@ export function activity(span: readonly Day[], writing: ReturnType<typeof writin
     for (const other of fact.to.includes("everyone") ? members : fact.to) {
       if (other === person && !by?.agent) continue;
       request(row, other, who, 1, !!by?.agent);
-      if (fact.bond && day >= from && person && (everyone || person === who || other === who)) related?.link(person, other, fact.bond);
+      if (fact.bond && !by?.agent && day >= from && person && (everyone || person === who || other === who)) related?.link(person, other, fact.bond);
     }
   }
   return [...all.values()];

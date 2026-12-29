@@ -1,13 +1,13 @@
 import {
-  byMember, days, limits, listMetrics, metricsModule, noteKey, scores,
+  days, limits, listMetrics, noteKey,
   type Answer, type Asked, type Coverage, type Metric, type MetricId, type Standing,
 } from "../../contracts/metrics.ts";
-import { files, Refusal, type Context, type Contract, type Day, type Eye, type Name } from "../../kernel/index.ts";
+import { files, Refusal, type Context, type Day, type Eye, type Name } from "../../kernel/index.ts";
 import { addDays, localDay, weekday } from "../../shared/day.ts";
 import { keywords } from "../../shared/writing/terms.ts";
 import { activity, onDay, Related, total, type Activity } from "./activity.ts";
 import type { Here, HereDays } from "./here.ts";
-import { scoreOf, scoreSeries } from "./score.ts";
+import { byMemberAllowed, population, scored, teamFigures } from "./population.ts";
 import type { Sources, Told } from "./sources.ts";
 import { writingOf } from "./writing.ts";
 
@@ -66,16 +66,6 @@ function figuresOf(metrics: MetricId[], rows: Activity[], previous: Activity[] |
   });
 }
 
-function scored(team: boolean, rows: Activity[], previous: Activity[] | null, span: Activity[]) {
-  const table = team ? scores.team : scores.solo;
-  const values = (row: Activity) => row.covered || row.values["metrics.active-days"] ? row.values : null;
-  return {
-    ...scoreOf(rows.map(values).filter(one => one !== null), table),
-    before: previous ? scoreOf(previous.map(row => row.values), table).total : null,
-    ...scoreSeries(span.map(values), table, span.length - rows.length),
-  };
-}
-
 function selected(input: Asked, definitions: readonly Metric[]) {
   const known = new Map(definitions.map(metric => [metric.id, metric]));
   const metrics: MetricId[] = [], now: MetricId[] = [];
@@ -98,8 +88,7 @@ function namesOf(context: Context) {
 export async function answer(context: Context, sources: Sources, input: Asked, look: Eye, here?: Here): Promise<Answer> {
   const team = context.workspace.kind === "team", me = look.by.person;
   const scope = team ? input.who ?? "everyone" : "me", who = scope === "me" ? me : scope;
-  const settings = (metricsModule as Contract).settings;
-  const byPerson = team && Array.isArray(settings) && settings.includes(byMember) && context.setting(byMember);
+  const byPerson = team && byMemberAllowed(look);
   if (who !== me && who !== "everyone" && !byPerson) refuse("not-by-member");
   const n = input.days ?? 30, to = input.to ?? localDay(context.now()) as Day, from = shift(to, 1 - n);
   const span = Array.from({ length: n + Math.max(n, 6) }, (_, i) => shift(to, i + 1 - n - Math.max(n, 6)));
@@ -109,12 +98,9 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const [told, local] = await Promise.all([sources.read(eye), here?.read(shift(span[0]!, -7), to, look.signal)]);
   const personal = own ? local : undefined;
   const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, ...local && { here: local } });
-  const members = new Set([me]);
-  if (team) {
-    for (const row of writing.days.values()) for (const key of row.keys()) if (key) members.add(key);
-    for (const fact of told.counted) if (fact.by?.person && !fact.private) members.add(fact.by.person);
-  }
-  if (who !== "everyone" && !members.has(who)) refuse("no-person");
+  const roster = team ? population(context, eye, writing, told.counted) : null;
+  const members = roster?.members ?? new Set([me]);
+  if (who !== "everyone" && (!members.has(who) || who !== me && roster?.withheld.has(who))) refuse("no-person");
   const want = input.also ?? [], daily = want.includes("days");
   const folders = want.includes("folders"), pairs = want.includes("pairs");
   const related = folders || pairs ? new Related(team, folders || !team ? namesOf(context) : new Map()) : undefined;
@@ -122,13 +108,23 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const rows = all.slice(-n), list = rows.map(row => row.day), preceding = all.slice(-2 * n, -n);
   const previous = preceding.every(row => row.covered && !row.estimated) ? preceding : null;
   const unavailable = new Set(told.unavailable);
+  const showPeople = byPerson && want.includes("people");
+  const group = who === "everyone" && roster && (want.includes("score") || showPeople)
+    ? teamFigures(roster, writing, told.counted, span, n, !!previous, metrics, me, showPeople) : null;
+  const covered = coverage(rows, writing.from, local, told.missing.length > 0, own ? want : []);
+  const people = who === "everyone" && roster ? roster.coverage : null;
+  const says = people && people.of > people.counted ? [...covered.says, {
+    zh: `共 ${people.of} 人，其中 ${people.counted} 人有写作统计。`,
+    en: `Writing counts are available for ${people.counted} of ${people.of} people.`,
+  }] : covered.says;
   return {
     from, to, who: scope, before: previous ? { from: previous[0]!.day, to: previous.at(-1)!.day } : null,
     figures: figuresOf(metrics, rows, previous, daily, unavailable),
-    coverage: coverage(rows, writing.from, local, told.missing.length > 0, own ? want : []),
+    coverage: { ...covered, people, says },
+    ...showPeople && group && { people: group.people },
     ...daily && { days: list },
     ...want.includes("now") && { now: standing(told, now, own ? here?.vault : null) },
-    ...want.includes("score") && { score: scored(team, rows, previous, all) },
+    ...want.includes("score") && { score: group?.score ?? scored(team, rows, previous, all, roster?.since.get(who)) },
     ...folders && related && { folders: related.rankedFolders() },
     ...pairs && related && { pairs: related.rankedPairs() },
     ...own && want.includes("hours") && { hours: personal ? hours(list, personal) : [] },

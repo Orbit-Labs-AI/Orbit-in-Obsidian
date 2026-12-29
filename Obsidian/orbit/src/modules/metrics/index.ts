@@ -1,4 +1,4 @@
-import { metricsModule, statisticsMain } from "../../contracts/metrics.ts";
+import { metricsModule, shareWriting, statisticsMain } from "../../contracts/metrics.ts";
 import { release } from "../../contracts/services.ts";
 import { implement, type Json } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -13,7 +13,7 @@ export const createMetricsModule = (here?: Here) => implement(metricsModule, con
   const sources = new Sources(context), version = context.has(release) ? context.use(release).version : null;
   return {
     operations: {
-      updateDays: (tx, input) => writeDays(tx, input, context.device),
+      updateDays: (tx, input) => writeDays(tx, context.workspace.kind === "team" && !context.setting(shareWriting) ? { ...input, private: true } : input, context.device),
       listMetrics: (input, look) => answer(context, sources, input, look, here),
       listDefinitions: async () => ({ metrics: await sources.definitions() }),
       async openStatistics(input, { by }) {

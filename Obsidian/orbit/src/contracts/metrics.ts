@@ -2,7 +2,7 @@ import {
   collection, command, contract, day, flag, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../kernel/index.ts";
-import { digest } from "../kernel/index.ts";
+import { digest, settings } from "../kernel/index.ts";
 import { vaultHistory, workers } from "./services.ts";
 
 export const limits = { days: 400, notes: 500, atOnce: 400, folders: 12, keywords: 60, pairs: 200, metrics: 200, people: 1_000, bulk: 200 } as const;
@@ -230,6 +230,7 @@ const folder = shape({ folder: text(1_000), notes: count, own: count, agent: cou
 const keyword = shape({ word: text(64), notes: count });
 const pair = shape({ a: text(1_000), b: text(1_000), weight: count, by: named(count, 10, text(20)) });
 const personRow = shape({
+  parts: list(shape({ id: text(40), points: number(0, 100) }), 10),
   person: text(80), counted: flag({ zh: "计入成员平均", en: "Counts in the average of members" }), since: orNull(day()), score: points, before: points, figures: named(amount, limits.metrics, metricId),
 });
 
@@ -305,13 +306,13 @@ export const recounted = signal<{ readonly from: Day | null }>({ id: "metrics.re
 // Settings
 
 export const byMember = setting({
-  id: "metrics.by-member", feature: "metrics.ranking", type: flag(), normal: false, for: "team", level: "advanced", agent: "asks", when: { workspace: "team" },
+  id: "metrics.by-member", feature: "metrics.ranking", type: flag(), normal: false, for: "team", level: "advanced", agent: "asks", at: "team/team-ways", order: 40, when: { workspace: "team", role: "maintainer" },
   name: { zh: "按成员统计", en: "Statistics by member" }, what: { zh: "允许在统计里查看和对比单个成员。关闭时只显示团队合计，每个人仍能看到自己的。", en: "Lets everybody see and compare single members. Without it the statistics show the team as a whole, and each person his own." },
   says: { on: { zh: "统计里{可以按成员查看和对比}。", en: "The statistics {show and compare single members}." }, off: { zh: "统计里{只显示团队合计}。", en: "The statistics {show only the team as a whole}." } },
   words: [{ zh: "排名 成员对比 活跃度 按人统计", en: "ranking leaderboard compare members per person activity" }],
 });
 export const shareWriting = setting({
-  id: "metrics.share-writing", feature: "metrics.team-facts", type: flag(), normal: true, for: "person", level: "advanced", agent: "asks", when: { workspace: "team" },
+  id: "metrics.share-writing", feature: "metrics.team-facts", type: flag(), normal: true, for: "person", level: "advanced", agent: "asks", at: "general/work", order: 50, when: { workspace: "team" },
   name: { zh: "写作计入团队统计", en: "My writing counts for the team" }, what: { zh: "把每天的写作字数计入团队合计，不含路径、标题、文字和时段。关闭只影响之后的日子。", en: "Adds the words of each day to the sums of the team, without paths, titles, text or hours. Switching it off counts from then on." },
   says: { on: { zh: "我的写作字数{计入团队合计}。", en: "My words {count for the team}." }, off: { zh: "我的写作字数{只有自己能看到}。", en: "My words {are seen by nobody else}." } },
   words: [{ zh: "隐私 字数 写作统计 不公开", en: "privacy word count hide my writing" }],
@@ -333,14 +334,13 @@ export const statisticsMain = view({ id: "metrics.main", feature: "metrics.stati
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into metricsModule; the last one removes this.
 
 export const toBuild = {
-  writing: { signals: [recounted], settings: [shareWriting] },
+  writing: { signals: [recounted] },
   past: { operations: { runCount } },
-  team: { settings: [byMember] },
 } as const;
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  collections: [days], operations: { listMetrics, listDefinitions, openStatistics, updateDays }, points: [counted],
+  collections: [days], reads: [settings], settings: [byMember, shareWriting], operations: { listMetrics, listDefinitions, openStatistics, updateDays }, points: [counted],
   gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
   skill: {
     zh: "使用者问“这周写了多少、完成了什么”时用 metrics.list。引用数字时带上时段；coverage.says 里的说明要一起转达，null 是没有统计到，不是 0。活跃度只反映参与多少，不要拿来评价人。写周报时用 days: 7，任务的具体内容用 task.list 查。",

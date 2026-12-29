@@ -192,7 +192,7 @@ test("private acts stay out of team figures; imported facts are replaced and men
   const [only] = activity([day], writing, facts, options);
   assert.equal(only!.values["task.done"], undefined);
   assert.deepEqual([only!.values["metrics.mentions"], only!.values["metrics.requests"], only!.agents["review.approved"]], [3, 7, 1]);
-  assert.deepEqual(related.rankedPairs(), [{ a: "a", b: "b", weight: 16, by: { mention: 3, together: 5, assign: 1, review: 2 } }]);
+  assert.deepEqual(related.rankedPairs(), [{ a: "a", b: "b", weight: 13, by: { mention: 3, together: 5, assign: 1, review: 1 } }]);
   const [mine] = activity([day], writing, facts, { ...options, who: "a" });
   assert.deepEqual([mine!.values["task.done"], mine!.values["metrics.requests"]], [1, 2]);
 });
