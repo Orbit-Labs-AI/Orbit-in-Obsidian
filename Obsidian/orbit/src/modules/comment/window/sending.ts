@@ -1,5 +1,5 @@
 import { whyNot } from "../../../contracts/agent.ts";
-import { commentOf, createComment, draftOf, replyTo, visibleThread, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, comments, createComment, draftOf, replyTo, visibleThread, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
 import type { SelectionRow, Selections } from "../selections.ts";
 import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
 import { aboutOf, namesOf, recipients, type Asker, type Handle, type TermsShown } from "../../../contracts/mention.ts";
@@ -24,21 +24,28 @@ const handle = (on: Handle["on"]): Handle => ({ on, seen: null, words: null, why
 const hereOf = (comment: CommentKey, on: readonly (Key | null)[]): readonly [Handle, ...Handle[]] =>
   [handle({ to: "item", item: comment }), ...on.flatMap(key => key === null ? [] : [handle(thingOf(key))])];
 
-const carry = (stay: Stay, on: () => readonly (Key | null)[], asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
+const carry = (
+  stay: Stay, on: () => readonly (Key | null)[], asks: Asks,
+  write: (said: Said, key: string) => Promise<ThreadKey | void>, started?: (thread: ThreadKey) => void,
+): Writes["send"] => async (text, { key, picks, lapsed }) => {
   const { asker, fileOf } = asks, comment = commentOf(key), { press, terms } = asks.press(), at = new Date(asks.now()).toISOString();
-  let left = false;
+  let posting: Promise<ThreadKey | void> | undefined;
   const go = async (): Promise<Words | null> => {
-    const names = await namesOf(picks, fileOf), leave = async (): Promise<void> => { left = true; await write({ text, names: names as unknown as Said["names"], comment }, key); };
+    const names = await namesOf(picks, fileOf);
+    const post = () => posting ??= write({ text, names: names as unknown as Said["names"], comment }, key);
     if (asker) {
+      if (stay.get(comments, comment)) await post();
+      const leave = async () => { await post(); };
       const { to, dropped } = recipients(picks, parse(text), null, lapsed);
       const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(hereOf(comment, on()), names), answer: "reply", source: comment, at, signal: stay.signal, press, terms, leave });
       if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out);
     }
-    if (!left) await leave();
+    const thread = await post();
+    if (thread) started?.(thread);
     return null;
   };
   const writing = go().catch(reasonOf);
-  stay.leaving(async () => { if (left) await writing; });
+  stay.leaving(async () => { if (posting) await writing; });
   const refused = await writing;
   return refused ? { failed: stay.say(refused) } : { done: true, made: comment };
 };
@@ -51,12 +58,12 @@ export function draftedOn(stay: Pick<Stay, "all" | "me">, on: Key, same: (one: K
 
 export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => void, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { on }),
-  send: carry(stay, () => [on], asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [on], asks, async (said, key) => (await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread, started),
 });
 
 export const startOnPassages = (stay: Stay, picks: Selections, selection: SelectionKey, started: (thread: ThreadKey) => void, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { new: selection }),
-  send: carry(stay, () => [picks.get(selection)?.file ?? null], asks, async (said, key) => { started((await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [picks.get(selection)?.file ?? null], asks, async (said, key) => (await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread, started),
 });
 
 export interface Unsent { readonly selection: SelectionKey; readonly row?: SelectionRow; readonly preview: string }
