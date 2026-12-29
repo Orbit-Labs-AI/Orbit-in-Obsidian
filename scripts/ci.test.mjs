@@ -1203,6 +1203,13 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   ]);
 });
 
+test("hosted test commands get ten minutes so long shards still write their round report", () => {
+  const source = readFileSync(new URL("./ci.mjs", import.meta.url), "utf8");
+  const declared = /^const commandTimeout = ([0-9_]+);$/m.exec(source);
+  assert.ok(declared, "commandTimeout declared");
+  assert.equal(Number(declared[1].replaceAll("_", "")), 600_000);
+});
+
 test("CLI failures print a clean message without a stack trace", () => {
   const ciScript = fileURLToPath(new URL("./ci.mjs", import.meta.url));
   for (const args of [["HEAD"], ["--phase", "bogus"], ["--phase", "group:bogus"], ["--phase", "group:ui-1", "--mode", "bogus"]]) {
