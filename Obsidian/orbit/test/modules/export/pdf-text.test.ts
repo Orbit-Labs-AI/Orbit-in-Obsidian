@@ -92,7 +92,7 @@ const hex = (ch: string) => ch.charCodeAt(0).toString(16).toUpperCase().padStart
 const mapped = (ch: string) => "1 beginbfchar\n<0011> <" + hex(ch) + ">\nendbfchar\n";
 
 describe("the text inside an exported PDF", () => {
-  it("holds the characters that were written, not the radicals that share their shape in the font", () => {
+  it("holds the characters that were written, not the radicals that share their shape in the font", { tags: ["export.pdf-fonts"] }, () => {
     const bytes = smallPdf(CMAP);
     const repaired = repairPdfBytes(bytes, [], codec);
     const text = Buffer.from(repaired).toString("latin1");
@@ -106,7 +106,7 @@ describe("the text inside an exported PDF", () => {
     );
   });
 
-  it("holds the character that the font itself draws in the radical's place across Songti, Heiti, Hiragino and Libian", () => {
+  it("holds the character that the font itself draws in the radical's place across Songti, Heiti, Hiragino and Libian", { tags: ["export.pdf-fonts"] }, () => {
     const cases: readonly [string, string][] = [
       ["STSongti-SC-Regular", "⼜口"],
       ["STSongti-SC-Black", "⼜又"],
@@ -138,7 +138,7 @@ describe("the text inside an exported PDF", () => {
     assert.deepEqual(repaired, bytes);
   });
 
-  it("repairs outline bookmark titles whose whitespace Chromium collapsed", () => {
+  it("repairs outline bookmark titles whose whitespace Chromium collapsed", { tags: ["export.pdf-links"] }, () => {
     const raw = pdfWithOutline("(Chapter1Start)");
     const repaired = repairPdfBytes(raw, ["Chapter 1 Start"], codec);
     const text = Buffer.from(repaired).toString("latin1");

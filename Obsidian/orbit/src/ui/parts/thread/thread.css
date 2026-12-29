@@ -115,7 +115,7 @@
   .orbit-thread-entry-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     gap: 4px 10px;
     font-size: var(--orbit-side);
   }
@@ -128,27 +128,6 @@
   .orbit-thread-entry-actions {
     align-self: center;
     margin-inline-start: auto;
-    margin-block: -6px;
-    gap: 2px;
-  }
-
-  .orbit-thread-entry-action {
-    display: inline-flex;
-    align-items: center;
-  }
-
-  @media (hover: hover) {
-    .orbit-thread-entry-action[data-quiet] {
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity var(--orbit-quick);
-    }
-
-    .orbit-thread-entry:is(:hover, :focus-within) .orbit-thread-entry-action[data-quiet],
-    .orbit-thread-entry-action[data-quiet]:has(:is([aria-expanded="true"], [aria-pressed="true"], [aria-busy="true"])) {
-      opacity: 1;
-      pointer-events: auto;
-    }
   }
 
   .orbit-thread-writing {

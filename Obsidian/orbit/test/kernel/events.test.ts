@@ -8,7 +8,7 @@ import { modules } from "../kit/world/modules/index.ts";
 const words = { en: "Listen", zh: "监听" };
 const ping = signal<number>("ping");
 
-test("a throwing view, filter or signal listener cannot hide a change from another view", async () => {
+test("a throwing view, filter or signal listener cannot hide a change from another view", { tags: ["jobs.contain-failures"] }, async () => {
   const world = new World(), of = contract({ id: "probe", words });
   let report!: Context;
   const part: Module = { of, load: async () => ({ default: implement(of, context => { report = context; return {}; }) }) };

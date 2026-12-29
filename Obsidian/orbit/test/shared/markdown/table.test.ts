@@ -1,11 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { parse } from "../../../src/shared/markdown/parser.ts"
+import { Edits } from "../../../src/shared/markdown/edits.ts"
 import { find, follow, Moves, placeOf, spotOf } from "../../../src/shared/markdown/place.ts"
 import { cellByColumn, columnOf, rowFor, tableOf } from "../../../src/shared/markdown/table.ts"
 import { apply } from "../../../src/shared/markdown/text.ts"
 import { unitsOf } from "../../../src/shared/markdown/units.ts"
-import { FILE, TestStep } from "./world.ts"
+import { FILE } from "./world.ts"
 
 test("tableOf and rowFor: cells by column name, bars and line breaks escaped, unknown or duplicate columns refused", () => {
   const tree = parse("Before.\n\n> | Name | What | State |\n> | --- | --- | --- |\n> | Anna | a \\| b | open |\n\nAfter.\n")
@@ -34,7 +35,7 @@ test("a cell is addressed by row and column name, never by column number", () =>
     { from: raw.indexOf("---"), to: raw.indexOf("---"), insert: "--- | " },
     { from: raw.indexOf("no"), to: raw.indexOf("no"), insert: "no | " },
   ]
-  const step = TestStep.of(changes, raw.length), after = parse(apply(raw, changes))
+  const step = Edits.of(changes), after = parse(apply(raw, changes))
   const hit = follow(tree, after, spotOf([sent]), new Moves([step]))
   assert.ok("at" in hit && hit.state === "same" && hit.at.blocks[0] === unitsOf(after).all.at(-1)!.block.children[3])
 
@@ -44,7 +45,7 @@ test("a cell is addressed by row and column name, never by column number", () =>
     { from: raw.indexOf("Sent"), to: raw.indexOf("Sent") + 4, insert: "Paid" },
   ]
   const swapped = parse(apply(raw, swapChanges))
-  const swapHit = follow(tree, swapped, spotOf([sent]), new Moves([TestStep.of(swapChanges, raw.length)]))
+  const swapHit = follow(tree, swapped, spotOf([sent]), new Moves([Edits.of(swapChanges)]))
   assert.equal(swapHit.state, "unsure")
 
   // Duplicate column name is refused everywhere

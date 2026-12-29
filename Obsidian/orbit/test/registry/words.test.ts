@@ -71,7 +71,7 @@ test("a name that is right elsewhere counts as wrong only when the other languag
   assert.deepEqual(wrong({ en: "Open the vault", zh: "打开仓库" }), []);
 });
 
-test("teamOnlyHits uses plain phrases from words.jsonl and refuses team-only terms in solo copy", () => {
+test("teamOnlyHits uses plain phrases from words.jsonl and refuses team-only terms in solo copy", { tags: ["ui.solo-copy-guard"] }, () => {
   const ids = (label: { zh: string; en: string }) => teamOnlyHits(words, [label]).map(hit => hit.id);
   assert.deepEqual(ids({ zh: "通过选择器移动到文件夹", en: "Move items to a chosen folder" }), []);
   assert.deepEqual(ids({ zh: "通过操作查询同步状态", en: "Query sync status via operation" }), []);

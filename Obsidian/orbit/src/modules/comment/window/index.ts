@@ -178,7 +178,6 @@ function windowOf(
     pressed = false;
     return focus;
   };
-
   const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
     const { made } = row.$, { person, agent } = made.by ?? {}, me = person === stay.me && !("old" in made && made.old);
     const known = person === undefined ? say(words.somebody) : stay.nameOf(person), name = me && known === person ? say(words.me) : known;
