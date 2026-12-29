@@ -1,4 +1,4 @@
-import { collection, contract, day, each, fact, gift, key, long, maybe, one, operation, set, shape, text, views, whole, type Type } from "../../../../src/kernel/index.ts";
+import { collection, contract, day, each, fact, flag, gift, key, long, maybe, one, operation, set, shape, text, views, whole, type Type } from "../../../../src/kernel/index.ts";
 
 const title = text(300), date: Type<string> = day();
 const status = one("open", "doing", "done", "dropped");
@@ -14,7 +14,7 @@ export const completed = fact(tasks, change => change.set.status === "done");
 
 export const createTask = operation({
   name: "tasks.create", does: "write", feature: "task.create", words: { en: "New task", zh: "新建任务" },
-  input: shape({ title, due: maybe(date), people: maybe(people), parent: maybe(ref), body: maybe(text(200_000)) }), output: shape({ id: ref }),
+  input: shape({ title, private: maybe(flag()), due: maybe(date), people: maybe(people), parent: maybe(ref), body: maybe(text(200_000)) }), output: shape({ id: ref }),
 });
 export const changeTask = operation({
   name: "tasks.change", does: "write", feature: "task.edit", words: { en: "Change a task", zh: "修改任务" },

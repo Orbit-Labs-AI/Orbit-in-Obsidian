@@ -285,7 +285,7 @@ export const layers: readonly Proof[] = [
               orbit.createElement("div", { id: "formula", style: { overflowX: "auto", width: "160px" } },
                 orbit.createElement("div", { style: { width: "480px", whiteSpace: "nowrap" } }, "integral from zero to one x dx = 1/2 plus long terms"))),
             orbit.createElement("article", { id: "entry-2", tabIndex: 0 }, "Later reply"),
-            orbit.createElement("textarea", { id: "composer", rows: 2 })),
+            orbit.createElement("div", { id: "composer", contenteditable: "true", role: "textbox" })),
         });
       });
       await screen.rest(80);

@@ -79,11 +79,11 @@ test("trying again tries what it stands on too", async () => {
 
 test("a saved layout gives its input, keeps what no longer fits, and is lost only to a view that cannot do without", () => {
   const free = shape({ filter: maybe(text(9)) }), bound = shape({ id: text(9) });
-  assert.deepEqual(restored(bound, { input: { id: "a" } }), { kept: { input: { id: "a" } }, input: { id: "a" }, lost: false });
-  assert.deepEqual(restored(bound, { id: "a", oldSort: "asc" }), { kept: { input: { id: "a" } }, input: { id: "a" }, lost: false });
-  assert.deepEqual(restored(bound, { input: { id: 9 } }), { kept: { input: { id: 9 } }, input: undefined, lost: true });
-  assert.deepEqual(restored(bound, {}), { kept: {}, input: undefined, lost: true });
-  assert.deepEqual(restored(free, { input: { filter: 9 } }), { kept: { input: { filter: 9 } }, input: {}, lost: false });
-  assert.deepEqual(restored(free, { filter: "x", oldSort: "asc" }), { kept: { input: { filter: "x" } }, input: { filter: "x" }, lost: false });
-  assert.deepEqual(restored(undefined, null), { kept: {}, input: undefined, lost: false });
+  assert.deepEqual(restored(bound, { input: { id: "a" } }), { kept: { input: { id: "a" } }, input: { id: "a" }, lost: false, look: undefined });
+  assert.deepEqual(restored(bound, { id: "a", oldSort: "asc" }), { kept: { input: { id: "a" } }, input: { id: "a" }, lost: false, look: undefined });
+  assert.deepEqual(restored(bound, { input: { id: 9 } }), { kept: { input: { id: 9 } }, input: undefined, lost: true, look: undefined });
+  assert.deepEqual(restored(bound, {}), { kept: {}, input: undefined, lost: true, look: undefined });
+  assert.deepEqual(restored(free, { input: { filter: 9 } }), { kept: { input: { filter: 9 } }, input: {}, lost: false, look: undefined });
+  assert.deepEqual(restored(free, { filter: "x", oldSort: "asc" }), { kept: { input: { filter: "x" } }, input: { filter: "x" }, lost: false, look: undefined });
+  assert.deepEqual(restored(undefined, null), { kept: {}, input: undefined, lost: false, look: undefined });
 });
