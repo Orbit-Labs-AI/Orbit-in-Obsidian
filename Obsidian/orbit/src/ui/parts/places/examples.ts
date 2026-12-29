@@ -17,8 +17,8 @@ const line = (width: string, count: number | null, now = here.value): Child => c
 
 export const examples: readonly Example[] = [
   { name: ["宽的页面，收件箱里有 3 项", "A wide page, with three things in the inbox"], shows: ["rest"], draw: () => line("100%", 3) },
-  { name: ["700 像素", "700 pixels"], shows: ["icons"], draw: () => line("700px", 12) },
-  { name: ["360 像素", "360 pixels"], shows: ["folded"], draw: () => line("360px", 120) },
+  { name: ["700 像素", "700 pixels"], shows: ["icons"], draw: () => line("min(700px, 100%)", 12) },
+  { name: ["360 像素", "360 pixels"], shows: ["folded"], draw: () => line("min(360px, 100%)", 120) },
   { name: ["160 像素", "160 pixels"], shows: ["menu"], draw: () => line("160px", null) },
   { name: ["当前页面已关闭", "The present page is switched off"], shows: ["elsewhere"], draw: () => line("100%", null, "projects") },
 ];
