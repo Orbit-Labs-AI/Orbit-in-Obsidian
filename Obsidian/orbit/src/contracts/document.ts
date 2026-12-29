@@ -80,6 +80,7 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
+  startupMoves?(eye: Look): RegisterChange["moved"];
   privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
   keyOf(path: string, eye: Look): FileKey | undefined;
   about(key: FileKey, eye: Look): FileState;
@@ -105,6 +106,7 @@ export const registeredFiles = collection({
     replaces: maybe(fileKey),
   },
   quiet: ["path", "gone", "missingAt", "sameAs", "sharedKeys"],
+  replaces: ["team/orbit-identity/record/Collaboration/log/documents/<id>.json"],
 });
 
 export const fileSnapshot = collection({

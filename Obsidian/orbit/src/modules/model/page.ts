@@ -3,10 +3,12 @@ import { openSettings } from "../../contracts/config.ts";
 import {
   choose, chooseAccount, choosing, listAccounts, listModels, listUsage, localInfo, localSearch, longestAnswer, manageLocal, monthLimit, reading, spending, status,
 } from "../../contracts/model.ts";
-import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
+import type { AnyOperation, Line, LineWord, Lines, Look, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
+import type { Server } from "./own.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { money, pays } from "./words.ts";
 import { modelSize, type LocalPanel } from "./dialogs.ts";
+import { localId } from "./local.ts";
 
 /** More than so many are no choice in one word. */
 const FEW = 6;
@@ -80,7 +82,8 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
         : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
     } : {}));
   }
-  if (terms && blocked?.why !== "consent") lines.push(say("model.receives", "你的问题和 AlphainO 为它读到的内容会发给{provider}。", "Your questions, and what AlphainO reads for them, go to {provider}.", {
+  if (terms && blocked?.why !== "consent") lines.push(say("model.receives", terms.here ? "由这台设备上的{provider}处理你的问题和相关内容。" : "你的问题和 AlphainO 为它读到的内容会发给{provider}。",
+    terms.here ? "{provider} processes questions and their context on this device." : "Your questions, and what AlphainO reads for them, go to {provider}.", {
     provider: { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } },
   }));
   if (usage.lines.length) lines.push(say("model.spent", "按 Orbit 的估算，这台设备本月到现在{cost}。", "By Orbit's estimate, this device has spent {cost} so far this month.", {
@@ -115,6 +118,27 @@ export function linesOf(known: Known): readonly Line[] {
   ];
 }
 
+type SearchWork = "vectors" | "ranking";
+export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
+  const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
+  const input = { work }, id = "model." + work;
+  const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
+  if (!choice) return { kind: "act", id, act: select };
+  const model = { words: called(choice.name), act: select };
+  const off = { words: { zh: "停用", en: "Turn off" }, act: { by: choose, input: { work, model: null } } };
+  if (!terms || blocked && blocked.why !== "consent") {
+    const limit = blocked?.why === "month-limit" ? settingOf(monthLimit) : null, exit = limit ? "{limit} · {off}" : "{off}";
+    return say(id, `${zh}：{model}。{reason} ${exit}`, `${en}: {model}. {reason} ${exit}`, {
+      model, reason: { words: blocked!.says }, ...limit && { limit: { words: limit.name!, act: limit } }, off,
+    });
+  }
+  const review = blocked?.why === "consent" ? { zh: "待授权", en: "Review before sending" }
+    : terms.here ? { zh: "本机处理", en: "On this device" } : { zh: "查看发送范围", en: "Review data sharing" };
+  return say(id, `${zh}：{model} · {review} · {off}`, `${en}: {model} · {review} · {off}`, {
+    model, review: { words: review, act: { opens: reading, input, name: review } }, off,
+  });
+}
+
 function localLine(panel: LocalPanel): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
@@ -135,12 +159,28 @@ function localLine(panel: LocalPanel): Line {
   return { kind: "item", id: "model.local-search", icon: "search", name, beside, acts };
 }
 
-export const drawAccounts = (panel?: LocalPanel): Lines => (stay: Stay, show) => {
+export const drawAccounts = (ownServers: (look: Look) => readonly Server[], panel?: LocalPanel): Lines => (stay: Stay, show) => {
   const known: Partial<Record<keyof Known, unknown>> = {}, all = { now: status, kept: listKept, payers: listAccounts, models: listModels, usage: listUsage } satisfies Record<keyof Known, AnyOperation>;
   const names = Object.keys(all) as (keyof Known)[];
+  const search = new Map<SearchWork, Out<typeof status>>();
   const draw = () => {
-    if (names.every(one => one in known)) show([...linesOf(known as unknown as Known), ...panel ? [localLine(panel)] : []]);
+    if (!names.every(one => one in known)) return;
+    const ready = known as unknown as Known, lines = linesOf(ready);
+    const google = ready.payers.accounts.some(one => one.provider === "google");
+    const controls = (["vectors", "ranking"] as const).flatMap(work => {
+      const now = search.get(work);
+      if (!now || now.blocked?.why === "not-on-phone") return [];
+      if (now.blocked?.why === "local-only" && !now.choice) return [];
+      const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
+      const option = now.choice?.model === localId ? { ...now, choice: null } : now;
+      return google || own || option.choice ? [searchAction(work, option)] : [];
+    });
+    show([...lines, ...panel ? [localLine(panel)] : [], ...controls]);
   };
+  for (const work of ["vectors", "ranking"] as const) stay.answer(status, { work }, value => {
+    search.set(work, value);
+    draw();
+  });
   const unread = (why: unknown) => {
     show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "暂时无法读取模型和账号信息，请关闭设置后重新打开试试。", en: "Unable to load models and accounts right now. Close Settings and open it again." } }]);
   };

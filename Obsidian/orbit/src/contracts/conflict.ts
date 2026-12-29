@@ -59,6 +59,7 @@ export type ConflictChoice = Of<typeof choice>;
 export const conflicts = collection({
   id: "sync.conflicts", feature: "sync.conflict-records", name: { en: "Conflicting versions", zh: "有冲突的版本" },
   key: { key: shared }, shownAs: "path", fields: { path, issue, choice: maybe(choice) }, quiet: ["path", "issue"], oldRights: { choice: [] },
+  replaces: ["team/orbit-sync/record/Collaboration/state/conflicts/<uuid>.json"],
 });
 export const conflictReceipts = collection({
   id: "sync.conflict-receipts", feature: "sync.conflict-safe-choice", place: "device",

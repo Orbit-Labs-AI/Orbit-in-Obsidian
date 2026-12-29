@@ -1,17 +1,14 @@
 import { saysOf as saidOf, type Shown } from "../../../contracts/anchor.ts";
-import { parse } from "../../../shared/markdown/parser.ts";
+import { drawnQuote } from "../../../shared/passage/index.ts";
 import type { ThreadPassage, Words } from "../../../ui/index.ts";
 import { words } from "./words.ts";
+
+export { drawnQuote };
 
 export const FOLDED_QUOTE_CHARS = 180;
 export const FOLDED_QUOTE_LINES = 3;
 export const FOLDED_BODY_CHARS = 420;
 export const FOLDED_BODY_LINES = 8;
-
-export const drawnQuote = (quote: string): string => {
-  const tree = parse(quote), plain = tree.roots.map(block => tree.plainText(block)).filter(Boolean).join("\n").replace(/\*\*|~~/g, "");
-  return plain.trim() || quote;
-};
 
 export function foldQuote(quote: string, maxChars = FOLDED_QUOTE_CHARS, maxLines = FOLDED_QUOTE_LINES): { readonly text: string; readonly full?: string } {
   const full = drawnQuote(quote);
@@ -34,7 +31,6 @@ export function foldCommentText(raw: string, maxChars = FOLDED_BODY_CHARS, maxLi
   if (cutChars.length > maxChars) cut = cutChars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd();
   return cut.trimEnd() + "…";
 }
-
 export function saysOf({ standing, now }: Pick<Shown, "standing" | "now">): { readonly says?: Words; readonly lost?: true } {
   if (standing.is === "looking") return { says: words.looking };
   const said = saidOf(now);

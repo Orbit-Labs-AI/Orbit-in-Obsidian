@@ -348,7 +348,9 @@ export function destination(raw: string): { address: string; title: string | nul
   return { address: match[1] ?? match[2]!, title: match[3] ?? match[4] ?? match[5] ?? null }
 }
 
-const tag = /#((?:[a-zA-Z\d_/-]|[^\x00-\x7f\u2000-\u206f\s])+)/uy
+/** What a tag may consist of, for whoever looks for tags outside of a parsed note too. */
+export const tagName = "(?:[a-zA-Z\\d_/-]|[^\\x00-\\x7f\\u2000-\\u206f\\s])+"
+const tag = new RegExp(`#(${tagName})`, "uy")
 const url = /(?:https?:\/\/|mailto:|obsidian:\/\/|ftp:\/\/|www\.)[^\s<>\[\]"`]+/iy
 const delimiters = /\*\*?|__?|==|~~/y
 const punctuation = /[.,!?:;，。；：！？]/

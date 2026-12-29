@@ -14,7 +14,7 @@ import {
   type Context, type Day, type Eye, type FileChange, type Handlers, type Key, type Module, type Operation, type Options, type Speaker, type Tx,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import reviewDefault from "../../../src/modules/review/index.ts";
+import { reviewFor } from "../../../src/modules/review/index.ts";
 import { inPaneOrder } from "../../../src/modules/review/list.ts";
 import { createReview, reviewsOf } from "../../../src/modules/review/state.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
@@ -156,12 +156,14 @@ const teamReviewContract = {
   },
 };
 
-const teamReviewModule: Module = {
+const teamReviewModuleFor = (names: readonly string[]): Module => {
+  const roster = names.map(key => ({ key, name: key, ids: [key], also: [] as string[], left: false }));
+  return {
   of: teamReviewContract as unknown as Module["of"],
   load: async () => ({
     default: async (context: Context, caller: Speaker): Promise<Handlers> => {
       const point = watchPoint(context, fileRegister), getRegister = async () => { await point.ready; return point.now; };
-      const real = await reviewDefault(context, caller) as Handlers;
+      const real = await reviewFor(() => roster)(context, caller) as Handlers;
       return {
         ...real,
         operations: {
@@ -172,6 +174,7 @@ const teamReviewModule: Module = {
       } as unknown as Handlers;
     },
   }),
+  };
 };
 
 const testMessages = collection({
@@ -241,7 +244,7 @@ async function harness(t: TestContext, options: {
       }),
     };
     const base = modules.filter(m => m.of.id !== "review" && m.of.id !== "message");
-    const listMods: Module[] = [...base, teamReviewModule, bridge, ...(options.withMessage ? [messageModuleStand] : [])];
+    const listMods: Module[] = [...base, teamReviewModuleFor([...new Set([...persons, "carol"])]), bridge, ...(options.withMessage ? [messageModuleStand] : [])];
     const device = new Device(world, listMods, person), baseSetup = device.setup.bind(device);
     device.setup = () => ({
       ...baseSetup(), language: "en" as const, workspace: { kind, name: kind === "solo" ? "Solo" : "Team" },
@@ -333,7 +336,7 @@ test("Inbox routes review, revise and settle on two devices, each entry comes, g
   assert.equal(bFirst[0]!.item, rkey);
   assert.equal((await h.inboxRows(a)).length, 0);
 
-  const beforeDay = await sourceB.read(b.stay);
+  const beforeDay = await world.finish(Promise.resolve(sourceB.read(b.stay)));
   assert.ok(beforeDay.next, "Waiting.next lets the Inbox clock read again when the day begins");
   assert.equal(Date.parse(beforeDay.next!), Date.parse(beginningOf(addDays(localDay(world.now), 1))));
   const rangBefore = b.stay.get(clock, "clock:inbox" as Key<"clock">)?.rang ?? null;
@@ -396,7 +399,7 @@ test("Inbox routes review, revise and settle on two devices, each entry comes, g
   a.vault.edit(path, v2Text + "\nchange 0", { is: "typed" }, at); b.vault.edit(path, v2Text + "\nchange 0", { is: "carrier" }, at);
   await world.run(); await h.meet();
   assert.equal((await h.inboxRows(b)).length, 0, "lapsed approval does not call before five minutes");
-  const pending = await sourceB.read(b.stay);
+  const pending = await world.finish(Promise.resolve(sourceB.read(b.stay)));
   assert.ok(pending.next && Date.parse(pending.next) <= at + 5 * 60_000 + 1_000);
 
   let lapsedRound = "";

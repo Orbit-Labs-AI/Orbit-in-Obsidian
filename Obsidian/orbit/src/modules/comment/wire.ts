@@ -398,7 +398,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (scope === "unknown" && !eye.by.agent && eye.by.person === context.me && target.startsWith("file:")) throw new Refusal("private", discussionPrivacy(about(target, eye)?.path));
     return scope;
   };
-  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, registerReady: register.ready, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), async nameOf(on, eye) { await waitRegister(eye); return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, registerReady: register.ready, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), registerNow: () => register.now, async nameOf(on, eye) { await waitRegister(eye); return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

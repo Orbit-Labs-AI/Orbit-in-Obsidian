@@ -4,6 +4,7 @@ import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, taskModule, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Key, Module } from "../../../src/kernel/index.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
@@ -18,7 +19,7 @@ export const parts: readonly Module[] = [
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
 ];
 export type Harbour = Lab & { readonly notes: MemoryPages };
 export async function harbour(extra: readonly Module[] = []): Promise<Harbour> {

@@ -164,7 +164,7 @@ const selection = shape({ work: maybe(work), model: orNull(modelName), level: ma
 export const choose = operation({
   id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
-  what: { zh: "选定这台设备回答、按意思查找或排列搜索结果时用的模型。内容要等你同意后才会发送。", en: "Sets the model that answers, finds by meaning or orders what was found on this device. Text is sent only after you agree." },
+  what: { zh: "选择这台设备回答时用的模型。在电脑上还可选择语义检索或结果排序模型。更换或停用搜索模型会撤销该用途的授权。", en: "Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use." },
   input: selection, output: shape({ back: selection }),
   says: ({ work = "answers", model }, language) => {
     const what = works[work ?? "answers"][language];
@@ -203,10 +203,10 @@ export const listUsage = operation({
 });
 export const deleteConsent = operation({
   id: "model.delete-consent", feature: "model.disclosure", does: "write", agent: "may",
-  says: ({ account }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送` : `Stop sending with “${nameOf(account)}”`,
+  says: ({ account, work }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送内容${work ? `（${works[work].zh}）` : ""}` : `Stop sending with “${nameOf(account)}”${work ? ` (${works[work].en})` : ""}`,
   name: { zh: "不再把内容发给服务商", en: "Stop sending text to a provider" },
-  what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
-  input: shape({ account }),
+  what: { zh: "收回这个账号在本机的授权。未指定用途时收回全部授权。", en: "Revoke consent on this device for one purpose or, if omitted, for all uses of this account." },
+  input: shape({ account, work: maybe(work) }),
   writes: [writes(consents, { fields: ["notice"] })],
 });
 
@@ -321,11 +321,12 @@ export const localSearch = dialog({
 });
 
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
+const purpose = shape({ work: maybe(work) });
 export const choosing = dialog({
-  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: shape({}),
+  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: purpose,
 });
 export const reading = dialog({
-  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: shape({}),
+  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: purpose,
 });
 export const spending = dialog({
   id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),

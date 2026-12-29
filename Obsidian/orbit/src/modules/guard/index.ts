@@ -57,11 +57,13 @@ async function preserved(context: Context, { removed, kept }: LogPieces, signal:
 function policy(context: Context) {
   const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
   const base = context.get(settings, "guard");
-  const prot = team ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
+  const choice = base?.values[privateFolder.id];
+  const prot = team && choice == null ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
   if (context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
-  let known = true, limit: number = deletionLimit.normal;
+  let known = !team || choice != null || (prot?.privateFolder != null && prot.unproven === false);
+  let limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
@@ -73,22 +75,29 @@ function policy(context: Context) {
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  if (prot && base?.values[privateFolder.id] == null) {
-    if (prot.unproven) known = false;
+  if (prot) {
     add(privateFolder.id, prot.privateFolder);
     for (const rival of prot.$.open) {
-      if (rival.is === "other-value" && rival.field === "privateFolder") add(privateFolder.id, rival.value);
+      if (rival.is !== "other-value" || rival.field === "unproven") known = false;
+      else if (rival.field === "privateFolder") {
+        known = false;
+        add(privateFolder.id, rival.value);
+      }
     }
   }
   for (const module of ["guard", "document", "lifecycle"]) {
     const me = personSettings(module, !team, context.me);
     const solo = team && context.keptSoloSettings && context.get(settings, module + "@me");
-    for (const row of [context.get(settings, module), solo, me && context.get(settings, me), context.get(deviceSettings, module)]) {
+    const shared = module === "guard" ? base : context.get(settings, module);
+    for (const row of [shared, solo, me && context.get(settings, me), context.get(deviceSettings, module)]) {
       if (!row) continue;
       for (const [key, value] of Object.entries(row.values)) add(key, value);
       for (const rival of row.$.open) {
-        if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
-        else if (module === "guard") known = false;
+        if (rival.is === "other-value") {
+          const key = rival.field.slice("values/".length);
+          if (team && row === base && key === privateFolder.id) known = false;
+          add(key, rival.value);
+        } else if (module === "guard") known = false;
       }
     }
   }

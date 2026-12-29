@@ -11,7 +11,7 @@
     min-inline-size: 0;
   }
 
-  .orbit-action-row > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
+  .orbit-action-row > .orbit-button:not([data-tone="quiet"]) {
     margin-inline-start: 10px;
   }
 
@@ -29,10 +29,10 @@
   .orbit-action-row:not(:has(> .orbit-action-row-end > .orbit-button)) > .orbit-sentence-pattern:first-child:has(+ .orbit-action-row-end > .orbit-unfolding-action) {
     flex: 1 1 auto;
     min-inline-size: 0;
-    margin-block: max(0px, calc((var(--orbit-target) - 1lh) / 2));
+    margin-block: max(0px, (var(--orbit-target) - 1lh) / 2);
   }
 
-  .orbit-action-row:not(:has(> .orbit-action-row-end > .orbit-button)) > .orbit-sentence-pattern:first-child + .orbit-action-row-end:has(> .orbit-unfolding-action) {
+  .orbit-sentence-pattern:first-child + .orbit-action-row-end:has(> .orbit-unfolding-action):not(:has(> .orbit-button)) {
     flex: none;
     gap: 0;
   }
@@ -43,14 +43,14 @@
     padding-inline-end: var(--orbit-target);
   }
 
-  .orbit-action-row > .orbit-state-mark:first-child ~ .orbit-action-row-end:has(> .orbit-unfolding-action:only-child) {
+  .orbit-state-mark:first-child ~ .orbit-action-row-end:has(> .orbit-unfolding-action:only-child) {
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;
   }
 
-  .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child {
-    padding-inline-end: 0;
+  .orbit-action-row:has(> .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child) {
+    margin-inline-end: -10px;
   }
 
   .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {

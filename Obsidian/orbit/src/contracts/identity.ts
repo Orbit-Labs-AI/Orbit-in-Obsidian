@@ -176,7 +176,7 @@ export const place = shape({
 export type Place = Of<typeof place>;
 
 const refreshed = ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] as const;
-const refreshList = writes(known, { create: true, fields: refreshed });
+const refreshList = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", null] } });
 const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
 const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
@@ -589,6 +589,7 @@ export const earlierNames = collection({
   id: "identity.earlier-names", feature: "identity.alias", oldRights: {}, place: "device",
   name: { zh: "旧版作者名", en: "Earlier bylines" }, key: { login: text(40) },
   fields: { label: text(80), aliases: list(text(80), 100), device: maybe(text(64)) },
+  replaces: ["team/orbit-identity/record/Collaboration/team/members.json"],
 });
 export const oldNameWriter = oldWriter(earlierNames, "identity.alias");
 export const rosterNote = setting({

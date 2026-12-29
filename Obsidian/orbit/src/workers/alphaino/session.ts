@@ -6,11 +6,12 @@ import {
 } from "@earendil-works/pi-durable";
 import { sameModelRoute } from "../../shared/model/exchange.ts";
 import { approval, Exchange } from "./exchange.ts";
-import { operationOf, validReply, type Call, type Command, type Decision, type Route, type RouteFailureReason, type Send, type Uncertain } from "./protocol.ts";
+import { operationOf, validReply, validTools, type Call, type Command, type Decision, type Route, type RouteFailureReason, type Send, type Uncertain } from "./protocol.ts";
 import { validateSubmitRoute } from "./route.ts";
 
 const MOST_TURNS = 8;
-type Saved = { conversationId?: ConversationId; call?: Route; submissionId?: SubmissionId; uncertain?: Uncertain; failureReason?: RouteFailureReason };
+type StoredRoute = Omit<Route, "tools">;
+type Saved = { conversationId?: ConversationId; call?: StoredRoute; toolsJson?: string; submissionId?: SubmissionId; uncertain?: Uncertain; failureReason?: RouteFailureReason };
 const calls = defineDocFamily<Saved, null>({
   kind: "orbit.call", scope: "session", family: true, version: 1,
   initial: () => ({}), checkpointWhen: () => true,
@@ -85,7 +86,10 @@ export class Session {
     this.send({ kind: "accepted", callId: current.requestId, submissionId: current.id });
     const uncertain = saved.uncertain ?? interrupted(tasks);
     if (uncertain) return this.cancel(current.requestId, uncertain);
-    this.exchange.call = saved.call;
+    const raw = saved.toolsJson !== undefined ? JSON.parse(saved.toolsJson) : undefined;
+    const tools = validTools(raw) ? raw : undefined;
+    this.exchange.installTools(tools);
+    this.exchange.call = { ...saved.call, ...(tools && { tools }) };
     for (const { record, state } of tasks) {
       if (state.kind === "sleeping") await this.parked(record);
     }
@@ -101,8 +105,8 @@ export class Session {
   async handle(message: Exclude<Command, { kind: "list" | "open" | "close" }>) {
     switch (message.kind) {
       case "submit": {
-        const { callId, revision, model, text, route, answerOnly, pictures } = message;
-        return this.submit({ callId, revision, model, text, ...(pictures && { pictures }), route, ...(answerOnly === true ? { answerOnly } : {}) });
+        const { callId, revision, model, text, route, answerOnly, pictures, tools } = message;
+        return this.submit({ callId, revision, model, text, ...(pictures && { pictures }), ...(tools !== undefined && { tools }), route, ...(answerOnly === true ? { answerOnly } : {}) });
       }
       case "cancel": {
         if (typeof message.callId !== "string" || !message.callId.trim()) return this.send({ kind: "refused", reason: "invalid" });
@@ -143,11 +147,14 @@ export class Session {
   }
 
   private async submit(call: Call) {
-    const { callId, revision, text, model, route: rawRoute, answerOnly, pictures } = call;
+    const { callId, revision, text, model, route: rawRoute, answerOnly, pictures, tools } = call;
     if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
     if (pictures && (!Array.isArray(pictures) || pictures.some(one => !one || typeof one.name !== "string" || !one.name || !/^image\/(png|jpeg|gif|webp)$/.test(one.mimeType)))) {
+      return this.send({ kind: "refused", reason: "invalid", callId });
+    }
+    if (tools !== undefined && (!validTools(tools) || (answerOnly === true && tools.length > 0))) {
       return this.send({ kind: "refused", reason: "invalid", callId });
     }
     const content = pictures?.length ? [{ type: "text" as const, text }, ...pictures.map(({ name, mimeType }) => ({ type: "image" as const, data: name, mimeType }))] : text;
@@ -166,7 +173,8 @@ export class Session {
         const entry = await tx.entry(UserEntry, submission.entry);
         return JSON.stringify(entry?.model?.[0]?.content) === JSON.stringify(content) ? submission : undefined;
       }, ctx);
-      if (!original || saved.call?.revision !== revision || saved.call.model !== model || !sameModelRoute(saved.call.route, checked.route)) {
+      const toolsJson = tools !== undefined ? JSON.stringify(tools) : undefined;
+      if (!original || saved.call?.revision !== revision || saved.call.model !== model || !sameModelRoute(saved.call.route, checked.route) || (saved.toolsJson ?? "null") !== (toolsJson ?? "null")) {
         return this.send({ kind: "refused", reason: "conflict", callId });
       }
       this.send({ kind: "accepted", callId, submissionId });
@@ -174,6 +182,7 @@ export class Session {
       return this.settled(original);
     }
     const agent = { model: { provider: checked.provider, modelId: checked.modelId }, maxTurns: MOST_TURNS };
+    this.exchange.installTools(tools);
     const conversation = saved?.conversationId !== undefined
       ? await this.harness.conversation(saved.conversationId, ctx)
       : await this.harness.createConversation({
@@ -181,13 +190,16 @@ export class Session {
         init: async (tx, id) => { (await tx.doc(calls, callId, null)).conversationId = id; },
       }, ctx);
     if (!conversation) throw new Error("Missing conversation");
-    const route: Route = { callId, revision, model, route: checked.route };
+    const stored: StoredRoute = { callId, revision, model, route: checked.route };
+    const route: Route = { ...stored, ...(tools !== undefined && { tools }) };
+    const toolsJson = tools !== undefined ? JSON.stringify(tools) : undefined;
     this.exchange.failureReason = undefined;
     this.exchange.call = route;
     const submissionId = await conversation.commit(async tx => {
       const id = await conversation.admit(tx, { type: "input", content, requestId: callId, whenBusy: "reject" });
       const record = await tx.doc(calls, callId, null);
-      record.call = route;
+      record.call = stored;
+      if (toolsJson !== undefined) record.toolsJson = toolsJson;
       record.submissionId = id;
       return id;
     }, ctx);

@@ -5,6 +5,8 @@ import type { Clock, Keep } from "./draft.ts";
 import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
+import type { GuideDeviceHotkeys, GuidePlatform } from "../shared/guide/index.ts";
+import type { GuideHelp } from "./guide-help.ts";
 import type { Room } from "./parts/margin/layout.ts";
 import type { MarginContent } from "./parts/margin/margin.ts";
 import type { Line } from "./parts/menu/lines.ts";
@@ -56,6 +58,10 @@ export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly home: Ground;
   /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
   readonly life: Life;
+  readonly guide?: GuideHelp | undefined;
+  readonly platform?: GuidePlatform | undefined;
+  hotkeys?(): GuideDeviceHotkeys;
+  renderMarkdown?(markdown: string, container: HTMLElement, life: Life): Promise<void>;
 }
 
 /** What is open in the window of notes: a note, a canvas or a PDF. */
@@ -123,6 +129,54 @@ export interface Notes {
   point?(path: string, owner: Life): NotePointing | null;
 }
 
+export interface TextLink {
+  readonly to: string;
+  readonly isNote: boolean;
+  readonly title: string;
+  readonly label: string | null;
+}
+export type StandWhere = "editor" | "reading" | "paper";
+export interface StandPlace {
+  readonly link: TextLink;
+  readonly in: StandWhere;
+  readonly path: string;
+  readonly isEdited: Live<boolean>;
+  readonly room: Live<number>;
+  line(): number | null;
+}
+export interface StandIn {
+  readonly key: string;
+  readonly height?: number | undefined;
+  measured?(height: number, width: number): void;
+  draw(at: StandPlace, ground: Ground, life: Life): () => Child;
+}
+export interface StandIns {
+  readonly where: "line" | "words";
+  of(link: TextLink, at: { readonly path: string; readonly in: StandWhere }): StandIn | null;
+}
+
+export interface Pasted {
+  readonly text: string;
+  readonly path: string | null;
+  readonly isAlone: boolean;
+}
+export interface PastedAt extends Pasted {
+  readonly from: number;
+  readonly to: number;
+  replace(text: string): void;
+}
+export interface PasteOffer {
+  readonly id: string;
+  readonly label: Words;
+  readonly icon: string;
+  readonly order?: number;
+  readonly current?: boolean;
+  onPress(at: PastedAt, from: From): unknown;
+}
+export interface Pasting {
+  instead?(pasted: Pasted): string | null;
+  offers(pasted: Pasted): readonly PasteOffer[];
+}
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
 export interface NoteMargin {
   readonly path: Live<string>;
@@ -161,6 +215,7 @@ export interface Screens {
   /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
   readonly note: Live<OpenNote | null>;
   readonly notes: Notes;
+  openFolder?(path: string): Promise<boolean>;
   searchVault?(query: string): Promise<void>;
   /** Lets a module that could not start try it again, together with what it stands on: the act behind "Try again" beside such a failure. */
   again(module: string): void;
@@ -170,7 +225,10 @@ export interface Screens {
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
+  dragSelection?(label: string, onPress: (path: string) => void, move: (picked: Picked, path: string, at: number) => Promise<void>): End;
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;
+  standIns?(given: StandIns): { again(): void; readonly end: End };
+  pasting?(given: Pasting): End;
   /** Keeps a strip beside the text of every open note, for as long as `content` isn't null. One module has it at a time. */
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }

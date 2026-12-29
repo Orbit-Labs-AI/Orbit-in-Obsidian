@@ -11,9 +11,10 @@ import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
 import { previewText, stripPreview } from "../../shared/whole-text.ts";
+import { taskPassageFiles, visiblePassages } from "./passages.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
-import { changed, need, type Work } from "./work.ts";
+import { changed, missing as missingTask, need, type Work } from "./work.ts";
 
 type Reads = Pick<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks">;
 type Request = Of<typeof getTask.input>;
@@ -138,6 +139,7 @@ export async function report(work: Work, key: Key, stay: Stay): Promise<Line | n
 async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
   const { task: key, part } = input;
   const row = need(eye, key);
+  if (!work.here(row, eye)) throw missingTask();
   const { context } = work;
   const [words, said, threads] = await Promise.all([
     part ? null : eye.text(tasks, key, "description"),
@@ -145,14 +147,14 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     !part || part === "threads" ? Promise.all(work.beside.map(source => source.threads?.(key, eye) ?? [])) : [],
   ]);
   if (need(eye, key).$.revision !== row.$.revision || words && words.revision !== row.$.revision) throw changed();
-  const index = work.index(eye);
+  const index = work.index(eye, [], eye.by.person !== context.me ? "shared" : undefined);
   const { held, may } = rights(context, eye, eye.by, row);
   const acceptor = acceptorOf(held);
   const path = index.parents(key);
   const missing = (task: Task) => index.missing.has(task.key) || !!index.project(task.key) && !belongs(task, index, eye)
     || task.prerequisites.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) && eye.fate(tasks, link as TaskKey) !== "deleted" : !work.other(link, eye))
     || task.related.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) : !work.other(link, eye))
-    || task.files.some(file => eye.nameOf(file) === file);
+    || task.files.some(file => !work.fileName(eye, file));
   const lines = (keys: readonly TaskKey[] = []): Item<TaskLine>[] => keys.map(key => {
     const { title, rank, status, due } = index.rows.get(key)!;
     return { place: JSON.stringify([rank, key]), row: { key, title, status, due, ready: index.ready.has(key) } };
@@ -186,18 +188,22 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
         return { row, place: JSON.stringify([...origin, String(occurrence).padStart(8, "0")]) };
       }).sort(ordered);
     }, true),
-    related: page(input, "related", () => [...index.related.get(key) ?? []].flatMap(at => {
+    related: page(input, "related", () => work.sources.related(key, eye, index.related.get(key)).flatMap(at => {
       const task = index.rows.get(at as TaskKey);
       const other = task ? { title: task.title, state: task.status === "done" ? "finished" as const : task.status === "canceled" ? "canceled" as const : "open" as const } : work.other(at, eye);
       return other ? [{ place: at, row: { key: at, ...other } }] : [];
     }).sort(ordered), true),
     files: page(input, "files", () => row.files.flatMap(key => {
-      const name = eye.nameOf(key);
-      return name === key ? [] : [{ place: key, row: { key, name } }];
+      const name = work.fileName(eye, key);
+      return !name ? [] : [{ place: key, row: { key, name } }];
     })),
+    passages: (() => {
+      const shown = visiblePassages(eye, row.passages, file => work.fileKnown(file, eye));
+      return page(input, "passages", () => shown.shown.map(one => ({ place: one.anchor, row: one })));
+    })(),
     threads: page(input, "threads", () => threads.flat().map(row => ({ row, place: row.key }))),
     runs: page(input, "runs", () => (runsFor(work, [key], eye).get(key) ?? []).map(row => ({ row, place: row.key }))),
-    partial: missing(row) || path.some(key => missing(index.rows.get(key)!)),
+    partial: missing(row) || visiblePassages(eye, row.passages, file => work.fileKnown(file, eye)).partial || path.some(key => missing(index.rows.get(key)!)),
   };
   return bounded(result);
 }
@@ -207,15 +213,16 @@ export function reads(work: Work): Reads {
   return {
     getTask: (input, eye) => profile(work, input, eye),
     async getDescription({ task }, eye) {
-      need(eye, task);
+      if (!work.here(need(eye, task), eye)) throw missingTask();
       const { text, revision, clashes } = await eye.text(tasks, task, "description");
       if (need(eye, task).$.revision !== revision) throw changed();
       return { text, digest: digest(text), revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
     },
     deletedPlaces(_, eye) {
+      const other = eye.by.person !== context.me;
       let all = 0;
-      for (const _row of eye.deletedOf(tasks)) all++;
-      const rows = eye.all(tasks);
+      for (const row of eye.deletedOf(tasks)) if (!other || !row.$.private) all++;
+      const rows = work.rows(eye, other ? "shared" : undefined);
       if (!all) {
         for (const _row of rows) break;
         return { all, places: [] };
@@ -228,11 +235,16 @@ export function reads(work: Work): Reads {
       }
       for (const key of named) {
         const row = live.has(key) ? undefined : work.deleted(eye, key);
-        if (!row) continue;
+        if (!row || other && row.$.private) continue;
         gone.push(row);
         if (row.parent) named.add(row.parent);
       }
-      const seesTask = (key: TaskKey | null) => key && (live.has(key) || !!work.deleted(eye, key)) ? key : null;
+      const seesTask = (key: TaskKey | null) => {
+        if (!key) return null;
+        if (live.has(key)) return key;
+        const row = work.deleted(eye, key);
+        return row && (!other || !row.$.private) ? key : null;
+      };
       const seesProject = (key: ProjectKey | null) => key && eye.get(projects, key) ? key : null;
       return {
         all,
@@ -260,7 +272,7 @@ export function reads(work: Work): Reads {
       };
     },
     async listTasks({ in: scope = "open", search, filters, limit = 100, after }, eye) {
-      const index = work.index(eye), today = work.today;
+      const index = work.index(eye, [], eye.by.person !== context.me ? "shared" : undefined), today = work.today;
       const tests = Object.entries(filters ?? {}).map(([field, filter]) => {
         if (!isFilter(filter)) throw new Refusal("invalid", { zh: "筛选条件有误", en: "Invalid filter." });
         return { field, test: compileFilter(filter) };
@@ -285,12 +297,16 @@ export function reads(work: Work): Reads {
         const details = facts(row, index, today);
         const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
         if (tests.length) {
-          const files = row.files.filter(file => eye.nameOf(file) !== file);
+          const files = row.files.filter(file => work.fileName(eye, file));
           const finished = status === "done" ? eye.wrote(tasks, key, "status") : null;
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
-            prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
-            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
+            prerequisites: row.prerequisites.filter(visible), related: work.sources.related(key, eye, index.related.get(key)).filter(visible), files,
+            file: [...new Set([
+              ...row.home && work.fileName(eye, row.home.file) ? [row.home.file] : [],
+              ...files,
+              ...taskPassageFiles(eye, row.passages).filter(file => work.fileKnown(file, eye)),
+            ])], start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
             created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),

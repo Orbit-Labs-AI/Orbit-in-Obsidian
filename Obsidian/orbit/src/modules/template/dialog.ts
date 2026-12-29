@@ -7,7 +7,7 @@ import {
 } from "../../contracts/template.ts";
 import { Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, EmptyState, fill, h, list, mount, pair, Picker, screens, sentence, state, TextField, toast,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, EmptyState, fill, h, list, mount, pair, Picker, screens, sentence, state, TextField, toast,
   type Child, type PickerOption, type State, type Words,
 } from "../../ui/index.ts";
 
@@ -300,7 +300,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
       }
 
       const data = listed.value.value;
-      const rows = data?.templates ?? [];
+      const rows = data?.templates ?? [], chosenTemplate = selectedTemplate.value;
       if (listed.ready.value && !rows.length && !query.value.trim()) {
         return [
           h(EmptyState, {
@@ -334,6 +334,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           rows,
           id: row => row.template,
           name: row => row.name,
+          after: row => row.template === chosenTemplate ? h(Chip, { key: "chosen", icon: "check", label: ["已选择", "Chosen"] }) : null,
           facts: [
             { id: "about", name: ["用途", "About"], width: 180, draw: row => row.about ?? null },
             { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处填空", row.blanks === 1 ? "1 blank" : "{n} blanks"], { n: row.blanks }) : null },

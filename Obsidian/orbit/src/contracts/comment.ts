@@ -1,13 +1,15 @@
 import { itemSources } from "./search.ts";
+import { followers, followWords } from "./compose-follow.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import { itemRules } from "./comment-items.ts";
+import { beside, tasks } from "./task.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
-import { createAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { createAnchor, followAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
-import { drafts, noteMarks } from "./editor.ts";
+import { draftPlaces, drafts, noteMarks } from "./editor.ts";
 import { versionMarks } from "./history.ts";
 import { waiting } from "./inbox.ts";
 import { reference } from "./reference.ts";
@@ -119,8 +121,10 @@ export function readThreads(look: CommentRead): (id: ThreadKey) => ReturnType<ty
 /** For one thread. In a loop it would go through all comments again each time. */
 export const readThread = (look: CommentRead, id: ThreadKey) => readThreads(look)(id);
 
-function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
-  const covered = new Set(Object.values(row.covered).flat());
+export function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
+  const lists = Object.values(row.covered);
+  if (!lists.length) return false;
+  const covered = new Set(lists.flat());
   if (!covered.size) return false;
   for (const one of live) if (one.thread === row.thread && !covered.has(one.comment)) return false;
   return true;
@@ -443,6 +447,7 @@ export const openNew = operation({
   what: { zh: "打开撰写框：选中了文字就评论它，否则评论整篇笔记；此时还没有写入任何内容。", en: "Opens the box: on what is selected, else on the whole note. Nothing is written yet." },
   input: shape({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
+    selection: maybe(key("selection", { zh: "已有选段草稿的编号", en: "A kept passage selection to continue" })),
     path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })),
   }),
   output: shape({ shown: one(["here", "offered"]) }),
@@ -846,17 +851,24 @@ const metrics: readonly Metric[] = [
   { id: "comment.resolved", name: { zh: "解决的讨论", en: "Threads resolved" }, unit: units.threads, how: { zh: "现在是“已解决”的讨论，算在标为已解决的那一天。之后又有回复的不再算。", en: "Threads that are resolved now, on the day they were. One with a later reply no longer counts." } },
 ];
 
+export const followThread = operation({
+  ...followWords, id: "comment.follow-move", feature: "comment.write",
+  name: { zh: "随原文移动讨论", en: "Move threads with their passage" },
+  writes: [writes(threads, { fields: ["on"] })], with: [followAnchor],
+});
+
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
-  reads: [drafts, passages, registeredFiles, seen],
+  reads: [drafts, passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,
     deleteComment,
     deleteThread,
+    followThread,
     getThread,
     importTeamComments: oldCommentsWriter.team,
     importSoloComments: oldCommentsWriter.solo,
@@ -883,6 +895,8 @@ export const commentModule = contract({
   settings: [collapseMargin, marginWidth, showInMargin, showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(draftPlaces, { id: "comment.draft-place", feature: "editor.find-drafts", data: { module: "comment" } }),
+    give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     commentLink,
     way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square" }),
@@ -912,6 +926,7 @@ export const commentModule = contract({
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     commentSideView,
     command(toggleMargin, { needs: "note", icon: "panel-right", replaces: ["team/orbit-comments/command/toggle-margin", "personal/orbit-personal/command/toggle-margin"] }),
+    give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: { readable: true } }),
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,

@@ -151,7 +151,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     ok(line.includes("Moved to the trash") && !line.includes("Secret line"), line);
   }, { query: "&rights" }));
 
-  test("a new task is written, put into a new project by its name and created with the keyboard; a subtask is typed and stands there", t => use(t, async ({ screen, open, press, until }) => {
+  test("a new task is written, put into a new project by its name and created with the keyboard; a subtask is typed and stands there", t => use(t, async ({ screen, make, open, press, until }) => {
     await screen.run(async () => { await detail.openNew(); });
     await until(() => document.activeElement?.closest(".orbit-dialog-title") !== null);
     await screen.type("Order the labels");
@@ -167,6 +167,23 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.title, key!), "Order the labels");
     await open(key!);
     ok(await screen.run(() => document.querySelector('.orbit-dialog-text .orbit-property-list[data-along="row"]')!.textContent!.includes("Guide")));
+    const project = await screen.run((key: TaskKey) => detail.me.get(detail.tasks, key)!.project, key!), high = () => document.querySelector(".orbit-dialog")!.getBoundingClientRect().height, before = await screen.run(high);
+    for (let n = 1; n < 9; n += 1) await make({ title: `Plate ${n}`, project });
+    await screen.run(() => { document.querySelector<HTMLElement>('.orbit-dialog-text .orbit-property-list[data-along="row"] [role=link]')!.focus(); });
+    await screen.key("Enter");
+    await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Guide");
+    await until(() => { const rows = [...document.querySelectorAll(".orbit-dialog-body:not([inert]) [role=row][data-id]")]; return rows.length === 7 && rows.at(-1)!.getBoundingClientRect().bottom < document.querySelector(".orbit-dialog")!.getBoundingClientRect().bottom; });
+    ok(await screen.run(high) > before, "a window that was as high as a short task grows for its project");
+    ok(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) [role=row][data-id]")].every(row => /due \d{1,2} [A-Z][a-z]+$/.test(row.innerText.trim()))), "a row writes its day as the board does");
+    await press("New task");
+    await until(() => document.activeElement?.closest(".standin-field, .standin-text, textarea") !== null);
+    await screen.type("Print the map");
+    await press("Create");
+    await until(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.includes("0 of 10 tasks done"));
+    await screen.key("Escape");
+    await until(() => document.activeElement?.matches(".orbit-dialog button[data-tone='main']") === true);
+    await screen.key("Alt+ArrowLeft");
+    await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Order the labels");
     await press("Add");
     await press("Subtasks", -1);
     await until(() => document.activeElement?.matches("input, textarea") === true);
@@ -236,6 +253,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await make({ title: "Report" });
     await screen.run((key: TaskKey) => detail.submit(key), key!);
     await open(key!);
+    await press("Send back", 0);
+    await until(() => document.querySelector(".standin-bar") !== null);
+    await screen.key("Escape");
+    await until(() => document.querySelector(".standin-bar") === null && document.querySelector(".orbit-dialog") !== null);
     await press("Send back", 0);
     await until(() => document.querySelector(".standin-bar") !== null);
     await screen.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog-controls button")].at(-1)!.focus(); });

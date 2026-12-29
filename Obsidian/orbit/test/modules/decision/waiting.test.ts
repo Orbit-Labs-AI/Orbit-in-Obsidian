@@ -76,7 +76,10 @@ test("a question prepared by my agent leaves the Inbox on decision and returns b
   assert.equal(done.entries.length, 0);
   assert.equal(done.next, new Date("2027-03-17T00:00:00").toISOString());
   await world.run(Date.parse(done.next!));
-  const [again] = (await read()).entries;
+  const near = await read(), [again] = near.entries;
+  assert.equal(near.next, new Date("2027-03-20T00:00:00").toISOString());
+  await world.run(Date.parse(near.next!));
+  assert.equal((await read()).next, new Date("2027-03-21T00:00:00").toISOString());
   assert.notEqual(again!.round, before.round);
   assert.equal(again!.due, "2027-03-20");
 });

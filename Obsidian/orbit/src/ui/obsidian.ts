@@ -1,8 +1,10 @@
 import { signal } from "@preact/signals";
-import { Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
+import { Component, MarkdownRenderer, Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App, type Hotkey } from "obsidian";
 import { canRegisterPath } from "../contracts/document.ts";
+import { formatDeviceKey, type GuideDeviceHotkeys, type GuidePlatform } from "../shared/guide/index.ts";
 import type { Ground } from "./component.ts";
-import type { Clock } from "./draft.ts";
+import type { Clock, Keep } from "./draft.ts";
+import type { GuideHelp } from "./guide-help.ts";
 import type { Host } from "./host.ts";
 import { keyboardPx, watchInput } from "./layers.ts";
 import { px } from "./place.ts";
@@ -15,12 +17,78 @@ const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
 const NAVBAR = ".mobile-navbar", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
+export function vaultKeep(app: App, report: (error: unknown) => void): Keep {
+  return {
+    read(key) {
+      try { return app.loadLocalStorage(KEPT + key) ?? null; } catch (error) { report(error); return undefined; }
+    },
+    write(key, value) {
+      try {
+        app.saveLocalStorage(KEPT + key, value);
+        if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
+        throw new Error(`This device did not keep ${key}`);
+      } catch (error) {
+        report(error);
+        return false;
+      }
+    },
+  };
+}
 /**
  * Obsidian as the program around the interface. Its memory says nothing when it is full, so what was written is read again. Taken from it: its icons, its memory of this device and its Scope, without
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
  * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
  */
-export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
+interface CommandInternals extends App {
+  readonly commands?: { readonly commands?: Readonly<Record<string, { readonly id: string; readonly name?: string; readonly hotkeys?: readonly Hotkey[] }>> };
+  readonly hotkeyManager?: {
+    readonly customKeys?: Readonly<Record<string, readonly Hotkey[] | undefined>>;
+    readonly defaultKeys?: Readonly<Record<string, readonly Hotkey[] | undefined>>;
+    getHotkeys?(id: string): readonly Hotkey[] | undefined;
+    getDefaultHotkeys?(id: string): readonly Hotkey[] | undefined;
+  };
+}
+
+function detectPlatform(): GuidePlatform {
+  if (Platform.isPhone) return "phone";
+  if (Platform.isTablet) return "tablet";
+  if (Platform.isMacOS) return "mac";
+  if (Platform.isWin) return "windows";
+  return "linux";
+}
+
+function deviceHotkeys(app: App): GuideDeviceHotkeys {
+  const inside: CommandInternals = app;
+  const commands = inside.commands?.commands ?? {};
+  const manager = inside.hotkeyManager;
+  const mac = Platform.isMacOS;
+  const byName = new Map<string, string>();
+  const register = (key: string, formatted: string) => {
+    const norm = key.trim().toLowerCase();
+    if (norm && !byName.has(norm)) byName.set(norm, formatted);
+  };
+  for (const [id, cmd] of Object.entries(commands)) {
+    const custom = manager?.customKeys?.[id] ?? manager?.getHotkeys?.(id);
+    const defaults = cmd.hotkeys ?? manager?.defaultKeys?.[id] ?? manager?.getDefaultHotkeys?.(id);
+    const list = custom !== undefined ? custom : defaults;
+    if (list === undefined) continue;
+    const formatted = list.length > 0 ? formatDeviceKey(mac, [...list[0]!.modifiers, list[0]!.key].join("+")) : "";
+    register(id, formatted);
+    if (cmd.name) {
+      register(cmd.name, formatted);
+      const colon = cmd.name.indexOf(": ");
+      if (colon >= 0) register(cmd.name.slice(colon + 2), formatted);
+    }
+  }
+  return {
+    forCommand(nameOrId) {
+      const value = byName.get(nameOrId.trim().toLowerCase());
+      return value === undefined ? undefined : value;
+    },
+  };
+}
+
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
@@ -60,6 +128,9 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
           const also = parseFrontMatterAliases(app.metadataCache.getFileCache(file)?.frontmatter);
           yield {
             get path() { return app.vault.getFileByPath(file.path) === file ? file.path : ""; },
+            get headings() {
+              return app.metadataCache.getFileCache(file)?.headings?.map(h => ({ name: h.heading, from: h.position.start.offset })) ?? [];
+            },
             changed: file.stat.mtime, ...(also?.length && { also }),
           };
         }
@@ -67,21 +138,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     },
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
-    keep: {
-      read(key) {
-        try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }
-      },
-      write(key, value) {
-        try {
-          app.saveLocalStorage(KEPT + key, value);
-          if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
-          throw new Error(`This device did not keep ${key}`);
-        } catch (error) {
-          around.report(error);
-          return false;
-        }
-      },
-    },
+    keep: vaultKeep(app, first.report),
     icon: name => getIcon(name),
     keys(win, alone, take) {
       const scope = alone ? new Scope() : new Scope(app.scope);
@@ -100,6 +157,15 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       if (target.closest(HIGHER)) return true;
       const dialog = target.closest(".modal-container");
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
+    },
+    ...(around.guide ? { guide: around.guide } : {}),
+    platform: detectPlatform(),
+    hotkeys: () => deviceHotkeys(app),
+    async renderMarkdown(markdown, container, renderLife) {
+      const comp = new Component();
+      comp.load();
+      renderLife.own(() => comp.unload());
+      await MarkdownRenderer.render(app, markdown, container, "", comp);
     },
   };
   watchInput(host, win, () => update(true));

@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > An agent wrote this guide. It awaits human review.
 
-Import [the kernel API](index.ts), not another module’s implementation. The [reading list and review examples](../../test/kernel/declarations.test.ts) run without Obsidian. Declare the records, operations, settings, events and contributions before loading the implementation. Name dependencies in `needs`. Register cleanup with `context.defer`; dependants stop first.
+Import [the kernel API](index.ts), not another module’s implementation. The [reading list and review examples](../../test/kernel/declarations.test.ts) run without Obsidian. Declare the records, operations, settings, events and contributions before loading the implementation. Name dependencies in `needs`. Declare host services in an operation’s `uses` or, for work such as an alarm, in the module contract’s `uses`. Only the usage data module may declare `net` outside an operation. Register cleanup with `context.defer`; dependants stop first.
 
 ## What may change
 
@@ -41,6 +41,8 @@ The owner sees shared and private records in one view. Follow the [private recor
 
 Set `personOnly: true` on a device collection to hide its records from agents, including in the person’s own chat. Device storage alone does not restrict who can read a draft. Set `agent: "never"` on the operations that write it.
 
+A guard lists collections used only to check a proposed write in `writeReads`. They open with the guard, but a change there does not invalidate every visible row. Keep visibility dependencies in `reads` or declare them on the sight rule.
+
 In a module contract, `guards: true` starts a general access rule with the workspace. Use `guards: "shared"` to check a module’s own collections for every agent run. It starts at the usual time. The gate passes the current row to `Guard.sees` as a fourth argument. Until the module starts, or if it stops, the check refuses with `off` instead of reporting empty results. A shared answer cannot see a row refused by the rule. A private run can read it, but cannot then write to a shared log. The person does not use this extra rule. For material outside a record, `eye.readPrivate()` checks access and counts a private read if allowed.
 
 Build a shared index from the module’s `context`, which reads as this device’s person even during an agent call. During a shared run, even this context hides private records. A private run records any private read. Use the operation’s `eye` or `tx.visible` to check what the caller may see before returning a result. Use `tx.all` for checks over all records. Declare dependencies in `Guard.reads` and avoid calling `sees` through its own lookups: after four nested checks the gate hides the record.
@@ -62,6 +64,8 @@ For an owner-only setting declare `for: "person", private: true`. Save it separa
 The person layer of a solo workspace uses `module@me` on every device. The act still names the local author. After joining a team, this device uses those values only for the person who worked alone here, and only where `module@<person>` has no value. Device choices still take precedence.
 
 ## What happens later
+
+After a call returns, `operationEnded` reports its declared operation ID, caller kind, duration in milliseconds and result. A refusal includes a code, never the input, record, request key or message. `thrown` carries the original error and where Orbit caught it. Keep both on this device. The kernel schedules neither signal without a listener. Calls the listener starts, including its module’s own device writes, do not trigger either signal again. Listener failures still appear in the local problems.
 
 Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, `give`, jobs and services across asynchronous steps. The chain ends after eight automatic steps. A page speaks for the person from the start, whoever opened it, and the count begins again there: open one from an operation, never from a follower or a drawing.
 

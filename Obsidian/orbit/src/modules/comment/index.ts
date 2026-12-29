@@ -1,10 +1,12 @@
 import { foundComments } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
+import { threadMoves } from "./follow-move.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads, toggleMargin, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
+import { readableTasks } from "./readable.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { NoteMarksCode } from "../../contracts/editor.ts";
@@ -23,6 +25,7 @@ import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
 import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
 import { discussions, isItem, itemScope, mayResolveAll } from "./items.ts";
+import { commentDraftPlace } from "./draft-place.ts";
 import { commentReferences } from "./reference.ts";
 import { commentVersionMarks } from "./versions.ts";
 
@@ -56,6 +59,7 @@ export interface CommentOptions {
   readonly marks?: NoteMarksCode;
   readonly nameOf?: NameOfTarget;
   readonly register?: () => FileRegister | undefined | Promise<FileRegister | undefined>;
+  readonly registerNow?: () => FileRegister | undefined;
 }
 
 interface About extends Destination { readonly reads: readonly Evidence[] }
@@ -95,22 +99,29 @@ export function createCommentModule(options: CommentOptions = {}) {
     const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
       let current: readonly Item<Data, Code>[] = [];
       context.defer(context.items(point, items => { current = items; }));
-      return async (matches?: (data: Data) => boolean): Promise<Code | undefined> => {
+      const peek = (matches?: (data: Data) => boolean): Code | undefined => {
+        const item = matches ? current.find(one => matches(one.data)) : current[0];
+        return item?.code;
+      };
+      const load = async (matches?: (data: Data) => boolean): Promise<Code | undefined> => {
         const item = matches ? current.find(one => matches(one.data)) : current[0];
         return item?.code ?? item?.load();
       };
+      return { peek, load };
     };
+    const fileRegisterPoint = watchPoint(fileRegister);
     const readEnv: ReadEnv = {
       context,
       former: formerPaths(context),
       privacy: options.privacy,
       same,
       get identityOption() { return resolveIdentity(options.identity); },
-      identity: watchPoint(identityReads),
-      register: options.register ?? watchPoint(fileRegister),
-      anchors: options.anchors ?? watchPoint(anchorsPoint),
+      identity: watchPoint(identityReads).load,
+      register: options.register ?? fileRegisterPoint.load,
+      anchors: options.anchors ?? watchPoint(anchorsPoint).load,
       item: items.ask,
     };
+    const moving = threadMoves(readEnv.anchors, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -167,6 +178,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     });
     return {
     operations: {
+      followThread: moving.write,
       ...changesToComments(content, creditOf, readEnv),
       importTeamComments: oldCommentsWriter.take, importSoloComments: oldCommentsWriter.take,
       importTeamThreads: oldThreadsWriter.take, importSoloThreads: oldThreadsWriter.take,
@@ -268,6 +280,11 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (input.on !== undefined && input.on !== null && !isDurableKey(input.on)) {
           throw new Refusal("invalid", invalidTarget);
         }
+        if (input.selection !== undefined && input.selection !== null) {
+          if (eye.by.agent) throw new Refusal("person-only", { zh: "只有本人可以打开所选原文的草稿。", en: "Only the person can open a draft for a saved selection." });
+          const choice = eye.by.person === context.me && options.chosen?.(input.selection);
+          if (!choice || choice.file !== input.on) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+        }
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
         if (input.on && (eye.by.agent || isItem(input.on))) await check(input.on, eye);
@@ -362,14 +379,24 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       "comment.found": foundComments(context, options.privacy, options.registerReady),
+      "comment.follow-move": moving.follow,
       ...commentRules(context, creditOf, items, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
       "comment.old-threads": oldThreads(context),
       "comment.counted": countedComments,
+      "comment.draft-place": commentDraftPlace({
+        context,
+        currentPrivacy: options.currentPrivacy,
+        privacy: options.privacy,
+        register: readEnv.register,
+        registerNow: () => options.registerNow?.() ?? fileRegisterPoint.peek(),
+        items, chosen: options.chosen,
+      }),
       "comment.reference": commentReferences(context, { creditOf, privacy: options.privacy, currentPrivacy: options.currentPrivacy }),
       "comment.version-marks": commentVersionMarks({ context, register: readEnv.register, same }),
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
+      "comment.task-copy": readableTasks(context, options.privacy),
       "comment.waiting": waitingThreads(context, options.nameOf, async (on, eye) =>
         isItem(on) ? itemScope(await items.ask(on, eye)) : await options.privacy?.(on, eye) ?? "unknown"),
       "comment.side"(screen, stay) {

@@ -11,6 +11,7 @@ const words = (en: string) => ({ en, zh: en });
 
 const sendUsage = setting({
   id: "usage.send",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Send usage data"),
   what: words("Send usage data"),
@@ -23,6 +24,7 @@ const sendUsage = setting({
 
 const neverLock = setting({
   id: "usage.personal-only",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Personal choice"),
   what: words("Personal choice"),
@@ -35,6 +37,7 @@ const neverLock = setting({
 
 const anyLock = setting({
   id: "usage.style",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Style"),
   what: words("Style"),
@@ -46,6 +49,7 @@ const anyLock = setting({
 
 const teamRule = setting({
   id: "usage.team-rule",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Team rule"),
   what: words("Team rule"),
@@ -57,6 +61,7 @@ const teamRule = setting({
 
 const deviceOnly = setting({
   id: "usage.local-only",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Local only"),
   what: words("Local only"),
@@ -68,6 +73,7 @@ const deviceOnly = setting({
 
 const maintainerAdditive = setting({
   id: "usage.extra-private",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Extra private"),
   what: words("Extra private"),

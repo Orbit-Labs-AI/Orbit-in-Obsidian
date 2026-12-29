@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { orbitVersion } from "../Obsidian/orbit/scripts/release.ts";
+import { validateOrbitRelease } from "./release-policy.mjs";
 import {
   BUILD_FILES,
   CHECKSUMS_FILE,
@@ -17,14 +19,19 @@ import { offlineInstaller, pluginArchive } from "../Obsidian/installer/package-r
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 }).trim();
 const ORBIT_TAG_PREFIX = EDITIONS.orbit.tagPrefix;
 const ORBIT_ID = EDITIONS.orbit.plugins[0];
-const VERSION_RE = /^0\.1\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/;
 const DESCRIPTOR_KEYS = Object.freeze([
   "archive", "assets", "id", "minAppVersion", "name", "pluginFiles", "prerelease", "schema", "tag", "version",
 ]);
 const FILE_RECORD_KEYS = Object.freeze(["sha256", "size"]);
 
 export function isOrbitVersion(version) {
-  return typeof version === "string" && VERSION_RE.test(version);
+  if (typeof version !== "string") return false;
+  try {
+    orbitVersion(version);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function releaseVersion(tag) {
@@ -51,6 +58,7 @@ export function verifySource(tag, read = git) {
   if (branch === "main" && read("show", "-s", "--format=%P", head).split(" ").length !== 2) {
     throw new Error("A stable release requires a merge commit on main");
   }
+  validateOrbitRelease(read, head, tag, releaseVersion(tag));
 }
 
 const sha256Hex = data => createHash("sha256").update(data).digest("hex");

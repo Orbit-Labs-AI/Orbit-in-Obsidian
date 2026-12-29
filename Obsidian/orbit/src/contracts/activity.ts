@@ -8,6 +8,7 @@ import { conflicts } from "./conflict.ts";
 import { decisions } from "./decision.ts";
 import { registeredFiles } from "./document.ts";
 import { agent, happened, has, limits, person } from "./happened.ts";
+import { moves } from "./lifecycle.ts";
 import { projects } from "./project.ts";
 import { reviews } from "./review.ts";
 import { vaultHistory } from "./services.ts";
@@ -145,7 +146,7 @@ export const activityModule = contract({
   operations: { listActivity, markSeen, noteChanged, openActivity },
   settings: [openOnStart],
   /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
-  reads: [comments, conflicts, decisions, places, projects, registeredFiles, reviews, runs, tasks, threads],
+  reads: [comments, conflicts, decisions, moves, places, projects, registeredFiles, reviews, runs, tasks, threads],
   points: [happened],
   gives: [
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),

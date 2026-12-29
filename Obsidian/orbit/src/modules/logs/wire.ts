@@ -7,11 +7,13 @@ import {
 import { exchanges, modelModule } from "../../contracts/model.ts";
 import { openSync, syncModule, syncPage, syncStatus } from "../../contracts/sync.ts";
 import type { Context, Moment } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { clip } from "./sanitize.ts";
 
 const moment = (when: number) => new Date(when).toISOString() as Moment;
 
 function costs(context: Context): RunSource {
+  const mine = belongsTo(context);
   return {
     forRun(eye, run, request) {
       if (eye.by.person !== context.me || !eye.readPrivate()) return null;
@@ -20,7 +22,7 @@ function costs(context: Context): RunSource {
       const answer = current && eye.get(answers, request);
       let model: string | null = null, read = 0, reread = 0, written = 0, cacheWrite = 0, costMicros = 0, counted = true;
       if (context.isOn(modelModule)) for (const row of eye.all(exchanges)) {
-        if (row.request !== request || row.pending) continue;
+        if (!mine(row) || row.request !== request || row.pending) continue;
         model = row.model;
         read += row.read;
         reread += row.reread;

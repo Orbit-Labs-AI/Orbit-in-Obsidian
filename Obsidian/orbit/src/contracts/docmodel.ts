@@ -156,6 +156,12 @@ const receipt = one({
   saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
 }, { en: "How far it got", zh: "写到哪一步" });
 
+export const notePatched = signal<{
+  readonly file: string;
+  readonly version: string;
+  readonly ranges: readonly { readonly from: number; readonly to: number }[];
+}>("docmodel.patched");
+
 export const incompleteRead = {
   en: "only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen.",
   zh: "只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。",
@@ -340,6 +346,7 @@ export const growingAnswers = point<Record<never, never>, GrowingAnswers>({
 
 /** A note as it reads at this moment, with what is typed and not saved yet. Line ends are LF, and every offset counts in `text`. */
 export interface NoteText {
+  readonly raw?: string;
   readonly path: string;
   readonly version: string;
   readonly text: string;
@@ -355,6 +362,7 @@ export interface ManagedWork<Input = unknown> {
 }
 export type ManagedReceipt = NoteWritten & { readonly rawBack?: readonly NoteChange[] | undefined };
 export interface ManagedWrite {
+  readonly dryRun?: boolean;
   readonly rawBack?: ManagedReceipt["rawBack"];
   /** Path of the note or its lasting key. */
   readonly file: string;
@@ -366,6 +374,7 @@ export interface ManagedWrite {
   make(now: NoteText): readonly NoteChange[];
 }
 export interface ManagedCreate {
+  readonly raw?: string;
   /** Path in the vault, with `.md`. Missing folders are made. */
   readonly path: string;
   readonly key?: string | undefined;
@@ -379,7 +388,7 @@ export interface ManagedCreate {
  * Regions of other modules can be neither changed nor made.
  */
 export interface ManagedNotes {
-  read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
+  read(request: { readonly file: string; readonly snapshot?: boolean }, turn: Caller): Promise<NoteText>;
   write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<ManagedReceipt>;
   /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
   create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;
@@ -393,8 +402,8 @@ export const managedNotes = point<Record<never, never>, (notes: ManagedNotes) =>
 });
 
 export interface NoteRegion { readonly from: number; readonly to: number }
-/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. */
-export const noteRegions = point<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>({
+/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. `sealed`: nobody else may make one either, because it says what only this module may say. */
+export const noteRegions = point<{ readonly use: string; readonly sealed?: true }, (text: string) => Iterable<NoteRegion>>({
   id: "docmodel.region",
   feature: "docmodel.managed-regions",
   name: { en: "Part of a note that a module keeps", zh: "由模块维护的笔记区域" },

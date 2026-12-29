@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listChanges, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { archiveProject, createProject, projects, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, editDescription, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { agentEntry, contract, implement, type AgentEntry, type Key, type Speaker } from "../../../src/kernel/index.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, editDescription, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { agentEntry, contract, implement, Orbit, type AgentEntry, type Key, type Speaker } from "../../../src/kernel/index.ts";
 import { commentModule, comments, createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { World } from "../../kit/world/world.ts";
@@ -63,12 +63,14 @@ test("a guarded history opens the guard's inputs before it decides whether a col
   const [key] = (await world.finish(a.me.call(createTask, { title: "Open", project }))).out.tasks;
   await world.finish(a.me.call(createTask, { title: "Not published" }));
   await device.close();
-  const b = await device.open();
+  const { follows: _follows, ...coldTaskContract } = taskModule;
+  const coldTask = { ...taskModules.find(m => m.of.id === "task")!, of: coldTaskContract };
+  const b = await world.finish(Orbit.open(device.host(), [...taskModules.filter(m => m.of.id !== "access" && m.of.id !== "task"), coldTask, guard], device.setup()));
   const bob = b.stay(b.as({ person: "bob" }, "window"), new AbortController().signal);
   assert.equal(b.store.has(tasks), false);
   const seen = await world.finish(bob.past({ most: 10 }));
   assert.deepEqual(seen.acts.flatMap(({ act }) => act.do.filter(one => one.in === tasks.id).map(one => one.id)), [key]);
-  await device.close();
+  await world.finish(b.close());
 });
 
 test("approval words are no longer current after an edit to the title they covered", async () => {
@@ -112,11 +114,7 @@ test("the same task question in a shared comment and my own chat gives only the 
   const publicTask = (await world.finish(me.call(createTask, { title: "Print the guide" }))).out.tasks[0]!;
   const question = "Which tasks are open?";
   const { out: { thread, comment: asked } } = await world.finish(me.call(createComment, { on: { item: publicTask }, text: question }));
-  const saved = async (title: string) => {
-    const { would, out } = await world.finish(me.call(createTask, { title }, { dry: true }));
-    await world.finish(orbit.store.commit({ by: me.by, via: me.via, op: createTask.id, do: would! }, undefined, undefined, true));
-    return out.tasks[0]!;
-  };
+  const saved = async (title: string) => (await world.finish(me.call(createTask, { title, private: true }))).out.tasks[0]!;
   const mine = await saved("Call the doctor"), gone = await saved("Cancelled appointment");
   await world.finish(me.call(deleteTask, { tasks: [gone] }, { expect: me.get(tasks, gone)!.$.revision, press: orbit.press() }));
   assert.equal(me.get(tasks, mine)?.$.private, true);
