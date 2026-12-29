@@ -23,6 +23,7 @@ async function claim(image: string, signal: AbortSignal, tell: Tell) {
 
 export interface Owner {
   local: Local;
+  area(name: string): Local;
   registration?: Awaited<ReturnType<typeof register>>;
   writable(): boolean;
   close(): void | Promise<void>;
@@ -46,7 +47,7 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell): Prom
       else if (!registration.offer && devices.length && !(await local(db, image, fail).read(["device"])).size) tell(rebuilt);
     } catch (error) { await release(); throw error; }
     return {
-      registration, local: local(db, image, fail),
+      registration, local: local(db, image, fail), area: name => local(db!, image + "/" + name, fail),
       writable: () => active,
       close() { active = false; db!.close(); return release(); },
     };
@@ -54,6 +55,6 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell): Prom
     db?.close();
     if (signal.aborted) throw error;
     tell(unavailable);
-    return { local: projection(), writable: () => false, close() {} };
+    return { local: projection(), area: projection, writable: () => false, close() {} };
   }
 }

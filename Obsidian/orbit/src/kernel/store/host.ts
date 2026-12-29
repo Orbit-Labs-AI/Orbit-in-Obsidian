@@ -36,7 +36,40 @@ export interface Carrier {
   nudge(): void;
 }
 
+export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: string[] }
+
+export async function profile(local: Disk, person: string, solo: boolean, assigned: boolean): Promise<Profile> {
+  const key = "owner.json", raw = await local.read(key);
+  const anonymous = (id: string) => id === "me" || /^[a-f0-9]{32}$/.test(id);
+  const root = raw && JSON.parse(raw);
+  if (root?.person === person) return root;
+  if (root?.solo && anonymous(root.person) && !solo && !anonymous(person)) {
+    const head = JSON.parse(await local.read("kernel/head.json") ?? "null");
+    const mine = { prefix: "", person, author: root.person, groups: head?.personal?.groups ?? [] };
+    await writeWhole(local, key, JSON.stringify(mine));
+    return mine;
+  }
+  if (!root && (solo || !assigned || anonymous(person))) {
+    const mine = { prefix: "", person, solo };
+    await writeWhole(local, key, JSON.stringify(mine));
+    return mine;
+  }
+  return { prefix: "people/p-" + encodeURIComponent(person) + "/" };
+}
+
+export function within(disk: Disk, prefix: string): Disk {
+  return {
+    async list(path) { return (await disk.list(prefix + path)).map(name => name.slice(prefix.length)); },
+    read: path => disk.read(prefix + path), write: (path, text) => disk.write(prefix + path, text),
+    writeWhole: (path, text) => writeWhole(disk, prefix + path, text),
+    remove: path => disk.remove(prefix + path), flush: path => disk.flush(prefix + path),
+    rename: (a, b) => disk.rename(prefix + a, prefix + b),
+    watch: (look, signal) => disk.watch(path => { if (!path || path.startsWith(prefix)) look(path?.slice(prefix.length)); }, signal),
+  };
+}
+
 export interface Host {
+  readonly profile?: Profile;
   readonly person?: { readonly id: string; readonly name: string };
   readonly device?: { readonly id: string; renew?(why: "copied"): Promise<void> };
   readonly disk: Disk;

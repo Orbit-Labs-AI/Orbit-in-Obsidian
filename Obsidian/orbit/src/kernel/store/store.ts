@@ -16,7 +16,7 @@ interface Image { readonly print: string; readonly file: string; readonly since:
 type File = [name: string, holds: string | null, length: number, joined?: number];
 export interface Head {
   v: 1; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
-  personal?: { owner: string; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
+  personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
   catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
@@ -157,6 +157,7 @@ export class Store {
   }
   #n = 0;
   #personalN = 0;
+  #linked = false;
   #index = "";
   #indexed = 0;
   get #privateIds() { return this.#order.privateIds; }
@@ -222,6 +223,7 @@ export class Store {
       order.personal = Seen.from(head.personal.acts);
       this.log.personal.mine = head.personal.mine;
       this.#personalN = head.personal.n;
+      this.#linked = !!head.personal.linked;
       this.#index = head.personal.ids;
       this.#indexed = this.#privateIds.size;
     }
@@ -268,6 +270,16 @@ export class Store {
         this.#late ||= [...this.log.origins.runs()].some(run => this.#order.seen.covers(...run) && !held.covers(...run));
       }
       if (this.#late || this.#retry.size) await this.#rebuild();
+      if (!this.ready && !this.#linked && this.log.linked && this.log.groups.size) {
+        try {
+          await this.commit({ by: { person: this.person }, via: "automatic", op: "identity.link", do: [],
+            link: { author: this.log.linked, groups: [...this.log.groups] } }, undefined, undefined, true);
+          this.#linked = true;
+        } catch (error) {
+          if (!(error instanceof Refusal && error.code === "private")) throw error;
+          this.#host.privacy?.tell?.(error.says);
+        }
+      }
       this.#began = this.ready = true;
       this.#tell();
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
@@ -583,7 +595,7 @@ export class Store {
     }
     const head: Head = {
       v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
-      ...(this.#index && { personal: { owner: this.person, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
+      ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
       images: [...this.#images], more: this.#more(),

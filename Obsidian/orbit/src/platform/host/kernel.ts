@@ -5,6 +5,7 @@ import type { Disk } from "./disk.ts";
 
 export interface Host {
   readonly local: Local;
+  readonly profile?: NonNullable<KernelHost["profile"]>;
   readonly disk: Disk;
   readonly device: ThisDevice;
   readonly person?: { readonly id: string; readonly name: string };
@@ -24,8 +25,7 @@ function whole(files: Pick<Files, "list" | "read" | "write" | "remove" | "watch"
   return { ...files, writeWhole: files.write, flush: split, rename: split };
 }
 
-export function kernel(host: Host): KernelHost {
-  const { disk, local } = host;
+export function localDisk(local: Local): Files {
   let image = images.get(local);
   if (!image) {
     image = whole({
@@ -41,9 +41,14 @@ export function kernel(host: Host): KernelHost {
     });
     images.set(local, image);
   }
+  return image;
+}
+
+export function kernel(host: Host): KernelHost {
+  const { disk, local } = host;
   const keys = logKeys(host.device, host.person?.id);
   return {
-    ...host, local: image, ...(keys && { keys }),
+    ...host, local: localDisk(local), ...(keys && { keys }),
     disk: whole({ ...disk,
       async list(folder) { return (await disk.list(folder)).map(file => file.path); },
       async logs() { return (await disk.list("log", undefined, "private/log")).map(file => file.path); },

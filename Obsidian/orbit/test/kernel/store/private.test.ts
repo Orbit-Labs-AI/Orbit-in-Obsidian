@@ -396,6 +396,25 @@ test("a colliding retry from another device must never turn a private conflict i
   await right.orbit.close();
 });
 
+test("a second person opens an empty device and leaves the first person's work intact", async () => {
+  const disk = new Disk(), local = new Disk(), told: string[] = [];
+  const host = { disk, local, device: { id: "desk" }, privacy: { tell: (m: { en: string }) => told.push(m.en) } };
+  const ann = await start(host, true, "ann");
+  const { out } = await ann.me.call(write, secret);
+  await ann.orbit.host.local.write("other/draft", secret.title);
+  await ann.orbit.close();
+  told.length = 0;
+  const ben = await start(host, true, "ben");
+  assert.deepEqual(told, []);
+  assert.equal(await ben.orbit.host.local.read("other/draft"), undefined);
+  assert.equal(ben.me.get(notes, out), undefined);
+  await ben.orbit.close();
+  const back = await start(host, true, "ann");
+  assert.equal(await back.orbit.host.local.read("other/draft"), secret.title);
+  assert.equal(back.me.get(notes, out)?.title, secret.title);
+  await back.orbit.close();
+});
+
 for (const anonymous of ["me", "a".repeat(32)]) test(`only the first named owner inherits ${anonymous} on this device`, async () => {
   const solo = await start({}, false, anonymous);
   const note = await solo.me.call(write, secret);
@@ -406,6 +425,19 @@ for (const anonymous of ["me", "a".repeat(32)]) test(`only the first named owner
     assert.equal(team.me.get(notes, note.out)?.title, person === "alice" ? secret.title : undefined);
     await team.orbit.close();
   }
+});
+
+test("a named sign-in links the solo private log even before the first team edit", async () => {
+  const alone = await start({}, false, "me");
+  const { out } = await alone.me.call(write, secret);
+  await alone.orbit.close();
+  const host = { disk: alone.disk, device: { id: alone.orbit.store.device }, privacy: { git: async () => "excluded" as const } };
+  const first = await start({ ...host, local: alone.local }, true, "alice");
+  await first.orbit.close();
+  assert.equal(contents(alone.disk, "log/"), "");
+  const back = await start(host, true, "alice");
+  assert.equal(back.me.get(notes, out)?.title, secret.title);
+  await back.orbit.close();
 });
 
 test("solo devices witness each other only in private acts and an unknown profile gets no access", async () => {

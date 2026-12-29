@@ -51,6 +51,7 @@ export class Log {
     const owner = this.privacy.owner;
     if (owner === undefined || act.by.person === owner || act.by.person === this.linked) {
       if (act.solo) this.groups.add(act.solo);
+      for (const group of act.link?.groups ?? []) this.groups.add(group);
       return true;
     }
     return !!act.solo && this.groups.has(act.solo);

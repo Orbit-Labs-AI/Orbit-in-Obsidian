@@ -2,7 +2,7 @@ import { canonical, namedAuthor, type Act, type By, type Change } from "./store/
 import { Follows, type KeptFollows } from "./follow.ts";
 import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
-import { writeWhole, type Host } from "./store/host.ts";
+import { within, profile, writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, own, personSettings, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
@@ -119,6 +119,7 @@ const slot = <K, V>(all: { get(k: K): V | undefined; set(k: K, v: V): unknown },
 export class Orbit {
   static readonly #homes = new WeakMap<Host["local"], Promise<Orbit>>();
   #owners = 0;
+  #root: Host["local"];
   #closing?: Promise<{ unwritten: number }>;
   #active: Kept["active"];
   #soloPerson: string | undefined;
@@ -156,6 +157,7 @@ export class Orbit {
     this.#language = language;
     this.#environment = { workspace: workspace.kind, ...environment };
     this.host = host;
+    this.#root = host.local;
     this.person = person;
     this.#services = new Map(services);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
@@ -234,29 +236,19 @@ export class Orbit {
 
   static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
-      let head = await memory(host);
-      const device = host.device?.id ?? head?.device ?? host.random(10);
-      const person = setup.person ?? "me", prior = head?.personal?.owner;
-      let linked: string | undefined;
-      if (setup.workspace.kind === "team") {
-        const path = "private/first-owner.json", saved = await host.local.read(path);
-        if (saved) {
-          const binding = JSON.parse(saved);
-          if (binding.device === device && binding.person === person) linked = binding.author;
-        } else if (prior && prior !== person && head?.device === device && (head.more as Kept)?.soloPerson === prior &&
-            (prior === "me" || /^[a-f0-9]{32}$/.test(prior)) && person !== "me") {
-          await writeWhole(host.local, path, JSON.stringify({ device, person, author: prior }));
-          linked = prior;
-        }
-        if (prior && prior !== person && prior !== linked) head = undefined;
-      }
+      const account = host.profile ?? await profile(host.local, setup.person ?? "me", setup.workspace.kind === "solo", !!host.device);
+      const home: Host = account.prefix && !host.profile ? Object.create(host, { local: { value: within(host.local, account.prefix) } }) : host;
+      let head = await memory(home);
+      const device = home.device?.id ?? head?.device ?? home.random(10);
       if (head && device !== head.device) {
         const { mine, ...kept } = head;
         if (kept.personal) delete kept.personal.mine;
         head = { ...kept, device, origins: "" };
       }
-      const orbit = new Orbit(host, device, modules, setup);
-      orbit.store.log.linked = linked;
+      const orbit = new Orbit(home, device, modules, setup);
+      orbit.#root = host.local;
+      orbit.store.log.linked = account.author;
+      for (const group of account.groups ?? []) orbit.store.log.groups.add(group);
       try { await orbit.#open(await orbit.store.verified(head)); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
     const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
@@ -809,7 +801,7 @@ export class Orbit {
         if (!signal.aborted && !this.store.log.waiting) await this.store.saveNow();
       });
     } catch (error) { this.report("orbit", error); }
-    finally { this.#stop.abort(); this.work.end(); Orbit.#homes.delete(this.host.local); }
+    finally { this.#stop.abort(); this.work.end(); Orbit.#homes.delete(this.#root); }
     return { unwritten: this.store.log.waiting };
   }
 }

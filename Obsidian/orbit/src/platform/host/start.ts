@@ -1,9 +1,9 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
-import { kernel, type Host } from "./kernel.ts";
+import { kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
@@ -115,8 +115,16 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const space = await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
-    const files = await recover(storage, memory.local, () => tell(changed), space.kind, tell);
-    const identity = await device(memory.local, async (id, why) => {
+    const vault = app.vault as { getConfig?(key: string): unknown };
+    let userName: unknown;
+    try { userName = vault.getConfig?.("userName"); }
+    catch { userName = undefined; }
+    const who = await person(memory.local, userName, options.language);
+    const id = setup.person ?? who.id;
+    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true);
+    const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
+    const files = await recover(storage, local, () => tell(changed), space.kind, tell);
+    const identity = await device(local, async (id, why) => {
       await memory.registration?.remember(id);
       if (why === "copied" && !signal.aborted) {
         tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
@@ -137,14 +145,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         return files.list(folder, before, also);
       },
     };
-    const vault = app.vault as { getConfig?(key: string): unknown };
-    let userName: unknown;
-    try { userName = vault.getConfig?.("userName"); }
-    catch { userName = undefined; }
     const host: Running["host"] = {
-      person: await person(memory.local, userName, options.language),
+      person: { ...who, id }, profile: account,
       ...offline(disk, () => options.carrier ?? setup.environment?.carrier ?? "folder"),
-      local: memory.local, device: identity, clock: time,
+      local, device: identity, clock: time,
       privacy: { tell },
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
