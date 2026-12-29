@@ -1,5 +1,5 @@
 import { getHead } from "../../contracts/forge-act.ts";
-import { backupsPage, gitModule } from "../../contracts/git-backup.ts";
+import { backupsPage, gitModule } from "../../contracts/git.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { gitCatalogue } from "./catalogue.ts";

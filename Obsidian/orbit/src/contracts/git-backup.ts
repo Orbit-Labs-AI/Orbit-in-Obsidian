@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, event, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting, settingsPart, shape, signal,
+  collection, command, event, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting, settingsPart, shape, signal,
   text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
@@ -341,5 +341,3 @@ export const gitParts = {
     zh: "先用 git.backup-status 查看状态，再调用 git.backup-now。回执不代表同步完成。备份位置和本机 Git 设置只能由本人确认。",
   },
 } as const satisfies Omit<Contract, "id">;
-
-export const gitModule = contract({ id: "git", ...gitParts });
