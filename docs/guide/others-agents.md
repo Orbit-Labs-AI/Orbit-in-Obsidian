@@ -11,7 +11,7 @@ To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment)
 
 When a request reaches your device, look under the comment. **Your approval is needed** means the agent hasn't started. Check the question and who sent it. **Allow once** and **Decline** apply just to this request.
 
-Choose **Always allow this device** only if you want that device to be able to ask this agent again without waiting for you. **Stop allowing this device** takes back that permission. If you chose **Always decline this device**, you can later choose **Allow this device again**.
+Choose **Always allow this device** only if you want that device to ask this agent again without waiting for you. **Stop allowing this device** takes back that permission. If you chose **Always decline this device**, you can later choose **Allow this device again**.
 
 ## Ask, and see who pays
 
