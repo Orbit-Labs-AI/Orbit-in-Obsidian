@@ -86,7 +86,7 @@ test("the guard is asked in every round, and sees what Orbit itself removed and 
   const [first] = seen.going.slice(from) as [Moving[]];
   assert.deepEqual(first.map(({ version, ...file }) => [file, version?.length]), [
     [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40],
-    [{ path: "Orbit/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true }, 40],
+    [{ path: "Orbit/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true, topLevelChange: true }, 40],
     [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40],
   ]);
   assert.deepEqual([await there("Plan.md"), await there("Later.tmp")], [null, null]);
@@ -230,7 +230,7 @@ test("a fetched log must land and be read before anything leaves on older rules"
   assert.equal(await s.there(secret), null);
   assert.equal(await s.there("public.txt"), null);
   assert.equal(await a.read("arrives.txt"), "from peer");
-  assert.match(first.says?.en ?? "", /log.*nothing|nothing.*log/i);
+  assert.match(first.says?.en ?? "", /(?:log|record).*nothing|nothing.*(?:log|record)/i);
   busy = false;
   await a.now();
   assert.equal(await s.there(secret), null);

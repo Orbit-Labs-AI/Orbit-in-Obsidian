@@ -92,6 +92,7 @@ export class Exchange {
   readonly #renames = new Map<string, string>();
   #moves: readonly Rename[] = [];
   readonly #occupied = new Set<string>();
+  readonly #reviewed = new Map<string, string>();
   #aside = new Set<string>();
   get copies() { return this.#is.folder.copies; }
   readonly #apart = new Map<string, string | null>();
@@ -337,6 +338,7 @@ export class Exchange {
         pick.applied = true;
       }
       this.#open.delete(path);
+      this.#reviewed.delete(path);
       this.#is.folder.resolved(path);
       this.held.delete(path);
       if (this.#apart.delete(path)) this.#dirty = true;
@@ -388,8 +390,10 @@ export class Exchange {
       const notes = this.#is.carriedMoves ? noteRenames(this.#apart, this.#there, this.#renames) : [];
       this.#moves = notes.concat(caseRenames(this.#apart, this.#there, notes));
       this.#occupied.clear();
+      const departing = new Map(this.#moves.map(({ from, seen }) => [from, seen]));
       for (const { from, to, seen } of this.#moves) {
-        if (folder.files.has(from) && folder.files.get(to)?.oid === this.#there.get(to)) this.#occupied.add(to);
+        const occupant = folder.files.get(to);
+        if (folder.files.has(from) && occupant && departing.get(to) !== occupant.oid) this.#occupied.add(to);
         if (!folder.files.has(from) && folder.files.get(to)?.oid === seen && !this.#there.has(from)) {
           this.#apart.set(to, seen);
           this.#dirty = true;
@@ -491,6 +495,7 @@ export class Exchange {
 
   async #inspect(signal: AbortSignal, extra?: readonly string[]) {
     const { folder, guard } = this.#is;
+    if (guard !== this.#guard || guard.generation !== this.#generation) this.#reviewed.clear();
     this.#guard = guard;
     this.#generation = guard.generation;
     const candidates = extra ?? (this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open);
@@ -889,6 +894,9 @@ export class Exchange {
       if (!port.join) { this.held.set(path, "clash"); continue; }
       const base = this.#apart.get(path) ?? null, peer = this.#there.get(path) ?? null;
       const pending = folder.joining.get(path);
+      const version = (base ?? "-") + ":" + this.#version(path);
+      if (!pending && this.#reviewed.get(path) === version) { this.held.set(path, "clash"); continue; }
+      this.#reviewed.delete(path);
       const oid = () => folder.files.get(path)?.oid ?? null;
       const seen = oid();
       if (pending && (pending.base !== base || pending.peer !== peer || pending.result !== seen)) {
@@ -939,6 +947,9 @@ export class Exchange {
         const [result] = await port.join([entry], signal, { land, current, copy: allowCopy });
         if (!result || result.path !== path || "hold" in result || !installed || !current() ||
             (result.bytes && blobId(repo.objectFormat, result.bytes)) !== oid() || !await this.#approved([path], signal)) {
+          if (result?.path === path && "hold" in result && result.hold === "clash" && !result.retry && !installed && !pending && current()) {
+            this.#reviewed.set(path, version);
+          }
           if (!this.held.has(path)) this.held.set(path, result && "hold" in result ? result.hold : "clash");
           continue;
         }
