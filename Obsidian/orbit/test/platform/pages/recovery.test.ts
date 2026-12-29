@@ -170,6 +170,7 @@ function createCrashEnv(): CrashEnv {
 
       const ctrl = createObsidianPages({
         app,
+        mobile: true,
         clock: device.clock,
         emit: () => {},
         signal: lifetime.signal,

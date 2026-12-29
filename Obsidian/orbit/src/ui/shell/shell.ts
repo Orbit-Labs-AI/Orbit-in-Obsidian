@@ -23,6 +23,7 @@ import { readingStandIns } from "./stand-ins.ts";
 import { StandInRegistry } from "../stand-ins.ts";
 import { noteTops, openNote } from "./note.ts";
 import { openPasteStrip } from "./paste-strip.ts";
+import { renderedMarks } from "../rich-field/rendered.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
@@ -175,6 +176,7 @@ export class Shell extends Component {
     });
     this.#plugin.registerMarkdownPostProcessor((el, context) => {
       this.#sections.hear(el, context);
+      if (context.getSectionInfo(el)) renderedMarks(app, el, true);
       read(el, context);
     });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };

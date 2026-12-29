@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { Guard, GuardReason, Moving } from "../../../../src/contracts/guard.ts";
+import { shared } from "./two.ts";
+import { simpleGuard } from "./simple-guard.ts";
+
+const pages = Object.fromEntries(Array.from({ length: 120 }, (_, n) => [`Old/${n}.md`, "page " + n + "\n"]));
+const asked = (answer: (file: Moving, way: "going" | "coming") => GuardReason | undefined) => {
+  const seen: { going: Moving[][]; coming: Moving[][] } = { going: [], coming: [] };
+  const say = (way: "going" | "coming"): Guard["going"] => async files => {
+    seen[way].push([...files]);
+    return new Map(files.flatMap(file => { const why = answer(file, way); return why ? [[file.path, why] as const] : []; }));
+  };
+  return { seen, guard: { ...simpleGuard, going: say("going"), coming: say("coming") } satisfies Guard };
+};
+
+test("more than 100 deletions wait on both sides, and everything else goes on", { tags: ["sync.skipped-files"] }, async t => {
+  const { add, there } = await shared(t, pages);
+  const ann = await add("Ann");
+  await ann.now();
+  await Promise.all(Object.keys(pages).map(path => ann.remove(path)));
+  await ann.write("New.md", "new\n");
+  await ann.now();
+  assert.equal(await there("Old/7.md"), "page 7");
+  assert.equal(await there("New.md"), "new");
+  assert.deepEqual(ann.carrier.place("Old/7.md"), { at: "held-back", why: "many" });
+  const { guard } = asked(() => undefined), ben = await add("Ben"), all = await add("All", { guard });
+  await Promise.all([ben.now(), all.now()]);
+  await Promise.all(Object.keys(pages).map(path => all.remove(path)));
+  await all.now();
+  assert.equal(await there("Old/7.md"), null);
+  await ben.now();
+  assert.equal((await readdir(join(ben.root, "Old"))).length, 120);
+});
+
+test("the guard brings back what vanished here, and sends again what vanished there", async t => {
+  const { add, there } = await shared(t, { "Kept.md": "kept\n", "Both.md": "both\n" });
+  const back = asked(({ gone }) => gone ? "restore" : undefined), free = asked(() => undefined);
+  const ann = await add("Ann", { guard: back.guard }), ben = await add("Ben", { guard: free.guard });
+  await Promise.all([ann.now(), ben.now()]);
+  await ann.remove("Kept.md");
+  await ann.now();
+  assert.equal(await ann.read("Kept.md"), "kept\n");
+  await ben.remove("Both.md");
+  await ben.now();
+  assert.equal(await there("Both.md"), null);
+  await ann.now();
+  assert.deepEqual([await ann.read("Both.md"), await there("Both.md")], ["both\n", "both"]);
+  assert.equal(ann.carrier.state.says, null);
+});
+
+test("an older changed file and a restored deletion go to one review; additions carry their blob in both directions", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "one.txt": "one", "two.txt": "two" });
+  const { guard, seen } = asked(file => file.earlier ? "many" : undefined);
+  const a = await s.add("A", { guard: { ...guard, limit: 1 } }), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.write("one.txt", "new");
+  await b.remove("two.txt");
+  await b.write("new.txt", "new");
+  await b.now(); await a.now();
+  const added = seen.coming.flat().find(f => f.path === "new.txt");
+  assert.ok(added?.created && added.version);
+  await a.write("one.txt", "one");
+  await a.write("two.txt", "two");
+  await a.now();
+  const back = seen.going.at(-1)!.filter(f => f.earlier);
+  assert.deepEqual(back.map(f => [f.path, !!f.created, f.version?.length]), [["one.txt", false, 40], ["two.txt", true, 40]]);
+  assert.deepEqual([await s.there("one.txt"), await s.there("two.txt")], ["new", null]);
+});
+
+test("the guard is asked in every round, and sees what Orbit itself removed and which version goes", async t => {
+  const { add, open, there } = await shared(t, { "Orbit/log/a/1.jsonl": "act\n", "Plan.md": "one\n", ".gitignore": "*.tmp\n" });
+  const { seen, guard } = asked(({ path }) => path.startsWith("Later") ? "unknown" : undefined);
+  const ann = await add("Ann", { guard });
+  await ann.now();
+  assert.ok(seen.going.length && seen.coming.length);
+  await ann.remove("Orbit/log/a/1.jsonl");
+  ann.carrier.touched("Orbit/log/a/1.jsonl", { byOrbit: true });
+  await ann.stop();
+  await ann.remove("Plan.md");
+  await ann.write("Later.tmp", "x\n");
+  const from = seen.going.length, again = await open("Ann", { guard });
+  await again.now();
+  const [first] = seen.going.slice(from) as [Moving[]];
+  assert.deepEqual(first.map(({ version, ...file }) => [file, version?.length]), [
+    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40],
+    [{ path: "Orbit/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true }, 40],
+    [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40],
+  ]);
+  assert.deepEqual([await there("Plan.md"), await there("Later.tmp")], [null, null]);
+  assert.deepEqual(again.carrier.place("Later.tmp"), { at: "held-back", why: "unknown" });
+});
+
+test("a changed policy revokes a frozen batch before the push and supplies live ignore coverage", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  let generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const guard: Guard = {
+    ...simpleGuard, get generation() { return generation; },
+    ignoresChanged(read) { lookup = read; generation++; },
+  };
+  let active = false;
+  const a = await s.add("A", { guard, passed(step) {
+    if (active && step === "built") { active = false; generation++; }
+  } });
+  await a.now();
+  await a.write("personal.secret", "mine");
+  await a.now();
+  assert.equal(lookup?.("personal.secret"), true);
+  assert.equal(lookup?.("Plan.md"), false);
+  assert.equal(lookup?.("not-scanned.md"), null);
+  await a.write(".gitignore", "*.secret\nPlan.md\n");
+  await a.now();
+  assert.equal(lookup?.("Plan.md"), true);
+  await a.write(".gitignore", "*.secret\n");
+  a.carrier.touched(".gitignore");
+  assert.equal(lookup?.("Plan.md"), null);
+  await a.now();
+  assert.equal(lookup?.("Plan.md"), false);
+  await a.write("Plan.md", "pending");
+  active = true;
+  await a.now();
+  assert.equal(await s.there("Plan.md"), "old");
+  const rejected = await a.git("hash-object", "Plan.md");
+  await assert.rejects(a.git("cat-file", "-e", rejected));
+  await a.now();
+  assert.equal(await s.there("Plan.md"), "pending");
+});
+
+test("a script can remove a file first published by this copy; log losses still need approval", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t), record = "Orbit/log/a/later.jsonl";
+  const { seen, guard } = asked(({ path, gone }) => path === record && gone ? "unexpected" : undefined);
+  const a = await s.add("A", { guard });
+  await a.now();
+  await a.write("later.txt", "later");
+  await a.write(record, "act");
+  await a.now();
+  await a.remove("later.txt");
+  await a.remove(record);
+  a.carrier.touched(record, { byOrbit: true });
+  await a.now();
+  assert.equal(await s.there("later.txt"), null);
+  assert.equal(await s.there(record), "act");
+  assert.ok(seen.going.some(batch => batch.some(file => file.path === record && file.gone)));
+  assert.equal(a.carrier.place(record)?.why, "unexpected");
+});
+
+test("a lost log piece is judged against the exact surviving records of its device", { tags: ["sync.skipped-files"] }, async t => {
+  const lost = "Orbit/log/d/loose.jsonl", kept = "Orbit/log/d/joined.jsonl";
+  const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit/log/other/joined.jsonl": "three\n" });
+  const seen: string[] = [];
+  const check = (where: string): Guard["going"] => async (files, signal, logs) => {
+    if (files.some(file => file.gone && file.path === lost)) {
+      assert.deepEqual([...logs!.removed], [[lost, "one\n"]]);
+      assert.deepEqual([...logs!.kept], [[kept, "one\ntwo\n"]]);
+      seen.push(where);
+    }
+    return simpleGuard.going(files, signal);
+  };
+  const guard: Guard = { ...simpleGuard, going: check("send"), coming: check("land"), delivered: direction => seen.push(direction) };
+  const [a, b] = await Promise.all(["A", "B"].map(name => s.add(name, { guard })));
+  await Promise.all([a!.now(), b!.now()]);
+  await a!.remove(lost);
+  await a!.now();
+  await b!.now();
+  assert.deepEqual(seen, ["send", "going", "land", "coming"]);
+  assert.equal(await b!.read(lost), null);
+});
+
+test("status subscribers see holds, and only a current choice can take or send the displayed bytes", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "note.txt": "base" }), kept: string[] = [], updates: number[] = [];
+  const a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite(path, bytes) { kept.push(path + ":" + Buffer.from(bytes)); } } });
+  const b = await s.add("B");
+  const unsubscribe = a.carrier.watch(() => updates.push([...a.carrier.held()].length));
+  await Promise.all([a.now(), b.now()]);
+  await a.write("note.txt", "local");
+  await b.write("note.txt", "remote");
+  await b.now(); await a.now();
+  const pick = () => a.carrier.choices("note.txt")!;
+  const old = pick().version;
+  assert.deepEqual(pick().actions, ["send", "take"]);
+  assert.ok(updates.includes(1));
+  await a.write("note.txt", "newer");
+  assert.equal(await a.carrier.choose("note.txt", old, "take", t.signal), false);
+  await a.now();
+  assert.equal(await a.carrier.choose("note.txt", pick().version, "take", t.signal), true);
+  assert.deepEqual(kept, ["note.txt:newer"]);
+  assert.equal(await a.read("note.txt"), "remote");
+  await a.write("note.txt", "");
+  await a.now();
+  assert.equal(await a.carrier.choose("note.txt", pick().version, "send", t.signal), true);
+  assert.equal(await s.there("note.txt"), "");
+  unsubscribe();
+});
+
+test("a private folder stays here even if the guard says nothing about it", async t => {
+  const { add, there } = await shared(t);
+  const ann = await add("Ann", { guard: asked(() => undefined).guard });
+  await ann.now();
+  for (const path of ["Orbit/private/a.json", "Work/私有/b.md"]) await ann.write(path, "secret\n");
+  await ann.now();
+  assert.deepEqual([await there("Orbit/private/a.json"), await there("Work/私有/b.md")], [null, null]);
+  assert.deepEqual(ann.carrier.place("Orbit/private/a.json"), { at: "held-back", why: "private" });
+});
+
+test("a fetched log must land and be read before anything leaves on older rules", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), log = "Orbit/log/team/policy.jsonl", secret = "Restricted/salary.txt";
+  let busy = true, received = false, attempts = 0;
+  const guard: Guard = { ...simpleGuard, privacy: path => received && path === secret ? "private" : "shared" };
+  const a = await s.add("A", { guard, waits: path => busy && path === log ? "busy" : null }), b = await s.add("B");
+  const readLog = async (paths: readonly string[]) => {
+    if (!paths.includes(log.slice(6)) || await a.read(log) !== "restrict") return;
+    if (++attempts === 1) throw new Error("store not ready");
+    received = true;
+  };
+  a.carrier.use(true, guard, readLog);
+  await Promise.all([a.now(), b.now()]);
+  await b.write(log, "restrict");
+  await b.write("arrives.txt", "from peer");
+  await b.now();
+  await a.write(secret, "private");
+  await a.write("public.txt", "public");
+  const first = await a.now();
+  assert.equal(await s.there(secret), null);
+  assert.equal(await s.there("public.txt"), null);
+  assert.equal(await a.read("arrives.txt"), "from peer");
+  assert.match(first.says?.en ?? "", /log.*nothing|nothing.*log/i);
+  busy = false;
+  await a.now();
+  assert.equal(await s.there(secret), null);
+  assert.equal(await s.there("public.txt"), null);
+  await a.stop();
+  const again = await s.open("A", { guard });
+  again.carrier.use(true, guard, readLog);
+  await again.now();
+  assert.equal(received, true);
+  assert.equal(await s.there(secret), null);
+  assert.equal(await s.there("public.txt"), "public");
+});
+
+test("nonportable names get live Git ignore answers without being sent", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.write("Why?.md", "local");
+  await a.write("Why?.secret", "private");
+  await a.now();
+  assert.deepEqual([lookup?.("Why?.md"), lookup?.("Why?.secret")], [false, true]);
+  assert.equal(await s.at(s.server, "ls-tree", "-r", "--name-only", "main"), ".gitignore");
+  assert.equal(a.carrier.place("Why?.md")?.why, "name");
+});

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test, type TestContext } from "node:test";
+import { EditorView } from "@codemirror/view";
 import type { App } from "obsidian";
 import { local } from "../../../src/platform/host/local.ts";
 import { createObsidianPages, deviceClashes, deviceJournal, type Origin } from "../../../src/platform/pages/index.ts";
@@ -132,7 +133,7 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
     },
   } as unknown as App;
   const options = {
-    app, clock, journal: deviceJournal(storage), signal: lifetime.signal, origins: new OriginTracker(clock),
+    app, mobile: false, clock, journal: deviceJournal(storage), signal: lifetime.signal, origins: new OriginTracker(clock),
     clashes: deviceClashes(storage), protection: { excluded: () => false, check() {}, async keep() {} },
     emit() {}, keptAside() {}, outlived() {},
   };
@@ -163,7 +164,9 @@ for (const opened of [false, true]) test(`a right lost inside process leaves no 
   let allowed = true;
   const run = boot(t, initial(), { before() { allowed = false; } });
   const before = old.slice(1).replaceAll("\r\n", "\n");
-  const cm = new MemoryPane({ path, text: before, windowId: "main", onEdit() {}, onComposeEnd() {} });
+  const cm = Object.assign(new MemoryPane({ path, text: before, windowId: "main", onEdit() {}, onComposeEnd() {} }), {
+    scrollSnapshot: () => EditorView.scrollIntoView(0),
+  });
   if (opened) run.leaves.push({ view: {
     file: run.file, editor: { cm }, lastSavedData: old.slice(1),
     getViewType: () => "markdown", getViewData: () => cm.text, setViewData() {},
