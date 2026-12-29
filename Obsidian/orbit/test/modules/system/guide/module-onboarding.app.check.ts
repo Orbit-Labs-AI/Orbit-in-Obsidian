@@ -172,6 +172,29 @@ step("Reset all guides and Start from the guide bring module tours back end-to-e
   assert.equal(replayed.target?.where, "page");
   await pressCard("Skip");
   await hand.until("the replayed card has gone", () => !document.querySelector(".orbit-coach-card"));
+  await sleep(300);
+  await openGuide();
+  await guideAction("Start Export to PDF, Word and Markdown");
+  await hand.until("the replayed export dialog", () => !!document.querySelector(".orbit-export-window .orbit-dialog, .orbit-dialog"));
+  const replayedExport = await waitCard("the replayed Export guide");
+  assert.equal(replayedExport.badge, "Export to PDF, Word and Markdown");
+  assert.equal(replayedExport.target?.where, "dialog");
+  await pressCard("Skip");
+  await hand.until("the replayed Export card has gone", () => !document.querySelector(".orbit-coach-card"));
+  await sleep(250);
+  await hand.key(...ESCAPE);
+  await hand.until("the replayed export dialog has closed", () => !document.querySelector(".orbit-export-window, .orbit-dialog"));
+  await openGuide();
+  await guideAction("Start Task details");
+  await hand.until("the replayed detail dialog", () => !!document.querySelector(".orbit-dialog"));
+  const replayedDetail = await waitCard("the replayed Task details guide");
+  assert.equal(replayedDetail.badge, "Task details");
+  assert.equal(replayedDetail.target?.where, "dialog");
+  await pressCard("Skip");
+  await hand.until("the replayed Detail card has gone", () => !document.querySelector(".orbit-coach-card"));
+  await sleep(250);
+  await hand.key(...ESCAPE);
+  await hand.until("the replayed detail dialog has closed", () => !document.querySelector(".orbit-dialog"));
 });
 
 step("light high-DPI pictures in English and Chinese show the live card on Board and Settings", async () => {

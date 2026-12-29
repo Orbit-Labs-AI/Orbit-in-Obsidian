@@ -327,7 +327,7 @@ export class Shell extends Component {
     });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.host.language.value, this.#belongs(declared) === true); };
     life.effect(names);
-    app.workspace.onLayoutReady(() => { if (!life.ended) { names(); this.#syncSurface(); } });
+    app.workspace.onLayoutReady(() => { if (!life.ended) { names(); this.#syncSurface(true); } });
     this.registerEvent(app.workspace.on("layout-change", names));
     const moved = () => { this.#layout.value += 1; this.#syncSurface(); };
     this.registerEvent(app.workspace.on("layout-change", moved));
@@ -374,7 +374,7 @@ export class Shell extends Component {
     this.#tellSurfaces({ kind, id, module: "", open });
   }
 
-  #syncSurface() {
+  #syncSurface(silent = false) {
     const view = this.#plugin.app.workspace.activeLeaf?.view;
     const type = view && typeof view.getViewType === "function" ? view.getViewType() : null;
     const declared = type ? [...this.#declared.values()].find(one => one.what.to === views && (typeOf(one) === type || (one.what.data as ViewData).type === type)) : undefined;
@@ -382,6 +382,7 @@ export class Shell extends Component {
     const before = this.#surface;
     if (before?.kind === next?.kind && before?.id === next?.id && before?.module === next?.module) return;
     this.#surface = next;
+    if (silent) return;
     if (before) this.#tellSurfaces({ ...before, open: false });
     if (next) this.#tellSurfaces({ ...next, open: true });
   }

@@ -60,6 +60,7 @@ export type GuideSurfaceKind = "view" | "dialog" | "layout" | "settings" | "spli
 export interface ModuleTourPlace {
   readonly kind: GuideSurfaceKind;
   readonly id: string;
+  readonly within?: string;
 }
 export interface ModuleTourStep {
   readonly id: string;
@@ -73,12 +74,15 @@ export interface ModuleTourStep {
   readonly fallbackAnchor?: string;
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly teamOnly?: boolean;
+  readonly soloTitle?: Name;
+  readonly soloButtonHint?: Name;
   readonly soloBody?: Name;
   readonly guidePage?: string;
 }
 export interface ModuleTourDef {
   readonly module: string;
   readonly badge: Name;
+  readonly soloBadge?: Name;
   readonly viewIds: readonly string[];
   readonly places?: readonly ModuleTourPlace[];
   readonly guidePage?: string;

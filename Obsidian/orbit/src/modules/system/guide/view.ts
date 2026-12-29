@@ -73,7 +73,7 @@ export function showFirstSteps(screen: Screen, stay: Stay, ui: Doing["ui"], host
       id: "modules", says: fill(words.modulesHint, { n: moduleTours.length }),
       draw: () => h(ActionRow, { label: words.modules },
         ...moduleTours.map(def => h(Button, {
-          key: def.module, label: fill(words.start, { name: def.badge }), onPress: () => { run(stay.call(startModuleGuide, { module: def.module })); },
+          key: def.module, label: fill(words.start, { name: stay.workspace.kind !== "team" && def.soloBadge ? def.soloBadge : def.badge }), onPress: () => { run(stay.call(startModuleGuide, { module: def.module })); },
         })),
         h(Button, { key: "reset", label: words.reset, onPress: () => { run(stay.call(resetModuleGuides, {})); } })),
     }] });

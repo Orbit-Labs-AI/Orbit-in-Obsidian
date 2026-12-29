@@ -8,13 +8,13 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "board.layout", title: { zh: "换一种布局", en: "Switch the layout" },
         buttonHint: { zh: "在标题下的一排里按“今天”“列表”“表格”或“分列”", en: "Press Today, List, Table or Columns in the row under the title" }, featureIntro: { zh: "看板把任务按你选的方式排出来，布局可以随时换。", en: "The board lays tasks out the way you choose, and the layout can change at any time." }, body: { zh: "四种布局显示的是同一批任务，只换排列方式：今天只留下现在能动手的，列表和表格看全部，分列按状态或负责人排开。", en: "The four layouts show the same tasks in different shapes: Today keeps what you can start now, List and Table show everything, Columns spreads tasks by state or owner." },
         selectors: [".orbit-page-views .orbit-segmented", ".orbit-segmented-option:has(.orbit-segmented-name[data-words=\"今天\"])", ".orbit-segmented-option:has(.orbit-segmented-name[data-words=\"Today\"])", ".orbit-page-second"],
-        fallbackAnchor: ".orbit-page .orbit-page-top", guidePage: "board",
+        fallbackAnchor: ".orbit-page .orbit-page-top", guidePage: "board", soloBody: { zh: "四种布局显示的是同一批任务，只换排列方式：今天只留下现在能动手的，列表和表格看全部，分列按状态或项目排开。", en: "The four layouts show the same tasks in different shapes: Today keeps what you can start now, List and Table show everything, Columns spreads tasks by status or project." },
       },
       {
         id: "board.search-filter", title: { zh: "搜索与筛选", en: "Search and filter" },
         buttonHint: { zh: "在搜索框里输入，或按“筛选”", en: "Type in the search box, or press Filter" }, featureIntro: { zh: "搜索和筛选只改变你看到的内容，不改动任务。", en: "Search and filter change what you see, never the tasks themselves." }, body: { zh: "搜索框按标题、标签和项目里的文字找任务；筛选按状态、负责人、日期等条件缩小范围，右上角的数字显示符合条件的任务有多少。", en: "The search box looks for words in titles, tags and projects; Filter narrows by state, owner, date and more, and the numbers at the right show how many tasks fit." },
-        selectors: [".orbit-page-find input.orbit-plain-field-input", ".orbit-page-tool[data-tool=\"board.filter\"] > button.orbit-unfolding-action", ".orbit-page-counts .orbit-filter-chip"], label: { zh: "筛选", en: "Filter" }, labelSelector: ".orbit-unfolding-action-words",
-        fallbackAnchor: ".orbit-page .orbit-page-actions", guidePage: "board",
+        selectors: [".orbit-page-tool[data-tool=\"board.filter\"] > button.orbit-unfolding-action", ".orbit-page-find input.orbit-plain-field-input", ".orbit-page-counts .orbit-filter-chip"], label: { zh: "筛选", en: "Filter" }, labelSelector: ".orbit-unfolding-action-words",
+        fallbackAnchor: ".orbit-page .orbit-page-actions", guidePage: "board", soloBody: { zh: "搜索框按标题、标签和项目里的文字找任务；筛选按状态、项目和日期等条件缩小范围，右上角的数字显示符合条件的任务有多少。", en: "The search box looks for words in titles, tags and projects; Filter narrows by status, project, date and more, and the numbers at the right show how many tasks fit." },
       },
       {
         id: "board.arrange", title: { zh: "显示、分组与排序", en: "Display, group and sort" },
@@ -26,7 +26,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "board.new-task", title: { zh: "新建任务", en: "New task" },
         buttonHint: { zh: "按右上角的“新建任务”", en: "Press New task at the top right" }, featureIntro: { zh: "任务从看板开始，写下标题就成立。", en: "Tasks start on the board, and a title is all it takes." }, body: { zh: "只需要写一个标题，日期、负责人和项目都可以以后再补。用键盘也能新建。", en: "A title is enough; date, owner and project can be added later. Pressing n on the keyboard does the same." },
         selectors: [".orbit-page-actions > button.orbit-button", ".orbit-board-first .orbit-plain-field-input"], label: { zh: "新建任务", en: "New task" }, labelSelector: ".orbit-button-words",
-        fallbackAnchor: ".orbit-page .orbit-page-actions", guidePage: "tasks",
+        fallbackAnchor: ".orbit-page .orbit-page-actions", guidePage: "tasks", soloBody: { zh: "只需要写一个标题，日期和项目都可以以后再补。用键盘也能新建。", en: "A title is enough; date and project can be added later. Pressing n on the keyboard does the same." },
       },
       {
         id: "board.saved-views", title: { zh: "保存常用的视图", en: "Keep the views you use" },
@@ -42,7 +42,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
       {
         id: "detail.title-state", title: { zh: "标题、状态与优先级", en: "Title, state and priority" },
         buttonHint: { zh: "点标题或“状态”一行直接改", en: "Press the title or the State row to change it" }, featureIntro: { zh: "详情弹窗是任务的全部内容所在的地方。", en: "The details dialog is where everything about a task lives." }, body: { zh: "点一下标题就能改写；状态和优先级从下拉里选，改完立即保存。右上角可以切换“固定在侧边”，把详情留在笔记旁边。", en: "Press the title to rewrite it; pick state and priority from the list, and the change is saved at once. Hold at the side keeps the details beside your note." },
-        selectors: [".orbit-dialog .orbit-editable-word", ".orbit-dialog .orbit-property-list", ".orbit-dialog .orbit-segmented"],
+        selectors: [".orbit-dialog .orbit-editable-word", ".orbit-dialog .orbit-plain-field-input", ".orbit-dialog .orbit-property-list", ".orbit-dialog .orbit-segmented"],
         fallbackAnchor: ".orbit-dialog .orbit-dialog-body", guidePage: "tasks",
       },
       {
@@ -72,7 +72,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
     ],
   },
   {
-    module: "graph", badge: { zh: "任务因果依赖图", en: "Dependency graph" }, viewIds: [], places: [{ kind: "layout", id: "graph" }], guidePage: "plan",
+    module: "graph", badge: { zh: "任务因果依赖图", en: "Dependency graph" }, viewIds: [], places: [{ kind: "layout", id: "graph", within: "board.main" }], guidePage: "plan",
     steps: [
       {
         id: "graph.open", title: { zh: "打开依赖图", en: "Open the dependency graph" },
@@ -83,7 +83,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
       {
         id: "graph.inspect", title: { zh: "查看一个节点", en: "Inspect one node" },
         buttonHint: { zh: "点图上的一个任务", en: "Press a task on the graph" }, featureIntro: { zh: "每个节点都写明自己为什么排在现在的位置。", en: "Every node says why it stands where it stands." }, body: { zh: "点一个任务会显示它的说明：现在能不能开始、在等谁、属于哪个父任务，以及它决定终点的时间。", en: "Pressing a task shows what it explains: whether it can start now, what it waits for, which parent it belongs to, and whether it decides when the goal finishes." },
-        selectors: [".orbit-dependency-graph-item", ".orbit-dependency-graph-explains", ".orbit-graph-task-explanation"],
+        selectors: [".orbit-dependency-graph-item", ".orbit-dependency-graph-explains"],
         fallbackAnchor: ".orbit-dependency-graph", guidePage: "plan",
       },
       {
@@ -96,7 +96,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "graph.free-plane", title: { zh: "自由摆放与缩放", en: "Free arrangement and zoom" },
         buttonHint: { zh: "切到“自由摆放”，拖动卡片，用右下角的缩放", en: "Switch to Free arrangement, drag cards and use the zoom at the corner" }, featureIntro: { zh: "自由摆放适合边讨论边调整位置。", en: "Free arrangement suits talking through a layout together." }, body: { zh: "自由摆放让你在平面上拖动任务卡片，位置可以共享；缩放从 25% 到 200%，也可以一键让所有卡片回到画面内。", en: "Free arrangement lets you drag task cards on a plane and share their places; zoom runs from 25% to 200%, and one press fits all cards into view." },
         selectors: [".orbit-plane", ".orbit-plane-card", ".orbit-plane-zoom", ".orbit-plane-tools"],
-        fallbackAnchor: ".orbit-page .orbit-page-body", guidePage: "plan",
+        fallbackAnchor: ".orbit-page .orbit-page-body", guidePage: "plan", soloBody: { zh: "自由摆放让你在平面上拖动任务卡片并记住位置；缩放从 25% 到 200%，也可以一键让所有卡片回到画面内。", en: "Free arrangement lets you drag task cards on a plane and keep their places; zoom runs from 25% to 200%, and one press fits all cards into view." },
       },
     ],
   },
@@ -113,12 +113,12 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "comment.write-mention", title: { zh: "写评论与 @ 提到别人", en: "Write and mention with @" },
         buttonHint: { zh: "在评论框里写文字，输入 @ 选择要提到的人", en: "Write in the comment box and type @ to pick somebody" }, featureIntro: { zh: "讨论留在原文旁边，谁说的、什么时候说的都留得住。", en: "The discussion stays beside the text, with who said what and when." }, body: { zh: "评论可以回复、补充原文，也可以转成任务。输入 @ 会列出可以提到的人或 Agent，被提到的人会在收件箱里看到。", en: "A comment can be answered, given another passage, or turned into a task. Typing @ lists the people and agents you can mention, and the person mentioned sees it in the inbox." },
         selectors: [".orbit-thread-composer", ".orbit-thread-writing", ".orbit-picker-mention", ".orbit-thread-entry"],
-        fallbackAnchor: ".orbit-thread", guidePage: "comment", soloBody: { zh: "个人空间里 @ 只列出你自己的 Agent。", en: "In a personal workspace @ lists only your own agents." },
+        fallbackAnchor: ".orbit-thread", guidePage: "comment", soloTitle: { zh: "写评论与 @ Agent", en: "Write and mention an agent with @" }, soloButtonHint: { zh: "在评论框里写文字，输入 @ 选择你的 Agent", en: "Write in the comment box and type @ to pick one of your agents" }, soloBody: { zh: "评论可以回复、补充原文，也可以转成任务。个人空间里输入 @ 只列出你自己的 Agent。", en: "A comment can be answered, given another passage, or turned into a task. In a personal workspace @ lists only your own agents." },
       },
       {
         id: "comment.margin-side", title: { zh: "页边与侧边栏", en: "Margin and sidebar" },
         buttonHint: { zh: "按页边顶部的“更多”，或打开侧边栏的“评论”", en: "Press More at the top of the margin, or open Comments in the sidebar" }, featureIntro: { zh: "同一批评论有两种看法，按需要切换。", en: "The same threads have two views; pick the one you need." }, body: { zh: "页边把评论贴在正文右侧，适合边读边看；侧边栏列出当前笔记或全部讨论，适合一次处理很多条。", en: "The margin keeps comments beside the text for reading; the sidebar lists the threads of this note or of everything, for working through many at once." },
-        selectors: [".orbit-margin-head", ".orbit-margin", ".orbit-view .orbit-page"], label: { zh: "更多", en: "More" }, labelSelector: ".orbit-unfolding-action-words",
+        selectors: [".orbit-margin-head .orbit-unfolding-action", ".orbit-page-more > button.orbit-unfolding-action", ".orbit-margin-head"], label: { zh: "更多", en: "More" }, labelSelector: ".orbit-unfolding-action-words",
         fallbackAnchor: ".orbit-view", guidePage: "comment",
       },
       {
@@ -154,7 +154,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "review.send-back", title: { zh: "要求修改", en: "Request changes" },
         buttonHint: { zh: "按“要求修改”，并写下原因", en: "Press Request changes and write the reason" }, featureIntro: { zh: "退回带理由，改动有据可查。", en: "Sending back carries a reason, so the change can be traced." }, body: { zh: "要求修改会把笔记退回给写的人，原因会留在审阅记录里；对方改完后可以标为已修改，再次请你审阅。", en: "Requesting changes hands the note back with your reason in the record; once revised, it comes to you again." },
         selectors: [".orbit-dialog .orbit-toolbar .orbit-unfolding-action", ".orbit-thread-composer"], label: { zh: "要求修改", en: "Request changes" }, labelSelector: ".orbit-unfolding-action-words",
-        fallbackAnchor: ".orbit-dialog .orbit-dialog-foot", guidePage: "review",
+        fallbackAnchor: ".orbit-dialog .orbit-dialog-foot", guidePage: "review", soloBody: { zh: "要求修改会把原因记在审阅记录里，方便你或你的 Agent 按意见修订，修改后再重新核对。", en: "Requesting changes records your reason in the review so you or your agent can revise the note and check it again." },
       },
       {
         id: "review.ask", title: { zh: "请人审阅", en: "Ask for a review" },
@@ -165,7 +165,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
     ],
   },
   {
-    module: "decision", badge: { zh: "决策与投票", en: "Decisions and votes" }, viewIds: ["decision.list"], guidePage: "decide",
+    module: "decision", badge: { zh: "决策与投票", en: "Decisions and votes" }, soloBadge: { zh: "决策", en: "Decisions" }, viewIds: ["decision.list"], guidePage: "decide",
     steps: [
       {
         id: "decision.create", title: { zh: "写下问题与选项", en: "Write the question and its options" },
@@ -183,13 +183,13 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "decision.vote", title: { zh: "投票", en: "Vote" },
         buttonHint: { zh: "在选项旁按“投票”；需要时按“开始投票”", en: "Press Vote beside an option; press Start the vote when it is ready" }, featureIntro: { zh: "团队空间里用投票得出结论。", en: "In a team workspace a vote settles the question." }, body: { zh: "发起人开始投票后，每个人选一个选项，票数实时显示；投错可以撤回重投。平票时由事先指定的拍板人决定。", en: "Once the owner starts the vote, everybody picks one option and the count shows as it goes; a vote can be withdrawn and cast again. On a tie the named tie-breaker decides." },
         selectors: [".orbit-dialog .orbit-toolbar .orbit-unfolding-action", ".orbit-dialog .orbit-answers", ".orbit-dialog .orbit-list [data-id]"], label: { zh: "投票", en: "Vote" }, labelSelector: ".orbit-unfolding-action-words",
-        fallbackAnchor: ".orbit-dialog .orbit-dialog-body", guidePage: "vote", teamOnly: true, soloBody: { zh: "个人空间里没有投票，决策只是一条自己的记录。", en: "A personal workspace has no voting; a decision is simply your own record." },
+        fallbackAnchor: ".orbit-dialog .orbit-dialog-body", guidePage: "vote", teamOnly: true,
       },
       {
         id: "decision.conclude", title: { zh: "作出决定", en: "Decide" },
         buttonHint: { zh: "按“结束投票”或“作出决定”", en: "Press End the vote or Decide" }, featureIntro: { zh: "结论、理由和过程都留在同一个记录里。", en: "Outcome, reasons and process stay in one record." }, body: { zh: "结论写下后，决策进入“已决定”，可以继续落实结果；以后情况变了还能重新决定，旧结论留在历史里。", en: "Once the outcome is written the decision is settled and can be carried out; if things change later it can be decided again, and the earlier outcome stays in the history." },
         selectors: [".orbit-dialog .orbit-toolbar .orbit-unfolding-action", ".orbit-view .orbit-list [data-id]", ".orbit-page-title button"], label: { zh: "作出决定", en: "Decide" }, labelSelector: ".orbit-unfolding-action-words",
-        fallbackAnchor: ".orbit-view .orbit-page", guidePage: "decide",
+        fallbackAnchor: ".orbit-view .orbit-page", guidePage: "decide", soloButtonHint: { zh: "按“作出决定”", en: "Press Decide" },
       },
     ],
   },
@@ -199,7 +199,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
       {
         id: "calendar.views", title: { zh: "月视图与周视图", en: "Month and week" },
         buttonHint: { zh: "在日程上方的切换里选“月”或“周”", en: "Choose Month or Week in the switch above the schedule" }, featureIntro: { zh: "日历把带日期的任务和笔记放在时间轴上。", en: "The calendar puts dated tasks and notes on a timeline." }, body: { zh: "月视图适合看整月的分布，周视图适合排这一周的安排；左右箭头翻到上一个月或下一周，按今天回到当天。", en: "Month shows how a whole month is spread, Week is for arranging the days ahead; the arrows move back and forth, and Today returns to the current day." },
-        selectors: [".orbit-schedule", ".orbit-schedule-nav", ".orbit-schedule-grid"],
+        selectors: [".orbit-schedule-nav", ".orbit-schedule", ".orbit-schedule-grid"],
         fallbackAnchor: ".orbit-view .orbit-page-body", guidePage: "calendar",
       },
       {
@@ -234,13 +234,13 @@ export const moduleTours: readonly ModuleTourDef[] = [
       {
         id: "export.preview", title: { zh: "先看预览", en: "Look at the preview" },
         buttonHint: { zh: "在“预览”和“选项”之间切换", en: "Switch between Preview and Options" }, featureIntro: { zh: "导出之前先看到结果。", en: "You see the result before anything is written." }, body: { zh: "预览显示导出后的样子，纸张大小、页边距和缩放都可以在选项里调；预览只显示开头，导出的文件包含全部内容。", en: "The preview shows what the file will look like, and paper size, margins and scale are set under Options; the preview stops early, the file holds everything." },
-        selectors: [".orbit-dialog .orbit-segmented", ".orbit-export-look", ".orbit-export-page"],
+        selectors: [".orbit-export-look", ".orbit-export-page", ".orbit-dialog .orbit-segmented"],
         fallbackAnchor: ".orbit-dialog .orbit-dialog-body", guidePage: "export",
       },
       {
         id: "export.links", title: { zh: "链接的隐私", en: "Link privacy" },
         buttonHint: { zh: "在“链接和保存”里，把“指向其他笔记的链接”设为“仅保留文字”", en: "Under Links and saving, set Links to other notes to Text only" }, featureIntro: { zh: "导出前决定链接里留下多少信息。", en: "Before exporting you decide how much a link gives away." }, body: { zh: "默认的链接带着仓库名称和笔记路径，发给外面的人可能泄露结构；改成仅保留文字，链接就只剩标题，文件里不留下路径。", en: "Links carry the name of the vault and the paths of notes by default, which may tell outsiders too much; Text only keeps the title and leaves no path in the file." },
-        selectors: [".orbit-dialog .orbit-property-list", ".orbit-export-link-previews", ".orbit-dialog .orbit-segmented"], label: { zh: "仅保留文字", en: "Text only" }, labelSelector: ".orbit-segmented-name",
+        selectors: [".orbit-dialog .orbit-segmented", ".orbit-export-link-previews", ".orbit-dialog .orbit-property-list"], label: { zh: "仅保留文字", en: "Text only" }, labelSelector: ".orbit-segmented-name",
         fallbackAnchor: ".orbit-dialog .orbit-dialog-body", guidePage: "publish",
       },
       {
@@ -258,7 +258,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "alphaino.ask", title: { zh: "提问", en: "Ask" },
         buttonHint: { zh: "在输入框里写问题，按回车发送", en: "Write your question in the box and press Enter" }, featureIntro: { zh: "AlphainO 是内置的 Agent，在侧边栏里对话。", en: "AlphainO is the built-in agent, and you talk to it in the side column." }, body: { zh: "输入框里可以直接问任何事；按回车发送，也可以改成回车换行。团队空间里会先说明谁能读到这次问答。", en: "Ask anything in the box; Enter sends, and you can change it to make a new line instead. In a team workspace it says first who can read the exchange." },
         selectors: [".orbit-view .orbit-plain-field-input", ".orbit-view .orbit-page-title", ".orbit-alert-bar"],
-        fallbackAnchor: ".orbit-view", guidePage: "chat",
+        fallbackAnchor: ".orbit-view", guidePage: "chat", soloBody: { zh: "输入框里可以直接问任何事；按回车发送，也可以在设置里改成回车换行。", en: "Ask anything in the box; Enter sends, and you can change it in Settings to make a new line instead." },
       },
       {
         id: "alphaino.context", title: { zh: "用 @ 指明要读的内容", en: "Name what it should read with @" },
@@ -340,7 +340,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "memory.privacy", title: { zh: "记忆的边界", en: "Where a memory may go" },
         buttonHint: { zh: "在一条记忆上按“共享给团队空间”或“收回，只留给自己”", en: "Press Share with the team workspace or Keep to myself again on a memory" }, featureIntro: { zh: "记忆是否离开你，由你决定。", en: "Whether a memory leaves your hands is your decision." }, body: { zh: "记忆默认只属于你；共享给团队空间后同事的 Agent 也能用，收回后就不再参与别人的回答。是否让 Agent 自己记、提问时带上几条，也都在设置里。", en: "A memory is yours by default; shared with the team workspace, colleagues' agents may use it, and taking it back removes it from their answers. Whether agents remember on their own, and how many memories go with a question, are set in Settings." },
         selectors: [".orbit-list [data-id] .orbit-unfolding-action", ".orbit-menu-line", ".orbit-settings-row"],
-        fallbackAnchor: ".orbit-view .orbit-page-body", guidePage: "memory",
+        fallbackAnchor: ".orbit-view .orbit-page-body", guidePage: "memory", soloButtonHint: { zh: "在设置的“记忆”页里调整自动记录与条数", en: "Adjust automatic memory and count on the Memory page of Settings" }, soloBody: { zh: "个人空间里的记忆只属于你和你的 Agent，不会离开你的仓库。是否让 Agent 自己记、提问时带上几条，都可以在设置里调整。", en: "In a personal workspace, memories belong only to you and your agents. Whether agents remember on their own, and how many memories go with a question, are set in Settings." },
       },
     ],
   },
@@ -351,7 +351,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "inbox.waiting", title: { zh: "等你处理的事", en: "What waits for you" },
         buttonHint: { zh: "打开“收件箱”，在“等你处理”里看", en: "Open Inbox and read what is Waiting" }, featureIntro: { zh: "收件箱把需要你动手的事收在一处。", en: "The inbox gathers everything that needs your hand in one place." }, body: { zh: "等你验收的任务、等你回复的评论和快到期的任务都会出现在这里；点一条就回到它原来的地方。", en: "Tasks to accept, comments to answer and tasks that are due soon appear here; pressing one takes you back to where it came from." },
         selectors: [".orbit-view .orbit-list [data-id]", ".orbit-page-views .orbit-segmented", ".orbit-page-title"],
-        fallbackAnchor: ".orbit-view .orbit-page-body", guidePage: "waiting",
+        fallbackAnchor: ".orbit-view .orbit-page-body", guidePage: "waiting", soloBody: { zh: "需要你核对的笔记、待处理的评论和快到期的任务都会出现在这里；点一条就回到它原来的地方。", en: "Notes to check, comments to answer and tasks that are due soon appear here; pressing one takes you back to where it came from." },
       },
       {
         id: "inbox.act", title: { zh: "处理一条", en: "Deal with one item" },
@@ -369,7 +369,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "inbox.messages", title: { zh: "消息板", en: "Message board" },
         buttonHint: { zh: "打开“消息板”，按“写消息”", en: "Open Message board and press Write a message" }, featureIntro: { zh: "跨设备的话留在消息板上。", en: "Words that cross devices stay on the message board." }, body: { zh: "消息板是你和 Agent、以及团队成员之间的话：写给谁、什么时候写的、谁已经看过都留在板上，Agent 完成的报告也会送到这里。", en: "The message board holds what you, your agents and your team write to each other: who it was for, when it was written and who has read it stay on the board, and agent reports arrive here too." },
         selectors: [".orbit-view .orbit-page", ".orbit-dialog .orbit-picker", ".orbit-list [data-id]"],
-        fallbackAnchor: ".orbit-view", guidePage: "messages",
+        fallbackAnchor: ".orbit-view", guidePage: "messages", soloBody: { zh: "消息板是你和 Agent 之间的话：写给谁、什么时候写的、谁已经看过都留在板上，Agent 完成的报告也会送到这里。", en: "The message board holds what you and your agents write to each other: who it was for, when it was written and who has read it stay on the board, and agent reports arrive here too." },
       },
     ],
   },
@@ -426,8 +426,8 @@ export const moduleTours: readonly ModuleTourDef[] = [
       {
         id: "settings.sync", title: { zh: "选择同步方式", en: "Choose how devices stay in step" },
         buttonHint: { zh: "打开“同步”页，按“重新选择本机同步方式”", en: "Open the Sync page and press Choose sync again on this device" }, featureIntro: { zh: "多台设备怎么保持一致，由你选。", en: "How your devices stay in step is your choice." }, body: { zh: "同步可以选 Obsidian Sync、Git，或者两者都用：Obsidian Sync 负责仓库内容，Git 负责备份和历史；都不选也能继续用，修改留在本机。", en: "Sync can run on Obsidian Sync, on Git, or on both: Obsidian Sync carries the vault, Git serves as backup and history; you may also choose neither and keep working, with changes staying on this device." },
-        selectors: [".orbit-view .orbit-state-mark", ".orbit-settings-row", ".orbit-status-bar .orbit-unfolding-action"],
-        fallbackAnchor: ".orbit-view .orbit-page-body", guidePage: "devices",
+        selectors: [".orbit-settings-row", ".orbit-view .orbit-state-mark", ".orbit-status-bar .orbit-unfolding-action"],
+        fallbackAnchor: ".modal.mod-settings .orbit-settings", guidePage: "devices",
       },
     ],
   },

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { moduleGuides, moduleSeenKey, guideProgress, noteSeen, resetModuleGuides, startModuleGuide, type ModuleTourDef, type ModuleTourStep } from "../../../../src/contracts/system-guide.ts";
+import { guideHost, moduleGuides, moduleSeenKey, guideProgress, noteSeen, resetModuleGuides, startModuleGuide, type ModuleTourDef, type ModuleTourStep } from "../../../../src/contracts/system-guide.ts";
 import { systemModule } from "../../../../src/contracts/system.ts";
-import { updateSettings, type Screen } from "../../../../src/kernel/index.ts";
+import { offer, updateSettings, type Screen } from "../../../../src/kernel/index.ts";
 import { ModuleCoach, type CoachDeps } from "../../../../src/modules/system/guide/coach.ts";
 import { moduleTours } from "../../../../src/modules/system/guide/module-tours.ts";
 import { showFirstSteps } from "../../../../src/modules/system/guide/view.ts";
-import { state } from "../../../../src/ui/index.ts";
+import { screens, state, type Screens } from "../../../../src/ui/index.ts";
 import { domHost } from "../../../ui/dom-host.ts";
 import { guideDevice, solo, team, type Workspace } from "./fixture.ts";
 
@@ -430,6 +430,8 @@ test("the guide page lists every module guide and resets all of them", { tags: [
     const labels = [...el.querySelectorAll<HTMLButtonElement>("button")].map(one => one.innerText.trim());
     assert.ok(labels.some(one => one.includes("Reset all guides")), `Reset all guides is offered: ${labels.join(" | ")}`);
     assert.ok(labels.some(one => one.startsWith("Start ")), "each module can be started or replayed");
+    assert.ok(labels.includes("Start Decisions"), "solo launcher uses soloBadge without votes: " + labels.join(" | "));
+    assert.ok(!labels.includes("Start Decisions and votes"), "solo launcher never shows team voting wording");
     const reset = [...el.querySelectorAll<HTMLButtonElement>("button")].find(one => one.innerText.trim() === "Reset all guides");
     reset!.click();
     await world.run();
@@ -562,4 +564,183 @@ test("dialog, settings, layout and split surfaces open their tours inside their 
   byDetail.coach.surface({ kind: "dialog", id: "detail.open", module: "detail", open: true });
   await settle(env);
   assert.equal(card(doc), null, "the ribbon tour keeps a dialog tour quiet");
+});
+
+test("a full-viewport fallback target clamps the card inside the window, and a detached target docks cleanly", async t => {
+  const { env, doc, buttons } = page(["big-anchor"]);
+  const win = env.win;
+  Object.defineProperty(win, "innerWidth", { value: 1200, configurable: true });
+  Object.defineProperty(win, "innerHeight", { value: 800, configurable: true });
+  const big = buttons.get("big-anchor")!;
+  big.getBoundingClientRect = () => ({ left: 10, top: 20, right: 1190, bottom: 790, width: 1180, height: 770, x: 10, y: 20, toJSON() { return this; } }) as DOMRect;
+  const { coach } = coachOn(env, { tours: [boardTour([stepOf("one", ["#big-anchor"])])] });
+  t.after(() => { coach.destroy(); env.dispose(); });
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  const el = card(doc)!;
+  el.getBoundingClientRect = () => ({ left: 0, top: 0, right: 320, bottom: 180, width: 320, height: 180, x: 0, y: 0, toJSON() { return this; } }) as DOMRect;
+  win.dispatchEvent(new win.Event("resize"));
+  const top = Number.parseFloat(el.style.top), left = Number.parseFloat(el.style.left);
+  assert.ok(left >= 8 && left + 320 <= 1200 - 8, `card left stays inside viewport: ${left}`);
+  assert.ok(top >= 8 && top + 180 <= 800 - 8, `card top stays inside viewport: ${top}`);
+  assert.equal((el.querySelector(".orbit-coach-arrow") as HTMLElement).hidden, true, "no arrow points off-screen when no side fits");
+  big.remove();
+  win.dispatchEvent(new win.Event("resize"));
+  assert.equal(el.dataset.docked, "true", "detaching the target docks the card instead of snapping to (0, 0)");
+});
+
+test("re-entrancy, parent-view close, surface scoping, Escape with IME/native menus, mixed selectors and nested clicks stay clean", async t => {
+  const env = domHost(), doc = env.win.document;
+  const leafA = doc.createElement("div");
+  leafA.className = "workspace-leaf";
+  const viewA = doc.createElement("div");
+  viewA.className = "orbit-view";
+  const inputA = doc.createElement("input");
+  inputA.className = "orbit-plain-field-input";
+  viewA.appendChild(inputA);
+  leafA.appendChild(viewA);
+
+  const leafB = doc.createElement("div");
+  leafB.className = "workspace-leaf mod-active";
+  const viewB = doc.createElement("div");
+  viewB.className = "orbit-view";
+  const inputB = doc.createElement("input");
+  inputB.className = "orbit-plain-field-input";
+  const outer = doc.createElement("div");
+  outer.id = "nested-outer";
+  const inner = doc.createElement("button");
+  inner.id = "nested-inner";
+  outer.appendChild(inner);
+  viewB.append(inputB, outer);
+  leafB.appendChild(viewB);
+  doc.body.append(leafA, leafB);
+
+  const graphTour: ModuleTourDef = {
+    module: "graph", badge: pair("依赖图", "Graph"), viewIds: [],
+    places: [{ kind: "layout", id: "graph", within: "board.main" }],
+    steps: [stepOf("g1", [".orbit-view .orbit-plain-field-input"]), stepOf("g2", ["#nested-outer"]), stepOf("g3", ["#nested-inner"])],
+  };
+  const mixedTour: ModuleTourDef = {
+    module: "board", badge: pair("看板", "Board"), viewIds: ["board.view"],
+    steps: [
+      stepOf("m1", [".orbit-page-tool[data-tool='board.filter'] > button", ".orbit-view .orbit-plain-field-input"], { label: pair("筛选", "Filter"), labelSelector: ".orbit-unfolding-action-words" }),
+      stepOf("m2", ["#nested-outer"]),
+      stepOf("m3", ["#nested-inner"]),
+    ],
+  };
+  const { coach } = coachOn(env, { tours: [graphTour, mixedTour] });
+  t.after(() => { coach.destroy(); env.dispose(); });
+
+  coach.surface({ kind: "layout", id: "graph", module: "graph", open: true });
+  coach.surface({ kind: "dialog", id: "unrelated.dialog", module: "", open: false });
+  await settle(env);
+  assert.ok(card(doc)?.innerText.includes("Graph"), "closing an unrelated surface does not cancel a pending tour");
+  assert.ok(inputB.classList.contains("orbit-coach-target"), "view/layout scoping picks the active leaf over an earlier background leaf");
+  assert.ok(!inputA.classList.contains("orbit-coach-target"));
+
+  const Escape = env.win.KeyboardEvent;
+  const composing = new Escape("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true });
+  env.win.dispatchEvent(composing);
+  assert.equal(composing.defaultPrevented, false, "IME Escape is never eaten by the coach card");
+  assert.ok(card(doc));
+
+  const nativeMenu = doc.createElement("div");
+  nativeMenu.className = "menu";
+  doc.body.appendChild(nativeMenu);
+  const menuEsc = new Escape("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  env.win.dispatchEvent(menuEsc);
+  assert.equal(menuEsc.defaultPrevented, false, "native Obsidian menus keep Escape");
+  assert.ok(card(doc));
+  nativeMenu.remove();
+
+  coach.surface({ kind: "view", id: "board.main", module: "board", open: false });
+  await settle(env);
+  assert.equal(card(doc), null, "leaving the parent view closes its layout tour");
+
+  coach.startSoon("board", 5);
+  coach.stop();
+  await settle(env);
+  assert.equal(card(doc), null, "stop cancels a pending startSoon retry loop");
+
+  assert.equal(coach.start("board", { kind: "view", id: "board.view" }), true);
+  await settle(env);
+  assert.ok(inputB.classList.contains("orbit-coach-target"), "unlabeled fallback selector matches when the labeled button is absent");
+  coach.next();
+  await settle(env);
+  assert.ok(outer.classList.contains("orbit-coach-target"));
+  inner.click();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 3 of 3/, "clicking a nested child advances only one step, never skipping through step 3");
+  assert.ok(inner.classList.contains("orbit-coach-target"));
+  coach.stop();
+
+  const modal = doc.createElement("div");
+  modal.className = "modal-container";
+  const settingsEl = doc.createElement("div");
+  settingsEl.className = "modal mod-settings";
+  const row = doc.createElement("div");
+  row.className = "orbit-settings-row";
+  settingsEl.appendChild(row);
+  modal.appendChild(settingsEl);
+  doc.body.appendChild(modal);
+  const bgState = doc.createElement("span");
+  bgState.className = "orbit-state-mark";
+  viewB.appendChild(bgState);
+  const settingsTour: ModuleTourDef = {
+    module: "settings", badge: pair("设置", "Settings"), viewIds: [], places: [{ kind: "settings", id: "config.tab" }],
+    steps: [stepOf("s1", [".orbit-view .orbit-state-mark", ".orbit-settings-row"])],
+  };
+  const scoped = coachOn(env, { tours: [settingsTour] });
+  t.after(() => scoped.coach.destroy());
+  assert.equal(scoped.coach.start("settings", { kind: "settings", id: "config.tab" }), true);
+  await settle(env);
+  assert.ok(row.classList.contains("orbit-coach-target"), "settings tour never hijacks an element in a background view");
+  assert.ok(!bgState.classList.contains("orbit-coach-target"));
+  assert.ok(settingsEl.contains(card(doc)!), "settings coach card mounts inside .modal.mod-settings so settings popovers layer above it");
+});
+
+test("solo workspace text across all fourteen module tours leaks zero team terminology", () => {
+  const forbiddenZh = /负责人|团队空间|团队成员|同事|投票|审批人|审阅人|等你验收|位置可以共享|提到别人|要提到的人|退回给写的人|对方改完/;
+  const forbiddenEn = /\b(?:assignee|owner|team workspace|your team|colleagues?|voting|end the vote|cast your vote|share their places|pick somebody)\b/i;
+  for (const def of moduleTours) {
+    const badge = def.soloBadge ?? def.badge;
+    assert.doesNotMatch(badge.zh, forbiddenZh, `${def.module} solo badge zh: ${badge.zh}`);
+    assert.doesNotMatch(badge.en, forbiddenEn, `${def.module} solo badge en: ${badge.en}`);
+    for (const step of def.steps) {
+      if (step.teamOnly) continue;
+      const title = step.soloTitle ?? step.title;
+      const hint = step.soloButtonHint ?? step.buttonHint;
+      const body = step.soloBody ?? step.body;
+      for (const [part, text] of [["title", title], ["buttonHint", hint], ["featureIntro", step.featureIntro], ["body", body]] as const) {
+        assert.doesNotMatch(text.zh, forbiddenZh, `${def.module}/${step.id} solo ${part} zh: ${text.zh}`);
+        assert.doesNotMatch(text.en, forbiddenEn, `${def.module}/${step.id} solo ${part} en: ${text.en}`);
+      }
+    }
+  }
+});
+
+test("startModuleGuide opens detail with task.create and passes lastNote to export", { tags: ["system.module-onboarding"] }, async () => {
+  const env = domHost(), opened: { op: string; input: unknown }[] = [];
+  const fakeScreens = {
+    host: env.host,
+    here: env.ground,
+    note: state(null),
+    notes: { show: async () => {} },
+    stay: () => ({ call: async (op: { readonly id: string }, input: unknown) => { opened.push({ op: op.id, input }); return { out: {} }; } }),
+  } as unknown as Screens;
+  const fakeHost = { places: () => [], lastNote: () => "Plan.md", hasNote: () => true, previousGuide: async () => undefined };
+  const { world, device, orbit } = await guideDevice(solo, {
+    services: () => [offer(screens, fakeScreens), offer(guideHost, fakeHost)],
+  });
+  try {
+    await world.finish(orbit.me.call(startModuleGuide, { module: "detail" }));
+    await world.finish(orbit.me.call(startModuleGuide, { module: "export" }));
+    assert.deepEqual(opened, [
+      { op: "detail.open-new", input: { by: "task.create" } },
+      { op: "export.open", input: { path: "Plan.md" } },
+    ]);
+  } finally {
+    await device.close();
+    env.dispose();
+  }
 });
