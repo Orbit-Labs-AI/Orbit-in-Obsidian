@@ -35,8 +35,8 @@ const w = {
   tabsOpenDone: ["已打开其他设备的标签页。", "Opened tabs from the other device."],
   tabsMissing: ["部分文件已不存在，已跳过。", "Some files no longer exist and were skipped."],
   emptySolo: ["当前没有待接续的其他设备标签页。", "No pending tabs from your other devices right now."],
-  emptyTeam: ["当前没有待处理的团队布局方案或其他设备标签页。", "No pending team layout offers or cross-device tabs right now."],
-  footTeam: ["团队布置和跨设备标签页都只在你按下后生效。", "Team arrangements and cross-device tabs apply only when you choose."],
+  emptyTeam: ["团队现在没有新的窗口布局。", "Your team has no new window layout right now."],
+  footTeam: ["在团队仓库里，打开的标签页还不会带到你的其他设备。", "In a team vault, your open tabs aren't carried to your other devices yet."],
   footSolo: ["离开设备时会记录非私有标签页，供你的其他设备接续。", "Non-private open tabs are handed off when leaving a device."],
 } satisfies Record<string, Words>;
 
@@ -63,7 +63,7 @@ export function drawLayoutOffers(deviceId: string) {
       const dismissed = new Set(dev?.dismissedTeamTemplates ?? []);
       const offers = isTeam ? teamRows.value.filter(row => !dismissed.has(row.id)) : [];
       const lastApplied = dev?.lastAppliedTabsAt ?? "";
-      const tabs = tabRows.value.filter(row =>
+      const tabs = isTeam ? [] : tabRows.value.filter(row =>
         row.person === stay.me && row.device !== deviceId && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied),
       );
       const canDelete = isTeam && stay.may(deleteTeamLayout, { id: "check", expectedDigest: "check" }).yes;
