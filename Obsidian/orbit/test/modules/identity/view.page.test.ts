@@ -68,6 +68,11 @@ describe("the page Identity and devices in a window, on real kernels with real s
     await screen.run(() => identity.bring("iPad", "iPhone"));
     await page.until("both ask", () => document.querySelectorAll(".orbit-setting-item[data-waits]").length === 2);
     assert.equal(await screen.run(() => document.querySelectorAll("#view button:is([data-tone=main], [data-tone=danger])").length), 1, "one filled button, although two devices wait");
+    const more = language === "en" ? "More actions" : "更多操作", remove = language === "en" ? "Remove" : "移除";
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-setting-item[data-waits] button")].slice(0, 3).map(one => one.textContent?.trim())), [mine, language === "en" ? "Not mine" : "不是我的", more]);
+    await page.press("iPad", more);
+    await page.until("removal stays in More", (label: string) => [...document.querySelectorAll('[role=menuitem]')].some(one => one.textContent?.trim() === label), remove);
+    await screen.key("Escape");
     await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
     for (let turn = 0; turn < 20 && (await page.focused()).words !== mine; turn += 1) await screen.key("Tab");
     const asked = await page.focused();

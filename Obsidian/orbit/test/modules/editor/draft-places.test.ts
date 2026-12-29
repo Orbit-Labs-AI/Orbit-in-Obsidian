@@ -426,6 +426,6 @@ test("commentWindow.openNew forwards selection so passage drafts open directly i
     here: async () => null,
     open: async input => { shown.push(input); },
   });
-  await win.openNew({ on: "file:abc" as Key, selection: "selection:s1" as SelectionKey }, {} as never);
+  await win.openNew({ on: "file:abc" as Key, selection: "selection:s1" as SelectionKey }, { by: { person: "me" } } as never);
   assert.deepEqual(shown, [{ on: "file:abc", selection: "selection:s1" }]);
 });

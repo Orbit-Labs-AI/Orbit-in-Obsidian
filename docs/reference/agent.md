@@ -800,6 +800,58 @@ Removes device-local kept answers referencing permanently erased records.
 | --- | --- |
 | `not-trusted` | This device hasn’t authorized the request |
 
+### Erase a follow-up question (`agent.purge-ask-back`)
+
+Remove the question and reply on this device when its request is erased.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.ask-back` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `askBack` | `key(ask-back)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
+### Erase a proposed change (`agent.purge-proposal`)
+
+Remove the proposed change on this device when its request is erased.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.proposals` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `proposal` | `key(proposal)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
 ### Remove device requests referencing erased records (`agent.purge-requests`)
 
 Removes device-local agent requests referencing permanently erased records.

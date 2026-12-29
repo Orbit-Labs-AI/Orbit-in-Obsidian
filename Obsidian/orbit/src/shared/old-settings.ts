@@ -113,7 +113,7 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "fromOld": "Copy the stored boolean kinds.agent; a missing one means on."
   },
   {
-    "edition": "team",
+    "edition": "both",
     "plugin": "orbit-notify",
     "key": "foldMinutes",
     "to": "notify.group-minutes",
