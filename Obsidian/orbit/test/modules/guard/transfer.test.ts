@@ -345,13 +345,28 @@ test("earlier versions have their own threshold and restoring server deletions n
   strictEqual((await guard.going([...earlier.slice(0, 2), gone("lost")], signal)).size, 0);
   const held = await guard.going([...earlier, gone("lost", "lost")], signal);
   deepStrictEqual([...held.keys()], ["a", "b", "c", "d"]);
-  await decide((await status()).waiting[0]!.batch, "restore");
+  const review = (await status()).waiting[0]!;
+  strictEqual(review.earlier, 4);
+  ok(review.files.every(f => f.earlier));
+  ok(review.says.en.includes("server") && review.says.zh.includes("服务器"));
+  await decide(review.batch, "restore");
   strictEqual((await guard.going(earlier, signal)).get("a"), "restore");
   const reverse = ["a", "b", "c"].map(path => gone(path, path));
   strictEqual((await guard.coming(reverse, signal)).size, 0);
   strictEqual((await guard.coming([gone("a", "other"), gone("d", "d"), gone("e")], signal)).size, 3);
   guard.delivered("going");
   strictEqual((await guard.coming(reverse, signal)).size, 3);
+});
+
+test("a move to an earlier version releases the old name only once the destination is approved", { tags: ["guard.mass-deletion"] }, async t => {
+  const { guard, set, status, decide } = await open(t);
+  await set({ [deletionLimit.id]: 0 }, "person");
+  const move = [gone("before"), file("after", { version: "a", created: true, earlier: true })];
+  strictEqual((await guard.going(move, signal)).size, 2);
+  const review = (await status()).waiting[0]!;
+  strictEqual(review.count, 1);
+  await decide(review.batch, "confirm");
+  strictEqual((await guard.going(move, signal)).size, 0);
 });
 
 test("one local list explains all holds, announces only actions and remembers when it began", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {

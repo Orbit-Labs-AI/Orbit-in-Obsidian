@@ -17,8 +17,7 @@ async function inventory(local: Local, now: number, list: boolean) {
   const jumped = stored && jump(stored, now);
   if (list || jumped || usage.oldest + lifetime <= now) {
     usage.oldest = now;
-    const rows = await local.read(await local.keys(index));
-    for (const [key, value] of rows) {
+    for (const [key, value] of await local.read(await local.keys(index))) {
       let info = value as Version, at = Date.parse(info.at);
       if (at > now || !Number.isFinite(at) || jumped && at + lifetime <= now) {
         at = now;
