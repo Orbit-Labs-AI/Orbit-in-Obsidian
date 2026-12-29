@@ -37,12 +37,12 @@ function disclosureOf({ model: { name, provider }, payer: { label }, providerNam
 }
 
 export function termsOf(plan: Plan, month: Terms["month"]): Terms {
-  const { work, model: { name, provider, api, cost, contextWindow: window }, level, answer, payer, providerName, destination, pictures, bytes } = plan, model = idOf(plan.model);
+  const { work, model: { name, provider, api, cost, contextWindow: reads }, level, answer, payer, providerName, destination, pictures, bytes } = plan, model = idOf(plan.model);
   const price = { read: cost.input, written: cost.output }, dearest = dearestOf(cost);
   const disclosure = isOwn(provider) ? ownNotice(work, { server: providerName, model: name, destination }) : disclosureOf(plan, price, dearest);
   const notice = digest(JSON.stringify([model, api, destination, payer.account, payer.method, payer.revision, cost, disclosure, ...work === "answers" ? [] : [work]]));
   return {
-    work, model, name, level, provider, providerName, account: payer.account, accountLabel: payer.label, destination, here: isOwn(provider) && staysHere(destination, name), window, price, dearest, answer, month, disclosure, notice,
+    work, model, name, level, provider, providerName, account: payer.account, accountLabel: payer.label, destination, here: isOwn(provider) && staysHere(destination, name), window: reads, price, dearest, answer, month, disclosure, notice,
     seal: digest(JSON.stringify([notice, level, answer, pictures, bytes])),
   };
 }

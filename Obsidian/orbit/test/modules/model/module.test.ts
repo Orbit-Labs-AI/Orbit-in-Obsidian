@@ -48,7 +48,7 @@ test("a package without accounts says so and starts no worker", { tags: ["model.
   strictEqual(why((await world.finish(orbit.me.call(listAccounts, {}))).out), "accounts-off");
   deepStrictEqual(fake.started, []);
   const { out } = await world.finish(orbit.me.call(listModels, { find: "gemini 4 neon" }));
-  deepStrictEqual(out.models.map(one => [one.model, why(one)]), [[neon.model, "accounts-off"]]);
+  deepStrictEqual(out.models.map(one => [one.model, why(one)]), [[neon.model, "accounts-off"], ["openrouter/" + neon.model, "accounts-off"]]);
 });
 
 test("a person goes from nothing chosen to agreed terms, one named step at a time", { tags: ["model.choose"] }, async () => {

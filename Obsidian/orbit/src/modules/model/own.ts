@@ -8,7 +8,7 @@ type Listed = Server["models"][number];
 
 /** What a model is taken to read at once where its server doesn't say: small enough for the usual ones, and a longer question is refused here instead of being cut there in silence. */
 const USUAL_WINDOW = 8_192;
-const windowOf = ({ window }: Listed): number => window ?? USUAL_WINDOW;
+const windowOf = (one: Listed): number => one.window ?? USUAL_WINDOW;
 
 /** A server without a key pays for nothing and is its own account, so that a yes, a count and the end of both hold for it as for any other. */
 export const ownAccount = ({ key, name, revision }: Server): AccountFacts => ({ account: `account:${key}`, provider: key, label: name, method: "none", state: "ready", revision });
