@@ -95,6 +95,7 @@ test("core-51: focused editor beforeinput produces typed origin while unfocused 
     language: () => "en",
     signal: t.signal,
     versions: () => undefined,
+    watchEditors: () => () => {},
     registerEditorExtension: ext => { extensions.push(ext); },
   });
   t.after(() => services.dispose());
