@@ -28,9 +28,13 @@ export const stillHere = (n: number): Words => fill(["{files}正等着发出。"
 
 export function said(now: Status): Said {
   const asks = now.asks > 0;
+  const held = fill(["{files}未同步", "{files} held back"], { files: files(now.held) });
   const base = ((): Omit<Said, "asks"> => {
     switch (now.phase) {
-      case "settled": return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: now.held ? ["其余内容都已同步。", "Everything else is in step."] : ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
+      case "settled":
+        if (now.held) return { mark: "waiting", short: held, long: held };
+        if (now.waiting) return { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) };
+        return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
       case "working": return now.waiting
         ? { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) }
         : { mark: "waiting", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
@@ -42,7 +46,8 @@ export function said(now: Status): Said {
     }
   })();
   let { short } = base;
-  if (now.waiting && now.phase !== "working") short = fill(["{short}，{waits}", "{short}, {waits}"], { short, waits: waits(now.waiting) });
+  if (now.held && now.phase !== "settled") short = fill(["{short}，{held}", "{short}, {held}"], { short, held });
+  if (now.waiting && now.phase !== "working" && (now.phase !== "settled" || now.held)) short = fill(["{short}，{waits}", "{short}, {waits}"], { short, waits: waits(now.waiting) });
   if (asks) short = fill(["{short} · {n} 项等你决定", "{short} · {n} for you to decide"], { short, n: now.asks });
   return { ...base, short, asks };
 }
@@ -52,5 +57,5 @@ export const troubled = ({ by, phase, cause }: Status) => by.includes("git") && 
 export function item(now: Status): { readonly words: Words | null; readonly tone: "quiet" | "attention" } {
   if (!now.by.includes("git")) return { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
-  return { words: short, tone: asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
+  return { words: short, tone: !!now.held || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
 }
