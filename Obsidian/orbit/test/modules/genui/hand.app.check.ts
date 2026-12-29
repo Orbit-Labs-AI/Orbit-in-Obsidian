@@ -10,6 +10,10 @@ const ready = () => hand.until("the kernel runs", () => Boolean((window as any).
 
 async function exercise(width: number, path: string) {
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false });
+  if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the dialog left from the step before closes", () => !document.querySelector(".orbit-dialog"));
+  }
   await hand.run(async file => {
     const { app } = window as any;
     app.workspace.leftSplit.collapse();
@@ -36,7 +40,9 @@ async function exercise(width: number, path: string) {
   await hand.until("the chart styles appear", () => Boolean(document.querySelector(".orbit-segmented [role=radio]")));
   await hand.picture(width + "-edit");
   await hand.clickOn(".orbit-segmented [role=radio]:nth-of-type(2)");
-  await hand.clickOn(".orbit-dialog .orbit-button");
+  await hand.until("the block editor offers Save", () => Boolean(document.querySelector('.orbit-dialog .orbit-button[data-tone="main"]')));
+  await hand.press("save the block", "Save");
+  await hand.until("the block editor closes after Save", () => !document.querySelector(".orbit-dialog"));
   await hand.until("the chart changes to bars", () => Boolean(document.querySelector(".orbit-bar-chart")));
   await hand.picture(width + "-bars");
   await hand.clickOn(more);
