@@ -16,7 +16,7 @@ const call = (who: "me" | "agent", id: string, input: object, expect?: string) =
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, speaker = who === "me" ? orbit.me : orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent");
   return (await speaker.call(orbit.named(id), input, expect ? { expect } : {})).out;
 }, who, id, input, expect ?? "");
-const view = ".workspace-leaf-content[data-type='orbit-notify-bulletin']", row = view + " [role=row][data-kind='row']";
+const view = ".workspace-leaf-content[data-type='orbit-activity.main']", row = view + " [role=row][data-kind='row']";
 const texts = () => hand.run(selector => [...document.querySelectorAll<HTMLElement>(selector)].map(el => el.innerText.replace(/\s+/g, " ")), row);
 const has = (words: string) => hand.until("a line with " + words, (selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(words)), row, words);
 const focusOn = (title: string) => hand.until("focus on " + title, (selector, title) => { const el = [...document.querySelectorAll<HTMLElement>(selector)].find(one => one.innerText.includes(title)); el?.focus(); return !!el && document.activeElement === el; }, row, title);

@@ -59,7 +59,7 @@ test("while somebody reads on, late work and new work come in where they belong:
   for (let round = 0; round < 40; round++) {
     const all = Array.from({ length: 40 + below(60) }, (_, n) => line(below(300), `d.${n}`)), answer = (before: Spot | null): Answer => {
       const rest = older(before, all), some = rest.slice(0, 10);
-      return { lines: some, next: some.length < rest.length ? written(some.at(-1)!) : null, who: [], what: [], since: null, arrived: "", missing: [] };
+      return { lines: some, next: some.length < rest.length ? written(some.at(-1)!) : null, who: [], what: [], since: null, partial: false, arrived: "", missing: [] };
     };
     const wait = async () => { for (let left = below(5); left > 0; left--) await null; };
     const reel = new Reel(async before => { await wait(); const found = answer(spotOf(before)); await wait(); return found; }, () => {}, wait);
@@ -77,7 +77,7 @@ test("while somebody reads on, late work and new work come in where they belong:
 });
 
 test("what a source has given stays while it can’t be read, and what it no longer tells of goes once it can", () => {
-  const answer = (lines: readonly Listed[], missing: readonly string[] = []): Answer => ({ lines, next: null, who: [], what: [], since: null, arrived: "", missing: missing.map(source => ({ source, why: "", late: false })) });
+  const answer = (lines: readonly Listed[], missing: readonly string[] = []): Answer => ({ lines, next: null, who: [], what: [], since: null, partial: false, arrived: "", missing: missing.map(source => ({ source, why: "", late: false })) });
   const reel = new Reel(async () => answer([]), () => {}, async () => {}), git = line(2, "commit", { source: "git" });
   reel.top(answer([line(3, "a"), git]));
   reel.top(answer([line(4, "b"), line(3, "a")], ["git"]));

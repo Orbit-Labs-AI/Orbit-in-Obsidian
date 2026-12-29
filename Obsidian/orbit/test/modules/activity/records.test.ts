@@ -37,11 +37,11 @@ test("what the old version knew stands at its own time, and the page can say fro
   await me(note, { began: moved });
   world.now += DAY;
   await me(createTask, { title: "Made here" });
-  const { lines, since } = await list({ each: true });
+  const { lines, since, partial } = await list({ each: true });
   assert.deepEqual(lines.map(one => [one.says.en, one.title, one.at.slice(0, 10), one.by?.person ?? null, one.fresh]), [
     ["New task", "Made here", "2026-12-30", "ada", false], ["Plan changed", "Harbour", "2025-05-02", "ada", false], ["New plan", "Only made", "2025-04-01", null, false], ["New plan", "Harbour", "2025-03-01", "ada", false],
   ], "alone nobody else is named, and the import itself is no news");
-  assert.equal(since, moved);
+  assert.deepEqual([since, partial], [moved, false]);
   const first = await list({ each: true, limit: 2 }), rest = await list({ each: true, limit: 2, before: first.next! });
   assert.deepEqual([first.lines, rest.lines, rest.next].flat().map(one => one && one.line), [...lines.map(one => one.line), null]);
   assert.deepEqual(told((await agent(listActivity, { search: "only made" })).lines), ["- | New plan | Only made"]);
