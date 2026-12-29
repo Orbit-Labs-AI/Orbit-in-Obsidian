@@ -194,8 +194,8 @@ export const activityModule = contract({
     give(happened, { id: "activity.commits", feature: "activity.history-catchup", data: { name: { zh: "Git 历史", en: "The history of Git" } } }),
     way("link", openActivity, { id: "activity.link" }),
     activityMain,
-    command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
     give(happened, { id: "activity.notes", feature: "activity.personal-log", data: { name: { zh: "笔记的修改", en: "Changes of notes" } } }),
+    command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
     give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
   ],
   skill: {

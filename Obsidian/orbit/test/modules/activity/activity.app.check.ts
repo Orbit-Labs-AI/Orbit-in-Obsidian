@@ -80,6 +80,23 @@ await walk(session, hand, "activity", ready, [
     await hand.press("clear", say("全部清除", "Clear all"));
     await has(words.print);
   }],
+  ["what is typed into a note is one line that opens the note, and the record holds none of its words", async () => {
+    await hand.run(() => (window as any).app.workspace.openLinkText("Harbour guide.md", "", "tab"));
+    await hand.until("the editor", () => { const { activeEditor } = (window as any).app.workspace; activeEditor?.editor?.focus(); activeEditor?.editor?.setCursor(activeEditor.editor.lastLine(), 0); return activeEditor?.editor?.hasFocus(); });
+    await hand.type("High water at noon. ");
+    await hand.until("the file is saved", async () => (await (window as any).app.vault.adapter.read("Harbour guide.md")).includes("High water at noon"));
+    await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.leaving());
+    await open();
+    const edited = say("修改了笔记", "Edited");
+    await hand.until("the edited note", (selector, title, words) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.startsWith(title) && el.innerText.includes(words)), row, "Harbour guide", edited);
+    await hand.picture("note");
+    const { lines } = await call("me", "activity.list", { what: ["document"] });
+    assert.deepEqual(lines.map((one: { path: string; from: string; times: number }) => [one.path, one.from]), [["Harbour guide.md", "here"]]);
+    assert.ok(!JSON.stringify(await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return [...orbit.me.all(orbit.part("activity").of.collections.find((one: { id: string }) => one.id === "activity.notes"))]; })).includes("High water"));
+    await hand.reach("the line of the note", (selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.innerText.includes(words)), row, edited);
+    await hand.until("the note is open", () => (window as any).app.workspace.getActiveFile()?.path === "Harbour guide.md");
+    await open();
+  }],
   ["one press marks everything as seen, and a tab that was open comes back by itself", async () => {
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));
     await hand.until("no mark is left", selector => !document.querySelector(selector), row + "[data-unread]");
