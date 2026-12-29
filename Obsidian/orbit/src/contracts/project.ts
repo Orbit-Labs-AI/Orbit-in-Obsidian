@@ -81,20 +81,6 @@ const folderRefusals = {
   "too-many": { zh: "一个项目最多 50 个文件夹", en: "A project has 50 folders at most" },
 } as const;
 
-export const createProject = operation({
-  ...authority("create"), feature: "project.record", does: "write",
-  name: { zh: "创建项目", en: "Create a project" },
-  what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。团队中仅维护者可绑定文件夹或仓库，智能体须先征得确认。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights. Only maintainers can bind folders or repositories in a team. Agents must ask first." },
-  input: shape({
-    name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files), repositories: maybe(projects.fields.repositories), folders: maybe(list(folder, projectLimits.folders)),
-    again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),
-  }),
-  output: written,
-  writes: [writes(projects, { create: true })],
-  refuses: { ...folderRefusals, "name-taken": taken, "former-name": { zh: "有项目以前叫这个名称", en: "A project had this name before" } },
-  says: ({ name, ...more }, language, nameOf) => says({ zh: "新建项目", en: "Make the project" })({ project: name, ...more }, language, nameOf),
-  example: { input: { name: "Spring guide" } },
-});
 export const setPeople = operation({
   ...authority("people"), feature: "project.people", does: "write", when: { workspace: "team" },
   name: { zh: "设置项目负责人与成员", en: "Set lead and members of a project" },
@@ -194,6 +180,20 @@ export const connectProject = operation({
     ].join(isZh ? "；" : "; ") || (isZh ? `项目“${name}”没有变化` : `Nothing changes in the project "${name}"`);
   },
   replaces: ["team/orbit-projects/operation/projects.set", "personal/orbit-projects/operation/projects.set"],
+});
+export const createProject = operation({
+  ...authority("create"), feature: "project.record", does: "write",
+  name: { zh: "创建项目", en: "Create a project" },
+  what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。团队中仅维护者可绑定文件夹或仓库，智能体须先征得确认。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights. Only maintainers can bind folders or repositories in a team. Agents must ask first." },
+  input: shape({
+    name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files), repositories: maybe(projects.fields.repositories), folders: maybe(list(folder, projectLimits.folders)),
+    again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),
+  }),
+  output: written,
+  writes: [writes(projects, { create: true })], with: [connectProject],
+  refuses: { ...folderRefusals, "name-taken": taken, "former-name": { zh: "有项目以前叫这个名称", en: "A project had this name before" } },
+  says: ({ name, ...more }, language, nameOf) => says({ zh: "新建项目", en: "Make the project" })({ project: name, ...more }, language, nameOf),
+  example: { input: { name: "Spring guide" } },
 });
 export const updateProject = operation({
   ...authority("update"), feature: "project.record", does: "write",

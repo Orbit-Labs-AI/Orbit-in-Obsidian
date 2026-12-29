@@ -53,6 +53,13 @@ export default implement(projectModule, context => {
   const noteOf = (look: Look, row: Project) => row.note && look.nameOf(row.note) !== row.note ? row.note : null;
 
   function check(tx: Tx, key: ProjectKey, action: Action) {
+    if (action === "connect") {
+      const pending = tx.get(projects, key);
+      if (pending && !pending.$) {
+        if (!localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
+        return pending;
+      }
+    }
     const deleted = action === "restore";
     const row = deleted ? (tx.visible.deleted(projects, key) ? tx.deleted(projects, key) : undefined) : (tx.visible.get(projects, key) ? tx.get(projects, key) : undefined);
     if (!row) throw missing();
@@ -92,10 +99,14 @@ export default implement(projectModule, context => {
     listSuggestions: suggestions(context, folders),
     moveFolder: folders.move,
     createProject(tx, { name, again, about, note, files, repositories, folders: paths }) {
-      if ((paths?.length || repositories?.length) && !localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
-      checkRepositories(repositories);
       checkName(tx, name, undefined, again);
-      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], repositories: repositories ?? [], folders: folders.additions(tx, paths ?? [], {}), archived: false, ...(!solo && { lead: tx.by.person }) }) };
+      const project = tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) });
+      if (paths?.length || repositories?.length) tx.do(connectProject, {
+        project,
+        ...paths?.length && { folders: { add: paths } },
+        ...repositories?.length && { set: { repositories: { add: repositories, order: repositories } } },
+      });
+      return { project };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
