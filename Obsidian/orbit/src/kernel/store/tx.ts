@@ -42,12 +42,13 @@ export class Tx {
   readonly #random: (length: number) => string;
   readonly #within: Within;
   readonly #visible: (() => Look) | undefined;
+  readonly #read: Omit<Look, "by">;
   readonly #edits = new Map<string, Edit>();
   #made = 0;
   #open = true;
   #settling = false;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp) {
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -56,6 +57,7 @@ export class Tx {
     this.#owned = owned;
     this.#within = within;
     this.#visible = visible;
+    this.#read = read;
   }
 
   get visible(): Look {
@@ -65,7 +67,7 @@ export class Tx {
   }
 
   #check(): void { if (!this.#open) throw new Refusal("failed", "this step ended with the function it was given to"); }
-  nameOf(key: string): string { this.#check(); return this.#store.nameOf(key); }
+  nameOf(key: string): string { this.#check(); return this.visible.nameOf(key); }
   say(words: string): void { this.#check(); if (words.length > 20_000) throw new Refusal("invalid", "the report is too long"); this.words = words; }
   expect(revision: Revision): void {
     this.#check();
@@ -77,14 +79,14 @@ export class Tx {
     this.#settling ||= operation.id === "ops.resolve-conflict";
     this.#required.push(...operation.writes ?? []);
   }
-  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.fate(of, key); }
-  deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#store.lookUp.deleted(of, key); }
-  deletedOf<C extends AnyCollection>(of: C) { return this.#store.lookUp.deletedOf(of); }
-  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#store.lookUp.wrote(of, key, field, member); }
+  fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read.fate(of, key); }
+  deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read.deleted(of, key); }
+  deletedOf<C extends AnyCollection>(of: C) { return this.#read.deletedOf(of); }
+  wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string) { return this.#read.wrote(of, key, field, member); }
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
     this.#check();
     const edit = this.#edits.get(of.id + "/" + id);
-    return (edit ? edit.shown : this.#store.table(of).get(id)) as Rec<C> | undefined;
+    return edit ? edit.shown as Rec<C> | undefined : this.#read.get(of, id);
   }
   need<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> {
     const found = this.get(of, id);
@@ -94,7 +96,7 @@ export class Tx {
   *all<C extends AnyCollection>(of: C): Iterable<Rec<C>> {
     this.#check();
     const table = this.#store.table(of);
-    for (const row of table.all()) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
+    for (const row of this.#read.all(of)) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
     for (const edit of this.#edits.values()) if (edit.table === table && edit.shown) yield edit.shown as Rec<C>;
   }
   #edit(of: AnyCollection, id: string): Edit {
@@ -103,7 +105,7 @@ export class Tx {
     if (typeof id !== "string" || !id || id.length > 200) throw new Refusal("invalid", "an ID has 1 to 200 characters");
     const key = of.id + "/" + id, table = this.#store.table(of);
     let edit = this.#edits.get(key);
-    if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: table.get(id), force: new Set() });
+    if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: this.#read.get(of, id), force: new Set() });
     return edit;
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {

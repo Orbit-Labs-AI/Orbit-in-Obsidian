@@ -49,6 +49,7 @@ interface Base<I, O, P> {
   readonly with?: readonly Operation[];
   readonly feature: Feature;
   readonly agent: "may" | "asks" | "never";
+  readonly shown?: true;
   readonly refuses?: Readonly<Record<string, Words>>;
   readonly uses?: readonly Service[];
   readonly when?: When;
@@ -302,6 +303,7 @@ export interface Contract {
   readonly guards?: true;
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
+  readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;
