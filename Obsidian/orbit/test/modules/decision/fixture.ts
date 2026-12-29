@@ -1,5 +1,6 @@
 import { conclude, createDecision, decisions, getDecision, startVote, vote, type DecisionKey } from "../../../src/contracts/decision.ts";
-import { agentEntry, contract, implement, type Caller, type Context, type Module, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, implement, type Caller, type Context, type FieldOf, type Module, type Of, type Operation, type Options, type Stay } from "../../../src/kernel/index.ts";
+import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -16,11 +17,18 @@ export function hides(from: string, keys: ReadonlySet<string>): Module {
   } })) }) };
 }
 
+/** Asks the rule as the guard does: with what stands, who wrote it, who acts and when. */
+export const asks = (me: Stay, key: DecisionKey, now: number, solo = false) => {
+  const before = me.get(decisions, key)!, wrote = (field: FieldOf<typeof decisions>, member?: string) => me.wrote(decisions, key, field, member);
+  return (by: Partial<Parameters<typeof mayChangeDecision>[1]> & { person: string }, field: FieldOf<typeof decisions>, value?: unknown) =>
+    mayChangeDecision({ is: "change", before, wrote, field, new: value, other: () => null }, { solo, maintains: false, now, ...by }).yes;
+};
+
 /** Lets an agent in on the way that AlphainO takes. */
 export function hands() {
   let context: Context | undefined;
-  const of = contract({ id: "hands", name: { zh: "代办", en: "Hands" }, uses: [agentEntry] });
-  const module: Module = { of, load: async () => ({ default: implement(of, given => { context = given; return {}; }) }) };
+  const of = contract({ id: "tool", name: { zh: "代办", en: "Hands" }, uses: [agentEntry] });
+  const module: Module = { of, load: async () => ({ default: implement(of, given => { context ??= given; return {}; }) }) };
   return { module, open: (from: Caller) => context!.use(agentEntry).open({
     from, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }),
   }) };

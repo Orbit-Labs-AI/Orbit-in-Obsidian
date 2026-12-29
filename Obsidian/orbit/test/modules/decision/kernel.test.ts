@@ -5,11 +5,11 @@ import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contr
 import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
+import { asks } from "./fixture.ts";
 
 async function desk() {
   const world = new World(41), hub = new Hub(world);
@@ -194,8 +194,8 @@ test("an agent cannot mark a person's answer replaced from another question", { 
 });
 
 test("the rule for Undo and conflict resolution reserves corrections and an existing answer for the person", { tags: ["decision.outcome"] }, async () => {
-  const { a, decision } = await desk(), agent = { person: a.me.me, agent: { id: "alphaino" } };
-  const may = (field: keyof typeof decisions.fields) => mayChangeDecision({ is: "change", before: a.me.get(decisions, decision)!, field, other: () => null }, agent).yes;
+  const { a, decision, world } = await desk(), agent = { person: a.me.me, agent: { id: "alphaino" } };
+  const may = (field: keyof typeof decisions.fields) => asks(a.me, decision, world.now, true)(agent, field);
   assert.equal(may("options"), true);
   assert.equal(may("same"), false);
   await a.decide(decision, 0, "Now");

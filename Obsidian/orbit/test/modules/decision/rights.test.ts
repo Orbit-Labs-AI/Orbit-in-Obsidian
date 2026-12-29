@@ -4,8 +4,14 @@ import {
   applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
   startVote, updateDecision, vote, withdraw, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
-import { Refusal, type Operation, type Options, type Revision } from "../../../src/kernel/index.ts";
-import { desk, hides } from "./fixture.ts";
+import { Refusal, undo, type Of, type Operation, type Options, type Revision } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { Device } from "../../kit/world/world.ts";
+import { only } from "../task/fixture.ts";
+import { desk, hands, hides } from "./fixture.ts";
+
+const guarded = { skip: !modules.some(({ of }) => of.id === "access") && "Awaits access.record-rules registering mayChangeDecision (finding work-13, #4310)" };
+type Edit = Omit<Of<typeof updateDecision.input>, "decision">;
 
 test("whoever may not see a decision hears from every write what he hears about one that isn't there", { tags: ["decision.rights"] }, async () => {
   const secret = new Set<string>();
@@ -44,4 +50,77 @@ test("whoever may not see a decision hears from every write what he hears about 
   }
   await b.cast(0, await b.get(open));
   assert.deepEqual((await b.get(open)).poll!.ballots.map(one => one.voter), ["bob"]);
+});
+
+const prepares = async () => {
+  const agent = hands(), found = await desk({}, [agent.module]), { a, world } = found, alphaino = agent.open(a.me);
+  const change = async (decision: DecisionKey, edit: Edit) =>
+    world.finish(alphaino.call(updateDecision, { decision, ...edit }, { expect: (await a.get(decision)).revision }));
+  return { ...found, alphaino, change };
+};
+
+test("an agent adds to a running vote, and changes nothing more once ballots or a person have settled it, until a person reopens it", { tags: ["decision.rights", "decision.edit"] }, async () => {
+  const { a, b, decision, world, meet, start, ask, change } = await prepares();
+  const other = await ask({ question: "Which paper?" });
+  await start("2026-12-30T00:00:00.000Z");
+  const option = (await a.get()).options[0]!.id;
+  const edits: Edit[] = [
+    { set: { background: "Two offers came in" } }, { set: { priority: "urgent" } }, { set: { related: { add: [other] } } }, { set: { follows: { add: [other] } } },
+    { points: { add: [{ option, side: "for", words: "Nearer" }] } },
+  ];
+  await change(decision, { set: { background: "One offer" } });
+  await change(decision, { points: { add: [{ option, side: "against", words: "Closed in May" }] } });
+  await b.cast(0);
+  await meet();
+  await world.run(Date.parse("2026-12-30T00:02:00.000Z"));
+  assert.equal((await a.get()).state, "decided");
+  for (const edit of edits) await assert.rejects(change(decision, edit), only("decided"));
+  const settled = await a.get();
+  assert.deepEqual([settled.background, settled.priority, settled.options[0]!.for, settled.related, settled.follows], ["One offer", "none", [], [], []]);
+  await a.call(reopenDecision, { decision, closes: "2027-01-20" });
+  for (const edit of edits) await change(decision, edit);
+  assert.equal((await a.get()).background, "Two offers came in");
+});
+
+test("undo doesn't lead an agent around that", { tags: ["decision.rights"], ...guarded }, async () => {
+  const { a, b, decision, world, meet, start, change, alphaino } = await prepares();
+  const { act } = await change(decision, { set: { background: "One offer" } });
+  await start("2026-12-30T00:00:00.000Z");
+  await b.cast(0);
+  await meet();
+  await world.run(Date.parse("2026-12-30T00:02:00.000Z"));
+  await assert.rejects(world.finish(alphaino.call(undo, { act: act! })), only("decided"));
+  assert.equal((await a.get()).background, "One offer");
+});
+
+test("what is settled keeps its question, options and rules until it is reopened, for its owner as well; the rest stays his to change", { tags: ["decision.wording", "decision.edit"] }, async () => {
+  const { a, decision, world, start, open } = await desk();
+  const fixed = async (key: DecisionKey) => {
+    const { wording, options, revision } = await a.get(key), expect = { expect: revision };
+    const edits: Edit[] = [
+      { set: { question: "Which printer?" } }, { set: { reason: "Another reason" } }, { closes: "2027-05-01" }, { rules: { quorum: 2 } },
+      { options: { add: [{ words: "C" }] } }, { options: { words: [{ id: options[0]!.id, words: "Aa" }] } }, { options: { remove: [options[1]!.id] } },
+    ];
+    for (const edit of edits) await assert.rejects(a.call(updateDecision, { decision: key, ...edit }, expect), only("decided"));
+    await assert.rejects(a.call(correctWording, { decision: key, wording, question: "Which printer?" }, expect), only("decided"));
+    await assert.rejects(a.call(reword, { decision: key, wording, question: "Which printer?" }, expect), only("decided"));
+    await a.call(updateDecision, { decision: key, set: { background: "It came by post", priority: "high", again: "2027-06-01" }, points: { add: [{ option: options[0]!.id, side: "for", words: "Nearer" }] } });
+    assert.equal((await a.get(key)).state, "decided");
+  };
+  await start();
+  await a.cast(0);
+  await a.end();
+  await world.run(world.now + 120_000);
+  await fixed(decision);
+
+  const device = new Device(world, modules, "ann"), alone = await open("ann", device);
+  const { decisions: [own] } = (await alone.call(createDecision, { question: "Which ink?", options: [{ words: "Black" }, { words: "Blue" }] })).out;
+  const { wording, options } = await alone.get(own!);
+  await alone.call(conclude, { decision: own!, wording, outcome: [options[0]!.id], reason: "Cheap" });
+  await device.close();
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Press" } });
+  const joined = await open("ann", device);
+  assert.equal((await joined.get(own!)).state, "decided");
+  Object.assign(a, joined);
+  await fixed(own!);
 });

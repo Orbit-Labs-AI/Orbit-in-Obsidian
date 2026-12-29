@@ -2,7 +2,7 @@ import {
   decisions, pollShown, sameWordings, standing, turned, wordingOf,
   type Decision, type DecisionKey, type DecisionState, type Outcome,
 } from "../../contracts/decision.ts";
-import { digest, type Context, type Look, type Of } from "../../kernel/index.ts";
+import { digest, type Context, type FieldOf, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { countDecision, type BallotEvent, type CountedBallot, type ExtensionAct, type VoidBallot } from "./count/index.ts";
@@ -12,7 +12,7 @@ export const breakerOf = (row: Decision) => row.tieBreaker || ownerOf(row);
 export const eligible = (row: Decision, person: string) => !!person && (!row.voters.length || row.voters.includes(person));
 export const answerId = (row: Decision, outcome: Outcome) => digest(JSON.stringify([row.asked, outcome.options, outcome.words]));
 export const blocked = (row: Decision) => row.$.open.some(one => !("field" in one) || !["points", "background", "related", "follows", "priority"].includes(one.field.split("/")[0]!));
-type Evidence = Pick<Look, "wrote">;
+type Evidence = { readonly wrote: (of: typeof decisions, key: DecisionKey, field: FieldOf<typeof decisions>, member?: string) => Stamp | null };
 
 export function poll(row: Decision, look: Evidence, now: number) {
   const wording = wordingOf(row), same = sameWordings(row), owner = ownerOf(row), tieBreaker = breakerOf(row);

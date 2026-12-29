@@ -192,10 +192,10 @@ const words = { question: maybe(f.question), options: maybe(list(shape({ id: opt
 export const correctWording = operation({
   id: "decision.correct", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
   name: { zh: "更正措辞", en: "Correct the wording" },
-  what: { zh: "改正错字或说法，意思不变：已投的票和结果照样算数。只能由人做。", en: "Mends a slip without changing the meaning: votes and outcome go on counting. Only a person does this." },
+  what: { zh: "改正错字或说法，意思不变：已投的票照样算数。已有结果时，要先重新决定。只能由人做。", en: "Mends a slip without changing the meaning: votes go on counting. What has been decided has to be reopened first. Only a person does this." },
   input: shape({ decision: it, wording: seen, ...words }), output: written,
   writes: [writes(decisions, { fields: ["question", "options", "same"] })],
-  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option"),
+  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "decided"),
   says: saysOf({ zh: "更正措辞", en: "Correct the wording" }),
 });
 export const reword = operation({
@@ -208,7 +208,7 @@ export const reword = operation({
   }),
   output: written,
   writes: [writes(decisions, { fields: ["question", "options", "several", "own", "closes", "asked", "points"], only: { outcome: [null] } })],
-  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "two-options", "past"),
+  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "two-options", "past", "decided", "not-voting"),
   says: saysOf({ zh: "换个问题重新投", en: "Ask anew" }),
 });
 export const startVote = operation({

@@ -3,9 +3,9 @@ import {
   type Decision, type DecisionKey, type Option, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
-import { digest, Refusal, type By, type May, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
-import { answerId, blocked, breakerOf, eligible, ownerOf, poll } from "./poll.ts";
+import { answerId, blocked, breakerOf, eligible, ownerOf, poll, settled } from "./poll.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
@@ -21,12 +21,16 @@ function read(tx: Tx, key: DecisionKey): Decision {
 }
 
 type Earlier = (of: typeof decisions, key: DecisionKey) => { before: Decision } | "new" | null;
+type Known = { before: Decision; wrote: (field: FieldOf<typeof decisions>, member?: string) => Stamp | null };
 type DecisionChange =
-  | { is: "delete" | "restore"; before: Decision }
+  | Known & { is: "delete" | "restore" }
   | { is: "create"; set: Partial<Pick<Decision, "replaces" | "asked" | "ballots" | "objections" | "applied" | "outcome" | "same">>; other: Earlier }
-  | { is: "change"; before: Decision; field: keyof typeof decisions.fields; new?: unknown; other: Earlier };
+  | Known & { is: "change"; field: FieldOf<typeof decisions>; new?: unknown; other: Earlier };
+type Actor = By & { readonly solo: boolean; readonly maintains: boolean; readonly now: number };
+/** What an agent prepares while people vote. */
+const prepared: readonly string[] = ["points", "background", "related", "follows", "priority"];
 
-export function mayChangeDecision(change: DecisionChange, by: By & { solo?: boolean; maintains?: boolean }): May {
+export function mayChangeDecision(change: DecisionChange, by: Actor): May {
   const denied = (code: keyof typeof decisionRefusals) => ({ yes: false, code, says: decisionRefusals[code] } as const);
   const yes = { yes: true } as const;
   if (!by.solo && (!by.person.trim() || by.person === "unknown")) return denied("unknown-person");
@@ -36,8 +40,9 @@ export function mayChangeDecision(change: DecisionChange, by: By & { solo?: bool
   } else {
     const row = change.before, field = change.is === "change" ? change.field : "archived";
     const personal = field === "ballots" || field === "objections";
+    const count = { wrote: (_: unknown, _key: unknown, field: FieldOf<typeof decisions>, member?: string) => change.wrote(field, member) };
     if (by.agent && field !== "archived" && (personal || field === "applied" || field === "same" || field === "outcome" || row.outcome ||
-      row.asked && !["points", "background", "related", "follows", "priority"].includes(field))) return denied("decided");
+      row.asked && !prepared.includes(field) || settled(row, count, by.now, !by.solo))) return denied("decided");
     if (change.is === "change" && field === "outcome" && change.new && !by.solo) {
       const tie = typeof change.new === "object" && "tie" in change.new && change.new.tie;
       if (tie) return breakerOf(row) === by.person ? yes : denied("tied");
@@ -69,16 +74,17 @@ export function mayChangeDecision(change: DecisionChange, by: By & { solo?: bool
 }
 
 function authorize(tx: Tx, row: Decision, team: boolean, edit?: { before: Decision; patch: object }) {
+  const by: Actor = { ...tx.by, solo: !team, maintains: false, now: Date.parse(tx.now) }, wrote: Known["wrote"] = (field, member) => tx.wrote(decisions, row.key, field, member);
   const other: Earlier = (of, key) => {
     const before = tx.get(of, key);
     return before ? { before } : null;
   };
   const check = (change: DecisionChange) => {
-    const may = mayChangeDecision(change, { ...tx.by, solo: !team });
+    const may = mayChangeDecision(change, by);
     if (!may.yes) throw new Refusal(may.code, may.says);
   };
   if (!edit) return check({ is: "create", set: row, other });
-  for (const field of Object.keys(edit.patch) as (keyof typeof decisions.fields)[]) check({ is: "change", before: edit.before, field, new: row[field], other });
+  for (const field of Object.keys(edit.patch) as (keyof typeof decisions.fields)[]) check({ is: "change", before: edit.before, wrote, field, new: row[field], other });
 }
 
 function clean(tx: Tx, row: Decision) {
@@ -179,6 +185,10 @@ export function writes(device: string, team: boolean): Writes {
     if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
     return row;
   };
+  const undecided = (tx: Tx, row: Decision) => {
+    if (settled(row, tx, Date.parse(tx.now), team)) refuse("decided");
+    return row;
+  };
   return {
     vote(tx, { decision, wording, options, words }) {
       if (!options.length && !words?.trim()) refuse("nothing-chosen");
@@ -203,7 +213,7 @@ export function writes(device: string, team: boolean): Writes {
       return said(decision);
     },
     correctWording(tx, { decision, wording, question, options }) {
-      const row = owned(tx, active(tx, decision, wording));
+      const row = undecided(tx, owned(tx, active(tx, decision, wording)));
       const change = alternatives(device, { options: { words: options ?? [] } }, row);
       tx.change(decisions, decision, { options: change.options, ...question !== undefined && { question: question.trim() } });
       const updated = tx.need(decisions, decision), to = wordingOf(updated);
@@ -212,7 +222,7 @@ export function writes(device: string, team: boolean): Writes {
       return said(decision);
     },
     reword(tx, { decision, wording, question, options, add, remove, several, own, closes }) {
-      const row = owned(tx, active(tx, decision, wording));
+      const row = undecided(tx, owned(tx, active(tx, decision, wording)));
       if (!row.asked) refuse("not-voting");
       const change = alternatives(device, { options: { words: options ?? [], add: add?.map(words => ({ words })) ?? [], remove: remove ?? [] } }, row);
       tx.change(decisions, decision, { ...change, asked: tx.now, outcome: null, several: several ?? row.several, own: own ?? row.own,
@@ -237,9 +247,9 @@ export function writes(device: string, team: boolean): Writes {
     updateDecision(tx, { decision: key, set, closes, options, points, rules }) {
       const row = owned(tx, editable(tx, key, team));
       for (const earlier of set?.replaces?.add ?? []) read(tx, earlier);
-      if (team && row.asked && (set?.question !== undefined || set?.reason !== undefined || options || rules || closes !== undefined)) refuse("not-voting");
+      if (team && (set?.question !== undefined || set?.reason !== undefined || options || rules || closes !== undefined) && undecided(tx, row).asked) refuse("not-voting");
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
-      const patch = { ...set, ...ruleChanges(row, rules), ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
+      const patch = { ...set, ...ruleChanges(row, rules), ...options && { options: change.options }, ...(options || points) && { points: change.points }, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
       authorize(tx, next, team, { before: row, patch });

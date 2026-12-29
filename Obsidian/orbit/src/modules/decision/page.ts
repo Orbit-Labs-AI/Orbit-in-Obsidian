@@ -90,7 +90,7 @@ export function page(context: Context): ItemCode {
           tone: "warn", words: { zh: "后来收到的有效选票改变了原来的决定：{words}", en: "A ballot delivered later changed the previous answer: {words}" },
           with: { words: answer(row, row.outcome).join(", ") },
         });
-        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && row.asked ? ["question", "closes", "reason"] : [];
+        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", "closes", "reason"] : [];
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot };
         show(now);
       };

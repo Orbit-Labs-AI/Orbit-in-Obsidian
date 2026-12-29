@@ -7,9 +7,8 @@ import {
 import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { ballotWriter } from "../../../src/modules/decision/team.ts";
-import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { only } from "../task/fixture.ts";
-import { desk } from "./fixture.ts";
+import { asks, desk } from "./fixture.ts";
 
 test("offline votes merge once under their own names, survive restart, and only the named voter breaks a tie", { tags: ["decision.vote","decision.state","decision.tie","decision.tie-breaker","decision.start-end"] }, async () => {
   const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 });
@@ -78,25 +77,22 @@ test("voters, owners and agents do not inherit each other's rights, including in
   await assert.rejects(b.cast(0), only("not-a-voter"));
   await assert.rejects(b.call(updateDecision, { decision, set: { question: "No" } }), only("not-owner"));
   await assert.rejects(b.call(archiveDecision, { decisions: [decision] }), only("not-owner"));
-  const row = a.me.get(decisions, decision)!, by = { person: "ann", agent: { id: "alphaino" } };
+  const by = { person: "ann", agent: { id: "alphaino" } }, may = asks(a.me, decision, world.now);
   const agent = a.orbit.as(by, "agent"), shown = await a.get();
-  for (const field of ["ballots", "outcome", "same", "asked", "closes", "objections"] as const) {
-    assert.equal(mayChangeDecision({ is: "change", before: row, field, other: () => null }, by).yes, false);
-  }
+  for (const field of ["ballots", "outcome", "same", "asked", "closes", "objections"] as const) assert.equal(may(by, field), false, field);
   await assert.rejects(world.finish(agent.call(vote, { decision, wording: shown.wording, options: [shown.options[0]!.id] }, { expect: shown.revision })), only("person-only"));
   await assert.rejects(world.finish(agent.call(conclude, { decision, wording: shown.wording, review: shown.revision })), only("person-only"));
   await assert.rejects(world.finish(agent.call(updateDecision, { decision, closes: "2028-01-01" }, { expect: shown.revision })), only("decided|not-voting"));
 });
 
 test("undo cannot substitute another voter or let a maintainer decide for the tie-breaker", { tags: ["decision.rights","decision.tie-breaker"] }, async () => {
-  const { a, b, start, meet, decision } = await desk({ tieBreaker: "bob" });
+  const { a, b, start, meet, decision, world } = await desk({ tieBreaker: "bob" });
   await start();
   await a.cast(0);
   await b.cast(1);
   await meet();
   const before = a.me.get(decisions, decision)!;
-  const may = (person: string, field: "ballots" | "objections" | "outcome", value: unknown, maintains = false) =>
-    mayChangeDecision({ is: "change", before, field, new: value, other: () => null }, { person, maintains }).yes;
+  const rule = asks(a.me, decision, world.now), may = (person: string, field: "ballots" | "objections" | "outcome", value: unknown, maintains = false) => rule({ person, maintains }, field, value);
   assert.equal(may("ann", "ballots", { ann: before.ballots.ann }), false);
   assert.equal(may("bob", "ballots", { ann: before.ballots.ann }), true);
   assert.equal(may("bob", "objections", { ann: { words: "No", answer: "a" } }), false);

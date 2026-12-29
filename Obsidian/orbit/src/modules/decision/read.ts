@@ -7,7 +7,7 @@ import { Refusal, type Context, type Implementation, type Key, type Look } from 
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 
-import { poll, showPoll } from "./poll.ts";
+import { poll, settled, showPoll } from "./poll.ts";
 
 export const answer = (row: Decision, result: Outcome | null = standing(row)): string[] =>
   result?.words ? [result.words] : result?.options.flatMap((id, at) => row.options.find(one => one.id === id)?.words ?? result.chosen?.[at] ?? []) ?? [];
@@ -26,7 +26,7 @@ export function links(rows: Iterable<Decision>) {
 
 function forIndex(look: Look, context: Context): (key: string) => ReturnType<TieSource["read"]> {
   let next: ReturnType<typeof links> | undefined;
-  const done = (row: Decision) => context.workspace.kind === "team" ? poll(row, look, context.now()).outcome : standing(row);
+  const done = (row: Decision) => settled(row, look, context.now(), context.workspace.kind === "team");
   return key => {
     const first = key as DecisionKey, row = look.get(decisions, first);
     if (!row) return look.fate(decisions, first) === "deleted" ? { title: "", state: "canceled" } : undefined;
