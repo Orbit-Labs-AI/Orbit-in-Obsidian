@@ -40,6 +40,27 @@ export interface SettingsTabController extends SettingsTab {
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
+type RenderedItem = { readonly type?: string; readonly def?: ExtendedPageDef; readonly setting?: Setting & { setIcon?(name: string): void } };
+type RenderedGroup = { readonly children?: readonly RenderedItem[] };
+
+function isRenderedItem(value: unknown): value is RenderedItem {
+  if (typeof value !== "object" || value === null) return false;
+  return (!("type" in value) || typeof value.type === "string")
+    && (!("def" in value) || typeof value.def === "object" && value.def !== null)
+    && (!("setting" in value) || typeof value.setting === "object" && value.setting !== null);
+}
+
+function isRenderedGroup(value: unknown): value is RenderedGroup {
+  if (typeof value !== "object" || value === null) return false;
+  return !("children" in value) || Array.isArray(value.children) && value.children.every(isRenderedItem);
+}
+
+/** What Obsidian drew of the definitions it read, in a field its typings leave out. */
+function renderedGroupsOf(tab: object): readonly RenderedGroup[] {
+  const items: unknown = Reflect.get(tab, "renderedItems");
+  return Array.isArray(items) ? items.filter(isRenderedGroup) : [];
+}
+
 function containingPage(groups: readonly TabGroup[], target: string, path: readonly string[] = []): readonly string[] | undefined {
   for (const group of groups) for (const item of group.rows) {
     if (item.id === target) return path;
@@ -106,8 +127,7 @@ export function createObsidianSettingsTab(
   };
 
   const paintIcons = () => {
-    const rendered = (tab as unknown as { renderedItems?: readonly { children?: readonly { type?: string; def?: ExtendedPageDef; setting?: Setting & { setIcon?(name: string): void } }[] }[] }).renderedItems ?? [];
-    for (const group of rendered) {
+    for (const group of renderedGroupsOf(tab)) {
       for (const child of group.children ?? []) {
         if (child.type === "def" && child.def?.type === "page" && child.def.icon && typeof child.setting?.setIcon === "function") {
           child.setting.setIcon(child.def.icon);
@@ -242,7 +262,7 @@ export function createObsidianSettingsTab(
       try {
         const proto = Object.getPrototypeOf(OrbitSettingsTab.prototype) as { loadSettingItems?: () => void };
         if (typeof proto.loadSettingItems === "function") proto.loadSettingItems.call(this);
-        else (this as unknown as { settingItems: SettingDefinitionItem[] }).settingItems = this.getSettingDefinitions();
+        else this.settingItems = this.getSettingDefinitions();
       } finally {
         validatingIds = false;
       }
