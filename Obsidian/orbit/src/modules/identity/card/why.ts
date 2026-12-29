@@ -8,7 +8,8 @@ export interface Around {
   readonly me: Me;
   readonly team: boolean;
   readonly claimOf: (device: DeviceId, person: PersonId) => Card | undefined;
-  readonly member: (id: PersonId) => Member | null;
+  /** Whom the list of members has under this ID, in a team. */
+  readonly member?: (id: PersonId) => Member | null;
 }
 
 const ANSWERED: Readonly<Record<Exclude<Member["stands"], "confirmed">, Words>> = {
@@ -23,12 +24,19 @@ function ofDevice(row: Row, name: string, { me, team, member }: Around): Words {
   if (row.answer === "no" || row.whose === null) return fill(W.notMine, device);
   if (row.whose === me.person) return fill(row.gone ? W.mineRemoved : row.answer === "words" ? W.mineByWord : W.mine, device);
   if (!team) return fill(W.notMine, device);
-  return fill(row.gone ? W.hisRemoved : W.his, { ...device, who: member(row.whose)?.name || row.card?.called || name });
+  return fill(row.gone ? W.hisRemoved : W.his, { ...device, who: member?.(row.whose)?.name || row.card?.called || name });
+}
+
+/** The device that wrote it, as it is known here: my answer about it, and its card. */
+export function writtenOn({ device, person }: CardOf, { list, me, claimOf }: Around): { readonly row: Row | undefined; readonly card: Card | undefined } {
+  if (!device || device === me.device) return { row: undefined, card: undefined };
+  const row = answeredHere(list, device);
+  return { row, card: row?.card ?? claimOf(device, person) };
 }
 
 /** Why this name stands there: what wrote it, then who said whose that is. It repeats what is known here and decides nothing. */
 export function why(of: CardOf, around: Around): readonly Words[] {
-  const { list, me, team, claimOf, member } = around, because: Words[] = [], someone = team ? member(of.person) : null;
+  const { list, me, team, member } = around, because: Words[] = [], someone = team && member ? member(of.person) : null;
   const itself = () => { if (someone && !someone.me && someone.stands !== "confirmed") because.push(fill(ANSWERED[someone.stands], { who: someone.name })); };
   if (of.old) {
     const [edition] = of.old.split("/"), row = list.get(oldName(of.old, of.person));
@@ -39,13 +47,12 @@ export function why(of: CardOf, around: Around): readonly Words[] {
   }
   if (of.device === me.device) because.push(of.person === me.person ? W.here : W.hereBefore);
   else if (of.device) {
-    const row = answeredHere(list, of.device), card = row?.card ?? claimOf(of.device, of.person);
+    const { row, card } = writtenOn(of, around);
     if (row && card) because.push(ofDevice(row, card.name, around));
     else {
       because.push(card ? fill(team ? W.openInTeam : W.open, { device: card.name }) : W.silent);
       itself();
     }
   } else itself();
-  if (of.agent) because.push(of.model ? fill(W.agentModel, { model: of.model }) : W.agent);
   return because;
 }

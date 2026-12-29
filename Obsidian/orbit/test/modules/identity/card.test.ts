@@ -1,11 +1,18 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { Card, CardOf, Member } from "../../../src/contracts/identity.ts";
+import { boardModule, listBoard } from "../../../src/contracts/board.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
+import { cardFor, cardLines, getCard, identityModule, openIdentity, type Card, type CardOf, type Member } from "../../../src/contracts/identity.ts";
+import { createTask, finishTask, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
+import { contract, give, implement, type Module, type Of } from "../../../src/kernel/index.ts";
 import { hueFor, oldHues } from "../../../src/modules/identity/card/hue.ts";
 import { why, type Around } from "../../../src/modules/identity/card/why.ts";
 import { W } from "../../../src/modules/identity/card/words.ts";
 import { blank, oldName, type Row } from "../../../src/modules/identity/rules.ts";
 import { fill, type Words } from "../../../src/ui/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { module as taskPart, project } from "../task/fixture.ts";
 
 const me = { key: "k-me", device: "d-me", person: "p-me" };
 const cardOf = (device: string, person: string, name: string): Card =>
@@ -29,11 +36,6 @@ test("alone, a name says which device wrote it and what I answered about that de
   ] as const) assert.deepEqual(said(ipad, around([row("d-ipad", "p-ipad", "iPad", more)])), [on(words, "iPad")]);
   assert.deepEqual(said(ipad, around([], { claimOf: () => cardOf("d-ipad", "p-ipad", "iPad") })), [on(W.open, "iPad")]);
   assert.deepEqual(said(ipad, around()), [W.silent]);
-});
-
-test("an agent is named with the one it works for, and its model when the record has it", { tags: ["identity.explain"] }, () => {
-  assert.deepEqual(said({ person: "p-me", device: "d-me", agent: "alphaino" }, around()), [W.here, W.agent]);
-  assert.deepEqual(said({ person: "p-me", device: "d-me", agent: "alphaino", model: "Astra" }, around()), [W.here, fill(W.agentModel, { model: "Astra" })]);
 });
 
 test("an old record gives its own words, and that it is mine only after I said so", { tags: ["identity.explain"] }, () => {
@@ -73,4 +75,45 @@ test("a colour is given once: nobody else’s arrival moves it, and old names ke
   assert.equal(hueFor("p-10", taken), hueFor("p-10", new Set(taken)));
   assert.ok(taken.has(hueFor("p-10", taken)));
   assert.deepEqual([...oldHues(["Mei", "bob", "mei", ""])], [["bob", 212], ["mei", 28]]);
+});
+
+const broken = contract({
+  id: "broken", name: { zh: "坏了", en: "Broken" }, what: { zh: "它的一行读不出来。", en: "Its line can’t be read." },
+  gives: [give(cardLines, { id: "broken.card", feature: "identity.member-card", data: { opens: openIdentity } })],
+});
+const parts: readonly Module[] = [
+  project, taskPart,
+  { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+  { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
+  { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+  { of: broken, load: async () => ({ default: implement(broken, () => ({ gives: { "broken.card": { line: () => Promise.reject(new Error("no line")) } } })) }) },
+];
+
+test("alone, the card of my agent counts what the board shows, and names a line that can’t be read", { tags: ["identity.member-card"] }, async () => {
+  const world = new World(11), orbit = await new Device(world, parts, "ada").open(), { me } = orbit, device = orbit.store.device;
+  const given: Assignee = { to: "agent", person: "ada", agent: "alphaino" }, mine = { person: "ada", device, agent: "alphaino", model: "Astra" };
+  const make = async (title: string, assignees: readonly Assignee[]) => (await world.finish(me.call(createTask, { title, assignees }))).out.tasks[0] as TaskKey;
+  const card = async (of: CardOf) => (await world.finish(me.call(getCard, of))).out;
+  const plain = { name: "AlphainO", kind: "agent", says: "你的 Agent，模型是 Astra。", lines: [], missing: [{ source: "broken.card", why: "Error: no line" }], because: [W.here[0]], source: null };
+  assert.deepEqual(await card(mine), plain);
+  const first = await make("Paint the lighthouse", [given]);
+  await make("Order the paint", [given]);
+  await make("Call the harbour", []);
+  const [line, ...more] = (await card(mine)).lines;
+  assert.deepEqual([line?.id, line?.says, line?.opens, more], ["board.card", "2 项未完成的任务", "board.open", []]);
+  const shown = (await world.finish(me.call(listBoard, line!.input as Of<typeof listBoard.input>))).out;
+  assert.equal(shown.count, 2);
+  await world.finish(me.call(finishTask, { tasks: [first] }, { press: orbit.press(), expect: me.get(tasks, first)!.$.revision }));
+  assert.equal((await card(mine)).lines[0]?.says, "1 项未完成的任务");
+  assert.deepEqual(await card({ person: "ada", device }), { ...plain, name: "我", kind: "me", says: null });
+  assert.deepEqual(orbit.problems, []);
+  await world.finish(orbit.close());
+});
+
+test("a record says whose card it opens, and one without an author opens none", { tags: ["identity.member-card"] }, () => {
+  assert.deepEqual(cardFor({ device: "d-me", at: "2026-12-29T09:00:00Z", by: { person: "p-me", agent: { id: "alphaino", model: "Astra", session: "s" } } }),
+    { person: "p-me", agent: "alphaino", model: "Astra", device: "d-me", at: "2026-12-29T09:00:00Z" });
+  assert.deepEqual(cardFor({ device: null, by: { person: "gh-bob" }, old: { from: "team/comments", place: "x" } }), { person: "gh-bob", old: "team/comments" });
+  assert.equal(cardFor({ device: "d-me" }), null);
 });

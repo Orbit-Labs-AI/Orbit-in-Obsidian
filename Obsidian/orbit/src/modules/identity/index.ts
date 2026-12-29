@@ -33,6 +33,8 @@ import { implement, Refusal } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
+import { cardOperations } from "./card/index.ts";
+import { drawCard } from "./card/view.ts";
 import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
 import type { List, Me, No, Proven, Row } from "./rules.ts";
@@ -261,6 +263,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     return {
       operations: {
+        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me: me(), team: context.workspace.kind === "team", claimOf })),
         confirmDevice(tx, { seen }) {
           keep(tx, [done(rules.confirmSelf(listOf(tx), me(), seen ?? []))]);
         },
@@ -365,6 +368,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         },
       },
       gives: {
+        "identity.card": drawCard,
         "identity.reads": reads,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null),
         "identity.overview": drawOverview(reads, waitingName),

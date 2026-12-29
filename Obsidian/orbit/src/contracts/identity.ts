@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, dialog, each, flag, give, key as recordKey, list, maybe, moment, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  collection, command, contract, dialog, each, flag, give, json, key as recordKey, list, maybe, moment, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, Of, Press, Stamp, Words } from "../kernel/index.ts";
+import type { AnyOperation, By, Eye, Json, Of, Stamp, Words } from "../kernel/index.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
@@ -679,7 +679,7 @@ export const deleteGroup = operation({
 
 /** Whose card opens. With `device` and `at` it is the name on one record, and the card can say why it stands there. */
 const cardOf = {
-  person: who,
+  person: text<PersonId>(80, { zh: "谁的编号", en: "The ID of the person" }),
   agent: maybe(agentId, { zh: "他的哪个 Agent；不写就是他本人", en: "Which agent of his; without it he himself" }),
   model: maybe(text(200)),
   device: maybe(deviceId, { zh: "写下这条记录的设备", en: "The device that wrote the record" }),
@@ -694,40 +694,66 @@ export const openCard = operation({
   feature: "identity.member-card",
   does: "read",
   agent: "may",
-  name: { zh: "打开名片", en: "Open a card" },
-  what: { zh: "打开一位成员或一个 Agent 的名片，看他是谁、手上有什么。", en: "Opens the card of a member or an agent: who that is and what is in his hands." },
+  name: { zh: "看看这是谁", en: "Show who this is" },
+  what: { zh: "显示一个人或一个 Agent 是谁，手上有什么。", en: "Shows who a person or an agent is and what is in his hands." },
   input: cardInput,
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
 });
 
-export const explainName = operation({
-  id: "identity.explain",
-  feature: "identity.explain",
+const said = text(400);
+export const getCard = operation({
+  id: "identity.get-card",
+  feature: "identity.member-card",
   does: "read",
   agent: "may",
-  name: { zh: "为什么是这个名字", en: "Why this name" },
-  what: { zh: "哪台设备写的，谁在这里说过那是谁的。", en: "Which device wrote it, and who said here whose that is." },
+  name: { zh: "这是谁", en: "Who this is" },
+  what: {
+    zh: "一个人或一个 Agent 是谁、手上有什么，以及记录上为什么写着这个名字。",
+    en: "Who a person or an agent is, what is in his hands, and why a record shows this name.",
+  },
   input: cardInput,
-  output: shape({ name: text(200), because: list(text(400), 10) }),
+  output: shape({
+    name: text(200),
+    kind: one(["me", "person", "agent"]),
+    says: orNull(said),
+    /** What other modules know about him, each with the operation and the input that show it. */
+    lines: list(shape({ id: text(80), says: said, opens: text(80), input: json(20_000) }), 20),
+    /** What could not be read, so that nobody takes the lines for all there is. */
+    missing: list(shape({ source: text(80), why: text(2_000) }), 20),
+    because: list(said, 10),
+    /** The device that wrote it, as the page of devices knows it; null for this one and where none is known. */
+    source: orNull(source),
+  }),
 });
+export type CardShown = Of<typeof getCard.output>;
+
+/** The card of whoever wrote this; null where nobody is known. */
+export const cardFor = ({ by, device, at, old }: Pick<Stamp, "by" | "device" | "at" | "old">): CardOf | null => by?.person ? {
+  person: by.person,
+  ...(by.agent ? { agent: by.agent.id, ...(by.agent.model ? { model: by.agent.model } : {}) } : {}),
+  ...(device ? { device } : {}),
+  ...(at ? { at } : {}),
+  ...(old ? { old: old.from } : {}),
+} : null;
 
 export const cardDialog = dialog({
   id: "identity.card",
   feature: "identity.member-card",
-  name: { zh: "名片", en: "Card" },
+  name: { zh: "这是谁", en: "Who this is" },
   icon: "contact-round",
   size: "small",
   input: cardInput,
 });
 
-/** One line on a card from the module that owns the matter: its number in words, and the way there. Null where there is nothing. */
+/** One line on a card from the module that owns the matter: what there is, in words, and the input with which its operation shows it. Null where there is nothing. */
 export interface CardLine {
-  line(of: { readonly ids: readonly PersonId[]; readonly agent: AgentId | null }, eye: Eye): Promise<{ readonly says: Words; readonly opens: Press } | null>;
+  line(of: { readonly ids: readonly PersonId[]; readonly agent: AgentId | null }, eye: Eye): Promise<{ readonly says: Words; readonly input: Json } | null>;
 }
-export const cardLines = point<Record<never, never>, CardLine>({
+export interface CardLineData { readonly opens: AnyOperation }
+export const cardLines = point<CardLineData, CardLine>({
   id: "identity.card-lines",
   feature: "identity.member-card",
-  name: { zh: "名片上的一行", en: "A line on a card" },
+  name: { zh: "关于某人的一行", en: "A line about somebody" },
 });
 
 export const page = view({
@@ -764,15 +790,17 @@ export const identityModule = contract({
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
   collections: [devices, known],
-  points: [identityReads],
+  points: [cardLines, identityReads],
   signals: [identityChanged],
   operations: {
     confirmDevice,
     getIdentity,
+    getCard,
     linkRecords,
     listAgents,
     listDevices,
     openIdentity,
+    openCard,
     removeDevice,
     renewDevice,
     setDevice,
@@ -783,6 +811,7 @@ export const identityModule = contract({
     updateKnown,
   },
   gives: [
+    cardDialog,
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
     overview,
     page,
