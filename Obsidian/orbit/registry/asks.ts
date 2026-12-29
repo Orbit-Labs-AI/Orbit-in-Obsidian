@@ -76,6 +76,8 @@ export const stays = [
   { kind: "operation", id: "comment.import-comments-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "comment.import-threads", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "comment.import-threads-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
+  { kind: "operation", id: "compose.set-work", gate: "never", zone: "content", rule: "internal", why: "Keeps on this device how far a move between notes has come, so that it can go on after a crash." },
+  { kind: "operation", id: "compose.tell-moved", gate: "never", zone: "content", rule: "rights", why: "Comments and tasks of other people follow this record, so only the module that has just written both notes may make it." },
   { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
   { kind: "operation", id: "decision.object", gate: "never", zone: "work", rule: "final-acts", why: "Raises or withdraws a personal objection to a vote outcome." },
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
