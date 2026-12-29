@@ -18,6 +18,7 @@ import { createTask, taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
   agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup, type Stay,
 } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
 import { World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { showFinds } from "../../../src/modules/lifecycle/finds-dialog.ts";
@@ -118,6 +119,37 @@ async function openFull(options: {
   const orbit = await device.open();
   return { world, device, orbit, me: orbit.me };
 }
+
+for (const timing of ["wait for", "cancel before", "cancel immediately after"]) test(`startup checks ${timing} shell attachment`, { tags: ["lifecycle.health-check"] }, async () => {
+  const world = new World(162);
+  const owner = contract({ id: "startup", gives: [give(reference, { id: "startup.reference", feature: "lifecycle.health-check", data: {} })] });
+  let starts = 0, attach: ((session: AbortSignal) => void) | undefined;
+  const provider: Module = { of: owner, load: async () => {
+    starts++;
+    return { default: implement(owner, () => ({ gives: { "startup.reference": () => [] } })) };
+  } };
+  const ui = { whenAttached(run: (session: AbortSignal) => void) { attach = run; return () => { attach = undefined; }; } } as Screens;
+  const device = new CustomVaultDevice(world, [lifecycleMod, provider], { extraServices: [offer(screens, ui)] });
+  const orbit = await device.open();
+  try {
+    assert.equal(starts, 0);
+    assert.ok(attach);
+    if (timing !== "cancel before") {
+      const session = new AbortController();
+      attach(session.signal);
+      if (timing === "cancel immediately after") session.abort();
+      await world.run();
+      assert.equal(starts, session.signal.aborted ? 0 : 1);
+      const { out } = await world.finish(orbit.me.call(listFinds, { of: "loose" }));
+      assert.equal(out.waits !== null, session.signal.aborted);
+      assert.deepEqual(orbit.problems.map(problem => problem.where), []);
+    }
+  } finally {
+    await device.close();
+  }
+  assert.equal(attach, undefined);
+  assert.equal(starts, timing === "wait for" ? 1 : 0);
+});
 
 test("nothing is read before the start is over", { tags: ["lifecycle.health-check", "lifecycle.notice-digest"] }, async () => {
   const world = new World(101);

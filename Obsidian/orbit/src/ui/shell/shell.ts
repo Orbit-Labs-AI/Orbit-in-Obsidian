@@ -1,4 +1,4 @@
-import { computed, signal } from "@preact/signals";
+import { computed, signal, untracked } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
@@ -205,6 +205,9 @@ export class Shell extends Component {
     session.used = true;
     return offer(screens, {
       host: session.host,
+      whenAttached: run => session.life.effect(() => {
+        if (this.#orbit.value && this.#running) untracked(() => run(session.life.signal));
+      }),
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
