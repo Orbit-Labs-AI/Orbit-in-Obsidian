@@ -1,3 +1,4 @@
+import { conflictsIn } from "../../shared/markdown/conflict.ts"
 import { Edits } from "../../shared/markdown/edits.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { between, climbQuotes, limitOf, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
@@ -9,7 +10,7 @@ import { dress, hash, isUnit, undress, unitsOf } from "../../shared/markdown/uni
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
-interface FileWrite { readonly raw: string; readonly undo?: readonly Change[] }
+interface FileWrite { readonly raw: string; readonly undo?: readonly Change[]; readonly rawBack?: readonly Change[] }
 export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly file?: FileWrite }
 
 class Refused extends Error { readonly refusal: Refusal; constructor(refusal: Refusal) { super(refusal.why); this.refusal = refusal } }
@@ -328,7 +329,7 @@ function reads(after: MarkdownTree, landed: Landed, fresh: Step["fresh"]): boole
   })
 }
 
-export type PrepareRaw = (changes: readonly Change[], afterText: string) => FileWrite | null
+export type PrepareRaw = (changes: readonly Change[], afterText: string) => FileWrite | "changed" | null
 
 interface VerifyExtra {
   readonly named?: readonly Span[]
@@ -359,6 +360,8 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   if (refused[0]) return { refused: refused as [Refusal, ...Refusal[]] }
 
   const moves = Edits.of(sorted), after = reparse(tree, sorted)
+  const conflicts = extra.skipBackCheck ? 0 : conflictsIn(tree.text, tree).length
+  if (conflicts && conflictsIn(after.text, after).length >= conflicts) return { refused: [{ edit: 0, why: "in-conflict" }] }
   const beforeIssues = new Map<string, number>(), afterIssues = new Map<string, number>()
   for (const { kind } of tree.issues) beforeIssues.set(kind, (beforeIssues.get(kind) ?? 0) + 1)
   for (const { kind } of after.issues) afterIssues.set(kind, (afterIssues.get(kind) ?? 0) + 1)
@@ -395,7 +398,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   let file: FileWrite | undefined
   if (extra.prepareRaw) {
     const built = extra.prepareRaw(sorted, after.text)
-    if (built === null) return { refused: [{ edit: 0, why: "broken" }] }
+    if (built === null || built === "changed") return { refused: [{ edit: 0, why: built ?? "broken" }] }
     file = built
   }
   const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
@@ -434,7 +437,7 @@ function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (plac
     const changes = steps.flatMap(s => s.changes), editOf = steps.flatMap((s, edit) => s.changes.map(() => edit))
     const verified = verify(tree, changes, guards, { named: steps.flatMap(s => s.named), steps, editOf, ...(prepareRaw && { prepareRaw }), ...(skipBackCheck && { skipBackCheck }) })
     if (!("refused" in verified)) return verified
-    if (verified.refused.some(r => r.why === "overlap" || r.why === "managed")) return verified
+    if (verified.refused.some(r => r.why === "overlap" || r.why === "managed" || r.why === "in-conflict")) return verified
     failure = verified.refused[0]!
   }
   return { refused: [failure] }
