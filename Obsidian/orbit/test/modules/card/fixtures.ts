@@ -381,7 +381,7 @@ export const legacyTeamCache = {
         }],
         card: null,
         article: null,
-        quote: null,
+        quote: { id: "23456", user: { name: "Sam", handle: "Sam" }, text: "Quoted" },
         communityNote: null,
         edited: false,
         latest: null,
@@ -404,7 +404,7 @@ export const legacyTeamCache = {
   },
   heights: {
     "x:12345:480": 244,
-    "web:https://example.com/doc:480": 180,
+    "web:https://example.com/doc|480": 180,
   },
 };
 

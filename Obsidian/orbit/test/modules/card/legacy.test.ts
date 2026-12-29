@@ -6,17 +6,67 @@ import {
   fetchOnline,
   getCard,
   setCache,
+  statusCard,
   type GitHubCardData,
   type WebCardData,
   type XCardData,
 } from "../../../src/contracts/card.ts";
-import { Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { oldDevice } from "../../../src/contracts/transfer.ts";
+import { Orbit, offer, updateSettings } from "../../../src/kernel/index.ts";
 import { convertLegacyCache, convertLegacyCaches } from "../../../src/modules/card/legacy.ts";
 import { resolveCard } from "../../../src/modules/card/sources.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import * as fixtures from "./fixtures.ts";
 
 const cardDef = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
+
+test("a cache receipt covers one durable device collection and cannot be reused for another change", { tags: ["card.cache"] }, async t => {
+  const world = new World();
+  const device = new Device(world, [cardDef], "ada");
+  const open = () => world.finish(Orbit.open(device.host(), [cardDef], { workspace: { kind: "solo", name: "" }, person: "ada" }));
+  const orbit = await open();
+  const entry = convertLegacyCache(fixtures.legacyTeamCache).entries[0]!;
+  const put = entry as never;
+  const fail = { refId: entry.refId, state: "gone" as const, at: 10, count: 1 };
+  const call = (input: { put?: never; fail?: typeof fail }, key: string) =>
+    world.finish(orbit.me.call(setCache, input, { press: orbit.press(), key }));
+  await assert.rejects(call({ put, fail }, "mixed"), { code: "invalid" });
+  assert.equal([...orbit.me.all(cardCache)].length, 0);
+  await call({ put }, "once");
+  await assert.rejects(call({ fail }, "once"), { code: "reused" });
+  await world.finish(orbit.close());
+  const reopened = await open();
+  t.after(async () => { await world.finish(reopened.close()); });
+  await world.finish(reopened.me.call(statusCard, {}));
+  assert.equal([...reopened.me.all(cardCache)][0]?.refId, entry.refId);
+});
+
+for (const edition of ["team", "personal"] as const) test(`card.take-over reads the ${edition} cache once, never overwrites a newer card, and imports no private repository`, { tags: ["card.cache", "card.offline"] }, async t => {
+  const world = new World();
+  const device = new Device(world, [cardDef], "ada");
+  const saved = edition === "team" ? fixtures.legacyTeamCache : fixtures.legacyPersonalCache;
+  const orbit = await world.finish(Orbit.open(device.host(), [cardDef], {
+    workspace: { kind: "solo", name: "" }, person: "ada",
+    services: [offer(oldDevice, {
+      edition, login: null, ids: [], entries: () => ({}), list: async () => [],
+      async file(plugin, path) {
+        assert.equal(plugin + "/" + path, "orbit-tweet-card/cache.json");
+        return JSON.stringify(saved);
+      },
+    })],
+  }));
+  t.after(async () => { await world.finish(orbit.close()); });
+  const take = () => world.finish(orbit.me.call(cardModule.operations.takeOver, {}));
+  assert.equal((await take()).out.taken, convertLegacyCache(saved).entries.length);
+  assert.equal((await take()).out.taken, 0);
+  const kept = [...orbit.me.all(cardCache)];
+  assert.ok(!kept.some(row => row.url.toLowerCase().includes("secret/private")));
+  const web = kept.find(row => row.url === "https://example.com/doc")!;
+  assert.ok(web);
+  if (edition === "team") assert.equal((web.heights as Record<string, number>)["480"], 180);
+  const doc = await world.finish(orbit.me.call(getCard, { url: web.url, titled: true }));
+  assert.equal(doc.out.state, "ok");
+});
 
 test("Team v3 legacy cache converts web, X, public GitHub entries and heights while dropping unverified GitHub entries", { tags: ["card.cache", "card.github", "card.web", "card.x-post"] }, () => {
   const res = convertLegacyCache(fixtures.legacyTeamCache);
@@ -45,6 +95,10 @@ test("Team v3 legacy cache converts web, X, public GitHub entries and heights wh
   assert.equal(xd.picture, "https://pbs.twimg.com/1.jpg");
   assert.equal(xd.author, "@Ada");
   assert.equal(xd.date, "2024-02-12");
+  assert.equal(xd.replies, 7);
+  assert.equal(xd.likes, 14);
+  assert.ok(xd.quote && "kind" in xd.quote);
+  assert.equal(xd.quote.author, "@Sam");
 
   const issue = byId.get("github:issue:book/test#7");
   assert.ok(issue);
@@ -153,7 +207,7 @@ test("merging Team and Personal legacy caches keeps newer or richer entries, ign
   const o1 = await open();
   await world.finish(o1.caughtUp());
   for (const entry of merged.entries) {
-    await world.finish(o1.me.call(setCache, { put: entry as never }));
+    await world.finish(o1.me.call(setCache, { put: entry as never }, { press: o1.press() }));
   }
   assert.equal([...o1.me.all(cardCache)].length, 4);
   await world.finish(o1.close());

@@ -34,7 +34,7 @@ const clampTime = (v: unknown): number => {
   return Math.min(MAX_TIME, Math.max(0, Math.floor(v)));
 };
 
-function normalizeX(raw: any, fallbackUrl: string): XCardData | null {
+function normalizeX(raw: any, fallbackUrl: string, quoted = false): XCardData | null {
   if (!/^\d{1,20}$/.test(String(raw.id ?? ""))) return null;
   const u = raw.user ?? raw.poster ?? {};
   const handle = cleanHandle(u.handle);
@@ -79,7 +79,8 @@ function normalizeX(raw: any, fallbackUrl: string): XCardData | null {
       media,
       card: raw.card ?? null,
       article: raw.article ?? null,
-      quote: raw.quote ?? null,
+      quote: quoted || !raw.quote ? null : raw.quote.unavailable ? { unavailable: true }
+        : normalizeX(raw.quote, `https://x.com/i/status/${raw.quote.id}`, true),
       communityNote: raw.communityNote ?? null,
       note: Boolean(raw.note),
       sensitive: Boolean(raw.sensitive),
@@ -174,9 +175,10 @@ export function convertLegacyCaches(sources: readonly unknown[]): ConvertedLegac
       const rawHeights = raw.heights && typeof raw.heights === "object" && !Array.isArray(raw.heights) ? raw.heights : {};
       for (const [k, h] of Object.entries<unknown>(rawHeights)) {
         if (typeof h !== "number" || !Number.isFinite(h) || h <= 0 || heights.size >= 500) continue;
-        const m = /^web:(.+):(\d{2,4})$/.exec(k);
-        const mapped = m ? resolveCard(m[1]!, true) : null;
-        const hk = mapped ? `${mapped.id}:${m![2]}` : k;
+        const width = /[|:](\d{2,4})$/.exec(k);
+        const id = width ? k.slice(0, width.index) : k;
+        const mapped = id.startsWith("web:") ? resolveCard(id.slice(4), true) : null;
+        const hk = `${mapped?.id ?? id}:${width?.[1] ?? "default"}`;
         if (!heights.has(hk)) heights.set(hk, Math.round(h));
       }
     } else if (raw.schema === 1 && Array.isArray(raw.entries)) {

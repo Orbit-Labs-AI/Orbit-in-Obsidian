@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import { Refusal } from "../../../src/kernel/index.ts";
 import {
@@ -22,6 +23,13 @@ const jsonRes = (body: unknown, status = 200, headers: Record<string, string> = 
   body: enc(JSON.stringify(body)),
 });
 const plain = (segments: readonly XSegment[]) => segments.map(s => s.href ? `[${s.text}](${s.href})` : s.text).join("");
+
+test("a long flag in a page tag cannot stall card metadata parsing", { tags: ["card.web", "card.safe-fetch"] }, () => {
+  const html = `<meta ${"z".repeat(65_000)} property="og:title" content="Still here">`;
+  const start = performance.now();
+  assert.equal(parseWebHead(html, "https://news.example/item").title, "Still here");
+  assert.ok(performance.now() - start < 500, "attribute matching must not retry each suffix");
+});
 
 test("X post normalization keeps emoji, entities, replies, polls, quotes, videos, articles, community notes and sanitizes hostile text", { tags: ["card.x-post", "card.x-article"] }, () => {
   assert.equal(syndicationToken("2061747648764530968"), "4zx65ymnem5");

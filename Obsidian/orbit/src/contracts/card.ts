@@ -1,6 +1,7 @@
 import {
-  collection, command, contract, dialog, flag, json, key, list, maybe, one, operation, orNull, point, setting, settingsPart, shape, text, way, whole, writes, type Json,
+  collection, command, contract, dialog, flag, give, json, key, list, maybe, one, operation, orNull, point, setting, settingsPart, shape, text, way, whole, writes, type Json,
 } from "../kernel/index.ts";
+import { deviceTakers, oldDevice, taken } from "./transfer.ts";
 import { clipboard, web } from "./services.ts";
 
 export type CardProviderId = "x" | "github" | "web";
@@ -330,8 +331,16 @@ export const fetchCard = operation({
   input: cardInput, output: cardOutput, refuses: { "not-in-note": notInNote }, example: { input: { url: "https://example.com/guide", titled: true, path: "Reading/Links.md" } },
   says: ({ url }, language) => (language === "zh" ? `联网加载链接卡片：${url}` : `Fetch link card online: ${url}`),
 });
+export const takeOver = operation({
+  id: "card.take-over", feature: "card.cache", does: "reach", agent: "asks", uses: [oldDevice],
+  name: { zh: "接管旧版链接卡片", en: "Import saved link cards" },
+  what: { zh: "从这台设备的旧版缓存中读取链接卡片，不覆盖更新的内容。", en: "Read link cards from the previous cache on this device without replacing newer cards." },
+  input: shape({}), output: taken,
+  says: (_, language) => language === "zh" ? "接管旧版链接卡片" : "Import saved link cards",
+});
+
 export const setCache = operation({
-  id: "card.set-cache", feature: "card.cache", does: "write", silent: true, agent: "may",
+  id: "card.set-cache", feature: "card.cache", does: "write", silent: true, agent: "never",
   name: { zh: "保存链接卡片缓存", en: "Save link card cache entry" },
   what: { zh: "把可缓存的链接卡片或失败退避记录写入本机缓存。", en: "Write a cacheable link card or failure backoff entry to device cache." },
   input: shape({
@@ -345,7 +354,7 @@ export const statusCard = operation({
   name: { zh: "链接卡片缓存状态", en: "Link card cache status" },
   what: { zh: "读取这台设备当前缓存的卡片数量、高度记录数与联网状态。", en: "Read cached card count, stored height count and online state on this device." },
   input: shape({}), example: { input: {} },
-  output: shape({ cached: whole(0, 10_000), heights: whole(0, 10_000), online: flag(), inFlight: whole(0, 1_000), message: maybe(text(300)) }),
+  output: shape({ cached: whole(0, 10_000), heights: whole(0, 500_000), online: flag(), inFlight: whole(0, 1_000), message: maybe(text(300)) }),
 });
 const cardNote = text(1_100, { zh: "哪篇笔记：在仓库中的路径或持久编号（file:…）", en: "The note: its path in the vault or its lasting key (file:…)" });
 const cardLine = whole(1, 1_000_000, { zh: "第几行，从 1 数起", en: "Which line, from 1" });
@@ -449,7 +458,8 @@ export const toggleInMenu = way("menu", updateCard, { ...toggled, at: "editor", 
 export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
-  collections: [cardCache, cardFailures], operations: { deleteCache, fetchCard, getCard, listCards, setCache, statusCard },
+  collections: [cardCache, cardFailures], operations: { copyLink, deleteCache, fetchCard, getCard, listCards, loadCard, refreshCards, setCache, setOnline, statusCard, takeOver },
+  gives: [refreshCommand, onlineCommand, give(deviceTakers, { id: "card.take-over", feature: "card.cache", data: { name: takeOver.name, take: takeOver } })],
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,
