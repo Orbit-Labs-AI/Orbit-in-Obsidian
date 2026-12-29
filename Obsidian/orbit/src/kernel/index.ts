@@ -10,8 +10,8 @@ export type { AnyOperation, AnyProperty, DeclaredSignal, Fence, FenceData, FileC
 export { looking } from "./gate.ts";
 export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Outcome, Plan } from "./gate.ts";
 export { implement, leaving, offer, Orbit } from "./orbit.ts";
-export { agentEntry, runtimeDiagnostics } from "./orbit.ts";
-export type { AgentEntry, ProblemEvent, RuntimeDiagnostics, Context, Explained, Handlers, HandlersOf as Implementation, Item, ModuleState, Offered, Provider, Read, Reach, ServiceCall, SettingConflict, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
+export { agentEntry, kernelErase, runtimeDiagnostics } from "./orbit.ts";
+export type { AgentEntry, ProblemEvent, RuntimeDiagnostics, Context, Explained, Handlers, HandlersOf as Implementation, Item, KernelErase, ModuleState, Offered, Provider, Read, Reach, ServiceCall, SettingConflict, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
 export { agree, deviceSettings, layerAllowed, personSettings, questions, resolveConflict, settingLockAllowed, settings, stopWaiting, switchModule, undo, updateSettings } from "./own.ts";
 export { hasBlockedSharedValue, isDevicePath, isExecutableKey, isSecretKey, scrubSharedObject, type BlockedSharedReason } from "./setting-guard.ts";
 export { sameValue, SettingLoop, type LoopChange, type LoopCommit, type LoopPlan } from "./setting-loop.ts";

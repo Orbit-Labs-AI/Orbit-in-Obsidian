@@ -58,4 +58,37 @@ export const folds: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual(await seen(screen), ["Advanced: how often it looks", "A sentence inside."]);
   } },
+  { name: "seven tabs at 360 px keep the open one in sight and fold the rest behind More", async run({ screen }) {
+    await screen.size(360, 640, true);
+    await screen.run(() => {
+      const { createElement: e, Disclosure, sentence } = orbit;
+      orbit.speak("en");
+      const seven = [
+        ["subtasks", "子任务", "Subtasks", "1/3"],
+        ["alphaino", "AlphainO", "AlphainO", "1"],
+        ["vote", "投票", "Vote", "2/3"],
+        ["comments", "评论", "Comments", "4"],
+        ["relations", "关联", "Relations", "3"],
+        ["history", "历史", "History", ""],
+        ["facts", "信息", "Facts", "2"],
+      ].map(([id, zh, en, count]) => ({
+        id: id!, name: [zh!, en!] as const, ...(count ? { count } : {}), says: [`${zh} ${count}`.trim(), `${en} ${count}`.trim()] as const,
+        draw: () => sentence([`${zh}的内容`, `Inside ${en}`], {}),
+      }));
+      orbit.stand("seven", () => e(Disclosure, { label: ["其余内容", "Everything else"], as: "tabs", place: "proof:seven", open: orbit.state("facts"), folds: seven }), "width:320px;padding:0");
+    });
+    await screen.rest(60);
+    const info = await screen.run(() => {
+      const box = document.querySelector("#seven")!.getBoundingClientRect();
+      const openTab = document.querySelector<HTMLElement>("#seven .orbit-disclosure-tab[data-open]");
+      const more = document.querySelector<HTMLElement>("#seven .orbit-disclosure-more");
+      return {
+        openId: openTab?.dataset["fold"] ?? null,
+        inSight: openTab ? openTab.getBoundingClientRect().right <= box.right + 1 : false,
+        hasMore: Boolean(more),
+        body: document.querySelector<HTMLElement>("#seven .orbit-disclosure-body")?.innerText ?? null,
+      };
+    });
+    assert.deepEqual(info, { openId: "facts", inSight: true, hasMore: true, body: "Inside Facts" });
+  } },
 ];

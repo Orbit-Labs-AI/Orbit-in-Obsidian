@@ -23,7 +23,7 @@ import { vectorMaker } from "./vectors.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 
 const choiceMatches = (find: string) => find.toLowerCase().split(/\s+/).every(part => "local embeddinggemma 2 llama.cpp".includes(part));
-const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
+const catalogueOff = blockedBy("catalogue-off", "暂时无法读取模型目录，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Rec<typeof choices> | undefined): Choice | null => row?.model ? { model: row.model, name: row.name, level: row.level } : null;
 /** A server of the person's own describes its models itself, so nothing has to be listed, and no worker begins, to use one. */
 const unlisted: Catalogue = { revision: 0, providers: [] };

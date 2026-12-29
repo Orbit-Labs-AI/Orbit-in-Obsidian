@@ -1,4 +1,6 @@
-import type { NoteSource, SourceList, SourceState, VersionText } from "../../contracts/history.ts";
+import type { NoteSource, VersionText } from "../../contracts/history.ts";
+import { historyPath } from "./path.ts";
+import { abortError, emptyList, enabledPlugin } from "./shared.ts";
 import type { Moment } from "../../kernel/index.ts";
 
 const STORE = "backups";
@@ -55,10 +57,6 @@ export interface RecoveryNoteSource extends NoteSource {
   dispose(): void;
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
-}
-
 function toMoment(ms: number): Moment {
   return Number.isFinite(ms) && ms >= MIN_MS && ms <= MAX_MS ? new Date(ms).toISOString() : EPOCH;
 }
@@ -104,30 +102,17 @@ function compareDesc(a: { readonly ts: number; readonly order: number }, b: { re
   return b.ts - a.ts || b.order - a.order;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+function isRecoveryDb(value: object): value is RecoveryDb {
+  return "transaction" in value && typeof value.transaction === "function";
 }
 
 export function probeRecoveryPlugin(app: unknown): PluginProbe {
-  const plugins = asRecord(asRecord(app)?.["internalPlugins"]);
-  if (!plugins) return { state: "off" };
-  let recovery: Record<string, unknown> | undefined;
-  if (typeof plugins["getEnabledPluginById"] === "function") {
-    try {
-      recovery = asRecord((plugins["getEnabledPluginById"] as (id: string) => unknown).call(plugins, "file-recovery"));
-    } catch {
-      recovery = undefined;
-    }
-  }
-  if (!recovery) {
-    const entry = asRecord(asRecord(plugins["plugins"])?.["file-recovery"]);
-    if (entry?.["enabled"] === true) recovery = asRecord(entry["instance"]);
-  }
+  const recovery = enabledPlugin(app, "file-recovery");
   if (!recovery) return { state: "off" };
-  const db = asRecord(recovery["db"]);
-  if (!db) return { state: "unreadable" };
-  if (typeof db["transaction"] !== "function") return { state: "not-here" };
-  return { state: "ok", db: db as unknown as RecoveryDb };
+  const db = recovery["db"];
+  if (!db || typeof db !== "object") return { state: "unreadable" };
+  if (!isRecoveryDb(db)) return { state: "not-here" };
+  return { state: "ok", db };
 }
 
 class UnsupportedRecoveryError extends Error {}
@@ -141,24 +126,23 @@ function readIndex(db: RecoveryDb): { readonly store: RecoveryStore; readonly in
   return { store, index };
 }
 
-function emptyList(state: SourceState, mark: string | null = null): SourceList {
-  return { state, versions: [], next: null, mark };
-}
-
 export function recoverySource(app: unknown): RecoveryNoteSource {
+  const cacheKey = (path: string, id: string) => path + "\0" + id;
   const keys = new Map<string, SnapshotMeta>();
   let disposed = false;
 
   function remember(meta: SnapshotMeta): void {
-    keys.delete(meta.id);
-    keys.set(meta.id, meta);
+    const key = cacheKey(meta.path, meta.id);
+    keys.delete(key);
+    keys.set(key, meta);
     if (keys.size > MAX_KEYS) {
       const oldest = keys.keys().next().value;
       if (oldest !== undefined) keys.delete(oldest);
     }
   }
 
-  async function snapshots(db: RecoveryDb, path: string, signal: AbortSignal): Promise<SnapshotMeta[]> {
+  async function snapshots(db: RecoveryDb, path: string, signal: AbortSignal) {
+    let partial = false;
     const { index } = readIndex(db);
     const found: { key: unknown; ts: number; path: string; print: string; large: boolean }[] = [];
     const add = (key: unknown, value: unknown) => {
@@ -172,7 +156,13 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
       while (cursor && !disposed) {
         if (signal.aborted) throw abortError(signal);
         add(cursor.primaryKey, cursor.value);
-        cursor = await cursor.continue();
+        try {
+          cursor = await cursor.continue();
+        } catch (error) {
+          if (signal.aborted || !found.length) throw error;
+          partial = true;
+          break;
+        }
       }
     } else if (typeof index.getAll === "function") {
       const rows = await index.getAll(path);
@@ -193,7 +183,7 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
       return { id: recoveryId(item.ts, order), key: item.key, ts: item.ts, order, path: item.path, print: item.print, large: item.large };
     });
     withIds.sort(compareDesc);
-    return withIds;
+    return { entries: withIds, partial };
   }
 
   return {
@@ -202,20 +192,21 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
     async list(path, ask, signal) {
       if (signal.aborted) throw abortError(signal);
       if (disposed) return emptyList("off");
+      if (!historyPath(path)) return emptyList("empty");
       const found = probeRecoveryPlugin(app);
       if (found.state !== "ok") return emptyList(found.state);
       const limit = Number.isFinite(ask.most) && ask.most >= 1 ? Math.floor(ask.most) : 50;
 
-      let all: SnapshotMeta[];
+      let all: SnapshotMeta[], partial: boolean;
       try {
-        all = await snapshots(found.db, path, signal);
+        ({ entries: all, partial } = await snapshots(found.db, path, signal));
       } catch (error) {
         if (signal.aborted) throw abortError(signal);
         return emptyList(error instanceof UnsupportedRecoveryError ? "not-here" : "unreadable");
       }
       if (signal.aborted) throw abortError(signal);
       for (const item of all) remember(item);
-      const mark = all[0]?.id ?? null;
+      const mark = partial ? null : all[0]?.id ?? null;
       if (!all.length) return emptyList("empty", null);
 
       const afterParsed = ask.after !== null ? parseRecoveryId(ask.after) : null;
@@ -226,7 +217,7 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
       const sinceParsed = ask.since !== null ? parseRecoveryId(ask.since) : null;
 
       return {
-        state: "ready",
+        state: partial ? "partial" : "ready",
         versions: slice.map(item => ({
           id: item.id,
           at: toMoment(item.ts),
@@ -257,17 +248,18 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
       const scannedPaths = new Set<string>();
       for (const item of versions) {
         if (signal.aborted) throw abortError(signal);
-        if (!item.id.startsWith(PREFIX)) {
+        if (!historyPath(item.path) || !item.id.startsWith(PREFIX)) {
           out.set(item.id, { is: "gone" });
           continue;
         }
-        let meta = keys.get(item.id);
+        const key = cacheKey(item.path, item.id);
+        let meta = keys.get(key);
         if (!meta && !scannedPaths.has(item.path)) {
           scannedPaths.add(item.path);
           try {
             const listed = await snapshots(found.db, item.path, signal);
-            for (const entry of listed) remember(entry);
-            meta = keys.get(item.id);
+            for (const entry of listed.entries) remember(entry);
+            meta = keys.get(key);
           } catch (error) {
             if (signal.aborted) throw abortError(signal);
             out.set(item.id, { is: "unreadable" });
@@ -294,7 +286,7 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
               for (const row of rows) {
                 if (row && typeof row === "object") {
                   const candidate = row as Partial<RecoveryRecord>;
-                  if (candidate.ts === meta.ts && typeof candidate.data === "string" && fingerprint(candidate.data) === meta.print) {
+                  if (candidate.path === item.path && candidate.ts === meta.ts && typeof candidate.data === "string" && fingerprint(candidate.data) === meta.print) {
                     record = candidate;
                     break;
                   }
@@ -303,7 +295,7 @@ export function recoverySource(app: unknown): RecoveryNoteSource {
             }
           }
           if (signal.aborted) throw abortError(signal);
-          if (!record || typeof record.data !== "string" || fingerprint(record.data) !== meta.print) {
+          if (!record || record.path !== item.path || record.ts !== meta.ts || typeof record.data !== "string" || fingerprint(record.data) !== meta.print) {
             out.set(item.id, { is: "gone" });
           } else {
             out.set(item.id, normalizeString(record.data));

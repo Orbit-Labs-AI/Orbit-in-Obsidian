@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
 import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Revision, Values } from "./store/record.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Revision, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
@@ -57,7 +57,7 @@ interface Base<I, O, P> {
   readonly example?: { readonly input: I; readonly output?: O };
 }
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true; readonly imports?: true }
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: boolean; readonly imports?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
@@ -161,6 +161,8 @@ export interface Screen {
   readonly stands?: NotePlace;
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
   title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
+  /** A dialog in which a new thing gets its name draws its title itself; null gives the title back. */
+  heading?(draw: (() => unknown) | null): void;
 }
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
@@ -205,6 +207,8 @@ export interface Way {
   readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
+  /** Asked synchronously when a menu opens or a command runs; never cached, and says only whether the line is shown. */
+  readonly fits?: (about: Json | undefined, look: Look) => boolean;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");
@@ -288,13 +292,18 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
-  trash(path: string): Promise<void>;
+  move(from: string, to: string, options?: { readonly links: "stay"; readonly evidence?: string }): Promise<boolean>;
+  trashDestination?(): "vault" | "system" | "gone" | undefined;
+  trash(path: string, review?: {
+    readonly evidence: string;
+    readonly copy: string | null;
+    readonly goes: "vault" | "system" | "gone" | "unknown";
+  }): Promise<void>;
 }
 
 export const files: Service<Files> = service<Files>("files", {
   en: "Vault files are not available on this device.",
-  zh: "当前设备无法访问笔记库文件。",
+  zh: "这台设备无法访问仓库文件。",
 });
 
 export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");

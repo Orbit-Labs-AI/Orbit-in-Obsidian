@@ -64,5 +64,4 @@
 
 - 在 Obsidian 中，保护模块目前仍以 `forbidden` 拒绝对私有文件夹的一切写入，本人或其智能体要求的写入也不例外。
 - 显示框只出现在编辑器中，阅读视图里没有。
-- `docmodel.changed` 用来告诉其他模块笔记中有哪些改动，它会随第一个需要它的模块一起加入。
 - 检查 `test/modules/docmodel/docmodel.app.check.ts` 使用 Obsidian 1.16.2，其中的手机由 Obsidian 模拟；尚未在真实手机上检查。

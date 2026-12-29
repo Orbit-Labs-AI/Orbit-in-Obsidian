@@ -21,9 +21,9 @@ import {
   whole as count,
   writes,
   give,
+  type Revision,
   type Explained,
   type SettingConflict as KernelSettingConflict,
-  type Revision,
   type Sample,
   type Type,
 } from "../kernel/index.ts";
@@ -133,11 +133,11 @@ export const list = <Item = string>(of: SettingType<Item>, max: number): ListTyp
 });
 
 export const places = {
-  general: ["basics", "window"],
+  general: ["basics", "window", "work"],
   features: [],
   sync: ["method", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
-  writing: ["everyday", "comments", "card-look", "card-load", "diagrams", "export"],
+  writing: ["everyday", "comments", "citations", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
   github: ["connection"],

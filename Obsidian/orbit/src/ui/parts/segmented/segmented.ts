@@ -21,7 +21,7 @@ export type Option = {
 export const Segmented = component({
   id: "segmented",
   name: ["分段切换", "Segmented"],
-  purpose: ["几个选项里选一个，全部看得见：在页首横排切换布局，在设置和小纸片里竖排并附说明，要看样子时并排放小图。", "One of a few options, all in sight: in a row to change the layout, in a column with explanations in settings and on slips, side by side as pictures where the look decides."],
+  purpose: ["几个选项里选一个，全部看得见：在页首横排切换布局，在设置和浮卡里竖排并附说明，要看样子时并排放小图。", "One of a few options, all in sight: in a row to change the layout, in a column with explanations in settings and popovers, side by side as pictures where the look decides."],
   props: {
     label: s.words(),
     options: s.own<readonly Option[]>(),

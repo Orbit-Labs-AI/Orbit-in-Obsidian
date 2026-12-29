@@ -440,8 +440,10 @@ test("after an interruption only a saved preview reattaches to the paragraph; ne
     note.unwatch();
     note.picks = [];
     await note.device.close();
+    note.gate.may = no;
     await note.open();
     await note.pass(60_000);
+    note.gate.may = () => ({ yes: true });
     assert.deepEqual(note.rows().map(({ why }) => why), ["interrupted"]);
     assert.deepEqual([...note.orbit.me.all(answers)].map(({ text }) => text), preview ? [TEXT] : []);
     if (preview) assert.deepEqual(boxes(note).map(([, line]) => line), [ASK]);

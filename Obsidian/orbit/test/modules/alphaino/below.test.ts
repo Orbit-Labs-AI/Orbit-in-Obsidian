@@ -169,7 +169,10 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
       picked: () => options.picked?.() ?? null,
       cursor: () => options.cursor?.() ?? null,
       text: async path => notes.panes(path)[0]?.state.doc.toString() ?? notes.files.get(path) ?? null,
-      show: async (path, span, current) => { shown.push({ path, ...(span ? { span } : {}), ...(current ? { current } : {}) }); },
+      show: async (path, place, how) => {
+        const span = place && ("from" in place ? place : place.span), current = typeof how === "function" ? how : how?.current;
+        shown.push({ path, ...span && { span }, ...current && { current } });
+      },
     },
     stay: signal => orbit.stay(orbit.me, signal),
     pressed: () => orbit.press(),

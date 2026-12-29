@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
+
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 - Bringing the remaining features of the Team and Personal plugins into the unified plugin (`Obsidian/orbit/`).
@@ -24,6 +26,10 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 ### Added
 
 - On supported computers, search by meaning offers EmbeddingGemma 2 for local use. You can check the licence and disk space, approve or stop the download, and remove the model.
+
+### Changed
+
+- On wide boards, search now shows only a magnifying glass until you hover over it, click it, or focus it with Tab or `/`. The search box opens without covering the view name or moving the other tools.
 
 ### Fixed
 

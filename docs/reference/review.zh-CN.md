@@ -140,6 +140,55 @@
 }
 ```
 
+### 交付并请人核对 (`review.hand-in`)
+
+Agent 完成工作后调用一次：用一句话总结，列出要看的笔记、任务和决策。笔记会逐篇提交审阅，没能提交的会说明原因；任务和决策只列出，不改变状态。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 本人或智能体；依赖服务 `files` |
+| 所属功能 | `review.agent-notice` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `summary` | `string (<= 200)` | 是 | 一句话总结 |
+| `text` | `string (<= 10000)` | 否 | 详细说明，Markdown |
+| `notes` | `array<string (<= 1000)> (<= 20)` | 否 | — |
+| `tasks` | `array<string> (<= 20)` | 否 | — |
+| `decisions` | `array<string> (<= 20)` | 否 | — |
+| `people` | `array<string (<= 80)> (<= 50)` | 否 | 请哪些成员审阅；Agent 不写就是请它的使用者 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `submitted` | `array<key(review)> (<= 20)` | 是 | — |
+| `skipped` | `array<object> (<= 20)` | 是 | — |
+| `message` | `key(message) \| null` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `empty` | 请写一句总结，并列出要看的内容。 |
+| `unknown-person` | 找不到这位成员，或他已离开团队。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "summary": "The rollout plan is ready",
+    "notes": [
+      "Notes/Plan.md"
+    ]
+  }
+}
+```
+
 ### 查询审阅列表 (`review.list`)
 
 列出正在审阅或已审阅的笔记，默认将等待处理的排在前面。
@@ -156,6 +205,8 @@
 | --- | --- | --- | --- |
 | `states` | `array<enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn> (<= 10)` | 否 | — |
 | `waitingOnly` | `boolean` | 否 | 只列出等待你处理的笔记 |
+| `askedByMe` | `boolean` | 否 | 只列出本轮由我发起的审阅（团队中） |
+| `person` | `string (<= 80)` | 否 | 只列出现在等这位成员处理的审阅（团队中） |
 | `search` | `string (<= 200)` | 否 | 按路径、标题、理由或说明筛选 |
 | `limit` | `integer (1..500)` | 否 | — |
 | `after` | `key(review)` | 否 | 审阅编号（review:…） |
@@ -173,6 +224,52 @@
 {
   "input": {
     "waitingOnly": true
+  }
+}
+```
+
+### 查看审阅时间线 (`review.list-steps`)
+
+按时间列出一篇笔记的审阅经过：发起、答复、笔记的修改，以及其中的评论和回复。看不到的来源会单独说明。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或智能体；依赖服务 `files` |
+| 所属功能 | `review.trajectory` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 否 | 审阅编号（review:…） |
+| `file` | `key(file)` | 否 | 持久文件编号（file:…） |
+| `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `kinds` | `array<enum (12)> (<= 20)` | 否 | — |
+| `limit` | `integer (1..500)` | 否 | — |
+| `before` | `string (<= 400)` | 否 | 更早的：上一页最后一条的 id |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `steps` | `array<object> (<= 500)` | 是 | — |
+| `more` | `boolean` | 是 | — |
+| `missing` | `array<object> (<= 10)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `no-note` | 找不到这篇笔记。 |
+| `no-target` | 请指明哪篇笔记或哪条审阅。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
   }
 }
 ```

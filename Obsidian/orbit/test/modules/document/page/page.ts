@@ -1,6 +1,6 @@
 import { documentModule, newNoteDialog } from "../../../../src/contracts/document.ts";
 import { files, offer, Orbit, type Files } from "../../../../src/kernel/index.ts";
-import { h, Native, openDialog, screens, state } from "../../../../src/ui/index.ts";
+import { h, Native, openDialog, screens, state, type Child } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import { kernel, wear } from "../../detail/page/page.ts";
 
@@ -20,11 +20,11 @@ export async function start() {
       open: unexpected, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(),
     })],
   });
-  const stop = new AbortController();
+  const stop = new AbortController(), heading = state<(() => Child) | null>(null);
   const layer = openDialog(host.home, host.life, {
-    key: newNoteDialog.id, title: ["新建笔记", "New note"], width: "small", start: {},
+    key: newNoteDialog.id, title: ["新建笔记", "New note"], width: "small", start: {}, heading: () => heading.value?.(),
     draw: () => h(Native, { mount(el: HTMLElement) {
-      void orbit.show(newNoteDialog, { el, host, signal: stop.signal, input: { path }, title() {}, close: () => layer?.close("done"), pressed: () => orbit.press() })
+      void orbit.show(newNoteDialog, { el, host, signal: stop.signal, input: { path }, title() {}, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done"), pressed: () => orbit.press() })
         .catch(error => { el.innerText = String(error); });
     } }),
     onClose: () => stop.abort(),

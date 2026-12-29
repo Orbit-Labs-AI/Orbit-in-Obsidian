@@ -96,7 +96,7 @@ export const windows: readonly Proof[] = [
     await screen.type("meins");
     await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
     await screen.rest(60);
-    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen), await screen.run(() => orbit.kept.has("draft:task:C"))], [0, ["放弃了刚才输入的内容。"], false]);
+    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen), await screen.run(() => orbit.kept.has("draft:task:C"))], [0, ["已放弃刚才输入的内容。"], false]);
     await screen.run(() => { (window as unknown as { stored: { value: object } }).stored.value = { text: "theirs" }; });
     await screen.click(await screen.at(".orbit-toast .orbit-button"));
     await screen.rest(60);
@@ -464,7 +464,7 @@ export const windows: readonly Proof[] = [
     await other.type("ppp");
     await screen.run(() => { (window as unknown as { other: Window }).other.close(); });
     await screen.rest(200);
-    assert.deepEqual(await toasts(screen), ["窗口关掉时“任务 P”还没有保存。输入的内容还留着，再打开它就能接着写。"]);
+    assert.deepEqual(await toasts(screen), ["窗口关闭时“任务 P”尚未保存。输入的内容已保留，重新打开即可继续编辑。"]);
   } },
   { name: "in a short dialog Close stands on its own top line and never covers a scrolled action below it", async run({ screen }) {
     await screen.size(360, 360, true);
