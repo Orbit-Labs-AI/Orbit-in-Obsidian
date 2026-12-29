@@ -4,11 +4,17 @@ import type { WorkerChannel } from "../../contracts/services.ts";
 import type { RouteFailureReason } from "../../shared/model/exchange.ts";
 import type { Call, Command, WorkerEvent } from "../../shared/model/session.ts";
 
-const failures: Partial<Record<string, Why>> = {
-  "month-limit": "limit", "used-up": "provider", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model",
-  changed: "changed", consent: "changed", "no-account": "changed", "no-key": "changed",
-} satisfies Partial<Record<RouteFailureReason, Why>>;
-export const whyOf = (code: string): Why => failures[code] ?? "unavailable";
+const failures = {
+  "month-limit": "limit", "used-up": "provider", "rate-limit": "rate-limit", payment: "payment", "answer-full": "cut", longest: "longest",
+  "no-choice": "no-choice", gone: "gone", "unsupported-provider": "gone", level: "level", pictures: "pictures",
+  oversized: "too-large", "too-large": "too-large", "key-refused": "key-refused", "no-key": "changed",
+  "no-account": "changed", "which-account": "account", "not-checked": "account", "no-keychain": "account",
+  "net-off": "net-off", offline: "offline", unreachable: "unreachable", "stream-cut": "stream-cut",
+  refused: "refused", denied: "denied", service: "service", broken: "model",
+  changed: "changed", consent: "changed", stopped: "interrupted", "not-allowed": "unavailable",
+  "not-registered": "unavailable", "not-on-phone": "unavailable", "only-mine": "unavailable", file: "unavailable",
+} satisfies Record<RouteFailureReason, Why>;
+export const whyOf = (code: string): Why => Object.hasOwn(failures, code) ? failures[code as RouteFailureReason] : "unavailable";
 
 export interface Errand {
   readonly open: Extract<Command, { kind: "open" }>;
