@@ -103,7 +103,7 @@ export function changesOf(context: Context, here: Places, vault: Files | undefin
     /** What these operations can say before anything is written, so that nobody is offered what would be refused. */
     refuses({ operation, input, by, via }: Asked): No | null {
       if (operation === carryRules) return by.agent || via !== "automatic" ? byItself : null;
-      if (input === undefined || operation !== updateRule && operation !== deleteRule && operation !== protectPlace) return null;
+      if (typeof (input as { readonly path?: unknown } | undefined)?.path !== "string" || operation !== updateRule && operation !== deleteRule && operation !== protectPlace) return null;
       const at = targetOf((input as { readonly path: string }).path);
       if ("yes" in at) return at;
       const right = here.sets(at.path, at.isFolder, by);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
-import { carryRules, checkAccess, listPlaces, places, protectPlace, setPriority } from "../../../src/contracts/access.ts";
+import { carryRules, checkAccess, deleteRule, listPlaces, places, protectPlace, setPriority, updateRule } from "../../../src/contracts/access.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
 import { contract, implement, operation, shape, text, undo, type Module } from "../../../src/kernel/index.ts";
 import { Home, home } from "./home.ts";
@@ -247,4 +247,13 @@ test("a question says who decides, and the list names every place with a rule on
   const { rows, all, enforced } = await one.finish(one.agent.call(listPlaces, {}));
   assert.deepEqual([rows.map(row => [row.path, row.folder, row.gone, row.agents]), all, enforced], [[["Diary", true, false, "never"]], 1, false]);
   await one.close();
+});
+
+test("probing access operations without a string path reports no guard error", { tags: ["access.check"] }, async t => {
+  const solo = await home(VAULT), team = await home(VAULT, { team: true });
+  t.after(async () => { await solo.close(); await team.close(); });
+  for (const input of [{}, { path: 42 }]) {
+    assert.deepEqual(solo.orbit.me.may(protectPlace, input), { yes: true });
+    for (const op of [updateRule, deleteRule, protectPlace]) assert.deepEqual(team.orbit.me.may(op, input), { yes: true }, op.id);
+  }
 });
