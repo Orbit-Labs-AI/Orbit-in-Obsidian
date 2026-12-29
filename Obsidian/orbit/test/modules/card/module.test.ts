@@ -396,7 +396,7 @@ test("failures and gone are remembered across restarts, failed renewals show kep
   assert.equal(new URL(seenUrls.at(-1)!).searchParams.get("lang"), "zh");
 
   const now = Math.floor(world.now);
-  await world.finish(orbit.me.call(setCache, { put: { refId: "x:99", url: "https://x.com/a/status/99", kind: "x", data: xZh.out.card!, fetched: now, used: now, publicOnly: false, partial: false } }));
+  await world.finish(orbit.me.call(setCache, { put: { refId: "x:99", url: "https://x.com/a/status/99", kind: "x", data: xZh.out.card!, fetched: now, used: now, publicOnly: false, partial: false } }, { press: orbit.press() }));
   await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: false } }));
   assert.equal((await world.finish(orbit.me.call(getCard, { url: "https://x.com/a/status/99", titled: false }))).out.state, "ok");
   assert.equal((await world.finish(orbit.me.call(getCard, { url: "https://x.com/a/status/99", titled: false, force: true }))).out.state, "offline");

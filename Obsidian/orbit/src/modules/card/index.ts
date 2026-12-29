@@ -18,6 +18,8 @@ import {
   type GitHubSource,
   type PathExclusion,
 } from "../../contracts/card.ts";
+import { oldDevice } from "../../contracts/transfer.ts";
+import { convertLegacyCache } from "./legacy.ts";
 import { surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
 import { digest, implement, type Json, type Key, type Point, type Revision, type Speaker } from "../../kernel/index.ts";
 import { findCardLinks, shouldSkipPath } from "./links.ts";
@@ -271,7 +273,7 @@ export default implement(cardModule, context => {
     }
     context.use(webService, turn);
     store.offline = false;
-    const res = await store.load(ref, { force, backing: backingFor(turn) });
+    const res = await store.load(ref, { force, backing: backingFor(context.own) });
     if (res.state === "ok") return okOut(ref.id, res.data, res.stale);
     return {
       state: res.state,
@@ -299,6 +301,33 @@ export default implement(cardModule, context => {
           }];
         });
         return { skipped: false, links };
+      },
+      takeOver: {
+        async run() {
+          const file = await context.use(oldDevice).file("orbit-tweet-card", "cache.json");
+          if (file === null) return { taken: 0, left: [] };
+          let raw: unknown;
+          try {
+            raw = JSON.parse(file);
+          } catch {
+            return { taken: 0, left: [{ what: "orbit-tweet-card/cache.json", why: { zh: "无法读取旧版缓存。", en: "Cannot read the previous cache." } }] };
+          }
+          const { entries, heights } = convertLegacyCache(raw);
+          let taken = 0;
+          const limit = context.setting(cacheLimit);
+          for (const entry of entries.slice(Math.max(0, entries.length - limit))) {
+            const old = context.get(cardCache, cacheKey(entry.refId));
+            if (old && old.fetched >= entry.fetched) continue;
+            const sizes: Record<string, number> = {};
+            for (const [key, value] of heights) {
+              if (key.startsWith(entry.refId + ":")) sizes[key.slice(entry.refId.length + 1)] = value;
+            }
+            await context.own.call(setCache, { put: { ...entry, data: entry.data as unknown as Json, heights: sizes } });
+            taken++;
+          }
+          await trimPersisted(context.own);
+          return { taken, left: [] };
+        },
       },
       setCache(tx, { put, fail }) {
         if (put && cacheable(put.refId, { public: put.publicOnly })) {
