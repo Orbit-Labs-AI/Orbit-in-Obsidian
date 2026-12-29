@@ -8,7 +8,7 @@ import { archiveTask, cancelTask, createTask, deleteTask, finishTask, tasks, typ
 import { contract, implement, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { changedBetween, patchBetween, rebase, startOf, unsupportedIn, viewOf } from "../../../src/modules/board/views.ts"
-import { phoneInboxLine, viewBeside } from "../../../src/modules/board/view/views.ts"
+import { viewActs, viewBeside, viewsLines } from "../../../src/modules/board/view/views.ts"
 import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
@@ -541,22 +541,27 @@ test("saved views and board.list stay responsive on 2,000 tasks", async () => {
   ok(median < 250, `expected board.list median < 250 ms on 2,000 tasks, got ${median.toFixed(1)} ms`)
 })
 
-test("saved-view visibility moves to Page.beside when unchanged and phone waiting inbox moves to Page.more", { tags: ["board.shared-views"] }, async () => {
+test("the title says who sees a saved view while it is unchanged, its menu holds what one can look at, and More what one does with the view", { tags: ["board.shared-views"] }, async () => {
   const from = await desk(Member), { world, me } = from
   const sharedKey = (await world.finish(me.call(createView, { name: "Sprint", view: { layout: "list" }, shared: true }))).out.view
   const ownKey = (await world.finish(me.call(createView, { name: "Mine", view: { layout: "list" }, shared: false }))).out.view
   const { board, close } = await open(from, { start: sharedKey })
+  deepStrictEqual(viewBeside(board), ["已共享", "Shared"])
+  board.set({ search: "sprint" })
   deepStrictEqual(viewBeside(board), ["已共享", "Shared"])
   board.set({ layout: "columns" })
   strictEqual(viewBeside(board), undefined)
   board.opened.select(ownKey)
   await world.run()
   deepStrictEqual(viewBeside(board), ["仅自己", "Only for me"])
-  board.inboxWaiting.value = 3
-  strictEqual(phoneInboxLine(board), null)
-  const phoneBoard = Object.assign(Object.create(Object.getPrototypeOf(board)), board, { phone: { value: true } })
-  const line = phoneInboxLine(phoneBoard)
-  ok(line && line.id === "board.inbox" && line.icon === "inbox")
-  deepStrictEqual(line.label, ["3 项等你处理", "3 wait for you"])
+  const views = viewsLines(board).filter(line => line.section === "open")
+  deepStrictEqual(views.map(line => line.id.replace("board.view.", "")), ["today", "all", "mine", "agents", ownKey, sharedKey])
+  ok(views.every(line => line.icon && line.icon !== "check"), "no line is without its sign")
+  deepStrictEqual(views.filter(line => line.current).map(line => line.id), ["board.view." + ownKey])
+  const acts = () => viewActs(board).map(line => line.id.replace("board.view.", ""))
+  deepStrictEqual(acts(), ["save-as", "rename", "delete"])
+  board.opened.select("today")
+  await world.run()
+  deepStrictEqual(acts(), [])
   close()
 })

@@ -16,33 +16,38 @@ export function apply(at: StandPlace, stay: Stay, edit: Parameters<typeof change
   if (here) return stay.call(updateCard, { ...here, ...edit });
 }
 
+type Edit = Parameters<typeof change.may>[2];
+
+function edit(stay: Stay, at: StandPlace, id: string, order: number, label: Line["label"], icon: string, input: Edit): Line[] {
+  const here = spot(at);
+  return here && change.may(stay, here, input).yes ? [{ id: "card." + id, label, icon, section: "change", order, onPress: () => apply(at, stay, input) }] : [];
+}
+
+/** For a finger and the keyboard; a mouse pulls the edge. */
+export function widths(stay: Stay, at: StandPlace, current: number, minimum: number, ownWidth: number | null): Line[] {
+  const limit = Math.min(4000, Math.floor(at.room.peek())), width = Math.min(current, limit);
+  return [
+    ...width < limit ? edit(stay, at, "wider", 0, ["加宽", "Wider"], "chevrons-left-right", { width: Math.min(width + 80, limit) }) : [],
+    ...width > minimum ? edit(stay, at, "narrower", 1, ["变窄", "Narrower"], "chevrons-right-left", { width: Math.max(width - 80, minimum) }) : [],
+    ...ownWidth !== null ? edit(stay, at, "default", 2, ["恢复默认宽度", "Use default width"], "rotate-ccw", { width: null }) : [],
+  ];
+}
+
 export function actions(
   ui: Screens, stay: Stay, at: StandPlace, current: number, minimum: number,
   ownWidth: number | null, load: (from: From) => unknown,
 ): Line[] {
-  const lines: Line[] = [];
-  const here = spot(at);
-  const edit = (id: string, label: Line["label"], icon: string, input: Parameters<typeof change.may>[2]) => {
-    if (!here) return;
-    const may = change.may(stay, here, input);
-    if (!may.yes) return;
-    lines.push({ id: "card." + id, label, icon, section: "change", order: lines.length, onPress: () => apply(at, stay, input) });
-  };
-  edit("plain", ["改为短链接", "Change to short link"], "link", { as: "link" });
-  lines.push({ id: "card.renew", section: "change", order: 1, label: ["刷新", "Refresh"], icon: "refresh-cw", onPress: load });
+  const here = spot(at), wide = widths(stay, at, current, minimum, ownWidth), lines = edit(stay, at, "plain", 0, ["改为短链接", "Change to short link"], "link", { as: "link" });
+  if (wide.length) lines.push({ id: "card.width", section: "change", order: 1, label: ["宽度", "Width"], icon: "move-horizontal", onPress: menu(wide, { label: ["宽度", "Width"] }) });
+  lines.push({ id: "card.renew", section: "change", order: 2, label: ["刷新", "Refresh"], icon: "refresh-cw", onPress: load });
   if (!stay.setting(fetchOnline)) lines.push({
-    id: "card.always", section: "change", order: 2, label: ["在这台设备上始终加载", "Always load on this device"], icon: "wifi",
+    id: "card.always", section: "change", order: 3, label: ["在这台设备上始终加载", "Always load on this device"], icon: "wifi",
     onPress: from => stay.call(setOnline, { online: true }, { press: ui.pressed(from.event) }),
   });
-  const limit = Math.min(4000, Math.floor(at.room.peek()));
-  const width = Math.min(current, limit);
-  if (width < limit) edit("wider", ["加宽", "Wider"], "chevrons-left-right", { width: Math.min(width + 80, limit) });
-  if (width > minimum) edit("narrower", ["变窄", "Narrower"], "chevrons-right-left", { width: Math.max(width - 80, minimum) });
-  if (ownWidth !== null) edit("default", ["恢复默认宽度", "Use default width"], "rotate-ccw", { width: null });
   const url = at.link.to;
   lines.push({ id: "card.copy", section: "share", label: ["复制网址", "Copy address"], icon: "copy", onPress: from => stay.call(copyLink, { url }, { press: ui.pressed(from.event) }) });
   const href = safeUrl(url);
-  if (href) lines.push({ id: "card.open", section: "share", order: 1, label: ["在浏览器中打开", "Open in browser"], icon: "external-link",
+  if (href) lines.push({ id: "card.open", section: "open", label: ["在浏览器中打开", "Open in browser"], icon: "external-link",
     onPress: from => { from.ground.win.peek().open(href, "_blank", "noopener,noreferrer"); } });
   if (here) lines.push(...ui.lines("card", { ...here }));
   return lines;

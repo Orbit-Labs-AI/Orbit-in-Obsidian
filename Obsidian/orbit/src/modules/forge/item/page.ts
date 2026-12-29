@@ -327,9 +327,19 @@ export function typingTarget(target: EventTarget | null): boolean {
   return !!target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .orbit-composer");
 }
 
+type ReadingHere = { readonly reader: Observer; readonly answer: ReturnType<typeof state<Reading | undefined>> };
+
 export function detail(ctx: Context, session: Session): ItemCode {
   const team = ctx.workspace.kind === "team";
-  const current = new WeakMap<Stay, { reader: Observer; answer: ReturnType<typeof state<Reading | undefined>> }>();
+  const current = new Map<string, readonly ReadingHere[]>();
+  const hereOf = (key: string) => current.get(key)?.at(-1);
+  const hold = (key: string, entry: ReadingHere) => {
+    current.set(key, [...(current.get(key) ?? []), entry]);
+    return () => {
+      const rest = (current.get(key) ?? []).filter(one => one !== entry);
+      if (rest.length) current.set(key, rest); else current.delete(key);
+    };
+  };
   return {
     watch(key, stay, show) {
       const point = address(key);
@@ -366,13 +376,13 @@ export function detail(ctx: Context, session: Session): ItemCode {
           open: [],
         });
       });
-      current.set(stay, { reader, answer });
+      const release = hold(key, { reader, answer });
       reader.start(point);
-      return () => { ac.abort(); current.delete(stay); };
+      return () => { ac.abort(); release(); };
     },
     parts: {
       conversation: { draw(screen, stay) {
-        const point = address((screen.input as { item: string }).item), here = current.get(stay);
+        const key = (screen.input as { item: string }).item, point = address(key), here = hereOf(key);
         if (!point || !here) return;
         mount(screen, stay, surface => {
           visible(surface.life, screen.el, here.reader);
@@ -407,7 +417,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
         });
       } },
       changes: { draw(screen, stay) {
-        const point = address((screen.input as { item: string }).item), here = current.get(stay);
+        const key = (screen.input as { item: string }).item, point = address(key), here = hereOf(key);
         if (!point || !here) return;
         mount(screen, stay, surface => {
           const isVis = state(false);
@@ -427,7 +437,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
         });
       } },
       tasks: { draw(screen, stay) {
-        const key = (screen.input as { item: Key<"github"> }).item, point = address(key), here = current.get(stay);
+        const key = (screen.input as { item: Key<"github"> }).item, point = address(key), here = hereOf(key);
         if (!point || !here) return;
         mount(screen, stay, surface => {
           const draw = related(ctx, surface, key, point);

@@ -14,6 +14,7 @@ interface Access {
 }
 
 const marker = "migration/orbit-ob/1", pages = marker + "/verified-pages";
+const receipt = '{"schema":1}\n';
 const conflict = /^private\/conflicts\/([a-zA-Z0-9_-]+)\.json$/;
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -83,21 +84,40 @@ async function destination(access: Access, target: string) {
 }
 
 export function rootMigration(access: Access) {
+  const sharedReceipt = orbitFolder + marker, privateReceipt = privateFolder + marker;
+  async function receipted(path: string) { return await access.type(path) === "file"; }
+  async function rememberReceipt(relative: string, path: string, confirm: () => void) {
+    if (await receipted(path)) return;
+    if (!await access.create(relative, new TextEncoder().encode(receipt), confirm) && await access.type(path) !== "file") {
+      throw new Error("Orbit could not record the completed migration");
+    }
+  }
   async function previousLog(local: Local, path: string) {
-    if (!path.startsWith("log/") || !logChecksum(path) || (await local.read([marker])).has(marker)) return;
+    if (!path.startsWith("log/") || !logChecksum(path)) return;
+    if ((await local.read([marker])).has(marker) || await receipted(sharedReceipt)) return;
     const source = legacyOrbitFolder + path;
     if (await access.type(source) !== "file") return;
     return decode.decode(await access.read(source));
   }
   async function migrateRoot(local: Local, tell: Tell, confirm: () => void, canCopyPrivate: (target: string) => boolean | Promise<boolean>) {
     const progress = await local.read([marker, pages]);
-    if (progress.has(marker)) return;
+    if (progress.has(marker)) {
+      await rememberReceipt(marker, sharedReceipt, confirm);
+      if (await access.type(orbitFolder + "private") === "folder" && await canCopyPrivate(privateReceipt)) {
+        await rememberReceipt("private/" + marker, privateReceipt, confirm);
+      }
+      return;
+    }
+    const sharedDone = await receipted(sharedReceipt), privateDone = await receipted(privateReceipt);
+    if (sharedDone && privateDone) return;
     const done = progress.get(pages);
     const verified = new Set<string>(Array.isArray(done) ? done : []);
     const collisions: string[] = [], warned: string[] = [], unreadable: string[] = [];
-    let deferred = false, found = false;
+    let deferred = false, sharedFound = false, privateFound = false;
     for await (const path of candidates(access)) {
       confirm();
+      const isPrivate = path.startsWith("private/");
+      if (isPrivate ? privateDone : sharedDone) continue;
       const page = path === "Tasks.md" || path === "README.md";
       if (page && verified.has(path)) continue;
       const source = legacyOrbitFolder + path, target = orbitFolder + path;
@@ -105,7 +125,8 @@ export function rootMigration(access: Access) {
       const bytes = await access.read(source);
       const record = await identified(path, bytes);
       if (!record) continue;
-      found = true;
+      if (isPrivate) privateFound = true;
+      else sharedFound = true;
       if (record === "unreadable") { unreadable.push(path); continue; }
       if (record === "partial") warned.push(path);
       let type = await destination(access, target);
@@ -118,7 +139,7 @@ export function rootMigration(access: Access) {
         collisions.push(path);
       } else if (page) verified.add(path);
     }
-    if (!found && !progress.has(pages)) return;
+    if (!sharedFound && !privateFound && !progress.has(pages)) return;
     confirm();
     if (collisions.length) {
       const first = collisions[0]!;
@@ -139,6 +160,12 @@ export function rootMigration(access: Access) {
       en: `Private files remain in ${legacyPrivateFolder}. Check that Git and shared sync exclude both private folders, then reload Orbit on a computer to retry.`,
       zh: `私密文件仍在 ${legacyPrivateFolder}。请确认 Git 和共享同步都排除了新旧两个私密文件夹，再在电脑上重新加载 Orbit 重试。`,
     });
+    const sharedUnreadable = unreadable.some(path => !path.startsWith("private/"));
+    const privateUnreadable = unreadable.some(path => path.startsWith("private/"));
+    if (!sharedDone && sharedFound && !sharedUnreadable) await rememberReceipt(marker, sharedReceipt, confirm);
+    if (!privateDone && privateFound && !deferred && !privateUnreadable && await canCopyPrivate(privateReceipt)) {
+      await rememberReceipt("private/" + marker, privateReceipt, confirm);
+    }
     if (deferred || unreadable.length) {
       await local.write(new Map([[pages, [...verified]]]));
       return;
