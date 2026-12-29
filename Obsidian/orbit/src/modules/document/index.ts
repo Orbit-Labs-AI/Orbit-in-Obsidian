@@ -281,7 +281,7 @@ export default implement(documentModule, context => {
       if (!eye || scope === "unknown") return scope;
       const key = originalAt(path) ?? index.keyOf(path, scope === "private");
       if (key) return eye.get(registeredFiles, key) ? scope : "unknown";
-      return scope === "private" && eye.by.agent ? "unknown" : scope;
+      return scope === "private" && !eye.readPrivate() ? "unknown" : scope;
     },
     keyOf(path, eye = context) {
       if (privacy(path) === "unknown") return undefined;
@@ -541,11 +541,11 @@ export default implement(documentModule, context => {
       },
 
       getFile(input, eye) {
-        const owner = eye.by.person === context.me && !eye.by.agent;
         const answerForKey = (key: FileKey): FileAnswer => {
           const row = index.rowOf(key);
-          if (row && privacy(row.path) === "unknown") return { is: "unknown", key, path: null };
-          const state = index.about(key, eye, vault, owner ? "owner" : "shared");
+          const scope = row && privacy(row.path);
+          if (scope === "unknown") return { is: "unknown", key, path: null };
+          const state = index.about(key, eye, vault, scope === "private" && eye.readPrivate() ? "owner" : "shared");
           if (state.is === "unknown") return { ...state, path: null };
           if (state.is !== "here") return state;
           const { file, ...here } = state;
@@ -559,7 +559,7 @@ export default implement(documentModule, context => {
         if (privacy(clean) === "unknown") return { is: "unknown", key: null, path: clean };
         for (const _ of eye.all(registeredFiles)) break;
         const mine = privacy(clean) === "private";
-        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (owner && mine ? index.keyOf(clean, false) : undefined);
+        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (mine && eye.readPrivate() ? index.keyOf(clean, false) : undefined);
         if (!found) return { is: "unknown", key: null, path: clean };
         const answer = answerForKey(found);
         return answer.is === "unknown" ? { is: "unknown", key: null, path: clean } : answer;

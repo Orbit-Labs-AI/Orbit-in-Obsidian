@@ -49,3 +49,14 @@ test("a shared registration refuses all private paths before asking the vault, i
   }
   assert.deepEqual(probes, []);
 });
+
+test("an unregistered private path is visible and counts as a read in the owner's chat only", { tags: ["document.move-tracking"] }, async t => {
+  const { orbit, world, entry, run, register, path } = await desk(t);
+  for (const own of [false, true]) {
+    const caller = run(own ? "own-chat" : "comment:invite");
+    const eye = orbit.stay(caller, caller.signal);
+    assert.equal(register.privacy(path, eye), own ? "private" : "unknown");
+    assert.equal(entry.drew(caller), own);
+    if (own) await assert.rejects(world.finish(caller.call(ensureFile, { path: "Plan.md" })), { code: "private" });
+  }
+});
