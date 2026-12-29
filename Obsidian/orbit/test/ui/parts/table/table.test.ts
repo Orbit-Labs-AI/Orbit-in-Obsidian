@@ -7,10 +7,8 @@ import { domHost } from "../../dom-host.ts";
 import { entries, type Task } from "../list/examples.ts";
 
 const PLACE = "saved-widths";
-/** What a person left of the columns: the title and the four facts of the fixture, in pixels at the size of text that Obsidian begins with. */
 const SAVED = { "": 320, page: 260, state: 120, who: 180, due: 200 };
 
-/** The widths that the grid gives its columns, in the same pixels. */
 const columns = (root: Element) => {
   const view = root.querySelector<HTMLElement>(".orbit-table-view");
   assert.ok(view, "the grid is shown");
