@@ -176,10 +176,38 @@ const note: Steps = [
     await small("4-answer");
   }],
   ["one press takes the answer back and leaves what was typed elsewhere since", async () => {
-    await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Two", { line: 2, ch: 0 }, { line: 2, ch: "Twelve".length }); });
+    await hand.run(() => {
+      const { editor } = (window as any).app.workspace.activeEditor;
+      editor.focus();
+      editor.setSelection({ line: 2, ch: 0 }, { line: 2, ch: "Twelve".length });
+    });
+    await hand.type("Two");
+    await reads(QUESTION.replace("Twelve", "Two") + "\n\nNine of the twelve boats pay.");
     await hand.press("undo", "Undo the answer");
     await reads(QUESTION.replace("Twelve", "Two"));
     await hand.picture("5-undone");
+  }],
+  ["an untracked change above a final answer gives a reason and leaves both texts", async () => {
+    await hand.run(() => {
+      const { editor } = (window as any).app.workspace.activeEditor;
+      editor.focus();
+      editor.setCursor({ line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length });
+    });
+    await hand.key("Enter", "Enter", 13);
+    await hand.key("Enter", "Enter", 13);
+    await mention("please count again.");
+    await hand.until("Ask again", () => !!document.querySelector(".orbit-note-pick-action"));
+    await hand.clickOn(".orbit-note-pick-action");
+    const again = await next(), before = await written();
+    again.say("Nine pay.");
+    again.end();
+    await reads(before + "\n\nNine pay.");
+    await hand.until("undo is offered", shows, "Undo the answer");
+    await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Four", { line: 2, ch: 0 }, { line: 2, ch: "Two".length }); });
+    await hand.press("undo", "Undo the answer");
+    await hand.until("refusal", shows, "Everything stays as it is");
+    await reads(before.replace("Two", "Four") + "\n\nNine pay.");
+    await hand.picture("6-untracked");
   }],
 ];
 const BOX = ".orbit-dialog .orbit-composer .cm-content";

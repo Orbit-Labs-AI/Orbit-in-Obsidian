@@ -203,9 +203,10 @@ test("a file that takes nothing leaves the request unclear and the answer kept, 
   await desk.pass(40_000);
   assert.deepEqual([pane.text, desk.notes.files.get(NOTE), desk.state(sent)], [DONE, NOW, ["failed", "unclear"]]);
   assert.deepEqual([desk.kept(sent)?.state, desk.kept(sent)?.why, desk.kept(sent)?.text], ["writing", "unclear", TEXT]);
-  await assert.rejects(desk.look(sent), refused("being-written"));
-  await assert.rejects(desk.place(sent, "another"), refused("being-written"));
-  await assert.rejects(desk.soon(desk.orbit.me.call(dropAnswer, { request: sent.ask.request })), refused("being-written"));
+  const view = await desk.look(sent);
+  assert.deepEqual([view.text, view.seen], [TEXT, null]);
+  await assert.rejects(desk.place(sent, "another"), refused("uncertain"));
+  await assert.rejects(desk.soon(desk.orbit.me.call(dropAnswer, { request: sent.ask.request })), refused("uncertain"));
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
 
@@ -247,7 +248,7 @@ test("after a crash in the write and an edit since, nobody claims to know: nothi
     await desk.pass();
     if (written) {
       assert.equal(desk.became(sent)?.why, "unclear");
-      await assert.rejects(desk.look(sent), refused("being-written"));
+      assert.equal((await desk.look(sent)).seen, null);
     } else await desk.place(sent, (await desk.look(sent)).seen!);
     assert.equal(desk.count(), 1, moment);
   }
@@ -271,7 +272,7 @@ test("one press takes the answer back out of the note and leaves what was typed 
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
 
-for (const tracked of [true, false]) test(`an edit above the question leaves Undo at the very end of the note (tracked: ${tracked})`, { tags: ["agent.answer-in-note"] }, async () => {
+for (const tracked of [true, false]) test(`Undo at the end of a changed note requires continuity (tracked: ${tracked})`, { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open(), before = "# Delta\n\nTwelve boats.\n\n" + LINE;
   desk.notes.files.set(NOTE, before);
   if (tracked) desk.notes.open(NOTE);
@@ -281,8 +282,14 @@ for (const tracked of [true, false]) test(`an edit above the question leaves Und
   assert.ok(undo);
   if (tracked) desk.type("Twelve boats.", "Two boats.");
   else desk.notes.files.set(NOTE, desk.text.replace("Twelve boats.", "Two boats."));
-  await desk.soon(undo(desk.orbit.press()));
-  assert.equal(desk.text, before.replace("Twelve boats.", "Two boats."));
+  if (tracked) {
+    await desk.soon(undo(desk.orbit.press()));
+    assert.equal(desk.text, before.replace("Twelve boats.", "Two boats."));
+  } else {
+    const changed = desk.text;
+    await assert.rejects(desk.soon(undo(desk.orbit.press())), refused("changed"));
+    assert.equal(desk.text, changed);
+  }
 });
 
 test("an answer that somebody has worked on since stays: a press is refused in words, and Undo is offered no more", { tags: ["agent.answer-in-note"] }, async () => {

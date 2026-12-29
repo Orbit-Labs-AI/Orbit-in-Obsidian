@@ -1,5 +1,5 @@
 import {
-  collection, either, flag, give, key, list, maybe, one, operation, orNull, point, shape, text, writes, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Words,
+  collection, either, flag, give, key, list, maybe, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Words,
 } from "../kernel/index.ts";
 import type { Handoff, Why } from "./agent.ts";
 import type { ContextPacket } from "./context.ts";
@@ -20,6 +20,7 @@ export const placement = either(
     was: orNull(passage),
     version: orNull(text(80)),
     parts: list(shape({ at: text(2_000), text: passage }), 200),
+    prior: maybe(whole(0, 200_000)),
   }),
 );
 export type Placement = Of<typeof placement>;
@@ -40,7 +41,7 @@ export const keptWhys = {
 export type KeptWhy = keyof typeof keptWhys;
 export const drawsOnPrivate: Words = { zh: "回答用到了私密内容，写入后别人可能看到", en: "It draws on something private, and others may be able to read it there" };
 
-const states = {
+export const answerStates = {
   writing: { zh: "正在写入", en: "Being written" },
   undoing: { zh: "正在撤销", en: "Being taken back" },
   kept: { zh: "已保留", en: "Kept" },
@@ -50,9 +51,9 @@ const states = {
 } as const;
 const says = shape({ zh: text(4_000), en: text(4_000) });
 const author = shape({ id: text(200), model: orNull(text(400)), session: orNull(text(200)) });
-const inverse = either(shape({ act: text(400), plan: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200), original: list(passage, 200) }));
+const inverse = either(shape({ act: text(400), plan: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200), original: maybe(list(passage, 200)) }));
 export type Inverse = Of<typeof inverse>;
-const content = { inverse: maybe(orNull(inverse)), text: text(LONGEST), whole: flag(), state: one(states), agent: author, session: text(80), drew: flag() };
+const content = { inverse: maybe(orNull(inverse)), text: text(LONGEST), whole: flag(), state: one(answerStates), agent: author, session: text(80), drew: flag() };
 
 export const answers = collection({
   id: "agent.answers",
@@ -74,10 +75,12 @@ export type KeptAnswer = Rec<typeof answers>;
 export const answerRefusals = {
   "no-answer": { zh: "这个回答已经写入，或已不在这台设备上", en: "This answer is in its place already, or no longer on this device" },
   "being-written": { zh: "这个回答正在写入", en: "This answer is being written" },
+  "being-undone": { zh: "这个回答正在撤销", en: "This answer is being taken back" },
+  "undo-uncertain": { zh: "还不能确认是否已撤销，请先查看原处。你可以复制回答", en: "The removal isn’t confirmed. Check the original place or copy the answer." },
   moved: { zh: "你看过之后原文或回答又有变化，请看过现在的内容再决定", en: "The passage or the answer has changed since you looked; look at what stands there now and decide again" },
   "no-place": { zh: "找不到可以写入的位置；你可以复制这段回答", en: "There is no certain place for it; you can copy the answer" },
   unplaced: { zh: "没有写入，回答仍为你保留", en: "It was not written; the answer is still kept for you" },
-  uncertain: { zh: "无法确定是否已经写入，请先查看原处", en: "It can’t be told whether it was written; look at the place first" },
+  uncertain: { zh: "还不能确认回答是否已写入，请先查看原处。你可以复制回答", en: "The save isn’t confirmed. Check the original place or copy the answer." },
   "not-allowed": { zh: "只有 Orbit 自己可以这样记录", en: "Only Orbit itself records this" },
 } as const satisfies Record<string, Words>;
 
@@ -128,7 +131,7 @@ export const dropAnswer = operation({
   what: { zh: "从这台设备上删去没有写入的回答，只记下它已丢弃。", en: "Takes an answer that was not written off this device; only that it was thrown away stays." },
   input: shape({ request }),
   writes: [writes(answers, { fields: ["text", "state", "why", "to", "says", "press"] })],
-  refuses: { "no-answer": answerRefusals["no-answer"], "being-written": answerRefusals["being-written"] },
+  refuses: answerRefusals,
 });
 
 export const keepAnswer = operation({

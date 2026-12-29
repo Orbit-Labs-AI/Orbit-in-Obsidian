@@ -1,11 +1,11 @@
 import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
-import { answers, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
+import { answerRefusals, answers, answerStates, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, type Child, type From, type Host, type Life, type Surface, type Words,
+  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
 } from "../../ui/index.ts";
 import { compare, drawPieces, type Compared } from "./compare.ts";
 
@@ -18,8 +18,8 @@ const words = {
   about: ["AlphainO 的请求", "Request to AlphainO"],
   stop: ["停止", "Stop"],
   undo: ["撤销回答", "Undo the answer"],
-  writing: ["还不能确认回答是否已写入", "It is not yet clear whether the answer was saved"],
-  undoing: ["还不能确认回答是否已撤销", "It is not yet clear whether the answer was taken back"],
+  copy: ["复制回答", "Copy the answer"],
+  copied: ["回答已复制", "Answer copied"],
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
@@ -60,7 +60,8 @@ export function pressOf({ how, whole, was, now, over, seen }: Pick<Looked, "how"
 export const unreadSays = (replies: number): Words | null => replies === 0 ? null : replies === 1 ? words.unreadOne : fill(words.unread, { n: replies });
 /** What the line at a request says: what became of the answer, and only without that how the run ended. */
 export const lineOf = (is: RequestSeen["state"], answer: { readonly state: KeptAnswer["state"]; readonly why?: KeptAnswer["why"] } | undefined): { readonly mark: "waiting" | typeof MARKS[keyof typeof MARKS]; readonly says: Words } =>
-  answer?.state === "writing" || answer?.state === "undoing" ? { mark: "waiting", says: words[answer.state] }
+  answer?.why === "unclear" ? { mark: "failed", says: both(answerRefusals[answer.state === "undoing" ? "undo-uncertain" : "uncertain"]) }
+  : answer?.state === "writing" || answer?.state === "undoing" ? { mark: "running", says: both(answerStates[answer.state]) }
   : answer?.state === "kept" && answer.why === "asks" ? { mark: "waiting", says: words.asks }
   : answer?.state === "dropped" || answer?.state === "undone" ? { mark: "canceled", says: words[answer.state] }
   : { mark: MARKS[is], says: answer?.state === "placed" && is === "stopped" ? words.partial : both(states[is]) };
@@ -72,7 +73,7 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
 };
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
-function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live }: Surface<any, Stay>): () => Child {
+function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
   const { on, done, end } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const ids = derived(() => found.value.map(({ request }) => request).join(" "));
@@ -128,8 +129,9 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     own.own(answering.follow(request, whole => { latest = whole ?? latest; void draw(); }));
   } });
 
-  const keptPart = ({ request, text, whole, $: { revision } }: KeptAnswer): Child[] => {
-    const seen = looks.value.get(request), press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = !!seen?.now && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
+  const keptPart = ({ request, text, whole, state, why, $: { revision } }: KeptAnswer): Child[] => {
+    const settled = state === "kept" && why !== "unclear";
+    const seen = settled ? looks.value.get(request) : undefined, press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = !!seen?.now && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
     return [
       compared && isOther && trouble.value?.request !== request && sentence(words.changed, {}, "side"),
       !!seen?.over && sentence(words.over, { over: nameOf(seen.over) }, "side"),
@@ -145,14 +147,18 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
           reviewed.set(request, press.seen);
           return look(request);
         }) }),
-        h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
+        h(Button, { key: "copy", icon: "copy", label: words.copy, onPress: act(request, async () => {
+          await ground.host.home.win.peek().navigator.clipboard.writeText(text);
+          toast(ground, { key: `copy ${request}`, text: words.copied });
+        }) }),
+        settled && h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
     ];
   };
   const one = (row: RequestSeen): Child[] => {
     const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
     if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
-    const pending = answer?.state === "writing" || answer?.state === "undoing";
+    const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = !pending && (said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     return [
       h(ActionRow, { key: request, label: words.about },
@@ -162,8 +168,8 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
         undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay)) }),
         end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
-      isActive(is) && growing(request),
-      ...waits ? keptPart(waits) : [],
+      isActive(is) && !pending && growing(request),
+      ...answer && (waits || pending) ? keptPart(answer) : [],
     ];
   };
   return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(one);

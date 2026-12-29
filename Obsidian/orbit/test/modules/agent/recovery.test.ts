@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dropAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
-import { filesChanged } from "../../../src/kernel/index.ts";
 import { Desk, refused, SECRET, TEXT } from "./desk.ts";
 import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
-
-const changed = (desk: NoteDesk, is: "changed" | "deleted" = "changed") =>
-  desk.program.context.emit(filesChanged, { files: [{ is, path: NOTE, origin: { is: "other" } }], moved: [] });
 
 for (const undo of [false, true]) for (const crash of [true, false]) test(`an open pane cannot hide a saved ${undo ? "withdrawal" : "answer"} after ${crash ? "a cut" : "one failed receipt"}`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open();
@@ -55,8 +51,9 @@ for (const undo of [false, true]) test(`a later file save settles a pending ${un
   assert.deepEqual([view.text, view.seen], [TEXT, null]);
   await assert.rejects(desk.soon(desk.orbit.me.call(dropAnswer, { request: sent.ask.request })));
   desk.notes.turn = turn;
-  desk.notes.files.set(NOTE, pane.text);
-  changed(desk);
+  if (undo) desk.notes.save(NOTE);
+  else desk.notes.files.set(NOTE, pane.text);
+  assert.equal(desk.notes.files.get(NOTE), pane.text);
   await desk.pass();
   assert.equal(desk.became(sent)?.state, undo ? "undone" : "placed");
   assert.equal(desk.notes.files.get(NOTE), undo ? NOW : DONE);
@@ -72,7 +69,6 @@ for (const action of ["automatic", "place", "undo"]) test(`a note deleted just b
     await write(path, text);
     if (!hit && path.includes("device.agent.answers")) {
       hit = desk.notes.files.delete(NOTE);
-      changed(desk, "deleted");
     }
   };
   if (take) await assert.rejects(desk.soon(take(desk.orbit.press())));
@@ -162,6 +158,17 @@ for (const note of [true, false]) for (const action of ["place-place", "place-dr
     assert.equal(desk.became(sent)?.state, state);
     assert.equal(note ? desk.count() : desk.by(SECRET).length, Number(state === "placed"));
   }
+});
+
+for (const userEvent of ["input.paste", "input.type", "plugin.replace"]) test(`Undo keeps an unrelated ${userEvent} in an open note`, { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  const from = pane.text.indexOf("Nobody");
+  pane.type({ from, to: from + 6, insert: "Somebody" }, { userEvent });
+  assert.ok(undo);
+  await desk.soon(undo(desk.orbit.press()));
+  assert.equal(desk.text, NOW.replace("Nobody", "Somebody"));
 });
 
 const big = Array.from({ length: 260 }, (_, n) => [

@@ -130,15 +130,16 @@ export const growingIn = (pane: Pane): readonly Growing[] => stateOf(pane).field
 export const showGrowing = (pane: Pane, one: Growing) => pane.dispatch({ effects: show.of(one) });
 export const hideGrowing = (pane: Pane, key: string) => { if (growingIn(pane).some(one => one.key === key)) pane.dispatch({ effects: hide.of(key) }); };
 
-const listeners = new Set<(pane: Pane) => void>();
+const listeners = new Set<{ open(pane: Pane): void; close?: (() => void) | undefined }>();
 /** Tells of every editor that begins to show a note, also when it goes from one note to the next; the editor is only being built then. */
-export function onNoteEditor(tell: (pane: Pane) => void): () => void {
-  listeners.add(tell);
-  return () => { listeners.delete(tell); };
+export function onNoteEditor(open: (pane: Pane) => void, close?: () => void): () => void {
+  const listener = { open, close };
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 const arrivals = ViewPlugin.define(view => {
-  for (const tell of [...listeners]) tell(view);
-  return {};
+  for (const listener of [...listeners]) listener.open(view);
+  return { destroy() { for (const listener of [...listeners]) listener.close?.(); } };
 });
 
 /** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
