@@ -110,6 +110,12 @@ const CONTAINER_ROLES = new Set([
   "dialog", "treegrid", "grid", "listbox", "menu", "tablist", "toolbar", "region", "row",
 ]);
 
+const NATIVE_CONTROL_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary"]);
+const WIDGET_ROLES = new Set([
+  "button", "link", "tab", "switch", "checkbox", "radio", "menuitem", "menuitemcheckbox",
+  "menuitemradio", "option", "combobox", "slider", "spinbutton", "textbox", "searchbox", "treeitem",
+]);
+
 const TEXT_INPUT_EXCLUDED = new Set([
   "hidden", "checkbox", "radio", "range", "color", "button", "submit", "reset", "image", "file",
 ]);
@@ -431,6 +437,22 @@ function checkHorizontalSpill(
     isAllowedExpectedOverflow(ctx.rootEl, "x", ctx, overflowRules) ||
     (scrollRoot !== ctx.rootEl && isAllowedExpectedOverflow(scrollRoot, "x", ctx, overflowRules));
 
+  const docEl = ctx.doc.documentElement;
+  const vw = docEl?.clientWidth || ctx.view.innerWidth || Infinity;
+  const docScrollsX = Boolean(docEl && docEl.clientWidth > 0 && docEl.scrollWidth > docEl.clientWidth + tolerancePx);
+  const negMargins = (el: Element, bound: Element): readonly [number, number] => {
+    let negL = 0;
+    let negR = 0;
+    for (let cur: Element | null = el; cur && cur !== bound; cur = cur.parentElement) {
+      const cs = styleOf(cur, ctx);
+      const ml = Number.parseFloat(cs.marginLeft) || 0;
+      const mr = Number.parseFloat(cs.marginRight) || 0;
+      if (ml < 0) negL += -ml;
+      if (mr < 0) negR += -mr;
+    }
+    return [negL, negR];
+  };
+
   const isInvisibleGrabStrip = (el: Element): boolean => {
     if (isControlElement(el) || isSvg(el)) return false;
     if (el.children.length > 0) return false;
@@ -441,22 +463,32 @@ function checkHorizontalSpill(
 
   if (scrollRoot.clientWidth > 0 && scrollRoot.scrollWidth > scrollRoot.clientWidth + tolerancePx && !rootAllowsX) {
     let culprit: Element | null = null;
-    let grabOnly = false;
+    let exemptOnly = false;
     let maxRight = rootInner.right + tolerancePx;
+    const visibleWrapper = !ctx.isDocRoot && !docScrollsX && styleOf(scrollRoot, ctx).overflowX === "visible";
     for (const el of elements) {
       if (el === ctx.rootEl || isHidden(el, ctx)) continue;
       if (hasHorizontalBoundaryBetween(el, ctx.rootEl, ctx)) continue;
       const r = rectOf(el, ctx);
-      if (r.right > maxRight) {
+      if (r.right > rootInner.right + tolerancePx) {
         if (isInvisibleGrabStrip(el)) {
-          grabOnly = true;
+          exemptOnly = true;
           continue;
         }
-        maxRight = r.right;
-        culprit = el;
+        if (visibleWrapper && r.right <= vw + tolerancePx) {
+          const [, negR] = negMargins(el, scrollRoot);
+          if (r.right - rootInner.right <= negR + tolerancePx) {
+            exemptOnly = true;
+            continue;
+          }
+        }
+        if (r.right > maxRight) {
+          maxRight = r.right;
+          culprit = el;
+        }
       }
     }
-    if (culprit || !grabOnly || ctx.isDocRoot) {
+    if (culprit || !exemptOnly || ctx.isDocRoot) {
       const refRoot = nodeRefOf(scrollRoot, ctx.rootEl, ctx);
       const overflowPx = round1(scrollRoot.scrollWidth - scrollRoot.clientWidth);
       const base: Finding = {
@@ -491,27 +523,21 @@ function checkHorizontalSpill(
       });
     }
   }
-
-  const vw = ctx.doc.documentElement?.clientWidth || ctx.view.innerWidth || Infinity;
-  const negMargins = (el: Element, bound: Element): readonly [number, number] => {
-    let negL = 0;
-    let negR = 0;
-    for (let cur: Element | null = el; cur && cur !== bound; cur = cur.parentElement) {
-      const cs = styleOf(cur, ctx);
-      const ml = Number.parseFloat(cs.marginLeft) || 0;
-      const mr = Number.parseFloat(cs.marginRight) || 0;
-      if (ml < 0) negL += -ml;
-      if (mr < 0) negR += -mr;
-    }
-    return [negL, negR];
+  const rotateOverhang = (el: Element, r: Bounds): number => {
+    if (isControlElement(el) || (el.textContent ?? "").trim().length > 0) return 0;
+    const cs = styleOf(el, ctx);
+    if (!cs.transform || cs.transform === "none") return 0;
+    const ow = (el as Element & { readonly offsetWidth?: number }).offsetWidth ?? 0;
+    return ow > 0 && r.width > ow ? (r.width - ow) / 2 : 0;
   };
   const spillBeyond = (el: Element, r: Bounds, bound: Element, b: Bounds): number => {
     const rawR = r.right - b.right;
     const rawL = r.right > b.left ? b.left - r.left : 0;
     if (rawR <= tolerancePx && rawL <= tolerancePx) return 0;
     const [negL, negR] = negMargins(el, bound);
-    const overR = rawR > tolerancePx && r.right <= vw + tolerancePx ? Math.max(0, rawR - negR) : rawR;
-    const overL = rawL > tolerancePx && r.left >= -tolerancePx ? Math.max(0, rawL - negL) : rawL;
+    const rot = rotateOverhang(el, r);
+    const overR = rawR > tolerancePx && r.right <= vw + tolerancePx ? Math.max(0, rawR - negR - rot) : rawR;
+    const overL = rawL > tolerancePx && r.left >= -tolerancePx ? Math.max(0, rawL - negL - rot) : rawL;
     return Math.max(overR, overL);
   };
 
@@ -786,6 +812,7 @@ function checkSmallTargets(
     const tag = el.localName || el.tagName.toLowerCase();
     const role = el.getAttribute("role")?.toLowerCase();
     if ((tag === "a" || role === "note") && cs.display === "inline") continue;
+    if (!NATIVE_CONTROL_TAGS.has(tag) && (!role || !WIDGET_ROLES.has(role)) && cs.cursor !== "pointer") continue;
     if (tag === "input") {
       const type = ((el as HTMLInputElement).type || "").toLowerCase();
       const label = type === "checkbox" || type === "radio" ? associatedLabel(el, ctx) : safeClosest(el, "label");

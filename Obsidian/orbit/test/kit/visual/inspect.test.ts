@@ -1683,3 +1683,99 @@ test("sweep false-alarm refinements: clip-path inset, negative optical margin, r
   const withoutReveal = runInspect(root, { mode: "touch", checks: ["unreachable-clipping"] });
   assert.deepEqual(withoutReveal.map(f => f.code), ["truncated-without-reveal"]);
 });
+
+test("same-background borderless boxes and optical negative right margins inside non-scrolling wrappers stay silent", () => {
+  const doc = new FakeDocument(420, 640, true);
+  const dialog = doc.el({
+    classes: ["orbit-dialog"],
+    rect: { left: 20, top: 20, width: 360, height: 400 },
+    clientWidth: 360,
+    clientHeight: 400,
+    scrollWidth: 370,
+    scrollHeight: 400,
+    style: { backgroundColor: "rgb(255, 255, 255)" },
+  });
+  const sameBgRow = doc.el({
+    classes: ["orbit-list-line"],
+    rect: { left: 40, top: 60, width: 320, height: 44 },
+    style: { backgroundColor: "rgb(255, 255, 255)" },
+  });
+  const stemBtn = doc.el({
+    tag: "button",
+    classes: ["orbit-stem-btn"],
+    rect: { left: 32, top: 60, width: 32, height: 32 },
+  });
+  sameBgRow.append(stemBtn);
+
+  const rightHang = doc.el({
+    classes: ["orbit-toolbar"],
+    rect: { left: 290, top: 120, width: 100, height: 32 },
+    style: { marginRight: "-10px" },
+  });
+  dialog.append(sameBgRow, rightHang);
+  doc.body.append(dialog);
+
+  assert.deepEqual(runInspect(dialog, { checks: ["horizontal-spill"] }), []);
+
+  const borderedCard = doc.el({
+    classes: ["orbit-card"],
+    rect: { left: 40, top: 180, width: 320, height: 44 },
+    style: { backgroundColor: "rgb(255, 255, 255)", borderLeftWidth: "1px", borderLeftStyle: "solid" },
+  });
+  const realSpill = doc.el({
+    tag: "button",
+    classes: ["orbit-spill-btn"],
+    rect: { left: 26, top: 184, width: 40, height: 32 },
+  });
+  borderedCard.append(realSpill);
+  dialog.append(borderedCard);
+
+  const spillFindings = runInspect(dialog, { checks: ["horizontal-spill"] });
+  assert.deepEqual(spillFindings.map(f => f.code), ["element-horizontal-spill"]);
+  assert.ok(spillFindings[0]!.target.selector.includes("orbit-spill-btn"));
+});
+
+test("read-only keyboard-focusable non-pointer rows and rotated decorative swatches stay silent", () => {
+  const doc = new FakeDocument(390, 640, true);
+  const root = doc.el({
+    rect: { left: 20, top: 0, width: 350, height: 400 },
+    clientWidth: 350,
+    clientHeight: 400,
+    scrollWidth: 350,
+    scrollHeight: 400,
+  });
+  const readOnlyRow = doc.el({
+    classes: ["orbit-bar-chart-row"],
+    attrs: { tabindex: "0" },
+    rect: { left: 20, top: 10, width: 350, height: 40 },
+    style: { cursor: "auto" },
+  });
+  const sparkImg = doc.el({
+    tag: "span",
+    classes: ["orbit-trend-chart-spark-plot"],
+    attrs: { role: "img", tabindex: "0" },
+    rect: { left: 20, top: 60, width: 96, height: 26 },
+    style: { cursor: "auto" },
+  });
+  const clickableWord = doc.el({
+    tag: "span",
+    classes: ["orbit-columns-full-word"],
+    attrs: { tabindex: "0" },
+    rect: { left: 20, top: 100, width: 28, height: 44 },
+    style: { cursor: "pointer" },
+  });
+  const diamond = doc.el({
+    tag: "i",
+    classes: ["orbit-trend-chart-swatch"],
+    rect: { left: 18.3, top: 160, width: 11.4, height: 11.4 },
+    style: { transform: "matrix(0.707, 0.707, -0.707, 0.707, 0, 0)" },
+  });
+  Object.defineProperty(diamond, "offsetWidth", { value: 8 });
+  root.append(readOnlyRow, sparkImg, clickableWord, diamond);
+  doc.body.append(root);
+
+  const findings = runInspect(root, { mode: "touch", checks: ["horizontal-spill", "small-target"] });
+  assert.deepEqual(findings.map(f => [f.code, f.target.selector]), [
+    ["target-too-small", "div>span.orbit-columns-full-word"],
+  ]);
+});

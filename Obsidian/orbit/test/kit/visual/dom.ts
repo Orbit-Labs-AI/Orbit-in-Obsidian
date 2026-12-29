@@ -275,13 +275,9 @@ export function isHidden(el: Element, ctx: InspectContext): boolean {
   return hidden;
 }
 
-export function paintsBox(cs: CSSStyleDeclaration): boolean {
-  const bg = cs.backgroundColor;
-  if (bg && bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") {
-    const alphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i.exec(bg);
-    if (!alphaMatch || Number.parseFloat(alphaMatch[1] ?? "1") > 0.05) return true;
-  }
+function hasVisibleBoxEdge(cs: CSSStyleDeclaration): boolean {
   if (cs.boxShadow && cs.boxShadow !== "none") return true;
+  if (cs.backgroundImage && cs.backgroundImage !== "none") return true;
   const sides: readonly [string, string][] = [
     [cs.borderTopWidth, cs.borderTopStyle],
     [cs.borderRightWidth, cs.borderRightStyle],
@@ -289,6 +285,31 @@ export function paintsBox(cs: CSSStyleDeclaration): boolean {
     [cs.borderLeftWidth, cs.borderLeftStyle],
   ];
   return sides.some(([w, s]) => (Number.parseFloat(w) || 0) > 0 && s !== "none" && s !== "hidden");
+}
+
+function hasPaintedBackground(cs: CSSStyleDeclaration): boolean {
+  const bg = cs.backgroundColor;
+  if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return false;
+  const alphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\s*\)/i.exec(bg);
+  if (alphaMatch) return Number.parseFloat(alphaMatch[1] ?? "0") > 0.05;
+  const slash = /\/\s*([0-9.]+)(%?)\s*\)/.exec(bg);
+  if (slash) {
+    const val = Number.parseFloat(slash[1] ?? "0");
+    return (slash[2] === "%" ? val / 100 : val) > 0.05;
+  }
+  return true;
+}
+
+function inheritedBackgroundOf(el: Element, ctx: InspectContext): string | null {
+  for (let cur = el.parentElement; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    const cs = styleOf(cur, ctx);
+    if (hasPaintedBackground(cs)) return cs.backgroundColor;
+  }
+  return null;
+}
+
+export function paintsBox(cs: CSSStyleDeclaration): boolean {
+  return hasPaintedBackground(cs) || hasVisibleBoxEdge(cs);
 }
 
 export function nearestPaintedBox(el: Element, ctx: InspectContext): Element | null {
@@ -299,9 +320,16 @@ export function nearestPaintedBox(el: Element, ctx: InspectContext): Element | n
     if (isSvg(cur)) break;
     const cs = styleOf(cur, ctx);
     if (cs.display === "inline" || cs.display === "contents") continue;
-    if (paintsBox(cs)) {
+    if (hasVisibleBoxEdge(cs)) {
       found = cur;
       break;
+    }
+    if (hasPaintedBackground(cs)) {
+      const behind = inheritedBackgroundOf(cur, ctx);
+      if (behind === null || behind !== cs.backgroundColor) {
+        found = cur;
+        break;
+      }
     }
   }
   ctx.boxCache.set(el, found);
