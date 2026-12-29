@@ -51,6 +51,14 @@ export async function runEditorAppCheck() {
     assert.equal(inspect1.orbit.enabled, true, "orbit plugin must be enabled");
     assert.deepEqual(inspect1.consoleErrors, [], "no console errors after initial load");
 
+    // Wait for boot initialization (including device card log created on first boot) before snapshotting vault files
+    await session.host.eval(async () => {
+      const w = globalThis as unknown as { app: { plugins: { plugins: Record<string, { ready?: Promise<unknown> }> } } };
+      await w.app.plugins.plugins["orbit"]?.ready;
+    });
+    const filesAfterBoot = await listNonConfigFiles(session.vault);
+    assert.ok(filesAfterBoot.includes(SEED_NOTE_PATH), "seed note must still exist after boot");
+
     const phase1 = await session.host.eval(
       async ({ draftKey, draftWords }: { draftKey: readonly string[]; draftWords: string }) => {
         const w = globalThis as unknown as {
@@ -156,7 +164,7 @@ export async function runEditorAppCheck() {
     assert.equal(phase1.status.openFields, 2, "editor.status must report both open fields");
 
     const filesBeforeKill = await listNonConfigFiles(session.vault);
-    assert.deepEqual(filesBeforeKill, [SEED_NOTE_PATH], "no note or synced Orbit file may be created while typing");
+    assert.deepEqual(filesBeforeKill, filesAfterBoot, "no note or synced Orbit file may be created while typing");
     const seedDiskBeforeKill = await session.readVaultFile(SEED_NOTE_PATH);
     assert.equal(seedDiskBeforeKill.sha256, seedDiskBefore.sha256, "seed note must remain byte-identical");
 
@@ -316,9 +324,9 @@ export async function runEditorAppCheck() {
     const filesAfter: string[] = [];
     for (const path of await listNonConfigFiles(session.vault)) {
       const acts = path.startsWith("Orbit/log/") ? ((await session.readVaultFile(path)).text ?? "").trim().split("\n").map(line => JSON.parse(line)).filter(line => "op" in line) : [];
-      if (!acts.length || acts.some(act => act.op !== "layout.save-tab-handoff")) filesAfter.push(path);
+      if (!acts.length || acts.some(act => act.op !== "layout.save-tab-handoff" && !String(act.op).startsWith("identity."))) filesAfter.push(path);
     }
-    assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "beside the note only the list of open tabs may exist after restart and disable");
+    assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "beside the note only boot/tab handoff logs may exist after restart and disable");
     const seedDiskAfter = await session.readVaultFile(SEED_NOTE_PATH);
     assert.equal(seedDiskAfter.sha256, seedDiskBefore.sha256, "seed note must remain untouched throughout");
 

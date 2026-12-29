@@ -44,14 +44,14 @@ node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
 
 | You want to | Read |
 | --- | --- |
-| Use a vault with Orbit | [Guides for members](docs/human/en-US/orbit-collab/index.md) |
-| Look after the vault of a team | [Guide for maintainers](docs/human/en-US/orbit-collab/maintainers.md) |
+| Use Orbit on your own | [Guide for working alone](docs/README.md) |
+| Use Orbit in a team | [Guide for a team](docs/team.md) |
+| Look after the vault of a team | [Guide for maintainers](docs/maintainers.md) |
 | Let an agent work with Orbit | [Bridge reference](docs/agent/orbit-collab/agent-bridge-reference.md) |
 | Report a problem or change the code | [CONTRIBUTING.md](CONTRIBUTING.md); coding agents also [AGENTS.md](AGENTS.md) |
 | Report a security problem | [Private reporting instructions](.github/SECURITY.md) |
 | Take part in a discussion | [Code of conduct](.github/CODE_OF_CONDUCT.md) |
 | Know what is new | [Changelog of the Team edition](Obsidian/orbit-collab-core/CHANGELOG.md) |
-| Find anything else | [All documents](docs/README.md) |
 
 ## License
 

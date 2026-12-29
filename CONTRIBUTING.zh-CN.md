@@ -77,12 +77,22 @@ npm test
 
 ### 改了什么就更新哪一页
 
+统一插件（`Obsidian/orbit/`）：
+
 | 你改动的 | 要更新的 |
 | --- | --- |
-| 成员看到的或能做的：视图、菜单、命令、设置、消息 | 对应主题的[指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#给成员)。指南里的表格列出所有命令和设置 |
-| 只有维护者做的事：团队设置、受保护的文件、插件发布、签名 | [维护者指南](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/zh-CN/orbit-collab/maintainers.md)，以及[团队文件](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/team-files.zh-CN.md)的契约页 |
-| 共享记录、设备之间的规则、错误代码、插件向其他插件提供的内容 | 对应主题的[契约页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#契约) |
-| 谁可以做某件事，或者撤销会收回什么 | [权限](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/rights.zh-CN.md)，以及对应主题的[契约页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.zh-CN.md#契约) |
+| 人看到的或能做的 | [`docs/guide/pages.json`](docs/guide/pages.json) 为该功能写明的小节，中英文同时更新 |
+| 名称、设置、操作或拒绝理由 | 它的声明（`Obsidian/orbit/src/contracts/<module>.ts`），不手工改页面；用 `npm run docs` 更新生成页面 |
+| 模块怎样构建，或者它的边界 | 该模块的 README（`Obsidian/orbit/src/modules/<module>/README.md` 和 `README.zh-CN.md`） |
+
+十插件团队协作版（`orbit-collab`），在这些插件移出仓库前适用：
+
+| 你改动的 | 要更新的 |
+| --- | --- |
+| 成员看到的或能做的：视图、菜单、命令、设置、消息 | 对应主题的[指南](docs/team.zh-CN.md#给成员)。指南里的表格列出所有命令和设置 |
+| 只有维护者做的事：团队设置、受保护的文件、插件发布、签名 | [维护者指南](docs/human/zh-CN/orbit-collab/maintainers.md)，以及[团队文件](docs/agent/orbit-collab/contract/team-files.zh-CN.md)的契约页 |
+| 共享记录、设备之间的规则、错误代码、插件向其他插件提供的内容 | 对应主题的[契约页](docs/maintainers.zh-CN.md#契约) |
+| 谁可以做某件事，或者撤销会收回什么 | [权限](docs/agent/orbit-collab/contract/rights.zh-CN.md)，以及对应主题的[契约页](docs/maintainers.zh-CN.md#契约) |
 | Agent 发送的请求：参数、回答、拒绝的情形 | [桥接参考](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md) |
 | 包、插件、启动、变更和打包怎样配合 | [架构](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/architecture.zh-CN.md) |
 | 界面组件库里的组件 | [界面组件库](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/ui-kit.zh-CN.md) |
@@ -95,7 +105,7 @@ npm test
 
 个人效率版的说明在它自己的 [README](Obsidian/orbit-personal/README.zh-CN.md)、[设计](Obsidian/orbit-personal/docs/design.md)（英文）和[开发指南](Obsidian/orbit-personal/docs/development.md)（英文）里。
 
-在 `Obsidian/orbit/` 中新增或修改功能时，更新 `Obsidian/orbit/src/modules/<module>/features.ts` 中的功能行、`Obsidian/orbit/src/contracts/<module>.ts` 中的契约以及测试标签，然后在仓库根目录运行 `npm run check:registry`。
+在 `Obsidian/orbit/` 中新增或修改功能时，更新 `Obsidian/orbit/src/modules/<module>/features.ts` 中的功能行、`Obsidian/orbit/src/contracts/<module>.ts` 中的契约、`docs/guide/pages.json` 中的归属以及测试标签，然后在仓库根目录运行 `npm run check:registry` 和 `npm run check:docs`。
 
 ## 设计与迭代准则
 
