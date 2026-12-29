@@ -2537,9 +2537,7 @@
             "memory.browse",
             "memory.by-itself",
             "memory.in-item",
-            "memory.lend",
             "memory.look-up",
-            "memory.share",
             "memory.sources",
             "memory.sum-up",
             "memory.write"
@@ -2561,6 +2559,14 @@
             "memory.now"
           ],
           "says": "What happens to what was drawn from it."
+        },
+        {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
         },
         {
           "id": "sort",
