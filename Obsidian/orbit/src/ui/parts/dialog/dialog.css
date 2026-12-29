@@ -46,9 +46,14 @@
     grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-target), 1fr) auto;
     align-items: start;
     column-gap: 12px;
-    padding: 12px 12px 6px 24px;
+    padding: 18px 12px 4px 24px;
     touch-action: none;
+    user-select: none;
     cursor: grab;
+  }
+
+  .orbit-dialog-head:not([data-leads], :has(> .orbit-dialog-tools)) {
+    grid-template-columns: minmax(0, 1fr) 0 auto;
   }
 
   .orbit-dialog-head[data-leads] {
@@ -83,18 +88,22 @@
     font-size: var(--orbit-side);
   }
 
-  .orbit-dialog-path > .orbit-path {
-    flex: 1 1 12em;
-  }
-
   .orbit-dialog-title {
+    /* A title that can be changed is a field of Obsidian, which takes its size from these. */
+    --font-ui-medium: var(--orbit-title);
+    --line-height-normal: 1.3;
     grid-area: title;
     align-self: center;
     outline: none;
-    font-size: var(--orbit-part);
+    font-size: var(--orbit-title);
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 1.3;
     overflow-wrap: anywhere;
+  }
+
+  /* Beside plain words the head stays free, to take the window there; a field has the whole line. */
+  .orbit-dialog-title:has(> .orbit-dialog-words) {
+    justify-self: start;
   }
 
   .orbit-dialog-title > :focus:not(.orbit-text) {
@@ -111,6 +120,10 @@
     display: flex;
     justify-content: flex-end;
     min-inline-size: 0;
+  }
+
+  .orbit-dialog-head .orbit-dialog-controls > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
   }
 
   .orbit-dialog-move > .orbit-unfolding-action {
@@ -130,7 +143,9 @@
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: 6px 24px 20px;
+    scroll-padding-block-end: calc(var(--orbit-target) + 24px);
+    --orbit-foot: 20px;
+    padding: 2px 24px var(--orbit-foot);
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
@@ -153,11 +168,48 @@
     margin-inline: -11px;
   }
 
-  .orbit-dialog-text,
-  .orbit-dialog-aside {
+  .orbit-dialog-text {
     display: grid;
     align-content: start;
-    gap: 10px;
+    gap: 14px;
+  }
+
+  /* What a module draws itself keeps the rhythm of the page around it. */
+  .orbit-dialog-text .orbit-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 14px;
+  }
+
+  .orbit-dialog-text > .orbit-text {
+    margin-block: 6px;
+  }
+
+  /* What one can do now stays in sight below a long text. */
+  .orbit-dialog-text > .orbit-action-row {
+    position: sticky;
+    /* It stands at the edge itself: below it, in the room that the page leaves there, nothing may show through. */
+    inset-block-end: calc(-1 * var(--orbit-foot));
+    z-index: 1;
+    padding-block: 6px;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-dialog-text > .orbit-disclosure {
+    margin-block-start: -6px;
+  }
+
+  @media (hover: hover) {
+    .orbit-dialog-tools,
+    .orbit-dialog-move {
+      transition: opacity var(--orbit-quick);
+    }
+
+    .orbit-dialog-head:not(:hover, :focus-within) > .orbit-dialog-tools,
+    .orbit-dialog-head:not(:hover, :focus-within) .orbit-dialog-move {
+      opacity: 0;
+    }
   }
 
   .orbit-dialog-body[inert] {
@@ -168,28 +220,6 @@
 
   .orbit-dialog[data-page] :is(.orbit-dialog-body, .orbit-dialog-news, .orbit-dialog-foot) {
     padding-inline: 20px;
-  }
-
-  .orbit-dialog-aside {
-    margin-block-start: 20px;
-    font-size: var(--orbit-side);
-  }
-
-  @container orbit (inline-size >= 860px) {
-    .orbit-dialog-body[data-beside] {
-      display: grid;
-      grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(260px, 34%);
-      column-gap: 40px;
-      overflow: hidden;
-      padding-block: 0;
-    }
-
-    .orbit-dialog-body[data-beside] > :is(.orbit-dialog-text, .orbit-dialog-aside) {
-      overflow: auto;
-      overscroll-behavior: contain;
-      margin: 0 -12px;
-      padding: 6px 12px 20px;
-    }
   }
 
   .orbit-dialog[data-short] {
@@ -309,4 +339,12 @@
   .orbit-dialog-edge:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) { bottom: -4px; }
   .orbit-dialog-edge:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) { right: -4px; }
   .orbit-dialog-edge:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) { left: -4px; }
+
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="s"] { inset: auto 20px -24px; block-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="n"] { inset: -24px 8px auto; block-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="e"] { inset: 8px -24px 20px auto; inline-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="w"] { inset: 8px auto 20px -24px; inline-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"]) { block-size: 44px; inline-size: 44px; bottom: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { right: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { left: -24px; }
 }

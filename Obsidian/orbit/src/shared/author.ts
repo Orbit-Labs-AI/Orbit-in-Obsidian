@@ -38,7 +38,6 @@ export interface AuthorContext {
   readonly device?: string | null | undefined;
   readonly identity?: AuthorIdentity | null | undefined;
   readonly nameOf?: ((id: string) => string) | undefined;
-  readonly agentName?: ((stamp: Stamped) => string | null) | undefined;
 }
 
 export interface NamedAuthor {
@@ -147,10 +146,6 @@ const resolveAgentWords = (
       if (remote && !isOpaqueId(remote, [...rawIds, agentId])) return [remote, remote];
     }
   }
-  const triggered = context.agentName?.(stamp)?.trim() ?? "";
-  if (triggered && triggered !== agentId && !isOpaqueId(triggered, [...rawIds, agentId])) {
-    return [triggered, triggered];
-  }
   if (agentId.toLowerCase() === "alphaino") return ["AlphainO", "AlphainO"];
   return AGENT_WORDS;
 };
@@ -235,7 +230,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
         personName = meWords(line.name || here?.called, rawIds);
       } else {
         const clean = line.name.trim();
-        if (!isOpaqueId(clean, [by.person, device, context.me])) {
+        if (!isOpaqueId(clean, [device, context.me])) {
           personName = [clean, clean];
         } else {
           const hosted = hostDisplayName(context.nameOf, by.person, rawIds);
@@ -302,9 +297,21 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   return { kind, name: personName, you, otherDevice };
 }
 
+export function agentLabel(owner: AuthorWords, name: AuthorWords): AuthorWords {
+  const alreadyNamed = (who: string, what: string): boolean => {
+    const prefix = who.trim().normalize("NFKC").toLowerCase();
+    const full = what.trimStart().normalize("NFKC").toLowerCase();
+    return !!prefix && full.startsWith(prefix) && /^\s*(?:['’]s(?:\s|$)|的)/u.test(full.slice(prefix.length));
+  };
+  return [
+    alreadyNamed(owner[0], name[0]) ? name[0] : `${owner[0]}的 ${name[0]}`,
+    alreadyNamed(owner[1], name[1]) ? name[1] : `${owner[1]}’s ${name[1]}`,
+  ];
+}
+
 export function authorLabel(named: NamedAuthor): AuthorWords {
   if (named.kind === "agent" && named.behalf) {
-    return [`${named.behalf[0]}的 ${named.name[0]}`, `${named.behalf[1]}’s ${named.name[1]}`];
+    return agentLabel(named.behalf, named.name);
   }
   return named.name;
 }

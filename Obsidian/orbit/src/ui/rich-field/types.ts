@@ -147,6 +147,7 @@ export interface TextOptions extends WritingOptions {
 }
 
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly external?: boolean;
   readonly text: string;
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
@@ -190,6 +191,12 @@ export interface Asked {
   readonly key: string;
   readonly action: string;
   readonly at: string;
+}
+
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly Picked[];
+  readonly lapsed: readonly Picked[];
 }
 
 export type TriggerFound<T = unknown> =
@@ -258,10 +265,11 @@ export interface Trigger<T = unknown> {
   value?(item: T): string | undefined;
   readonly now?: string;
   chosen?(item: T, choice: Choice<T>): void;
+  going?(now: StripNow): string;
   onPicks?(update: PicksUpdate): void;
   waiting?(query: NotePickQuery): NotePickAction | null | undefined;
   act?(run: NotePickRun): void | Promise<void>;
-  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  strip?(picks: readonly Picked[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: Asked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: Asked, made: string | undefined): void | Promise<void>;
 }

@@ -185,7 +185,10 @@ export class Log {
       if (writer === this.personal) raw = await this.#host.local.read(name);
       raw ??= await this.#host.disk.read(name);
     } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    if (raw === undefined) return "missing file";
+    return raw === undefined ? "missing file" : this.decode(name, raw, true);
+  }
+  async decode(name: string, raw: string, learn = false): Promise<Content> {
+    const writer = this.#writer(name);
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
     const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
@@ -202,7 +205,7 @@ export class Log {
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
         if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
         acts.push(entry);
-        if (seal.sum && this.#markers.has(seal.sum)) {
+        if (learn && seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
           this.origins.add(...splitId(entry.act));
           this.captured.add(seal.sum);
@@ -216,9 +219,13 @@ export class Log {
     return { acts, warning, text };
   }
 
-  #keep(name: string, content: Content | string): void {
+  #report(name: string, content: Content | string): void {
     const warning = typeof content === "string" ? content : content.warning;
     if (warning) this.unread.set(name, warning); else this.unread.delete(name);
+  }
+
+  #keep(name: string, content: Content | string): void {
+    this.#report(name, content);
     if (typeof content === "string") { if (this.files.delete(name)) this.changed.add(name); return; }
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
@@ -242,14 +249,14 @@ export class Log {
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
           const found = await this.#read(name);
           if (found !== "missing file") {
-            if (typeof found === "string") this.unread.set(name, found);
+            this.#report(name, found);
             continue;
           }
         }
         this.files.delete(name);
         this.changed.add(name);
       }
-      for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
+      for (const name of this.unread.keys()) if (!names.has(name) && !this.files.has(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
     for (const name of names) {

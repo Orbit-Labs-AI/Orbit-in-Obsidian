@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { From } from "./press.ts";
-import { derived, state, type Ground, type Live, type State } from "./component.ts";
+import { derived, state, type Child, type Ground, type Live, type State } from "./component.ts";
 import type { Entries, Row } from "./entries.ts";
 import { folding } from "./folds.ts";
 import type { Host } from "./host.ts";
@@ -8,10 +8,14 @@ import { openLayer } from "./layers.ts";
 import type { Life } from "./life.ts";
 import { long, type Long } from "./long.ts";
 import { outline, pathOf, type Line } from "./outline.ts";
-import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";
+import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
+import { toast } from "./parts/toast/toast.ts";
+import { arrowSpot } from "./rowkeys.ts";
+import { rowDrag } from "./rowdrag.ts";
 import { steady } from "./steady.ts";
 import { walk, type Walk } from "./walk.ts";
-import { asWritten } from "./words.ts";
+import { asWritten, fill } from "./words.ts";
 
 export const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 export type RowStay = { current: string | null; top: string | null; focused: boolean };
@@ -34,10 +38,12 @@ export type Rowset = {
   fold(line: Line<Row>): void;
   pick(line: Line<Row>, range: boolean): void;
   actions(line: Line<Row>): void;
+  heading(line: Line<Row>): Child;
   readonly on: { onClick(event: MouseEvent): void; onContextMenu(event: MouseEvent): void; onAuxClick(event: MouseEvent): void; onKeyDown(event: KeyboardEvent): void; onFocusIn(event: FocusEvent): void; onFocusOut(event: FocusEvent): void };
   /** The indices of the rows to draw, and which of them lie outside of the span. */
   drawn(): { readonly index: number; readonly away: number | null }[];
   /** Belongs into `drawn`. */
+  notice(): Child;
   settle(): void;
 };
 
@@ -76,6 +82,31 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
       const { chosen } = props.peek(), line = lineOf(id);
       if (!line) return false;
       if (key?.(event, line)) return true;
+      if (event.key === "F10" && event.shiftKey && choices(line, props.peek()).length) {
+        actions(line);
+        return true;
+      }
+      const { moves, parent } = props.peek();
+      if (moves && line.row !== null && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (event.key === "m" && !event.altKey && moves.onMenu) {
+          moves.onMenu(line.row, event);
+          return true;
+        }
+        if (event.altKey && /^Arrow(Up|Down|Left|Right)$/.test(event.key)) {
+          if (event.key !== "ArrowRight" && moves.beginOrder?.()) return true;
+          const to = arrowSpot(lines.peek(), rows.index(id), event.key, !!parent);
+          if ("refused" in to) toast(ground, { key: id, text: to.refused, tone: "warn" });
+          else {
+            const verdict = moves.means(line.row, to);
+            if ("refused" in verdict) toast(ground, { key: id, text: verdict.refused, tone: "warn" });
+            else {
+              if (to.at === "onto") set(to.id, true);
+              void Promise.resolve(moves.onMove(line.row, to, event)).catch(ground.report);
+            }
+          }
+          return true;
+        }
+      }
       if (event.key === " ") { if (chosen && line.row !== null) pick(line, false); else if (line.row === null) turn(line); return true; }
       if (chosen && event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         from ??= id;
@@ -95,32 +126,45 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
     stay.top = rows.under.peek() ? (lines.peek()[rows.first.peek()]?.id ?? null) : null;
     stay.focused = steps.inside();
   });
+  const choices = (line: Line<Row>, { onAdd, actions }: Given): readonly ToolbarAction[] => {
+    const { group, row } = line;
+    if (!group) return row === null ? [] : actions?.(row) ?? [];
+    const add: ToolbarAction[] = onAdd && group.adds !== false ? [{
+      id: "add", icon: "plus", label: fill(["在“{name}”中新建", "Add to {name}"], { name: group.name }), onPress: () => onAdd(group.id),
+    }] : [];
+    return [...group.actions ?? [], ...add];
+  };
+  let dismiss: (() => void) | undefined;
   const actions = (line: Line<Row>) => {
-    const { actions } = props.peek(), row = rows.element(line.id), all = line.row === null ? [] : actions?.(line.row) ?? [];
+    const row = rows.element(line.id), all = choices(line, props.peek());
     if (!row || !all.length || asked.peek() === line.id) return;
     const id = line.id, one = life.child();
     asked.value = id;
     const layer = openLayer(ground, one, {
-      kind: "popover", anchor: row.querySelector("button.orbit-unfolding-action") ?? row, align: "end", onClose: () => { asked.value = null; one.end(); },
+      kind: "popover", anchor: line.group ? row : row.querySelector("button.orbit-unfolding-action") ?? row, align: "end", onClose: () => { dismiss = undefined; asked.value = null; one.end(); },
       draw: layer => {
         const current = lines.value.find(item => item.id === id);
-        const list = !current || current.row === null ? [] : props.value.actions?.(current.row) ?? [];
-        if (!current || current.row === null || !list.length) { layer.close(); return null; }
+        const list = current ? choices(current, props.value) : [];
+        if (!current || !list.length) { layer.close(); return null; }
         return createElement(Toolbar, {
-          label: asWritten(props.value.name(current.row)), along: "column", edge: "start", words: "shown",
+          label: current.group?.name ?? asWritten(props.value.name(current.row)), along: "column", edge: "start", words: "shown",
           actions: list.map(action => ({
             ...action,
             onPress: (from: From) => {
               layer.close();
-              const latest = lineOf(id), fresh = latest?.row == null ? undefined : props.peek().actions?.(latest.row).find(item => item.id === action.id);
-              if (fresh && !fresh.blocked) return fresh.onPress(from);
+              const latest = lineOf(id), fresh = latest && choices(latest, props.peek()).find(item => item.id === action.id);
+              const at = rows.element(id) ?? row;
+              /** This layer is closed by now: what the action opens belongs to the list and stands at the row. */
+              if (fresh && !fresh.blocked) return fresh.onPress({ ...from, at, life });
             },
           })),
         });
       },
     });
-    if (!layer) { asked.value = null; one.end(); }
+    if (layer) dismiss = () => layer.close();
+    else { asked.value = null; one.end(); }
   };
+  const moving = rowDrag({ ground, life, host, props, rows, lines, lineOf, lid, actions, parts: `${CONTROL}, ${parts}, [data-pick]`, close: () => dismiss?.() });
   const rowAt = (event: Event) => { const target = event.target as Element, row = target.closest<HTMLElement>("[data-id]"), line = row && lineOf(row.dataset.id!); return row && line ? { target, row, line } : null; };
 
   const path = steady(() => {
@@ -130,20 +174,31 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
   life.effect(() => { if (!rows.under.value) news.value = 0; });
   let known: ReadonlySet<string> | null = null, counted: readonly Line<Row>[] | null = null, restored = false;
   return {
-    ground, life, lines, rows, steps, asked, path, news, pick, actions,
+    ground, life, lines, rows, steps, asked, path, news, pick, actions, notice: moving.notice,
+    heading(line) {
+      const list = choices(line, props.value);
+      if (!list.length) return null;
+      return createElement("span", { class: "orbit-stems-tools" },
+        createElement("span", { class: "orbit-stems-direct" }, list.map(action => createElement(UnfoldingAction, {
+          key: action.id, icon: action.icon, label: action.label, words: action.id === "add" ? "icon" : "unfold", onPress: action.onPress,
+        }))),
+        createElement("span", { class: "orbit-stems-menu" }, createElement(UnfoldingAction, {
+          icon: "ellipsis", label: ["更多", "More"], words: "icon", onPress: () => actions(line),
+        })));
+    },
     foldable: derived(() => lines.value.some(line => line.open !== null)),
     fold(line) { turn(line); steps.to(rows.index(line.id)); },
     on: {
       onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut,
       onClick(event) {
         const hit = rowAt(event);
-        if (!hit || event.defaultPrevented || hit.target.closest(parts)) return;
+        if (!hit || moving.carried() || event.defaultPrevented || hit.target.closest(parts)) return;
         if (hit.target.closest("[data-pick]") || event.shiftKey && props.peek().chosen) return pick(hit.line, event.shiftKey);
         const control = hit.target.closest(CONTROL);
         if (control && hit.row.contains(control) || !ground.win.peek().getSelection()?.isCollapsed) return;
         enter(hit.line.id, event.metaKey || event.ctrlKey);
       },
-      onContextMenu(event) { const hit = rowAt(event); if (hit?.line.row != null && props.peek().actions?.(hit.line.row).length) { event.preventDefault(); actions(hit.line); } },
+      onContextMenu(event) { const hit = rowAt(event); if (hit && choices(hit.line, props.peek()).length) { event.preventDefault(); actions(hit.line); } },
       onAuxClick(event) { const hit = rowAt(event); if (event.button === 1 && hit?.line.row != null && !hit.target.closest(CONTROL)) enter(hit.line.id, true); },
     },
     drawn: () => rows.drawn(steps.here()),
@@ -154,6 +209,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
         if (stay.focused) { const at = steps.here(); if (at >= 0) steps.to(at); }
       }
       steps.settle();
+      moving.settle();
       if (counted === lines.peek()) return;
       counted = lines.peek();
       const { id } = props.peek(), now = new Set(counted.flatMap(line => line.kind === "row" ? [id(line.row)] : [])), old = known;

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { isolateHistory } from "@codemirror/commands";
+import { Transaction } from "@codemirror/state";
 import { minimalChanges, type Origin, type PageNow } from "../../../src/platform/pages/index.ts";
 import { MemoryPages } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { random } from "../../shared/markdown/samples.ts";
 
 const path = "Judge.md";
+const worlds = Number(process.env.WORLDS ?? 400), seed = Number(process.env.SEED ?? 1);
 const orbit: Origin = { is: "orbit", by: { person: "ada" }, module: "docmodel" };
 
 function open(raw: string) {
@@ -56,6 +60,22 @@ describe("what a carrier brings through the queue", () => {
     assert.deepEqual(kit.outlived, []);
   });
 
+  it("a crash during installation leaves unsaved words in device storage until a successful save", { tags: ["sync.delivery-status"] }, async () => {
+    const { kit } = open("one\n\ntwo\n");
+    const pane = kit.openPane(path);
+    pane.type(" typed", 3);
+    const kept = () => [...kit.files].filter(([name]) => name.startsWith("device:private/conflicts/")).map(([, raw]) => JSON.parse(raw).ours);
+    await assert.rejects(kit.engine.note(path, sees("one\n\ntwo\n"), utf8("one\n\ntwo remote\n"), {
+      guard: { async beforeWrite() {} },
+      async install() { throw new Error("interrupted"); },
+    }), /interrupted/);
+    assert.deepEqual(kept(), ["one typed\n\ntwo\n"]);
+    assert.equal(kit.readRaw(path), "one\n\ntwo\n");
+    await kit.save(path);
+    assert.equal(kit.readRaw(path), "one typed\n\ntwo\n");
+    assert.deepEqual(kept(), []);
+  });
+
   it("creates only where nothing is, and keeps a byte order mark", async () => {
     const { world, kit } = open("one\n");
     assert.equal(await kit.engine.note(path, sees(null), utf8("two\n")), false);
@@ -103,6 +123,137 @@ describe("judge of the one door into notes", () => {
     pane.type("!", pane.text.indexOf("two") + 3);
     await world.run(world.now + 1000);
     assert.deepEqual(kit.events.filter(e => e.origin.is === "typed" && e.after.includes("ORBIT") && !e.before?.includes("ORBIT")), []);
+  });
+
+  const LINES = "# Boats\n\n- one\n- two\n\nEnd.\n";
+  const LAST = LINES.length;
+  for (const [what, change] of [
+    ["a line before another", { from: LINES.indexOf("- two"), insert: "- ORBIT\n" }],
+    ["a line behind another", { from: LINES.indexOf("\n- two"), insert: "\n- ORBIT" }],
+    ["a paragraph before another", { from: LINES.indexOf("End."), insert: "ORBIT\n\n" }],
+    ["a paragraph behind another", { from: LINES.indexOf("\n\nEnd."), insert: "\n\nORBIT" }],
+    ["a paragraph at the end", { from: LAST, insert: "\nORBIT\n" }],
+    ["a line like the one before it", { from: LINES.indexOf("- two"), insert: "- one\n" }],
+    ["other words in place of a line", { from: LINES.indexOf("- one"), to: LINES.indexOf("- two"), insert: "- one\n- ORBIT\n" }],
+    ["nothing in place of a line", { from: LINES.indexOf("- one"), to: LINES.indexOf("- two"), insert: "" }],
+  ] as const) for (const how of ["cancelled", "refused by the disk"]) for (const when of ["never", "before", "after", "before and after"]) {
+    it(`forgets ${what} when the turn is ${how} and the person types ${when}: undo and redo know the person's steps and no other letter`, async () => {
+      const { kit } = open(LINES);
+      const pane = kit.openPane(path);
+      const other = kit.openPane(path, "second");
+      const stop = new AbortController();
+      const texts = [LINES];
+      const type = (words: string, behind: string) => { pane.type(words, pane.text.indexOf(behind) + behind.length); };
+      pane.type(" of them", pane.text.indexOf("Boats") + 5);
+      texts.push(LINES.replace("Boats", "Boats of them"));
+      kit.beforeProcess = () => {
+        kit.beforeProcess = null;
+        if (when.startsWith("before")) { type("!", "End."); texts.push(texts.at(-1)!.replace("End.", "End.!")); }
+        if (how === "cancelled") stop.abort();
+        else kit.fault = "write";
+      };
+      const turn = kit.service.turn(path, orbit, now => {
+        const changes = { ...change, from: change.from + 8, ...("to" in change && { to: change.to + 8 }) };
+        const write = now.raw.slice(0, changes.from) + changes.insert + now.raw.slice(changes.to ?? changes.from);
+        now.panes.forEach((p, i) => p.dispatch({ changes, annotations: i ? Transaction.addToHistory.of(false) : isolateHistory.of("full") }));
+        return { write, then: saved => saved };
+      }, stop.signal);
+      if (how === "cancelled") assert.equal(await turn, null);
+      else await assert.rejects(turn);
+      assert.equal(pane.text, texts.at(-1));
+      assert.equal(pane.text.slice(0, pane.cursor).split("\n").at(-1), when.startsWith("before") ? "End.!" : "# Boats of them", "the cursor stands where the person typed");
+      assert.equal(other.text, texts[1]);
+      assert.equal(pane.redo(), false, "nothing to redo");
+      if (when.endsWith("after")) { type(" more", "# Boats"); texts.push(texts.at(-1)!.replace("Boats", "Boats more")); }
+      for (const text of texts.slice(0, -1).reverse()) { assert.ok(pane.undo()); assert.equal(pane.text, text); }
+      assert.equal(pane.undo(), false);
+      for (const text of texts.slice(1)) { assert.ok(pane.redo()); assert.equal(pane.text, text); }
+      assert.equal(pane.redo(), false);
+    });
+  }
+
+  it("puts back what it took away behind what was typed there meanwhile, and the cursor stays between them", async () => {
+    const { kit } = open("one\ntwo\n");
+    const pane = kit.openPane(path);
+    const stop = new AbortController();
+    kit.beforeProcess = () => { kit.beforeProcess = null; pane.type("my ", 4); stop.abort(); };
+    assert.equal(await kit.service.turn(path, orbit, now => {
+      for (const p of now.panes) p.dispatch({ changes: { from: 4, to: 8 }, annotations: isolateHistory.of("full") });
+      return { write: "one\n", then: saved => saved };
+    }, stop.signal), null);
+    assert.deepEqual([pane.text.slice(0, pane.cursor), pane.text.slice(pane.cursor)], ["one\nmy ", "two\n"]);
+  });
+
+  it("is forgotten when it is cancelled, whatever it wrote and whatever the person did before, meanwhile and after: every step of undo and redo shows only the person's text", async () => {
+    for (let world = 0; world < worlds; world++) {
+      const next = random(seed + world);
+      const pick = (...from: string[]) => from[next(from.length)]!;
+      const start = Array.from({ length: 2 + next(8) }, () => pick("a", "a", "", "", "- b", "- b", "c d c", "> e")).join("\n") + "\n";
+      const { kit } = open(start);
+      const pane = kit.openPane(path);
+      const stop = new AbortController();
+      const person = () => { for (let i = next(3); i > 0; i--) { const from = next(pane.text.length + 1); pane.replace(from, Math.min(pane.text.length, from + next(4)), pick("", "x", "\n", "yz", "x\n")); } };
+      person();
+      let wrote = "";
+      kit.beforeProcess = () => { kit.beforeProcess = null; person(); stop.abort(); };
+      const out: boolean | null = await kit.service.turn(path, orbit, () => {
+        const { length } = pane.text;
+        const at = Array.from({ length: 1 + next(3) }, () => next(length + 1)).sort((a, b) => a - b).filter((one, i, all) => one !== all[i - 1]);
+        pane.dispatch({ changes: at.map((from, i) => ({ from, to: Math.min(at[i + 1] ?? length, from + next(2) * next(6)), insert: pick("", "X", "X\n", "\nX", "\n\nX", "X\n\n") })), annotations: isolateHistory.of("full") });
+        wrote = pane.text;
+        return { write: wrote, then: saved => saved };
+      }, stop.signal);
+      assert.equal(out, null);
+      person();
+      const last = pane.text;
+      const say = JSON.stringify({ seed: seed + world, start, wrote, last });
+      const steps = [last];
+      while (pane.undo()) steps.push(pane.text);
+      assert.equal(pane.text, start, say);
+      while (pane.redo()) steps.push(pane.text);
+      assert.equal(pane.text, last, say);
+      assert.deepEqual(steps.filter(text => text.includes("X")), [], say);
+    }
+  });
+
+  for (const how of ["cancelled", "refused by the disk"]) it(`waits until a composed character is done before a turn that was ${how} takes its words out, and nothing of them is saved`, async () => {
+    const { world, kit } = open("one\n\ntwo\n");
+    const pane = kit.openPane(path);
+    const stop = new AbortController();
+    kit.beforeProcess = () => {
+      kit.beforeProcess = null;
+      pane.setComposing(true);
+      pane.type("b", pane.text.indexOf("two") + 3);
+      if (how === "cancelled") stop.abort();
+      else kit.fault = "write";
+    };
+    let isOver = false;
+    const turn = kit.service.turn(path, orbit, now => {
+      for (const p of now.panes) p.dispatch({ changes: { from: 0, insert: "ORBIT\n\n" }, annotations: isolateHistory.of("full") });
+      return { write: "ORBIT\n\n" + now.raw, then: saved => saved };
+    }, stop.signal).catch(() => null).finally(() => { isOver = true; });
+    await world.run(world.now + 1000);
+    assert.equal(isOver, false);
+    pane.replace(pane.text.indexOf("twob") + 3, pane.text.indexOf("twob") + 4, "博");
+    pane.setComposing(false);
+    assert.equal(await turn, null);
+    assert.equal(pane.text, "one\n\ntwo博\n");
+    assert.ok(await kit.engine.saveOpen(path));
+    assert.equal(kit.readRaw(path), "one\n\ntwo博\n");
+    while (pane.undo()) assert.ok(!pane.text.includes("ORBIT"));
+    assert.equal(pane.text, "one\n\ntwo\n");
+  });
+
+  it("takes its words out by the texts if an editor was changed and nobody told", async () => {
+    const { kit } = open("one\n\ntwo\n");
+    const pane = kit.openPane(path);
+    const stop = new AbortController();
+    kit.beforeProcess = () => { kit.beforeProcess = null; pane.state = pane.state.update({ changes: { from: pane.text.length, insert: "three\n" } }).state; stop.abort(); };
+    assert.equal(await kit.service.turn(path, orbit, now => {
+      for (const p of now.panes) p.dispatch({ changes: { from: 0, insert: "ORBIT\n\n" } });
+      return { write: "ORBIT\n\n" + now.raw, then: saved => saved };
+    }, stop.signal), null);
+    assert.equal(pane.text, "one\n\ntwo\nthree\n");
   });
 
   it("does not keep the write in the editor when the disk refused and the turn failed", async () => {

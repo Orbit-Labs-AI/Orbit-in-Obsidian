@@ -1,3 +1,4 @@
+import { physicalKeyboard } from "../contracts/ui.ts";
 import { Refusal, type Words } from "../kernel/index.ts";
 
 export interface CustomCssApi {
@@ -5,6 +6,8 @@ export interface CustomCssApi {
   readonly loadedTheme?: string;
   setTheme(name: string): void;
   readThemes(): Promise<void> | void;
+  /** Ends when the window wears the theme that was named, or when Obsidian has held it back. */
+  loadTheme(): Promise<void>;
 }
 
 export interface VaultConfigApi {
@@ -13,6 +16,7 @@ export interface VaultConfigApi {
 
 export interface SyncPluginApi {
   readonly enabled: boolean;
+  readonly instance?: { readonly dataLoaded?: boolean; readonly vaultId?: string | null };
 }
 
 export interface SecretDeleteApi {
@@ -30,6 +34,7 @@ export interface BorrowedMap {
   readonly syncPlugin: SyncPluginApi;
   readonly secretStorageDelete: SecretDeleteApi;
   readonly appMobileFlag: boolean;
+  readonly physicalKeyboard: () => boolean | undefined;
   readonly electronDialog: unknown;
   readonly electronPrint: unknown;
 }
@@ -42,7 +47,7 @@ export interface BorrowedEntry<K extends BorrowedId = BorrowedId> {
   readonly feature: string;
   readonly desktopOnly: boolean;
   readonly missing: Words;
-  readonly read: (app: unknown, desktop: DesktopProbes) => BorrowedMap[K] | undefined;
+  readonly read: (app: unknown, desktop: DesktopProbes, platform?: object) => BorrowedMap[K] | undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -52,16 +57,16 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export const BORROWED: readonly BorrowedEntry[] = [
   {
     id: "customCss",
-    path: "app.customCss.{theme,setTheme,readThemes}",
+    path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",
     feature: "ui.look",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot switch themes automatically in this version of Obsidian. Open Settings -> Appearance to choose the theme yourself.",
-      zh: "Orbit 无法在此版本的 Obsidian 中自动切换主题。请打开设置 → 外观手动选择主题。",
+      en: "This version of Obsidian doesn't let Orbit change the theme. Open Settings -> Appearance and choose it there; Orbit's own look is the theme called Orbit.",
+      zh: "这个版本的 Obsidian 不让 Orbit 更换主题。请打开设置 → 外观，在那里选择；Orbit 的外观就是名为 Orbit 的主题。",
     },
     read(app) {
       const css = asRecord(asRecord(app)?.["customCss"]);
-      if (!css || typeof css["theme"] !== "string" || typeof css["setTheme"] !== "function" || typeof css["readThemes"] !== "function") return;
+      if (!css || typeof css["theme"] !== "string" || ["setTheme", "readThemes", "loadTheme"].some(name => typeof css[name] !== "function")) return;
       return css as unknown as CustomCssApi;
     },
   },
@@ -109,6 +114,20 @@ export const BORROWED: readonly BorrowedEntry[] = [
       const storage = asRecord(asRecord(app)?.["secretStorage"]);
       if (!storage || typeof storage["deleteSecret"] !== "function") return;
       return { deleteSecret: (id: string) => (storage["deleteSecret"] as (k: string) => void).call(storage, id) };
+    },
+  },
+  {
+    id: "physicalKeyboard",
+    path: "Platform.hasPhysicalKeyboard",
+    feature: "ui.owner-overlays",
+    desktopOnly: false,
+    missing: {
+      en: "Without a keyboard report, Orbit watches for keys pressed while the screen keyboard is closed.",
+      zh: "设备未报告键盘状态时，Orbit 会在屏幕键盘收起时识别实体按键。",
+    },
+    read(_app, _desktop, platform) {
+      if (platform && physicalKeyboard(platform) !== undefined) return () => physicalKeyboard(platform);
+      return undefined;
     },
   },
   {
@@ -165,7 +184,7 @@ export interface BorrowedReport {
   explain(id: BorrowedId): Words;
 }
 
-export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes }): BorrowedReport {
+export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes; readonly platform?: object }): BorrowedReport {
   const found = new Map<BorrowedId, unknown>();
   const checked: BorrowedId[] = [];
   const check = (desktop: boolean, probes: DesktopProbes) => {
@@ -173,7 +192,7 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
       if (entry.desktopOnly !== desktop || checked.includes(entry.id)) continue;
       checked.push(entry.id);
       try {
-        const value = entry.read(app, probes);
+        const value = entry.read(app, probes, options.platform);
         if (value !== undefined) found.set(entry.id, value);
       } catch {
         found.delete(entry.id);
@@ -204,7 +223,8 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
   };
 }
 
-export async function switchTheme(report: BorrowedReport, name: string): Promise<void> {
+/** Answers whether the window wears the theme now, however long this device takes to read it. */
+export async function switchTheme(report: BorrowedReport, name: string): Promise<boolean> {
   const api = report.get("customCss");
   if (!api) throw new Refusal("off", report.explain("customCss"));
   try {
@@ -214,4 +234,5 @@ export async function switchTheme(report: BorrowedReport, name: string): Promise
     report.disable("customCss");
     throw new Refusal("off", report.explain("customCss"));
   }
+  return api.loadTheme().then(() => api.loadedTheme === undefined || api.loadedTheme === name, () => false);
 }

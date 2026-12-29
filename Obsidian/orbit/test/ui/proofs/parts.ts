@@ -15,6 +15,7 @@ const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]
   { name: "menus, the other half", parts: ["menu"], half: 1 },
   { name: "slips", parts: ["popover", "tooltip", "button", "unfolding-action"], half: null },
   { name: "fields that open a list", parts: ["picker", "date-field"], half: null },
+  { name: "choosing people and linking notes", parts: ["people", "notes"], half: null },
   { name: "questions and messages", parts: ["confirm", "toast", "foot-line"], half: null },
   { name: "states that offer a way on", parts: ["empty-state", "failed-state"], half: null },
 ];
@@ -182,6 +183,8 @@ export const parts: readonly Proof[] = [
       const snapshot = (root: Element) => (root.textContent ?? "").replace(/\s+/g, " ").trim();
       for (const { declaration, examples } of orbit.stock.slice(at, at + 1)) {
         let changedForPart = false;
+        /** A picture has nothing to say: then it says nothing at all, also to a screen reader. */
+        const isPicture = declaration.role === "presentation";
         for (let index = 0; index < examples.length; index += 1) {
           const example = examples[index]!;
           orbit.speak("zh");
@@ -198,11 +201,12 @@ export const parts: readonly Proof[] = [
           audit(`${declaration.id}#${index}(en)`, scopeEn);
           const en = snapshot(scopeEn);
           if (zh && en && zh !== en) changedForPart = true;
+          if (isPicture && (zh || en || !box.querySelector(`.orbit-${declaration.id}[aria-hidden="true"]`))) problems.push(`${declaration.id}#${index}: a picture that isn't silent`);
           mounted.end();
           box.remove();
           await frame();
         }
-        if (!changedForPart) problems.push(`${declaration.id}: switching language did not change rendered text`);
+        if (!isPicture && !changedForPart) problems.push(`${declaration.id}: switching language did not change rendered text`);
       }
       orbit.speak("zh");
       return problems;

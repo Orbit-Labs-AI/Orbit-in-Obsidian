@@ -1,4 +1,4 @@
-import type { App } from "obsidian";
+import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Component, htmlToMarkdown, MarkdownRenderer } from "./internals.ts";
 import { fieldLife } from "./ports.ts";
 import {
@@ -150,6 +150,31 @@ const inList =
   };
 
 const NEEDS_DRAWING = /!\[|\$|^\s*\||^> ?\[!|^\s*```/m;
+const MAX_LINK_CANDIDATES = 50;
+const MAX_PREFIX_SCAN = 200;
+const MAX_CONTAINS_SCAN = 100;
+
+interface IndexedNote {
+  readonly file: TFile;
+  readonly label: string;
+  readonly detail: string;
+  mtime: number;
+  lower?: string;
+  lowerPath?: string;
+}
+
+function isMarkdownFile(file: TAbstractFile): file is TFile {
+  return "extension" in file && (file as TFile).extension === "md";
+}
+
+function toIndexedNote(file: TFile): IndexedNote {
+  return {
+    file,
+    label: file.basename,
+    detail: file.parent?.path ?? "",
+    mtime: file.stat?.mtime ?? 0,
+  };
+}
 
 export function plainCore(
   app: App,
@@ -164,15 +189,189 @@ export function plainCore(
   const stop = new AbortController();
   const { signal } = stop;
 
+  let noteIndex: IndexedNote[] | null = null;
+  let noteByPath = new Map<string, IndexedNote>();
+  let noteSource: readonly TFile[] | null = null;
+  let watchingVault = false;
+
+  const ensureNoteIndex = (): readonly IndexedNote[] => {
+    if (watchingVault && noteIndex) return noteIndex;
+    const files = app.vault.getMarkdownFiles();
+    if (noteIndex && noteSource === files) return noteIndex;
+    noteSource = files;
+    noteIndex = new Array<IndexedNote>(files.length);
+    noteByPath = new Map<string, IndexedNote>();
+    for (let i = 0; i < files.length; i++) {
+      const entry = toIndexedNote(files[i]!);
+      noteIndex[i] = entry;
+      noteByPath.set(entry.file.path, entry);
+    }
+    if (!watchingVault && typeof app.vault.on === "function" && typeof app.vault.offref === "function") {
+      watchingVault = true;
+      const refs: EventRef[] = [
+        app.vault.on("create", file => {
+          if (noteIndex && isMarkdownFile(file)) {
+            const entry = toIndexedNote(file);
+            noteIndex.push(entry);
+            noteByPath.set(entry.file.path, entry);
+          }
+        }),
+        app.vault.on("delete", file => {
+          if (!noteIndex) return;
+          noteByPath.delete(file.path);
+          const idx = noteIndex.findIndex(entry => entry.file === file || entry.file.path === file.path);
+          if (idx >= 0) noteIndex.splice(idx, 1);
+        }),
+        app.vault.on("rename", (file, oldPath) => {
+          if (!noteIndex) return;
+          noteByPath.delete(oldPath);
+          const idx = noteIndex.findIndex(entry => entry.file === file || entry.file.path === oldPath);
+          if (idx >= 0) {
+            if (isMarkdownFile(file)) {
+              const entry = toIndexedNote(file);
+              noteIndex[idx] = entry;
+              noteByPath.set(entry.file.path, entry);
+            } else {
+              noteIndex.splice(idx, 1);
+            }
+          } else if (isMarkdownFile(file)) {
+            const entry = toIndexedNote(file);
+            noteIndex.push(entry);
+            noteByPath.set(entry.file.path, entry);
+          }
+        }),
+        app.vault.on("modify", file => {
+          if (!isMarkdownFile(file)) return;
+          const entry = noteByPath.get(file.path);
+          if (entry) entry.mtime = file.stat?.mtime ?? entry.mtime;
+        }),
+      ];
+      life.own(() => {
+        for (const ref of refs) app.vault.offref(ref);
+      });
+    }
+    return noteIndex;
+  };
+
   const links = (context: CompletionContext): CompletionResult | null => {
     const link = context.matchBefore(/\[\[[^\]#|]*$/);
     if (!link) return null;
+    const list = ensureNoteIndex();
+    const query = link.text.slice(2).toLowerCase();
+    const currentNote = options.note();
+    const lastOpen =
+      typeof (app.workspace as unknown as { getLastOpenFiles?: () => readonly string[] }).getLastOpenFiles === "function"
+        ? (app.workspace as unknown as { getLastOpenFiles: () => readonly string[] }).getLastOpenFiles()
+        : [];
+    const recentRank = new Map<string, number>();
+    for (let i = 0; i < lastOpen.length; i++) {
+      const path = lastOpen[i]!;
+      if (!recentRank.has(path) && noteByPath.has(path)) recentRank.set(path, recentRank.size);
+    }
+    const compareNotes = (a: IndexedNote, b: IndexedNote): number => {
+      const ra = recentRank.get(a.file.path) ?? Number.MAX_SAFE_INTEGER;
+      const rb = recentRank.get(b.file.path) ?? Number.MAX_SAFE_INTEGER;
+      if (ra !== rb) return ra - rb;
+      if (a.mtime !== b.mtime) return b.mtime - a.mtime;
+      const ca = a.file.path === currentNote ? 1 : 0;
+      const cb = b.file.path === currentNote ? 1 : 0;
+      if (ca !== cb) return ca - cb;
+      return a.label.length - b.label.length;
+    };
+
+    const picked: IndexedNote[] = [];
+    if (!query) {
+      const chosen = new Set<string>();
+      for (const path of recentRank.keys()) {
+        if (path === currentNote) continue;
+        const entry = noteByPath.get(path);
+        if (entry) {
+          picked.push(entry);
+          chosen.add(path);
+          if (picked.length >= MAX_LINK_CANDIDATES) break;
+        }
+      }
+      const need = MAX_LINK_CANDIDATES - picked.length;
+      if (need > 0) {
+        const top: IndexedNote[] = [];
+        let tailMtime = -1;
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i]!;
+          if (entry.file.path === currentNote || chosen.has(entry.file.path)) continue;
+          if (top.length < need) {
+            top.push(entry);
+            if (top.length === need) {
+              top.sort((a, b) => b.mtime - a.mtime);
+              tailMtime = top[need - 1]!.mtime;
+            }
+          } else if (entry.mtime > tailMtime) {
+            let at = need - 1;
+            while (at > 0 && entry.mtime > top[at - 1]!.mtime) {
+              top[at] = top[at - 1]!;
+              at--;
+            }
+            top[at] = entry;
+            tailMtime = top[need - 1]!.mtime;
+          }
+        }
+        if (top.length < need) top.sort((a, b) => b.mtime - a.mtime);
+        for (let i = 0; i < top.length; i++) picked.push(top[i]!);
+      }
+      if (picked.length < MAX_LINK_CANDIDATES && currentNote) {
+        const selfEntry = noteByPath.get(currentNote);
+        if (selfEntry && !chosen.has(currentNote)) picked.push(selfEntry);
+      }
+    } else {
+      const exact: IndexedNote[] = [];
+      const prefix: IndexedNote[] = [];
+      const contains: IndexedNote[] = [];
+      const pathContains: IndexedNote[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i]!;
+        const lower = (entry.lower ??= entry.label.toLowerCase());
+        const isRecent = recentRank.has(entry.file.path);
+        if (lower.length === query.length && lower === query) {
+          exact.push(entry);
+        } else if (lower.startsWith(query)) {
+          if (prefix.length < MAX_PREFIX_SCAN || isRecent) prefix.push(entry);
+        } else if (exact.length + prefix.length < MAX_LINK_CANDIDATES || isRecent) {
+          if (lower.includes(query)) {
+            if (contains.length < MAX_CONTAINS_SCAN || isRecent) contains.push(entry);
+          } else if (contains.length < MAX_CONTAINS_SCAN || isRecent) {
+            const lowerPath = (entry.lowerPath ??= entry.file.path.toLowerCase());
+            if (lowerPath.includes(query) && (pathContains.length < MAX_CONTAINS_SCAN || isRecent)) {
+              pathContains.push(entry);
+            }
+          }
+        }
+      }
+      exact.sort(compareNotes);
+      prefix.sort(compareNotes);
+      contains.sort(compareNotes);
+      pathContains.sort(compareNotes);
+      for (const bucket of [exact, prefix, contains, pathContains]) {
+        for (let i = 0; i < bucket.length && picked.length < MAX_LINK_CANDIDATES; i++) {
+          picked.push(bucket[i]!);
+        }
+        if (picked.length >= MAX_LINK_CANDIDATES) break;
+      }
+    }
     return {
       from: link.from + 2,
-      options: app.vault.getMarkdownFiles().map(file => ({
-        label: file.basename,
-        detail: file.parent?.path ?? "",
-        apply: `${app.metadataCache.fileToLinktext(file, options.note())}] ]`.replace("] ]", "]]"),
+      filter: false,
+      options: picked.map(entry => ({
+        label: entry.label,
+        ...(entry.detail ? { detail: entry.detail } : {}),
+        apply(targetView, _completion, from, to) {
+          const linkText = app.metadataCache.fileToLinktext(entry.file, options.note());
+          const after = targetView.state.doc.sliceString(to, to + 2);
+          const insert = after === "]]" ? linkText : `${linkText}]]`;
+          targetView.dispatch({
+            changes: { from, to, insert },
+            selection: { anchor: from + linkText.length + 2 },
+            userEvent: "input.complete",
+          });
+        },
       })),
     };
   };

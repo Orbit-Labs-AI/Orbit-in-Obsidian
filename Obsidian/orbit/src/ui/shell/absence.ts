@@ -1,7 +1,7 @@
 import { Refusal, switchModule, type Contract, type Name, type Orbit, type When } from "../../kernel/index.ts";
 import { belongs, standing, type Known } from "../belongs.ts";
 import type { From } from "../press.ts";
-import { fill, type Words } from "../words.ts";
+import { fill, pair, type Words } from "../words.ts";
 import type { Pressed } from "./press.ts";
 
 const words = {
@@ -11,7 +11,6 @@ const words = {
   gone: ["这一项现在用不了。", "That can't be used here now."],
   elsewhere: ["“{name}”在这里用不了。", "{name} is not available here."],
 } satisfies Record<string, Words>;
-export const pair = ({ zh, en }: Name): Words => [zh, en];
 
 /** Why something is not there: a condition that nobody changes here, or a module that is switched off and whether this person may switch it on. */
 export type Absence = { readonly is: "elsewhere"; readonly unmet: keyof When } | { readonly is: "off"; readonly of: Contract; readonly change: boolean };

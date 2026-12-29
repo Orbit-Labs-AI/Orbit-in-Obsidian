@@ -1,11 +1,16 @@
+import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
+import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Language, Words } from "./words.ts";
 import type { Exit } from "./parts/alert-bar/alert-bar.ts";
+
+/** The name under which Obsidian's layout keeps a view that is declared with this ID. */
+export const viewType = (id: string) => `orbit-${id}`;
 
 export type Front = {
   readonly elements: readonly Element[];
@@ -18,12 +23,18 @@ export type Front = {
 };
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
-export interface Host {
+export type ModKey = "⌘" | "Ctrl";
+
+export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
+
+export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly language: ReadonlySignal<Language>;
+  readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**
    * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.
@@ -34,6 +45,8 @@ export interface Host {
   above(target: Element, layer: Element): boolean;
   /** What the program itself holds in front of its views in this window: dialogs, menus, the bars of a phone. What a message of ours must not cover is asked here. */
   front(win: Win): Front;
+  /** Closes open phone sidebar drawers before a dialog opens outside them, keeping sidebar views and drafts alive. */
+  clearDrawers?(win: Win): void;
   /** With `pressed`, the place of a press whose failure is said nowhere yet, the person hears of it there. */
   report(error: unknown, pressed?: Ground): void;
   /** The first window of the program, for what belongs to no view or has lost its window. */
@@ -59,6 +72,11 @@ export interface Picked {
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  /**
+   * The last place of the cursor in this note, counted as in `Picked`: in whichever pane or window it was used last, carried along through later edits, and kept while a dialog, the palette or a menu has the focus.
+   * Null in Reading view, when the note is closed, and where nobody has set a cursor. It is never guessed.
+   */
+  caret?(path: string): number | null;
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */
@@ -124,6 +142,7 @@ export interface Screens {
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
+  visible?(view: Given<Draw, "view">): boolean;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */

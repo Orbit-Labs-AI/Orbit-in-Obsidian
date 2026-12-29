@@ -39,7 +39,7 @@ test("board updates today at midnight and on window focus so overdue, today and 
         return () => {}
       },
       answer: () => () => {},
-      rights: () => () => {},
+      rights: () => () => {}, signal: new AbortController().signal,
       items: () => () => {},
       on: () => () => {},
       leaving: () => {},

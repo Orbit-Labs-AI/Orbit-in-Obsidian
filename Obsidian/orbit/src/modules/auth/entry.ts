@@ -1,5 +1,5 @@
 import { accounts, checkAccount, createAccount, updateAccount, type AccountKey, type Connected, type KeyEntry } from "../../contracts/auth.ts";
-import { Refusal, type Context } from "../../kernel/index.ts";
+import { Refusal, type Context, type Speaker } from "../../kernel/index.ts";
 import type { Keychain } from "./keychain.ts";
 import { ownerOf } from "./providers.ts";
 import { badKey, nameOf, notKept, notNoted, othersKey } from "./words.ts";
@@ -19,13 +19,13 @@ export function keyEntryFor(context: Context, chain: Keychain): KeyEntry {
     if (!row || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
     return row;
   };
-  const take = async (account: AccountKey, revision: number, key: string): Promise<Connected> => {
+  const take = async (account: AccountKey, revision: number, key: string, person: Speaker): Promise<Connected> => {
     const failed = await context.work.run({ keys: [chain.turnOf(account)], lane: "now" }, async () => {
       const { label, state } = rowOf(account);
       return await chain.keep(account, revision, key) ? null : { account, state, blocked: notKept(label) };
     });
     if (failed) return failed;
-    try { return await context.work.run({ lane: "now" }, async caller => ({ account, ...(await caller.call(checkAccount, { account })).out })); }
+    try { return await context.work.run({ lane: "now" }, async () => ({ account, ...(await person.call(checkAccount, { account })).out })); }
     catch {
       const { label, state } = rowOf(account);
       return { account, state, blocked: notNoted(label) };
@@ -39,12 +39,12 @@ export function keyEntryFor(context: Context, chain: Keychain): KeyEntry {
         const { out } = await caller.call(createAccount, { provider, label }, { press });
         return { account: out.account, revision: rowOf(out.account).revision };
       });
-      return take(account, revision, key);
+      return take(account, revision, key, caller);
     },
     async replace({ account, key: typed }, { caller, press }) {
       const key = keyFor(rowOf(account).provider, typed);
       await caller.call(updateAccount, { account, newKey: true }, { press });
-      return take(account, rowOf(account).revision, key);
+      return take(account, rowOf(account).revision, key, caller);
     },
   };
 }

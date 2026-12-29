@@ -316,3 +316,175 @@ test("createField without triggers passes registered Triggers to the plain fallb
   );
   owner.unload();
 });
+
+test("plain [[ link completion stays under 4 ms on 10,000 notes and calls fileToLinktext only on accept", () => {
+  capturedSources.length = 0;
+  const { app, parent } = makePlainHost();
+  const files = Array.from({ length: 10_000 }, (_, i) => {
+    const basename = i === 9_999 ? "Harbour Ledger" : `Note-${String(i).padStart(5, "0")}`;
+    const folder = i % 2 === 0 ? "Notes" : "Projects";
+    return {
+      basename,
+      path: `${folder}/${basename}.md`,
+      extension: "md",
+      parent: { path: folder },
+    };
+  });
+  const handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+  let offrefCalls = 0;
+  (app.vault as Record<string, unknown>)["getMarkdownFiles"] = () => files;
+  (app.vault as Record<string, unknown>)["on"] = (name: string, cb: (...args: unknown[]) => void) => {
+    let set = handlers.get(name);
+    if (!set) handlers.set(name, (set = new Set()));
+    set.add(cb);
+    return { name, cb };
+  };
+  (app.vault as Record<string, unknown>)["offref"] = (ref: { name: string; cb: (...args: unknown[]) => void }) => {
+    offrefCalls++;
+    handlers.get(ref.name)?.delete(ref.cb);
+  };
+  let linktextCalls = 0;
+  (app as Record<string, unknown>)["metadataCache"] = {
+    fileToLinktext(file: { path: string; basename: string }, _source: string) {
+      linktextCalls++;
+      return file.basename;
+    },
+  };
+
+  const core = plainCore(
+    app as never,
+    parent as never,
+    {
+      parent: parent as never,
+      shape: "short",
+      text: "",
+      hint: "",
+      enterSends: false,
+      sends: false,
+      note: () => "Notes/Current.md",
+      onChange() {},
+      onSubmit: () => false,
+      onEscape: () => false,
+    },
+    [],
+  );
+
+  const linkSource = capturedSources.at(-1)?.[0];
+  assert.ok(linkSource);
+
+  const query = (text: string) => {
+    const state = EditorState.create({ doc: text });
+    const pos = text.length;
+    return linkSource({
+      state,
+      pos,
+      matchBefore(re: RegExp) {
+        const match = re.exec(text);
+        return match ? { from: match.index, to: pos, text: match[0] } : null;
+      },
+    }) as {
+      from: number;
+      filter?: boolean;
+      options: Array<{ label: string; detail?: string; apply: unknown }>;
+    } | null;
+  };
+
+  const queries = ["[[", "[[h", "[[ha", "[[harb", "[[harbour", "[[zzzz-none"];
+  const timings: number[] = [];
+  let harbourResult: ReturnType<typeof query> = null;
+  for (const q of queries) {
+    const t0 = performance.now();
+    const res = query(q);
+    timings.push(performance.now() - t0);
+    assert.ok(res);
+    assert.equal(res.filter, false, "plain link completion should pre-filter and cap candidates");
+    assert.ok(res.options.length <= 50, `expected <= 50 options for ${q}, got ${res.options.length}`);
+    if (q === "[[harb") harbourResult = res;
+  }
+
+  assert.equal(linktextCalls, 0, "typing after [[ must never call fileToLinktext eagerly");
+  const worstMs = Math.max(...timings.slice(1));
+  assert.ok(worstMs < 4, `keystroke after [[ took ${worstMs.toFixed(2)} ms (limit 4 ms), timings=${JSON.stringify(timings.map(t => +t.toFixed(2)))}`);
+
+  assert.ok(harbourResult);
+  const picked = harbourResult.options.find(o => o.label === "Harbour Ledger");
+  assert.ok(picked, "tail note at index 9999 must be found");
+  assert.equal(typeof picked.apply, "function", "apply must resolve linktext lazily on accept");
+
+  core.view.dispatch({ changes: { from: 0, insert: "See [[harb" } });
+  (picked.apply as (view: unknown, comp: unknown, from: number, to: number) => void)(core.view, picked, 6, 10);
+  assert.equal(linktextCalls, 1, "fileToLinktext must run exactly once when a note is chosen");
+  assert.equal(core.text, "See [[Harbour Ledger]]");
+
+  const added = { basename: "Zebra Bay", path: "Notes/Zebra Bay.md", extension: "md", parent: { path: "Notes" } };
+  files.push(added);
+  for (const cb of handlers.get("create") ?? []) cb(added);
+  const afterCreate = query("[[zebra");
+  assert.ok(afterCreate?.options.some(o => o.label === "Zebra Bay"), "newly created note must appear in cached index");
+
+  core.close();
+  assert.ok(offrefCalls >= 3, "closing plain field must unregister vault listeners");
+});
+
+test("plain [[ link completion puts recently opened and recently modified notes first, deprioritizes current note, and ranks exact > prefix > contains > path", { tags: ["editor.insert-menu"] }, () => {
+  capturedSources.length = 0;
+  const { app, parent } = makePlainHost();
+  const mkFile = (path: string, mtime: number) => {
+    const slash = path.lastIndexOf("/");
+    const folder = slash >= 0 ? path.slice(0, slash) : "";
+    const name = slash >= 0 ? path.slice(slash + 1) : path;
+    const basename = name.endsWith(".md") ? name.slice(0, -3) : name;
+    return { basename, path, extension: "md", parent: folder ? { path: folder } : null, stat: { ctime: 0, mtime, size: 1 } };
+  };
+  const files = [
+    mkFile("Notes/Current.md", 500),
+    mkFile("Archive/Old.md", 10),
+    mkFile("Notes/Harbour Notes.md", 200),
+    mkFile("Notes/Harbour.md", 100),
+    mkFile("Projects/My Harbour Plan.md", 300),
+    mkFile("Harbour/Budget.md", 400),
+    mkFile("Notes/Tide.md", 250),
+  ];
+  (app.vault as Record<string, unknown>)["getMarkdownFiles"] = () => files;
+  (app.workspace as Record<string, unknown>)["getLastOpenFiles"] = () => ["Notes/Current.md", "Notes/Tide.md", "Archive/Old.md"];
+  (app as Record<string, unknown>)["metadataCache"] = { fileToLinktext: (f: { basename: string }) => f.basename };
+
+  const core = plainCore(
+    app as never,
+    parent as never,
+    {
+      parent: parent as never,
+      shape: "short",
+      text: "",
+      hint: "",
+      enterSends: false,
+      sends: false,
+      note: () => "Notes/Current.md",
+      onChange() {},
+      onSubmit: () => false,
+      onEscape: () => false,
+    },
+    [],
+  );
+
+  const linkSource = capturedSources.at(-1)?.[0];
+  assert.ok(linkSource);
+  const query = (text: string) =>
+    linkSource({
+      state: EditorState.create({ doc: text }),
+      pos: text.length,
+      matchBefore(re: RegExp) {
+        const match = re.exec(text);
+        return match ? { from: match.index, to: text.length, text: match[0] } : null;
+      },
+    }) as { options: Array<{ label: string; detail?: string }> } | null;
+
+  const empty = query("[[")!.options.map(o => o.label);
+  assert.deepEqual(empty.slice(0, 3), ["Tide", "Old", "Budget"]);
+  assert.equal(empty.at(-1), "Current");
+
+  const ranked = query("[[harbour")!.options.map(o => o.label);
+  assert.deepEqual(ranked, ["Harbour", "Harbour Notes", "My Harbour Plan", "Budget"]);
+
+  core.close();
+});

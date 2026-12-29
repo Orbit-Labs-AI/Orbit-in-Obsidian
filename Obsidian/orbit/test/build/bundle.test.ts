@@ -5,8 +5,19 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { buildPlugin, checkSize, writePlugin } from "../../scripts/build.ts";
-import { fixture } from "./fixture.ts";
+import { gunzipSync } from "node:zlib";
+import { buildPlugin, buildWorkers, checkSize, workerShims, writePlugin } from "../../scripts/build.ts";
+import { fixture, linkDependencies } from "./fixture.ts";
+import { isEntryPoint } from "../../scripts/entry.ts";
+
+test("a script runs as the entry point even on Node without import.meta.main", () => {
+  const filename = import.meta.filename;
+  assert.equal(isEntryPoint({ filename }, filename), true);
+  assert.equal(isEntryPoint({ filename }, join(import.meta.dirname, "fixture.ts")), false);
+  assert.equal(isEntryPoint({ filename }, "[eval]"), false);
+  assert.equal(isEntryPoint({ filename, main: false }, filename), false);
+  assert.equal(isEntryPoint({ filename, main: true }, ""), true);
+});
 
 test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", async t => {
   const dir = fixture(t, {});
@@ -25,6 +36,11 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   assert.equal(manifest.minAppVersion, "1.15.0");
   assert.equal(manifest.isDesktopOnly, false);
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
+  const intended = (await buildWorkers()).sources.alphaino;
+  assert.ok(intended);
+  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)];
+  const matches = payloads.filter(([, data]) => gunzipSync(Buffer.from(data!, "base64")).equals(Buffer.from(intended)));
+  assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
   assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
@@ -51,7 +67,7 @@ test("bundling the shared matcher stays within budget and carries verbatim third
   assert.ok(files.get("main.js")!.length > 90_000);
 });
 
-test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", async t => {
+test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
     "manifest.json": "{}",
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
@@ -63,9 +79,17 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/workers/math/label.ts": 'export const label = "求和";',
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
+  linkDependencies(root);
   const files = await buildPlugin(root);
   assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  let decodes = 0;
   const context = {
+    atob(payload: string) {
+      decodes++;
+      const binary = atob(payload);
+      assert.equal(binary.slice(0, 2), "\x1f\x8b");
+      return binary;
+    },
     module: { exports: {} as { startWorker: (id: string) => { source: Blob; url: string } } },
     Blob, URL,
     Worker: class {
@@ -79,10 +103,19 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     },
   };
   const code = files.get("main.js")!.toString();
-  assert.match(code, /求和/);
+  assert.doesNotMatch(code, /求和/);
   runInNewContext(code, context);
   const start = context.module.exports.startWorker;
+  assert.equal(decodes, 0);
+  const decode = context.atob;
+  context.atob = () => "broken payload";
+  assert.throws(() => start("math"), /gzip/i);
+  context.atob = decode;
   const worker = start("math");
+  assert.equal(decodes, 1);
+  assert.equal(await worker.source.text(), (await buildWorkers(root)).sources.math);
+  assert.equal(await start("math").source.text(), await worker.source.text());
+  assert.equal(decodes, 1);
   assert.equal(resolveObjectURL(worker.url), undefined);
   const messages: unknown[] = [];
   runInNewContext(await worker.source.text(), { postMessage: (value: unknown) => messages.push(value) });
@@ -153,4 +186,80 @@ test("the reviewed byte budget cannot remove the per-file sync limit", () => {
   assert.doesNotThrow(() => checkSize("main.js", 100, 100));
   assert.throws(() => checkSize("main.js", 101, 100), /main.js.*101.*100/);
   assert.throws(() => checkSize("main.js", 5_000_001, 6_000_000), /5000000/);
+});
+
+test("worker shims verify pinned package versions and fail closed on missing files, changed exports, unexpected importers or Node builtins", async t => {
+  const repoRoot = new URL("../../../../", import.meta.url);
+  for (const rule of workerShims) {
+    const pkgJson = JSON.parse(readFileSync(new URL(`node_modules/${rule.pkg}/package.json`, repoRoot), "utf8")) as { version: string };
+    assert.equal(pkgJson.version, rule.version, `pinned version drift for ${rule.pkg}`);
+  }
+
+  const baseFixture = (files: Record<string, string>) => fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": "export default class {}",
+    ...files,
+  });
+
+  const missingTarget = baseFixture({
+    "src/workers/w.ts": 'import { x } from "@earendil-works/pi-ai/dist/api/openai-responses.js"; console.log(x);',
+    "node_modules/@earendil-works/pi-ai/package.json": JSON.stringify({ name: "@earendil-works/pi-ai", version: "1.12.0" }),
+    "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js": 'import { getProviderEnvValue } from "../utils/provider-env.js"; export const x = getProviderEnvValue("K");',
+  });
+  await assert.rejects(buildWorkers(missingTarget), /upstream module not found/);
+
+  const changedExport = baseFixture({
+    "src/workers/w.ts": 'import { x } from "@earendil-works/pi-ai/dist/api/openai-responses.js"; console.log(x);',
+    "node_modules/@earendil-works/pi-ai/package.json": JSON.stringify({ name: "@earendil-works/pi-ai", version: "1.12.0" }),
+    "node_modules/@earendil-works/pi-ai/dist/utils/provider-env.js": "export function getProviderEnvValue() {} export function extra() {}",
+    "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js": 'import { getProviderEnvValue } from "../utils/provider-env.js"; export const x = getProviderEnvValue("K");',
+  });
+  await assert.rejects(buildWorkers(changedExport), /upstream exports changed/);
+
+  const wrongVersion = baseFixture({
+    "src/workers/w.ts": 'import { x } from "@earendil-works/pi-ai/dist/api/openai-responses.js"; console.log(x);',
+    "node_modules/@earendil-works/pi-ai/package.json": JSON.stringify({ name: "@earendil-works/pi-ai", version: "1.13.0" }),
+    "node_modules/@earendil-works/pi-ai/dist/utils/provider-env.js": "export function getProviderEnvValue() {}",
+    "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js": 'import { getProviderEnvValue } from "../utils/provider-env.js"; export const x = getProviderEnvValue("K");',
+  });
+  await assert.rejects(buildWorkers(wrongVersion), /version is 1.13.0, expected 1.12.0/);
+
+  const unexpectedImporter = baseFixture({
+    "src/workers/w.ts": 'import { x } from "@earendil-works/pi-ai/dist/api/other.js"; console.log(x);',
+    "node_modules/@earendil-works/pi-ai/package.json": JSON.stringify({ name: "@earendil-works/pi-ai", version: "1.12.0" }),
+    "node_modules/@earendil-works/pi-ai/dist/utils/provider-env.js": "export function getProviderEnvValue() {}",
+    "node_modules/@earendil-works/pi-ai/dist/api/other.js": 'import { getProviderEnvValue } from "../utils/provider-env.js"; export const x = getProviderEnvValue("K");',
+  });
+  await assert.rejects(buildWorkers(unexpectedImporter), /unexpected importer/);
+
+  const unexpectedSdkImport = baseFixture({
+    "src/workers/w.ts": 'import { x } from "@earendil-works/pi-ai/dist/api/google-generative-ai.js"; console.log(x);',
+    "node_modules/@earendil-works/pi-ai/package.json": JSON.stringify({ name: "@earendil-works/pi-ai", version: "1.12.0" }),
+    "node_modules/@earendil-works/pi-ai/dist/api/google-generative-ai.js": 'import { GoogleGenAI, Live } from "@google/genai"; export const x = [GoogleGenAI, Live];',
+    "node_modules/@google/genai/package.json": JSON.stringify({ name: "@google/genai", version: "3.6.1" }),
+    "node_modules/@google/genai/dist/web/index.mjs": "export class GoogleGenAI {} export class Live {}",
+  });
+  await assert.rejects(buildWorkers(unexpectedSdkImport), /unexpected imports from @google\/genai/);
+
+  const nodeBuiltin = baseFixture({
+    "src/workers/w.ts": 'import fs from "node:fs"; console.log(fs);',
+  });
+  await assert.rejects(buildWorkers(nodeBuiltin), /cannot import Node builtin node:fs/);
+
+  const goodShim = baseFixture({
+    "src/workers/w.ts": 'import { x } from "@earendil-works/pi-ai/dist/api/openai-responses.js"; postMessage(x);',
+    "node_modules/@earendil-works/pi-ai/package.json": JSON.stringify({ name: "@earendil-works/pi-ai", version: "1.12.0" }),
+    "node_modules/@earendil-works/pi-ai/dist/utils/provider-env.js": 'export function getProviderEnvValue(n) { return require("node:fs").readFileSync(n); }',
+    "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js": 'import { getProviderEnvValue } from "../utils/provider-env.js"; export const x = [getProviderEnvValue("K", { K: "ok" }), getProviderEnvValue("PATH")];',
+  });
+  const built = await buildWorkers(goodShim);
+  assert.ok(built.matchedShims.has("@earendil-works/pi-ai/dist/utils/provider-env.js"));
+  const received: unknown[] = [];
+  runInNewContext(built.sources.w!, { postMessage: (v: unknown) => received.push(v), process: { env: { PATH: "secret" } } });
+  assert.deepEqual(Array.from(received[0] as unknown[]), ["ok", undefined]);
+
+  const realWorkers = await buildWorkers();
+  for (const rule of workerShims) {
+    assert.ok(realWorkers.matchedShims.has(rule.id), `real worker bundle must activate shim ${rule.id}`);
+  }
 });

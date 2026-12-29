@@ -512,6 +512,38 @@ export const fields: readonly Proof[] = [
     }), ["2026-10-14", "every 2 weeks"]);
     await screen.run(() => { delete (window as unknown as { df?: unknown }).df; });
   } },
+  { name: "scrolling a date slip on touch leaves repeat buttons clear of the sticky footer", async run({ screen }) {
+    await screen.size(1100, 800, true);
+    await screen.run(() => {
+      const simple = orbit.state("2026-10-08"), due = orbit.state("2026-10-08"), time = orbit.state("09:00"), rep = orbit.state("weekly");
+      Object.assign(window, { dfTouch: { due, rep } });
+      orbit.stand("df-touch", () => [
+        orbit.h(orbit.DateField, { label: ["截止日期", "Due date"], value: simple, today: "2026-10-05" }),
+        orbit.h(orbit.DateField, { label: ["例会提醒", "Meeting reminder"], value: due, time, repeat: rep, today: "2026-10-05" }),
+      ], "width:360px;padding:12px");
+    });
+    await screen.rest(50);
+    await screen.click(await screen.at("#df-touch .orbit-date-field-trigger", 1));
+    await screen.rest(60);
+    await screen.click(await screen.at(".orbit-layer [data-day='2026-10-14']"));
+    await screen.rest(30);
+    const spot = await screen.at(".orbit-layer .orbit-date-field-slip-rep-btn", 6);
+    const clear = await screen.run((spot: { x: number; y: number }) => {
+      const button = document.querySelectorAll<HTMLElement>(".orbit-layer .orbit-date-field-slip-rep-btn")[6]!;
+      const hit = document.elementFromPoint(spot.x, spot.y);
+      return hit === button || button.contains(hit);
+    }, spot);
+    assert.equal(clear, true, "repeat option scrolled into view is not covered by the sticky footer");
+    await screen.click(spot);
+    await screen.rest(30);
+    await screen.click(await screen.at(".orbit-layer .orbit-date-field-slip-foot [data-tone=main]"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => {
+      const df = (window as unknown as { dfTouch: { due: { value: string }; rep: { value: string } } }).dfTouch;
+      return [df.due.value, df.rep.value];
+    }), ["2026-10-14", "every 2 weeks"]);
+    await screen.run(() => { delete (window as unknown as { dfTouch?: unknown }).dfTouch; });
+  } },
   { name: "switch and checkbox leave nothing behind after fifty mounts and respect reduced motion", async run({ screen }) {
     const left = await remains(screen, async () => {
       await screen.run(() => {

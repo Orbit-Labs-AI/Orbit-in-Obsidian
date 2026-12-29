@@ -1,8 +1,8 @@
 import { createView, deleteOwnView, deleteView, looks, ownViews, updateLook, updateView, views, type BoardView } from "../../../contracts/board.ts"
 import { act, type Send } from "../../../contracts/detail.ts"
-import type { ActId, By, Revision, Stamp, Stay } from "../../../kernel/index.ts"
+import type { ActId, By, Revision, Stamp, Stay, Json } from "../../../kernel/index.ts"
 import { derived, state, type Life, type Live, type State } from "../../../ui/index.ts"
-import { lookOf } from "../looks.ts"
+import { lookOf, stripSearch } from "../looks.ts"
 import { changedBetween, mayChange, patchBetween, rebase, savedView, savedViews, startOf, taking, viewOf, type Saved, type ViewContext } from "../views.ts"
 
 const SAVE_MS = 250, ALL: BoardView = { layout: "list" }
@@ -10,6 +10,15 @@ const SAVE_MS = 250, ALL: BoardView = { layout: "list" }
 export interface Clash { readonly paths: ReadonlySet<string>; readonly by: By | undefined; readonly wrote?: Stamp | undefined; readonly base: BoardView }
 /** How a change of a view is taken back: by its act, or on this device, where the kernel keeps none, by the opposite change. */
 export type Back = ({ readonly act: ActId } | { readonly run: (event: Event) => PromiseLike<unknown> }) & { readonly after?: () => void }
+export interface TabLook { readonly start: string; readonly changed: BoardView | null; readonly base: BoardView | null }
+export interface TabKeep { readonly look?: unknown; keep?(look: Json): void }
+
+function readTabLook(raw: unknown): TabLook | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const { start, changed, base } = raw as Record<string, unknown>
+  if (typeof start !== "string" || !start) return null
+  return { start, changed: changed != null ? stripSearch(lookOf(changed)) : null, base: base != null ? stripSearch(lookOf(base)) : null }
+}
 
 /** Which view is open, what the person has changed in it, and what of that this device keeps. A visit through a link or an operation keeps nothing. */
 export class Opened {
@@ -26,15 +35,18 @@ export class Opened {
   readonly #life: Life
   readonly #context: ViewContext
   readonly #call: Send
+  readonly #tab: TabKeep | null
   #seen: { readonly view: BoardView; readonly revision: Revision } | null = null
   #visit = false
   #waits: (() => void) | null = null
   #deleting: string | null = null
+  #lastTab = ""
 
-  constructor(stay: Stay, life: Life, call: Send, device: string, input: { readonly start?: string; readonly view?: BoardView } | undefined) {
+  constructor(stay: Stay, life: Life, call: Send, device: string, input: { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, tab?: TabKeep) {
     this.#stay = stay
     this.#life = life
     this.#call = call
+    this.#tab = tab?.keep ? tab : null
     const context = this.#context = { workspace: stay.workspace.kind, me: stay.me, device }
     this.start = state("all")
     this.today = state(false)
@@ -46,8 +58,9 @@ export class Opened {
     this.saved = derived(() => { turn.value; return savedView(stay, context, this.start.value) })
     this.changed = derived(() => { const row = this.saved.value; return row !== undefined && changedBetween(viewOf(row), this.view.value).size > 0 })
     this.mine = derived(() => { const row = this.saved.value; return row !== undefined && mayChange(row, stay.by, context) })
-    this.#visit = input?.start !== undefined || input?.view !== undefined
-    if (this.#visit) this.#show(startOf(stay, context, input!)); else this.#return()
+    this.#visit = input?.start !== undefined || input?.view !== undefined || input?.person !== undefined
+    if (this.#visit) this.#show(startOf(stay, context, input!))
+    else this.#restore(readTabLook(tab?.look))
     life.effect(() => { const row = this.saved.value; this.#follow(row) })
     let first = true
     life.effect(() => {
@@ -55,7 +68,9 @@ export class Opened {
       this.start.value
       this.today.value
       this.clash.value
-      if (first || this.#visit) { first = false; return }
+      if (this.#visit) { first = false; return }
+      if (this.#tab) { this.#keepTab(); return }
+      if (first) { first = false; return }
       this.#waits ??= life.after(SAVE_MS, () => void this.keep())
     })
     stay.leaving(() => this.keep())
@@ -72,6 +87,16 @@ export class Opened {
     this.start.value = today ? "all" : start
     this.today.value = today
     this.view.value = today ? { ...view, ...draft, layout: "list" } : draft && saved ? this.#over(base ?? view, draft, saved) : { ...view, ...draft }
+  }
+  #restore(tab: TabLook | null) {
+    if (!tab) { this.#return(); return }
+    if (tab.start === "today") {
+      this.#show(startOf(this.#stay, this.#context, { start: "all" }))
+      this.today.value = true
+      return
+    }
+    const draft = tab.changed ? [tab.changed.layout === "today" || !tab.changed.layout ? { ...tab.changed, layout: "list" } : tab.changed, ...tab.base ? [tab.base] : []] : []
+    this.#show(startOf(this.#stay, this.#context, { start: tab.start }), draft)
   }
   /** As it was left: the view that was open last, with what was changed in it. */
   #return() {
@@ -106,28 +131,50 @@ export class Opened {
     this.#show(startOf(this.#stay, this.#context, {}))
     this.gone.value = gone
   }
+  #tabSnapshot(): TabLook {
+    if (this.today.peek()) return { start: "today", changed: null, base: null }
+    const start = this.start.peek(), row = this.saved.peek(), clean = stripSearch(this.view.peek())
+    if (row) {
+      const savedClean = stripSearch(viewOf(row)) ?? ALL
+      if (!clean || changedBetween(savedClean, clean).size === 0) return { start, changed: null, base: null }
+      return { start, changed: clean, base: stripSearch(this.clash.peek()?.base ?? this.#seen?.view ?? null) }
+    }
+    return { start, changed: clean, base: null }
+  }
+  #keepTab() {
+    if (!this.#tab?.keep || this.#visit) return
+    const next = this.#tabSnapshot(), encoded = JSON.stringify(next)
+    if (encoded === this.#lastTab) return
+    this.#lastTab = encoded
+    this.#tab.keep(next as unknown as Json)
+  }
   /** Writes down now what would be written in a moment; whoever closes the board waits for it. */
   async keep(): Promise<void> {
+    if (this.#tab) { this.#keepTab(); return }
     if (!this.#waits) return
     this.#waits()
     this.#waits = null
     const start = this.start.peek(), row = this.saved.peek(), kept = row && !this.changed.peek() ? { changed: null, base: null } : { changed: this.view.peek(), base: row ? this.clash.peek()?.base ?? this.#seen?.view ?? null : null }
     await Promise.all([this.#stay.call(updateLook, { opened: this.today.peek() ? "today" : start }), this.#stay.call(updateLook, { start, ...kept })])
   }
-  #forget(start: string) { return this.#stay.call(updateLook, { start, changed: null, base: null }) }
+  #forget(start: string) {
+    if (this.#tab) return Promise.resolve()
+    return this.#stay.call(updateLook, { start, changed: null, base: null })
+  }
 
   select(start: string) {
     void this.keep()
     this.#visit = false
     this.gone.value = null
     if (start === "today") { this.today.value = true; return }
-    this.#show(startOf(this.#stay, this.#context, { start }), start.startsWith("view:") ? this.#draft(start) : [])
+    this.#show(startOf(this.#stay, this.#context, { start }), !this.#tab && start.startsWith("view:") ? this.#draft(start) : [])
   }
   reset() {
     const row = this.saved.peek()
     this.clash.value = null
     if (row) this.view.value = viewOf(row)
   }
+  get visit(): boolean { return this.#visit }
   /** The saved view as this board has last seen it. */
   seen(): BoardView { return this.#seen?.view ?? ALL }
   /** Settles what both have changed: theirs is taken over, or mine stays and is written when the person keeps the view. */

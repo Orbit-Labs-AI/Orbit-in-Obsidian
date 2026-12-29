@@ -7,6 +7,21 @@ import { Hub } from "../../kit/world/carriers.ts";
 
 const module = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
 
+test("a project may have several repository names, compared without case but displayed as written", async () => {
+  const world = new World(), device = new Device(world, [module], "ada");
+  const { me } = await device.open();
+  const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide", repositories: ["Orbit/Tools", "Orbit/Docs"] }));
+  const repos = async () => (await world.finish(me.call(getProject, { project }))).out.repositories;
+  assert.deepEqual(await repos(), ["Orbit/Tools", "Orbit/Docs"]);
+  await world.finish(me.call(updateProject, { project, set: { repositories: { remove: ["orbit/tools"], add: ["Owner/Some.Name"] } } }));
+  assert.deepEqual(await repos(), ["Orbit/Docs", "Owner/Some.Name"]);
+  for (const repositories of [["x/Y", "X/y"], ["a/" + "x".repeat(199)], ["repo"], ["owner/.."], ["https://example.com/path"]]) {
+    await assert.rejects(world.finish(me.call(createProject, { name: "Other", repositories })), { code: "invalid" });
+  }
+  await assert.rejects(world.finish(me.call(updateProject, { project, set: { repositories: { add: ["../bad"] } } })), { code: "invalid" });
+  assert.deepEqual(await repos(), ["Orbit/Docs", "Owner/Some.Name"]);
+});
+
 test("the key survives changes of name and archive; a current name takes priority over a former one", async () => {
   const world = new World(), device = new Device(world, [module], "ada");
   const { me } = await device.open();
@@ -63,10 +78,18 @@ test("an agent creates freely alone; naming its owner as a team project lead req
   await assert.rejects(world.finish(me.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision })), { code: "not-allowed" });
   const agent = orbit.as({ person: "gh-ada", agent: { id: "alpha" } }, "agent");
   const input = { name: "Handbook" };
-  await assert.rejects(world.finish(agent.call(createProject, input)), { code: "ask-first" });
-  const { plan } = await world.finish(agent.call(createProject, input, { key: "agent", dry: true }));
-  const { out } = await world.finish(agent.call(createProject, input, { key: "agent", plan: plan!.seal, press: orbit.press(plan!.seal) }));
+  const { out } = await world.finish(agent.call(createProject, input));
   assert.equal(me.get(projects, out.project)?.lead, "gh-ada");
+  await world.finish(agent.call(setPeople, { project: out.project, set: { members: { add: ["gh-bob"] } } }));
+  await world.finish(agent.call(archiveProject, { project: out.project }, { expect: me.get(projects, out.project)!.$.revision }));
+  assert.equal(me.get(projects, out.project)?.archived, true);
+  await world.finish(agent.call(restoreProject, { project: out.project }, { expect: me.get(projects, out.project)!.$.revision }));
+  assert.equal(me.get(projects, out.project)?.archived, false);
+  await world.finish(agent.call(deleteProject, { project: out.project }, { expect: me.get(projects, out.project)!.$.revision }));
+  assert.equal(me.get(projects, out.project), undefined);
+  await world.finish(agent.call(restoreProject, { project: out.project }, { expect: orbit.store.table(projects).revision(out.project) }));
+  assert.equal(me.get(projects, out.project)?.name, "Handbook");
+  await assert.rejects(world.finish(agent.call(deleteProject, { project }, { expect: me.get(projects, project)!.$.revision })), { code: "not-allowed" });
   await team.close();
   const solo = new Device(world, [module], "ada");
   const local = await solo.open();

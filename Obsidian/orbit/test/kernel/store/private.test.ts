@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
-  agree, collection, contract, event, flag, implement, key, maybe, operation, Orbit, questions, Refusal, shape, stopWaiting, text, undo, writes,
-  type Host, type Module,
+  agentEntry, agree, collection, contract, event, flag, implement, key, maybe, operation, Orbit, questions, Refusal, shape, stopWaiting, text, undo, writes,
+  type AgentEntry, type Host, type Look, type Module, type Speaker, type Words,
 } from "../../../src/kernel/index.ts";
 import { Disk, hash, random, Time } from "./disk.ts";
 
@@ -30,7 +30,7 @@ const created = event({ id: "note.created", name, feature, of: notes, is: "creat
 const of = contract({ id: "note", name, collections: [notes], operations: { write, rename, titles, resolve, send, retire, move, copy, count }, follows: { added: { event: created, runs: "everywhere", feature, past: true } } });
 
 let seed = 10;
-async function start(more: Partial<Host> = {}, team = false, person = "ann") {
+async function start(more: Partial<Host> = {}, team = false, person = "ann", extra: Module[] = []) {
   const disk = new Disk(), local = new Disk(), pick = random(++seed), notices: string[] = [];
   const policy = { shared: true, sent: 0, refused: "", followed: false };
   const module: Module = { of, load: async () => ({ default: implement(of, () => ({
@@ -86,7 +86,7 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
   })) }) };
   const orbit = await Orbit.open({ disk, local, clock: new Time(), hash: async s => hash(s),
     random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""), ...more,
-  }, [module], { person, workspace: { kind: team ? "team" : "solo", name: "" } });
+  }, [module, ...extra], { person, workspace: { kind: team ? "team" : "solo", name: "" } });
   await orbit.caughtUp();
   await orbit.part("note").start();
   const { me } = orbit;
@@ -95,6 +95,116 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
 const secret = { title: "Unsent diagnosis", secret: true };
 const common = { title: "Public meeting", secret: false };
 const contents = (disk: Disk, prefix = "") => [...disk.data].filter(([path]) => path.startsWith(prefix)).map(([, body]) => body).join("");
+
+test("a private destination survives a cold restart until the loaded row shows deletion", { tags: ["ops.check-access"] }, async t => {
+  const first = await start();
+  const live = (await first.me.call(write, secret)).out;
+  const gone = (await first.me.call(write, { ...secret, title: "Removed" })).out;
+  await first.me.call(retire, { id: gone }, { expect: first.me.get(notes, gone)!.$.revision, press: first.orbit.press() });
+  await first.orbit.close();
+  const pick = random(++seed);
+  const second = await Orbit.open({
+    disk: first.disk, local: first.local, clock: new Time(), hash: async s => hash(s),
+    random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""),
+  }, [], { person: "ann", workspace: { kind: "solo", name: "" } });
+  t.after(() => second.close());
+  await second.caughtUp();
+  assert.equal(second.store.has(notes), false);
+  assert.equal(second.store.privatePlace(live), true);
+  assert.equal(second.store.privatePlace(gone), true);
+  assert.equal(second.store.privatePlace("note:unknown"), false);
+  await second.store.load(notes);
+  assert.equal(second.store.privatePlace(live), true);
+  assert.equal(second.store.privatePlace(gone), false);
+});
+
+test("a shared answer omits private records before reading, including deleted rows, receipts, context and children", { tags: ["ops.check-access"] }, async t => {
+  const inspect = operation({ id: "agent.inspect", name, what: name, feature, does: "read", agent: "may", input: shape({ id: key("note") }), output: text(500) });
+  const share = operation({ id: "agent.share", name, what: name, feature, does: "reach", agent: "may", input: shape({}), output: text(500), says: () => "Share" });
+  const agentModule = contract({ id: "agent", name, uses: [agentEntry], reads: [notes], operations: { inspect, share } });
+  let entry!: AgentEntry;
+  const client: Module = { of: agentModule, load: async () => ({ default: implement(agentModule, context => {
+    entry = context.use(agentEntry);
+    const list = (view: Look) => [...view.all(notes)].map(row => row.title).join(",");
+    return { operations: {
+      inspect({ id }, eye) {
+        assert.equal(context.newest(notes)?.act, context.newest(notes, "shared")?.act);
+        assert.equal(context.newest(notes)?.read, undefined);
+        return [list(eye), list(context), eye.nameOf(id), eye.fate(notes, id), context.get(notes, id)?.title ?? "missing"].join("/");
+      },
+      share: { async run(_, turn) { return list(turn) + "/" + list(context); } },
+    } };
+  }) }) };
+  const { orbit, me, disk } = await start({}, false, "ann", [client]);
+  t.after(() => orbit.close());
+  await orbit.part("agent").start();
+  const agent = { id: "helper", session: "own-chat", answer: { at: "own-chat" } };
+  const open = (answer?: Parameters<AgentEntry["open"]>[0]["answer"], from: Speaker = me) =>
+    entry.open({ from, agent, signal: new AbortController().signal, bounds: () => ({ yes: true }), ...(answer && { answer }) });
+  const own = { at: "own-chat" } as const, chat = open(own);
+  const shared = (await me.call(write, common)).out;
+  const { out: id, act } = await chat.call(write, secret, { key: "secret" });
+  const gone = (await me.call(write, { title: "Discarded draft", secret: true })).out;
+  await me.call(retire, { id: gone }, { expect: me.get(notes, gone)!.$.revision, press: orbit.press() });
+  const visible = common.title + ":false";
+  const stay = orbit.stay(open(), new AbortController().signal);
+  assert.deepEqual([...stay.all(notes)].map(row => row.title), [common.title]);
+  for (const key of [id, gone, "note:never"] as const) {
+    await assert.rejects(stay.text(notes, key, "title"), { code: "missing", message: "The record is not here." });
+  }
+  const pages: string[][] = [];
+  const stop = stay.live(notes, {}, rows => { pages.push(rows.map(row => row.title)); });
+  await orbit.still();
+  stop();
+  assert.deepEqual(pages, [[common.title]]);
+  const read = async (run: Speaker) => (await run.call(titles, {})).out;
+  const unknown = open();
+  assert.equal(await read(unknown), visible);
+  assert.equal(await read(open({ at: "file:absent" })), visible);
+  assert.equal((await unknown.call(share, {})).out, common.title + "/" + common.title);
+  assert.equal((await unknown.call(inspect, { id })).out, [common.title, common.title, id, "unknown", "missing"].join("/"));
+  assert.deepEqual(await unknown.became(write, "secret"), { is: "never" });
+  await assert.rejects(Promise.resolve(unknown.call(write, common, { key: "secret" })), { code: "missing" });
+  await assert.rejects(Promise.resolve(unknown.call(write, secret, { key: "secret" })), { code: "missing" });
+  assert.equal((await unknown.call(titles, { act: act! })).out, (await unknown.call(titles, { act: "unknown" })).out);
+  assert.equal(entry.drew(unknown), false);
+  const notices: Words[] = [];
+  const answer = { at: shared, asked: [secret.title], omitted: (why: Words) => { notices.push(why); } };
+  const run = open(answer);
+  answer.at = id;
+  answer.asked.length = 0;
+  assert.equal(notices.length, 0);
+  assert.equal(await read(open(own, run)), visible);
+  assert.equal(await read(run), visible);
+  assert.equal(notices.length, 1);
+  assert.ok(notices[0]?.zh && notices[0].en && !JSON.stringify(notices).includes(secret.title));
+  assert.doesNotMatch(notices[0].en, /shared|team/i);
+  assert.doesNotMatch(notices[0].zh, /共享|团队/);
+  assert.match(notices[0].en, /private note/);
+  assert.match(notices[0].zh, /私密笔记/);
+  assert.equal(entry.drew(run), false);
+  const linked = open({ ...answer, at: shared, asked: [gone] });
+  assert.equal(await read(linked), visible);
+  assert.equal(notices.length, 1);
+  await linked.call(count, { id: gone });
+  assert.equal(notices.length, 2);
+  assert.ok([...me.all(notes)].some(row => row.title === "1/none/none/1/none/none"));
+  await run.call(write, { title: "Reply: " + visible, secret: false });
+  assert.ok(!contents(disk, "log/").includes(secret.title));
+  for (const privateRun of [chat, open({ at: id })]) {
+    assert.ok((await read(privateRun)).includes(secret.title));
+    assert.equal(entry.drew(privateRun), true);
+    await assert.rejects(Promise.resolve(privateRun.call(write, common)), { code: "private" });
+  }
+  const added = await chat.call(write, { title: "Private follow-up", secret: true });
+  assert.equal(me.get(notes, added.out)?.$.private, true);
+  await assert.rejects(Promise.resolve(chat.call(rename, { id, title: "Revised diagnosis" }, {
+    key: "rename", expect: me.get(notes, id)!.$.revision,
+  })), { code: "ask-first" });
+  assert.equal([...me.all(questions)].length, 1);
+  assert.equal([...stay.all(questions)].length, 0);
+  assert.ok(!contents(disk, "log/").includes("diagnosis"));
+});
 
 test("a private comment has its own replay, receipt, history and writer; no common event, search result or visible task", async () => {
   const { me, disk, local, orbit, notices, list } = await start();
@@ -130,6 +240,30 @@ test("a private comment has its own replay, receipt, history and writer; no comm
   assert.equal(other.me.get(notes, made.out)?.$.private, true);
   assert.equal((await other.orbit.as({ person: "ben" }, "window").call(titles, {})).out, common.title + ":false");
   await other.orbit.close();
+});
+
+test("a device marker may reuse a private note ID but a shared marker may not", { tags: ["ops.check-access"] }, async t => {
+  const spec = { key: { id: key("note") }, fields: { seen: flag() }, feature } as const;
+  const local = collection({ ...spec, id: "marks.local", place: "device" });
+  const shared = collection({ ...spec, id: "marks.shared" });
+  const mark = operation({
+    id: "marks.add", name, what: name, feature, does: "write", agent: "may", says: () => "Mark as seen",
+    input: shape({ id: key("note"), device: flag() }), writes: [writes(local, { create: true }), writes(shared, { create: true })],
+  });
+  const marks = contract({ id: "marks", name, collections: [local, shared], operations: { mark } });
+  const extra: Module = { of: marks, load: async () => ({ default: implement(marks, () => ({ operations: {
+    mark(tx, { id, device }) { tx.create(device ? local : shared, { seen: true }, { key: id }); },
+  } })) }) };
+  const { me, disk, orbit } = await start({ privacy: { tell() {} } }, true, "ann", [extra]);
+  t.after(() => orbit.close());
+  const { out: id } = await me.call(write, secret);
+  const before = contents(disk, "log/");
+  await me.call(mark, { id, device: true });
+  assert.equal(me.get(local, id)?.seen, true);
+  await assert.rejects(Promise.resolve(me.call(mark, { id, device: false })), { code: "private", message: /separate/i });
+  assert.equal(me.get(shared, id), undefined);
+  assert.equal(contents(disk, "log/"), before);
+  assert.ok(!before.includes(id));
 });
 
 test("a reply can name a teammate's task privately; no public parent, reply, or half of a mixed operation is written", async () => {
@@ -501,7 +635,7 @@ test("solo devices witness each other only in private acts and an unknown profil
   await stranger.orbit.close();
 });
 
-for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, async () => {
+for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, { tags: ["store.device-caches"] }, async () => {
   const { me, orbit, local, disk } = await start();
   const item = await me.call(write, secret);
   await orbit.close();

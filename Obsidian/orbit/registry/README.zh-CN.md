@@ -10,6 +10,7 @@
 - `released-team.txt` 与 `released-personal.txt`：冻结的旧团队版（504 条）与旧个人版（285 条）9 类已发布键。
 - `old/<module>.jsonl`：按模块拆分的来源映射与退役说明，按 `old` 键排序，避免并行分支合并时在单一文件冲突。
 - `old.jsonl`：可选的共享来源/退役文件（各模块拆分到 `old/` 目录后保持为空）。
+- `asks.ts`：受限操作（`agent: "never"`、`agent: "asks"`、`shown: true`）与确认弹窗使用点的唯一清单（`stays` 列明允许依据的规则，`goes` 按分区列出待移除项且只减不增），由 `test/registry/asks.test.ts` 校验。
 
 各模块的产品功能清单位于 `Obsidian/orbit/src/modules/<module>/features.ts`。位于 `src/contracts/<module>.ts`、`src/modules/<module>/contract.ts` 或 `src/kernel/own.ts` 的契约文件也可导出 `retired: readonly { key: OldKey; why: string }[]` 来声明已退役的发布键。
 

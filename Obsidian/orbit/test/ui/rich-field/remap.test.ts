@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChangeSet, Text } from "@codemirror/state";
+import { diffHunks } from "../../../src/shared/hunks.ts";
 import { pickStands } from "../../../src/ui/rich-field/picks.ts";
-import { diffHunks, mergePicks, remapAllPicks, remapPicks } from "../../../src/ui/rich-field/remap.ts";
+import { mergePicks, remapAllPicks, remapPicks } from "../../../src/ui/rich-field/remap.ts";
 import type { Picked } from "../../../src/ui/rich-field/types.ts";
 import { standInMergeThree } from "./test-standins.ts";
 

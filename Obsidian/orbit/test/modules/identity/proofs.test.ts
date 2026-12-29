@@ -8,7 +8,7 @@ import { trustDevice, listDevices } from "../../../src/contracts/identity.ts";
 import { Life, type Host } from "../../../src/ui/index.ts";
 import type { Win } from "../../../src/ui/life.ts";
 import type { Ground } from "../../../src/ui/component.ts";
-import { fakeKeep } from "../../ui/fakes.ts";
+import { fakeKeep, fakeFrame } from "../../ui/fakes.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 import { meet, Seat } from "./seats.ts";
 
@@ -80,6 +80,7 @@ function mountIdentityDom(
   const around = { win: signal(win as unknown as Win), clock, report: (e: unknown) => { errors.push(e); } };
   const life = new Life(around);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language: signal<"zh" | "en">("en"),
@@ -112,7 +113,7 @@ function mountIdentityDom(
     close() {},
     pressed: () => seat.orbit.press(),
   };
-  drawIdentityPage(() => null)(screen, stay);
+  drawIdentityPage(() => null, () => null)(screen, stay);
   return { win, doc, container, errors };
 }
 

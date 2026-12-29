@@ -16,9 +16,11 @@ const empty = () => ({ read: 0, write: 0, flush: 0, rename: 0, remove: 0, list: 
 
 export class Disk {
   data = new Map<string, string>();
+  binaries = new Map<string, { bytes: Uint8Array; changed: number }>();
   counts = empty();
   events = new Set<(path?: string) => void>();
   hook?: Hook;
+  #part = 0;
 
   async read(path: string) {
     this.counts.read++;
@@ -33,6 +35,41 @@ export class Disk {
     if (this.hook) await this.hook("write", path);
     this.data.set(path, text);
     this.counts.bytesWritten += Buffer.byteLength(text);
+  }
+  async readBytes(path: string) {
+    this.counts.read++;
+    if (this.hook) await this.hook("read", path);
+    const entry = this.binaries.get(path);
+    if (!entry) return undefined;
+    this.counts.bytesRead += entry.bytes.byteLength;
+    return new Uint8Array(entry.bytes);
+  }
+  async writeBytes(path: string, bytes: Uint8Array, at?: number) {
+    const cut = path.lastIndexOf("/") + 1;
+    const part = `${path.slice(0, cut)}.${path.slice(cut)}.${++this.#part}.part`;
+    this.counts.write++;
+    try {
+      if (this.hook) await this.hook("write", part);
+      this.binaries.set(part, { bytes: new Uint8Array(bytes), changed: at ?? Date.now() });
+      this.counts.bytesWritten += bytes.byteLength;
+      this.counts.flush++;
+      if (this.hook) await this.hook("flush", part);
+      this.counts.rename++;
+      if (this.hook) await this.hook("rename", path);
+      const staged = this.binaries.get(part)!;
+      this.binaries.delete(part);
+      this.binaries.set(path, staged);
+    } catch (error) {
+      this.binaries.delete(part);
+      throw error;
+    }
+  }
+  async stat(path: string) {
+    const entry = this.binaries.get(path);
+    if (entry) return { bytes: entry.bytes.byteLength, changed: entry.changed };
+    const text = this.data.get(path);
+    if (text !== undefined) return { bytes: Buffer.byteLength(text), changed: 0 };
+    return undefined;
   }
   async flush(path: string) {
     this.counts.flush++;
@@ -50,11 +87,12 @@ export class Disk {
     this.counts.remove++;
     if (this.hook) await this.hook("remove", path);
     this.data.delete(path);
+    this.binaries.delete(path);
   }
   async list(folder: string) {
     this.counts.list++;
     if (this.hook) await this.hook("list", folder);
-    const names = [...this.data.keys()].filter(p => p.startsWith(folder + "/"));
+    const names = [...new Set([...this.data.keys(), ...this.binaries.keys()])].filter(p => p.startsWith(folder + "/"));
     this.counts.listed += names.length;
     return names;
   }
@@ -64,7 +102,12 @@ export class Disk {
   }
   notify(path?: string) { for (const run of this.events) run(path); }
   reset() { this.counts = empty(); }
-  fork() { const disk = new Disk(); disk.data = new Map(this.data); return disk; }
+  fork() {
+    const disk = new Disk();
+    disk.data = new Map(this.data);
+    disk.binaries = new Map([...this.binaries].map(([k, v]) => [k, { bytes: new Uint8Array(v.bytes), changed: v.changed }]));
+    return disk;
+  }
   get bytes() { return [...this.data.values()].reduce((sum, s) => sum + Buffer.byteLength(s), 0); }
 }
 

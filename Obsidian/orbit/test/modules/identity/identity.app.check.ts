@@ -6,11 +6,17 @@ import { Seat } from "./seats.ts";
 
 const [langArg = "en", shotsDir] = process.argv.slice(2);
 const zh = langArg === "zh";
+const FORBIDDEN_TEAM = /\b(?:members?|colleagues?|sign[- ]?in|log[- ]?in|teams?)\b|成员|同事|团队|登录/i;
 const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?|requests?)\b|成员|同事|团队|登录|密钥|签名|请求/i;
 
 const L = zh
   ? {
-      notYet: "暂时还不能把另一台设备上的 Orbit 连进来。",
+      hint: "在手机或另一台电脑上打开这个仓库，它就会出现在这里。",
+      renew: "这台设备重新开始",
+      start: "重新开始…",
+      confirm: "重新开始",
+      other: "别人（清空设备列表并重新开始）",
+      keeps: "还不能换人",
       thisDevice: "这台设备",
       myDevices: "我的设备",
       removed: "已移除",
@@ -23,14 +29,19 @@ const L = zh
       empty: "名字不能为空。",
       long: "最多 40 个字符，现在有 41 个。",
       advanced: "高级",
-      statusWaitingOne: "iPad 是你的吗？",
-      elsewhereUnknown: "状态未知",
+      statusWaitingOne: "“iPad”是你的吗？",
+      elsewhereUnknown: "不知道它是否还接受“iPad”",
       oldRecords: "早先 Personal 版的记录",
       wrote: "是我写的",
       takeBack: "收回",
     }
   : {
-      notYet: "Orbit on another device can’t be connected yet.",
+      hint: "Open this vault on your phone or another computer and it appears here.",
+      renew: "Start this device anew",
+      start: "Start anew…",
+      confirm: "Start anew",
+      other: "Somebody else (clear list and start fresh)",
+      keeps: "can’t be handed to somebody else yet",
       thisDevice: "This device",
       myDevices: "My devices",
       removed: "Removed",
@@ -44,7 +55,7 @@ const L = zh
       long: "At most 40 characters. This has 41.",
       advanced: "Advanced",
       statusWaitingOne: "Is iPad yours?",
-      elsewhereUnknown: "State unknown",
+      elsewhereUnknown: "Orbit can’t tell whether it still lets iPad in",
       oldRecords: "Records from the earlier Personal version",
       wrote: "I wrote that",
       takeBack: "Take it back",
@@ -86,6 +97,9 @@ const ready = async () => {
 
 const pageText = () =>
   hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
+
+const openAdvanced = () => hand.reach("open Advanced", text =>
+  [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded=false]")].find(el => el.innerText.trim().startsWith(text)), L.advanced);
 
 const restoreWide = async () => {
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
@@ -229,9 +243,9 @@ const steps: [string, () => Promise<void>][] = [
       });
       await pageHas("identity page renders", "AlphainO");
       const text = await pageText();
-      assert.ok(text.includes(L.notYet), text);
+      assert.ok(text.includes(L.hint), text);
       assert.doesNotMatch(text, FORBIDDEN_SOLO);
-      assert.equal(text.includes(L.advanced), false, "an empty Advanced is not drawn");
+      assert.ok(text.includes(L.advanced), "Advanced holds the signed device’s restart action");
       const offered = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-setting-item")].map(row => ({
         words: [...row.querySelectorAll<HTMLElement>(".orbit-setting-item-main > span")].map(one => one.innerText.trim()),
         buttons: [...row.querySelectorAll<HTMLElement>("button")].map(one => one.innerText.trim()),
@@ -344,6 +358,7 @@ const steps: [string, () => Promise<void>][] = [
         },
         L.statusWaitingOne,
       );
+      assert.equal(await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-status-item")].filter(one => one.textContent?.includes(words)).length, L.statusWaitingOne), 1, "the status bar says it once");
       await hand.until(
         "identity page shows waiting iPad with its code",
         () => {
@@ -352,7 +367,7 @@ const steps: [string, () => Promise<void>][] = [
         },
       );
       const multiText = await pageText();
-      assert.doesNotMatch(multiText, FORBIDDEN_SOLO);
+      assert.doesNotMatch(multiText, FORBIDDEN_TEAM);
       for (const dark of [false, true]) {
         for (const width of [1100, 360]) {
           await checkOverflow("multi", width, dark);
@@ -401,7 +416,7 @@ const steps: [string, () => Promise<void>][] = [
   [
     "old records are asked about only when somebody comes from one, and the answer can be taken back",
     async () => {
-      assert.equal((await pageText()).includes(L.advanced), false);
+      assert.equal((await pageText()).includes(L.oldRecords), false);
       await hand.run(async () => {
         const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
         const before = app.workspace.activeLeaf;
@@ -409,10 +424,7 @@ const steps: [string, () => Promise<void>][] = [
         before.detach();
       });
       await pageHas("Advanced appears", L.advanced);
-      await hand.run(title => {
-        [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(one => one.innerText.includes(title))!.scrollIntoView({ block: "center" });
-      }, L.advanced);
-      await hand.press("open Advanced", L.advanced);
+      await openAdvanced();
       await pageHas("the old records stand there", L.oldRecords);
       for (const [now, then] of [[L.wrote, L.takeBack], [L.takeBack, L.wrote]] as const) {
         await clickRowAction(L.oldRecords, now);
@@ -422,8 +434,52 @@ const steps: [string, () => Promise<void>][] = [
           return buttons.length === 1 && buttons[0]!.innerText.trim() === words;
         }, L.oldRecords, then);
       }
-      assert.doesNotMatch(await pageText(), FORBIDDEN_SOLO);
+      assert.doesNotMatch(await pageText(), FORBIDDEN_TEAM);
       await hand.picture("old-records-light-1100");
+    },
+  ],
+  [
+    "starting anew offers no change of person and keeps drafts under the same author with a new key",
+    async () => {
+      const snapshot = () => hand.run(async () => {
+        const plugin = (window as any).app.plugins.plugins.orbit;
+        const { host, orbit } = plugin.running;
+        const { out } = await orbit.me.call(orbit.named("identity.get"), {});
+        const kept = await host.local.read(["device", "draft/note"]);
+        return {
+          id: out.device, person: out.person, code: out.code, key: out.key,
+          saved: out.device === kept.get("device").id && out.key === kept.get("device").key && out.person === host.person.id && out.person === orbit.person,
+          private: kept.get("device").privateKey.extractable === false,
+          draft: kept.get("draft/note"),
+        };
+      });
+      await hand.run(async () => {
+        const { host } = (window as any).app.plugins.plugins.orbit.running;
+        await host.local.write(new Map([["draft/note", "unfinished"]]));
+      });
+      const before = await snapshot();
+      assert.ok(before.saved && before.private && before.code);
+      await pageHas("Identity shows the current comparison code", before.code);
+      if (!(await pageText()).includes(L.renew)) {
+        await openAdvanced();
+      }
+      await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
+      await hand.until("the dialog explains that the same person stays", text => (document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')?.innerText ?? "").includes(text), L.keeps);
+      assert.equal(await hand.run(label => document.body.innerText.includes(label), L.other), false, "no change of person is offered");
+      await hand.picture("renew-confirm");
+      await hand.press("confirm restart", L.confirm);
+      await hand.until("Orbit restarted under the new device", old => {
+        const running = (window as any).app.plugins.plugins.orbit.running;
+        return running && running.orbit.store.device !== old;
+      }, before.id);
+      const current = await snapshot();
+      assert.ok(current.saved && current.private && current.code);
+      assert.notEqual(current.key, before.key);
+      assert.notEqual(current.code, before.code);
+      assert.equal(current.person, before.person);
+      assert.equal(current.draft, "unfinished");
+      await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
+      await hand.picture("renew-device");
     },
   ],
 ];

@@ -4,6 +4,7 @@ import { state, type Child, type Ground, type Live, type State } from "../compon
 import type { Host, Notes, OpenNote, Picked } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
+import { caretOf, nextCaretStamp } from "../note-layer/caret.ts";
 import type { Sections } from "./reading.ts";
 
 const inSource = (view: FileView | null | undefined): boolean => view instanceof MarkdownView && view.getMode() === "source";
@@ -21,6 +22,7 @@ function drawnIn(view: FileView): Range | null | undefined {
 export function openNote({ workspace, vault }: App, life: Life, sections: Sections): { now(): Live<OpenNote | null>; readonly notes: Notes } {
   const now = state<OpenNote | null>(null);
   let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, deaf: End | null = null, mode: string | null = null, drawn: Range | null = null;
+  const readingStamp = new WeakMap<WorkspaceLeaf, number>();
   /** Outline and backlinks are views of a file too, but no note. */
   const beside = (one: WorkspaceLeaf) => !(one.view instanceof MarkdownView) && [workspace.leftSplit, workspace.rightSplit].some(side => side === one.getRoot());
   const look = () => {
@@ -30,6 +32,10 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
     if (page !== heard) { deaf?.(); heard = page; deaf = life.on(page, "selectionchange", look); }
     const past = mode;
     mode = view instanceof MarkdownView ? view.getMode() : "file";
+    if (view instanceof MarkdownView) {
+      if (inSource(view)) readingStamp.delete(leaf!);
+      else if (past !== mode || before?.path !== file.path || !readingStamp.has(leaf!)) readingStamp.set(leaf!, nextCaretStamp());
+    }
     if (inSource(view as FileView)) drawn = null;
     else {
       const found = drawnIn(view as FileView);
@@ -40,8 +46,10 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
   };
   const come = (next: WorkspaceLeaf | null) => {
     if (next?.view instanceof FileView && next.view.file && !beside(next)) {
-      if (leaf !== next) drawn = null;
+      const changed = leaf !== next;
+      if (changed) drawn = null;
       leaf = next;
+      if (changed && next.view instanceof MarkdownView && !inSource(next.view)) readingStamp.set(next, nextCaretStamp());
     }
     look();
   };
@@ -52,8 +60,35 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
   ], renamed = vault.on("rename", look);
   life.own(() => { for (const one of heardOf) workspace.offref(one); vault.offref(renamed); });
   workspace.onLayoutReady(() => { if (!life.ended) come(workspace.getMostRecentLeaf()); });
+  const markdownLeaves = (path: string): WorkspaceLeaf[] => {
+    const found: WorkspaceLeaf[] = [], seen = new Set<WorkspaceLeaf>();
+    const add = (one: WorkspaceLeaf) => { if (!seen.has(one) && one.view instanceof MarkdownView && one.view.file?.path === path) { seen.add(one); found.push(one); } };
+    if (typeof workspace.iterateAllLeaves === "function") workspace.iterateAllLeaves(add);
+    for (const one of workspace.getLeavesOfType("markdown")) add(one);
+    return found;
+  };
   const showing = (path: string) => [...leaf ? [leaf] : [], ...workspace.getLeavesOfType("markdown")].find(({ view }) => view instanceof MarkdownView && view.file?.path === path) ?? null;
   const notes: Notes = {
+    caret(path: string): number | null {
+      come(active());
+      const leaves = markdownLeaves(path);
+      if (!leaves.length) return null;
+      if (leaf && leaf.view instanceof MarkdownView && leaf.view.file?.path === path && !inSource(leaf.view)) return null;
+      let best: { readonly at: number; readonly stamp: number } | null = null;
+      let latestReading = 0;
+      for (const one of leaves) {
+        const view = one.view as MarkdownView;
+        if (!inSource(view)) {
+          latestReading = Math.max(latestReading, readingStamp.get(one) ?? 0);
+          continue;
+        }
+        const cm = (view.editor as unknown as { readonly cm?: unknown } | undefined)?.cm;
+        const info = cm ? caretOf(cm) : null;
+        if (info && info.at !== null && (!best || info.stamp > best.stamp)) best = { at: info.at, stamp: info.stamp };
+      }
+      if (!best || latestReading > best.stamp) return null;
+      return best.at;
+    },
     picked(): Picked | null {
       come(active());
       const view = leaf?.view, path = now.peek()?.path;
@@ -73,7 +108,8 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
     async show(path, span, current) {
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return;
-      const place = showing(path) ?? workspace.getLeaf(false);
+      const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty";
+      const place = showing(path) ?? workspace.getLeaf(empty ? false : "tab");
       if (!(place.view instanceof FileView) || place.view.file !== file) await place.openFile(file);
       await workspace.revealLeaf(place);
       workspace.setActiveLeaf(place, { focus: true });

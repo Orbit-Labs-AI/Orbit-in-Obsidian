@@ -1,19 +1,26 @@
 @layer orbit.parts {
+  .orbit-dialog-body:has(.orbit-export-look),
   .orbit-dialog-text:has(> .orbit-export-look) {
     display: flex;
     flex-direction: column;
-    overflow: hidden;
   }
 
-  /* Its own height, and what is left when the window is stretched; the pages scroll in it. */
-  .orbit-export-look {
-    flex: 1 1 560px;
+  .orbit-dialog-text:has(> .orbit-export-look) {
+    flex: 1 1 auto;
     min-block-size: 0;
+  }
+
+  /* What the choices below it leave of the window; the pages scroll in it. */
+  .orbit-export-look {
+    flex: 1 1 580px;
+    min-block-size: 260px;
     overflow: auto;
     overscroll-behavior: contain;
     margin-inline: -12px;
     padding: 4px 12px 16px;
   }
+
+
 
   .orbit-failed-state ~ .orbit-export-look {
     display: none;

@@ -291,6 +291,7 @@ export abstract class Writer extends Component {
       field.view.dispatch({ effects, ...quietly("box") });
     }
     writing.views.add(field.view);
+    for (const cue of ["compositionstart", "focusout"] as const) this.life.on(field.el, cue, () => writing.save());
     if (writing.away) field.locked = true;
     return field;
   }

@@ -68,7 +68,9 @@
   .orbit-picker-add {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
+    min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     padding-inline: 8px;
     border-radius: var(--orbit-round);
@@ -86,6 +88,12 @@
     cursor: default;
   }
 
+  @media (hover: none) {
+    .orbit-picker-add {
+      min-inline-size: var(--orbit-target);
+    }
+  }
+
   .orbit-picker-slip {
     inline-size: min(320px, calc(100vw - 32px));
   }
@@ -101,6 +109,22 @@
   .orbit-picker-list {
     display: grid;
     gap: 4px;
+  }
+
+  .orbit-picker-list[data-staged] {
+    display: flex;
+    flex-direction: column;
+    max-block-size: calc(100vh - var(--orbit-room-top) - var(--orbit-room-bottom) - var(--orbit-target) - 56px);
+  }
+
+  .orbit-picker-list[data-staged] > :not(.orbit-picker-list-listbox) {
+    flex: none;
+  }
+
+  .orbit-picker-list[data-staged] > .orbit-picker-list-foot {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--orbit-ground);
   }
 
   .orbit-picker-list-search-wrap {

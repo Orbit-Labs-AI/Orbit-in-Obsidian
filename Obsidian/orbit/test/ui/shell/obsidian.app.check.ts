@@ -1,11 +1,11 @@
-// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|offered|lost|team|restart|note|phone] [folder for pictures]
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|links|states|offered|lost|team|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-export const appParts = ["ways", "states", "offered", "lost", "team", "restart", "note", "phone", "detail"] as const;
+export const appParts = ["ways", "links", "states", "offered", "lost", "team", "restart", "note", "phone", "detail"] as const;
 const [scenario = appParts[0], shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
 
 async function ready(hand: Hand) { await hand.until("the kernel runs", () => { const { plugins } = (window as any).app.plugins; return plugins.orbit?.running && document.querySelector('[aria-label="Open the sample list"], [aria-label="打开样例清单"]') || plugins.orbit?.running && (window as any).app.isMobile; }); }
@@ -73,6 +73,50 @@ if (scenario === "detail") {
       return (await orbit.me.call(orbit.named("task.get"), { task })).out.fields.status === "in-progress";
     }, task);
     await hand.picture("started");
+  });
+} else if (scenario === "links") {
+  step("a link received while loading and an older address open their views; a broken one opens nothing", async () => {
+    const actions = await hand.run(async () => {
+      const { plugins, vault } = (window as any).app, plugin = plugins.plugins.orbit;
+      await plugins.disablePlugin("orbit");
+      await plugin.close();
+      const base = Object.getPrototypeOf(Object.getPrototypeOf(plugin)), register = base.registerObsidianProtocolHandler;
+      const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>();
+      let first: Promise<void> | undefined;
+      base.registerObsidianProtocolHandler = function(action: string, handler: (params: Record<string, string>) => Promise<void>) {
+        register.call(this, action, handler);
+        if (this.manifest.id === "orbit") {
+          handlers.set(action, handler);
+          if (action === "orbit") first = handler({ action, vault: vault.getName(), open: "sample", filter: "Now" });
+        }
+      };
+      try {
+        await plugins.enablePlugin("orbit");
+        await plugins.plugins.orbit.ready;
+      } finally { base.registerObsidianProtocolHandler = register; }
+      await first;
+      await handlers.get("sample-old")!({ action: "sample-old", filter: "Earlier" });
+      await handlers.get("orbit")!({ action: "orbit", open: "sample", filter: "../outside" });
+      await handlers.get("orbit")!({ action: "orbit", open: "sample", filter: "\u202Espoof" });
+      await Promise.all(Array.from({ length: 20 }, () => handlers.get("orbit")!({ action: "orbit", open: "sample", filter: "Burst" })));
+      await handlers.get("orbit")!({ action: "orbit", open: "sample", filter: "Burst" });
+      const { orbit } = plugins.plugins.orbit.running;
+      await Promise.all(Array.from({ length: 20 }, () => orbit.me.call(orbit.named("sample.open"), { filter: "Direct" })));
+      await Promise.all(Array.from({ length: 20 }, (_, i) => handlers.get("orbit")!({ action: "orbit", open: "sample", filter: "Flood " + i })));
+      const upperVault = vault.getName().toUpperCase();
+      (window as any).app.workspace.protocolHandler.execCapacitorUrl(`obsidian://orbit?open=sample&filter=${encodeURIComponent("hello + 👩‍💻")}&vault=${encodeURIComponent(upperVault)}`);
+      return [...handlers.keys()].sort();
+    });
+    assert.deepEqual(actions, ["orbit", "sample-old"]);
+    await hand.until("the space, plus and emoji link opens via Obsidian's parser", shows, "List hello + 👩‍💻");
+    await hand.until("one neutral refusal", shows, "This link can't be opened.");
+    const open = await leaves(hand);
+    assert.equal(open.filter(one => one === "orbit-sample.list:Burst").length, 1, JSON.stringify(open));
+    assert.equal(open.filter(one => one === "orbit-sample.list:Direct").length, 1, JSON.stringify(open));
+    assert.equal(open.filter(one => one.startsWith("orbit-sample.list:Flood ")).length, 3, JSON.stringify(open));
+    assert.equal(open.includes("orbit-sample.list:hello + 👩‍💻"), true, JSON.stringify(open));
+    assert.equal(open.some(one => one.includes("spoof")), false, JSON.stringify(open));
+    await hand.picture("views");
   });
 } else if (scenario === "ways") {
   step("a sign in the ribbon opens a view with its input", async () => {

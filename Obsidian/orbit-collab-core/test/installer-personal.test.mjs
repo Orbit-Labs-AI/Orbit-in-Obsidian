@@ -202,7 +202,7 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
 
   it("the shell and the PowerShell installer list the same Personal edition and refusals as the shared table", () => {
     const sh = readFileSync(INSTALL, "utf8"), ps = readFileSync(PS1, "utf8");
-    assert.match(sh, /^EDITIONS="team personal"$/m);
+    assert.match(sh, new RegExp(`^EDITIONS="${Object.keys(EDITIONS).join(" ")}"$`, "m"));
     assert.match(sh, new RegExp(`edition_repo_personal="${PERSONAL.repository}"`));
     assert.match(sh, new RegExp(`edition_name_personal="${PERSONAL.product}"`));
     assert.match(sh, new RegExp(`edition_tag_personal="${PERSONAL.tagPrefix}"`));
@@ -216,7 +216,7 @@ describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: 
     assert.match(ps, new RegExp(`TagPrefix = '${PERSONAL.tagPrefix}'`));
     assert.match(ps, new RegExp(`Plugins = @\\(${PERSONAL.plugins.map(id => `'${id}'`).join(", ")}\\)`));
     assert.match(ps, new RegExp(`Refuses = @\\(${PERSONAL.refuses.map(id => `'${id}'`).join(", ")}\\)`));
-    assert.match(ps, /if \(\$teamReason -and \$Edition -ne 'team'\) \{ Stop-Install/);
+    assert.match(ps, /if \(\$teamReason -and \$Edition -eq 'personal'\) \{ Stop-Install/);
     assert.match(ps, /foreach \(\$id in \$Refuses\) \{/);
     assert.match(ps, /\$Plugins = if \(-not \$WithNetwork -and \$info\.Contains\('DefaultPlugins'\)\)/);
     assert.ok(ps.includes("README") && ps.includes("install.mjs"));

@@ -1,5 +1,5 @@
 import { EditorSelection, StateEffect, StateField, type Extension, type Range, type Text as CMText } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { BlockType, Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type {
   ContributedNoteMarks,
   NoteEditStep,
@@ -13,7 +13,6 @@ import type {
 } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
-import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
 import { noteInfoOf, paneIdOf, rectFromCoords } from "./paragraph.ts";
 import { fieldLife } from "./ports.ts";
@@ -41,7 +40,7 @@ interface Watcher {
   stop?: () => void;
 }
 
-class MarkWatchers {
+export class MarkWatchers {
   readonly #owners = new Map<string, Watcher>();
   readonly #calls: EditorCalls;
   readonly #remove: (owner: string) => void;
@@ -70,7 +69,11 @@ class MarkWatchers {
     for (const id of this.#owners.keys()) this.#drop(id);
   }
 
-  sync(items: readonly ContributedNoteMarks[], create: (owner: ContributedNoteMarks) => MarkSurface): void {
+  sync(
+    items: readonly ContributedNoteMarks[],
+    create: (owner: ContributedNoteMarks) => MarkSurface,
+    checkSource?: () => boolean,
+  ): void {
     for (const id of this.#owners.keys()) {
       if (!items.some(item => item.id === id)) this.#drop(id);
     }
@@ -88,7 +91,7 @@ class MarkWatchers {
         get version() { return version(); },
         set: (marks, source) => {
           if (!active()) return false;
-          if (source !== this.#version) {
+          if (checkSource?.() === false || source !== this.#version) {
             this.#calls.fault(id, "set", new Error("Note marks require the current source version"));
             return false;
           }
@@ -112,7 +115,7 @@ class MarkWatchers {
     }
   }
 
-  changed(spans: readonly NoteSpan[], step: NoteEditStep): void {
+  changed(spans: readonly NoteSpan[], step?: NoteEditStep): void {
     this.#version = Symbol();
     for (const [id, watcher] of this.#owners) {
       for (const notify of [...watcher.change]) this.#calls.run(id, "onChange", () => notify(spans, step));
@@ -143,7 +146,7 @@ const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly m
 const clearMarksEffect = StateEffect.define<string>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
-const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
+export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
 function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -158,7 +161,7 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
-class MarkBadgeWidget extends WidgetType {
+export class MarkBadgeWidget extends WidgetType {
   readonly #ownerId: string;
   readonly #markId: string;
   readonly #badge: NoteMarkBadge;
@@ -183,7 +186,10 @@ class MarkBadgeWidget extends WidgetType {
   }
 
   override toDOM(view: EditorView): HTMLElement {
-    const doc = view.dom.ownerDocument;
+    return this.render(view.dom.ownerDocument);
+  }
+
+  render(doc: Document): HTMLElement {
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "orbit-note-mark-badge";
@@ -198,14 +204,8 @@ class MarkBadgeWidget extends WidgetType {
       setIcon(iconHost, this.#badge.icon);
       button.appendChild(iconHost);
     }
-    if (this.#badge.text) {
-      const span = doc.createElement("span");
-      span.textContent = this.#badge.text;
-      button.appendChild(span);
-    }
-    if (this.#badge.label) {
-      setAccessibleLabel(button, this.#badge.label, button);
-    }
+    if (this.#badge.text) button.setAttribute("data-orbit-text", this.#badge.text);
+    if (this.#badge.label) button.setAttribute("data-orbit-label", this.#badge.label);
     return button;
   }
 
@@ -214,7 +214,7 @@ class MarkBadgeWidget extends WidgetType {
   }
 }
 
-function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
+export function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
   return {
     ...sanitizeAttrs(mark.attrs),
     "data-orbit-mark-owner": ownerId,
@@ -222,6 +222,196 @@ function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
     "data-orbit-tone": mark.tone ?? "accent",
     ...(mark.title ? { title: mark.title } : {}),
   };
+}
+
+interface AppliedWidgetMark {
+  readonly classes: readonly string[];
+  readonly prevAttrs: ReadonlyMap<string, string | null>;
+  readonly signature: string;
+}
+
+interface DesiredWidgetMark {
+  readonly classes: readonly string[];
+  readonly attrs: Readonly<Record<string, string>>;
+  readonly signature: string;
+}
+
+function tableColumnAt(lineText: string, ch: number): number {
+  let i = 0;
+  while (i < lineText.length && (lineText[i] === " " || lineText[i] === "\t")) i++;
+  if (lineText[i] === "|") i++;
+  if (ch < i) return -1;
+  let col = 0;
+  while (i < ch && i < lineText.length) {
+    const c = lineText[i]!;
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (c === "`") {
+      let ticks = 1;
+      while (lineText[i + ticks] === "`") ticks++;
+      const close = lineText.indexOf("`".repeat(ticks), i + ticks);
+      if (close >= 0) {
+        i = close + ticks;
+        continue;
+      }
+      i += ticks;
+      continue;
+    }
+    if (c === "|") col++;
+    i++;
+  }
+  return col;
+}
+
+function firstTableLine(doc: CMText, widgetFrom: number, widgetTo: number): number {
+  const start = doc.lineAt(widgetFrom).number;
+  const end = doc.lineAt(Math.max(widgetFrom, widgetTo - 1)).number;
+  for (let n = start; n <= end; n++) {
+    if (doc.line(n).text.includes("|")) return n;
+  }
+  return start;
+}
+
+function findTableTarget(
+  widgetEl: HTMLElement,
+  doc: CMText,
+  widgetFrom: number,
+  widgetTo: number,
+  markFrom: number,
+  markTo: number,
+): { readonly el: HTMLElement; readonly isCell: boolean } | null {
+  const firstLine = firstTableLine(doc, widgetFrom, widgetTo);
+  const markLine = doc.lineAt(markFrom);
+  const offset = markLine.number - firstLine;
+  if (offset < 0 || offset === 1) return null;
+  const domRow = offset === 0 ? 0 : offset - 1;
+  const rows = widgetEl.querySelectorAll<HTMLElement>("tr");
+  const row = rows[domRow];
+  if (!row) return null;
+  const startCol = tableColumnAt(markLine.text, markFrom - markLine.from);
+  const endPos = Math.max(markFrom, markTo - 1);
+  const endCol = tableColumnAt(markLine.text, endPos - markLine.from);
+  if (startCol >= 0 && startCol === endCol) {
+    const cell = row.querySelectorAll<HTMLElement>("th, td")[startCol];
+    if (cell) return { el: cell, isCell: true };
+  }
+  return { el: row, isCell: false };
+}
+
+function findCalloutPart(widgetEl: HTMLElement, rawSlice: string, taken: ReadonlySet<HTMLElement>): HTMLElement | null {
+  const needle = rawSlice.replace(/^>\s?/gm, "").trim();
+  if (!needle) return null;
+  const parts = widgetEl.querySelectorAll<HTMLElement>(".callout-title-inner, .callout-title, p, li, pre");
+  let best: HTMLElement | null = null;
+  for (const part of parts) {
+    if (taken.has(part)) continue;
+    const text = part.textContent ?? "";
+    if (!text.includes(needle)) continue;
+    if (!best || text.length < (best.textContent ?? "").length) best = part;
+  }
+  return best;
+}
+
+function replacedWidgetsOf(view: EditorView): Array<{ readonly el: HTMLElement; readonly from: number; readonly to: number }> {
+  const content = view.contentDOM ?? view.dom;
+  if (!content || typeof view.posAtDOM !== "function") return [];
+  const doc = view.state.doc;
+  const widgetRanges = new Map<number, number>();
+  const lineBlocks = (view as unknown as { readonly viewportLineBlocks?: readonly { from: number; to: number; type: unknown }[] }).viewportLineBlocks;
+  if (Array.isArray(lineBlocks)) {
+    for (const block of lineBlocks) {
+      const parts = Array.isArray(block.type) ? block.type as readonly { from: number; to: number; type: unknown }[] : [block];
+      for (const part of parts) {
+        if (part.type === BlockType.WidgetRange && part.to > part.from) widgetRanges.set(part.from, part.to);
+      }
+    }
+  }
+  const widgets: Array<{ readonly el: HTMLElement; readonly from: number; readonly to: number }> = [];
+  let childIndex = 0;
+  for (let node = content.firstChild; node; node = node.nextSibling, childIndex++) {
+    if (node.nodeType !== 1) continue;
+    const el = node as HTMLElement;
+    if (
+      el.classList.contains("cm-line")
+      || el.classList.contains("orbit-note-panel")
+      || el.classList.contains("cm-gap")
+      || el.classList.contains("cm-widgetBuffer")
+    ) continue;
+    let from = -1;
+    try {
+      from = view.posAtDOM(el, 0);
+    } catch {
+      continue;
+    }
+    if (from < 0 || from >= doc.length) continue;
+    let to = widgetRanges.get(from) ?? -1;
+    if (to <= from && el.parentNode) {
+      try {
+        const nextFrom = view.posAtDOM(el.parentNode, childIndex + 1);
+        if (nextFrom > from) {
+          to = nextFrom < doc.length && doc.sliceString(nextFrom - 1, nextFrom) === "\n" ? nextFrom - 1 : nextFrom;
+        }
+      } catch {
+        to = -1;
+      }
+    }
+    if (to > from) widgets.push({ el, from, to });
+  }
+  return widgets;
+}
+
+function desiredForWidgetMarks(
+  view: EditorView,
+  byOwner: MarksState["byOwner"],
+): Map<HTMLElement, DesiredWidgetMark> {
+  const desired = new Map<HTMLElement, DesiredWidgetMark>();
+  const widgets = replacedWidgetsOf(view);
+  if (!widgets.length) return desired;
+  const doc = view.state.doc;
+  const allMarks: Array<{ readonly ownerId: string; readonly mark: NoteMark }> = [];
+  for (const [ownerId, list] of byOwner) {
+    for (const mark of list) allMarks.push({ ownerId, mark });
+  }
+  for (const widget of widgets) {
+    const overlapping = allMarks.filter(({ mark }) => mark.from < widget.to && mark.to > widget.from);
+    if (!overlapping.length) continue;
+    const isTable = widget.el.classList.contains("cm-table-widget") || Boolean(widget.el.querySelector("table"));
+    const coversWidget = (mark: NoteMark) =>
+      (mark.from <= widget.from || doc.sliceString(widget.from, mark.from).trim().length === 0)
+      && (mark.to >= widget.to || doc.sliceString(mark.to, widget.to).trim().length === 0);
+    const ordered = [...overlapping].sort((a, b) => Number(coversWidget(b.mark)) - Number(coversWidget(a.mark)));
+    for (const { ownerId, mark } of ordered) {
+      const extra = mark.className && SAFE_CLASS.test(mark.className) ? mark.className.split(/\s+/).filter(Boolean) : [];
+      const attrs = markAttrs(ownerId, mark);
+      let target: HTMLElement | null = null;
+      let baseClasses: string[] = ["orbit-note-mark-widget"];
+      if (!coversWidget(mark) && mark.from >= widget.from && mark.to <= widget.to) {
+        if (isTable && doc.lineAt(mark.from).number === doc.lineAt(mark.to - 1).number) {
+          const hit = findTableTarget(widget.el, doc, widget.from, widget.to, mark.from, mark.to);
+          if (hit && !desired.has(hit.el)) {
+            target = hit.el;
+            baseClasses = hit.isCell ? ["orbit-note-mark", "orbit-note-mark-widget-cell"] : ["orbit-note-mark-widget"];
+          }
+        } else {
+          const part = findCalloutPart(widget.el, doc.sliceString(mark.from, mark.to), new Set(desired.keys()));
+          if (part) {
+            target = part;
+            baseClasses = ["orbit-note-mark", "orbit-note-mark-widget-cell"];
+          }
+        }
+      }
+      if (!target && !desired.has(widget.el)) {
+        target = widget.el;
+      }
+      if (!target) continue;
+      const classes = [...baseClasses, ...extra];
+      const signature = classes.join(" ") + "|" + JSON.stringify(attrs);
+      desired.set(target, { classes, attrs, signature });
+    }
+  }
+  return desired;
 }
 
 function buildDecorations(byOwner: MarksState["byOwner"], doc: CMText): DecorationSet {
@@ -307,7 +497,7 @@ function textNodesOf(root: HTMLElement): Text[] {
   return out;
 }
 
-function overWords(el: HTMLElement, event: MouseEvent): boolean {
+export function overWords(el: HTMLElement, event: MouseEvent): boolean {
   const contains = (rects: DOMRectList) => {
     for (const r of rects) {
       if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;
@@ -372,6 +562,7 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
       readonly #watchers: MarkWatchers;
       readonly #effects: NoteEffects;
       readonly #scrollLife?: Life;
+      readonly #appliedWidgets = new Map<HTMLElement, AppliedWidgetMark>();
       #note = "";
       #mode: NoteViewMode = "live";
       #alive = true;
@@ -395,6 +586,48 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
           sync: () => this.#reconcile(),
           clear: () => this.#watchers.clear(),
         });
+      }
+
+      #restoreWidget(el: HTMLElement, applied: AppliedWidgetMark): void {
+        for (const cls of applied.classes) el.classList.remove(cls);
+        for (const [key, prev] of applied.prevAttrs) {
+          if (prev === null) el.removeAttribute(key);
+          else el.setAttribute(key, prev);
+        }
+        this.#appliedWidgets.delete(el);
+      }
+
+      #clearWidgetMarks(): void {
+        for (const [el, applied] of [...this.#appliedWidgets]) this.#restoreWidget(el, applied);
+      }
+
+      #syncWidgetMarks(): void {
+        const byOwner = this.#view.state.field(noteMarksField, false)?.byOwner;
+        if (!byOwner?.size || this.#mode !== "live") {
+          if (this.#appliedWidgets.size) this.#clearWidgetMarks();
+          return;
+        }
+        const desired = desiredForWidgetMarks(this.#view, byOwner);
+        for (const [el, applied] of [...this.#appliedWidgets]) {
+          const next = desired.get(el);
+          if (!next || next.signature !== applied.signature) this.#restoreWidget(el, applied);
+        }
+        for (const [el, next] of desired) {
+          if (this.#appliedWidgets.has(el)) continue;
+          const addedClasses: string[] = [];
+          for (const cls of next.classes) {
+            if (!el.classList.contains(cls)) {
+              el.classList.add(cls);
+              addedClasses.push(cls);
+            }
+          }
+          const prevAttrs = new Map<string, string | null>();
+          for (const [key, value] of Object.entries(next.attrs)) {
+            prevAttrs.set(key, el.getAttribute(key));
+            el.setAttribute(key, value);
+          }
+          this.#appliedWidgets.set(el, { classes: addedClasses, prevAttrs, signature: next.signature });
+        }
       }
 
       #reconcile(): void {
@@ -435,22 +668,33 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
       update(update: ViewUpdate): void {
         const info = noteInfoOf(update.state);
         if (!info || info.note !== this.#note || info.mode !== this.#mode) {
+          this.#clearWidgetMarks();
           this.#watchers.clear();
           if (info) this.#reconcile();
+          this.#syncWidgetMarks();
           return;
+        }
+        const prevMarks = update.startState.field(noteMarksField, false)?.byOwner;
+        const nextMarks = update.state.field(noteMarksField, false)?.byOwner;
+        if (nextMarks?.size || prevMarks?.size || this.#appliedWidgets.size) {
+          this.#syncWidgetMarks();
         }
         if (!this.#watchers.size) return;
         if (update.docChanged) {
           this.#effects.map(update.changes);
-          const changed: NoteSpan[] = [];
-          update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
-          this.#watchers.changed(changed, update.changes.desc);
+          const fromDisk = update.transactions.length > 0 && update.transactions.every(tr => tr.isUserEvent("orbit.sync"));
+          if (!fromDisk) {
+            const changed: NoteSpan[] = [];
+            update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
+            this.#watchers.changed(changed, update.changes.desc);
+          }
         }
         if (update.viewportChanged || update.geometryChanged) this.#watchers.viewport();
       }
 
       destroy(): void {
         this.#alive = false;
+        this.#clearWidgetMarks();
         this.#effects.drop();
         this.#unregister();
         this.#scrollLife?.end();

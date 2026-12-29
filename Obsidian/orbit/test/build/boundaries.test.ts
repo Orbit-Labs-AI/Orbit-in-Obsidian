@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { posix } from "node:path";
 import { test } from "node:test";
 import { API } from "typescript/sync";
+import { join } from "node:path";
 import { boundaryErrors } from "../../scripts/boundaries.ts";
 import { imports } from "../../scripts/imports.ts";
 import { layer, violation } from "../../scripts/policy.ts";
@@ -75,7 +76,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ["shared", "src/shared/from.ts", "shared contracts:type yaml"],
     ["contracts", "src/contracts/from.ts", "contracts kernel"],
     ["kernel", "src/kernel/from.ts", "kernel shared"],
-    ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
+    ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic gzip:static"],
     ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
     ["ui", "src/ui/from.ts", "ui kernel contracts shared host drawing"],
     ["modules", "src/modules/a/from.ts", "modules kernel contracts ui shared platform:type"],
@@ -85,7 +86,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ...rows.map(([layer, file]) => [layer, file.replace("/from.ts", "/to.ts")] as const),
     ["other", "src/modules/b/to.ts"], ["outside", "test/kit.ts"],
     ["host", "obsidian"], ["host", "@codemirror/view"], ["host", "@lezer/common"],
-    ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"], ["yaml", "yaml"],
+    ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"], ["yaml", "yaml"], ["gzip", "fflate"], ["npm", "fflate/node"],
     ["drawing", "preact"], ["drawing", "@preact/signals"], ["npm", "@preact/signals-core"], ["npm", "preact/hooks"],
     ["pi", "@earendil-works/pi-durable"], ["pi", "@earendil-works/pi-durable/storage/indexeddb"],
     ["pi", "@earendil-works/pi-ai"], ["pi", "@earendil-works/pi-ai/utils/event-stream"],
@@ -141,7 +142,7 @@ test("the host, a module and its own files, worker and desktop adapter can use t
     "src/contracts/common.ts": 'export type Id = string',
     "src/contracts/task.ts": 'import "../kernel/port.ts"; import type { Id } from "./common.ts"; export type Task = { id: Id }; export const taskName = "task"',
     "src/ui/view.ts": 'import "obsidian"; import "../kernel/port.ts"; import "../contracts/task.ts"',
-    "src/modules/a/main.ts": 'import "./own.ts"; import "../../contracts/task.ts"; import "../../ui/view.ts"; import type { Api } from "../../platform/api.ts"',
+    "src/modules/a/main.ts": 'import { call, example, role, role2 } from "./own.ts"; import "../../contracts/task.ts"; import "../../ui/view.ts"; import type { Api } from "../../platform/api.ts"; void [call, example, role, role2]',
     "src/modules/a/own.ts": 'export const example = \'import("../b/main.ts")\'; export const call = (obj: { require(name: string): void }) => obj.require("x"); const policy = { window: { require: (s: string) => s } }; export const role = policy.window.require("role"); const { require: localReq } = policy.window; export const role2 = localReq("role");',
     "src/platform/api.ts": 'export type Api = string; import "obsidian"; import "../contracts/task.ts"; import("./desktop/os.ts")',
     "src/platform/desktop/os.ts": 'import "node:fs"; import "electron"; import "../../contracts/task.ts"; import "./util.ts"',
@@ -158,4 +159,30 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   });
   const errors = boundaryErrors(root);
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
+});
+
+test("vault reads must go through the checked reader, even via aliases", t => {
+  const root = fixture(t, {
+    "src/modules/index.ts": 'import "./a/main.ts";',
+    "src/modules/a/main.ts": [
+      "vault.read(file); app?.vault?.cachedRead?.(file); app.vault.readBinary(file);",
+      "vault.adapter.read(path); app.vault.adapter?.readBinary(path);",
+      "const v = app.vault; const { cachedRead: load } = v; load(file);",
+      "const { vault: { adapter: disk } } = app; disk['read'](path);",
+      "const reader = v.read; reader(file);",
+      "other.read(file);",
+    ].join("\n"),
+    "src/platform/services/files.ts": "app.vault.read(file);",
+    "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
+    "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
+    "src/platform/services/links.ts": "const readFileText = () => app.vault.cachedRead(file); app.vault.cachedRead(file);",
+    "src/platform/services/link-guard.ts": "async function references() { return app.vault.read(file); } app.vault.read(file);",
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("privacy-checked"));
+  assert.equal(errors.filter(error => error.startsWith("src/modules/a/main.ts:")).length, 8);
+  assert.ok(errors.some(error => error.startsWith("src/modules/docmodel/index.ts: vault.cachedRead:")));
+  assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/index.ts:")).length, 1);
+  assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
+  assert.equal(errors.filter(error => error.startsWith("src/platform/services/link-guard.ts:")).length, 1);
+  assert.equal(errors.length, 12);
 });

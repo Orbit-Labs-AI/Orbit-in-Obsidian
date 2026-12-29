@@ -7,7 +7,7 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
-/** Orbit as it is built, with the modules of a test in place of its own, or `beside` them. */
+/** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
 export async function installWith(folder: string, modules: string, name = "modules", beside = false) {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
@@ -15,7 +15,7 @@ export async function installWith(folder: string, modules: string, name = "modul
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own, " : ""}...given]; export const loadExport = () => import("./export/index.ts");`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
     } }],
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
@@ -108,6 +108,28 @@ export class Hand {
     for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers, ...type === "keyDown" ? text : {} });
   }
   async type(text: string) { await this.#send("Input.insertText", { text }); }
+  async failure(expected: string, error: unknown) {
+    const at = error instanceof Error ? error.stack?.split("\n").find(line =>
+      line.includes("/test/") && !line.includes("/e2e/hand.ts:") && !line.includes("/package/kit.ts:"))?.trim() : undefined;
+    const message = String(error instanceof Error ? error.message : error).slice(0, 1200);
+    const name = "wrong-" + expected.replace(/[^a-zA-Z0-9-]+/g, "-").slice(0, 75);
+    const [seen, picture] = await Promise.allSettled([
+      this.run(() => {
+        const place = [...document.querySelectorAll<HTMLElement>("[role=dialog], .modal, .orbit-page, .orbit-dialog")]
+          .filter(node => node.getClientRects().length).at(-1) ?? document.body;
+        const buttons = [...place.querySelectorAll<HTMLElement>("button, [role=button], [role=tab]")]
+          .filter(node => node.getClientRects().length)
+          .map(node => node.getAttribute("aria-label") || node.innerText).filter(Boolean);
+        const view = document.querySelector(".workspace-leaf.mod-active [data-type]")?.getAttribute("data-type");
+        return { view, text: place.innerText.replace(/\s+/g, " ").slice(0, 800), buttons: buttons.slice(0, 40) };
+      }),
+      this.picture(name),
+    ]);
+    const actual = seen.status === "fulfilled" ? seen.value : { unavailable: String(seen.reason) };
+    console.log("ORBIT_RED " + JSON.stringify({ expected, message, at, actual, name }));
+    if (picture.status === "rejected") console.error("Picture failed:", String(picture.reason));
+  }
+
   async picture(name: string) {
     if (!this.#shots) return;
     const file = `${this.#shots}${name}.png`;
@@ -134,8 +156,14 @@ export async function pastFirstPage(at: Hand | OrbitAppSession) {
   await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 }
 
-/** Runs the steps in one Obsidian, which ends with them. A step that fails leaves a picture; after three the rest is not tried. */
-export async function walk(session: OrbitAppSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
+export interface WalkSession {
+  readonly failureLimit?: number;
+  readonly host: OrbitAppSession["host"];
+  launch(options: { enableOrbit: boolean }): Promise<unknown>;
+  close(): Promise<{ dirGone: boolean; allPidsGone: boolean }>;
+}
+
+export async function walk(session: WalkSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
   let failed = 0;
   const start = Date.now();
   try {
@@ -143,10 +171,14 @@ export async function walk(session: OrbitAppSession, hand: Hand, name: string, r
     await ready();
     await pastFirstPage(hand);
     console.log(`${name}: Obsidian stands after ${Date.now() - start} ms`);
-    for (const [name, work] of steps) {
+    for (const [index, [name, work]] of steps.entries()) {
       const began = Date.now();
       try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === 3) break; }
+      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.failure(name, error);
+        if (failed === (session.failureLimit ?? 3)) {
+          for (const [later] of steps.slice(index + 1)) console.log("SKIP " + later + ": earlier failures");
+          break;
+        } }
     }
     const errors = session.host.consoleErrors.filter((one: string) => !expected?.test(one));
     if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
@@ -166,6 +198,8 @@ export async function otherWindow(session: OrbitAppSession, open: () => Promise<
     if (!target) continue;
     const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
     for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
+    /** As the first window has it: without this a window that others cover draws nothing, and what slides in stands still on its way. */
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     return new Hand((method, params) => cdp.send(method, params), shots);
   }
   throw new Error("Obsidian opened no second window");

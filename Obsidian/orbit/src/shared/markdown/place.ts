@@ -27,17 +27,6 @@ export type Found =
 export interface Shift { mapPos(at: number, side?: number): number; readonly invertedDesc: Shift }
 export interface Step extends Shift { iterChanges(each: (from: number, to: number, start: number, end: number, insert: { toString(): string }) => void, individual?: boolean): void }
 
-export interface Places {
-  placeOf(tree: MarkdownTree, file: FileKey, spot: Spot | null): Place
-  nameOf(tree: MarkdownTree, block: Block): Place
-  find(tree: MarkdownTree, place: Place, isSource?: boolean): Found
-  follow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves | null): Found
-  spanOf(tree: MarkdownTree, spot: Spot): Span
-  versionOf(tree: MarkdownTree): Version
-  linkTo(place: Place): string
-  fromLink(link: string, file: (path: string) => FileKey | null): { readonly place: Place; readonly heading?: string } | null
-}
-
 export const spotOf = (blocks: readonly Block[], section = false, words: Span | null = null): Spot => ({ blocks: blocks as [Block, ...Block[]], section, words })
 type PlainFound =
   | { readonly state: "same" | "changed"; readonly at: Spot; readonly by: How }
@@ -99,9 +88,11 @@ function side(units: Units, at: number, step: 1 | -1): Side {
   return { key: NOBODY, steps: 0 }
 }
 
-const RUN = 3
-const runOf = ({ all }: Units, at: number, { steps }: Side, step: 1 | -1) =>
-  hash((step < 0 ? all.slice(Math.max(0, at - steps), at) : all.slice(at + 1, at + steps + 1)).map(unit => unit.key).join(), RUN)
+const RUN = 3, LOCAL_WINDOW = 8
+const runOf = ({ all }: Units, at: number, side: Side, step: 1 | -1) => {
+  const steps = side.key === NOBODY ? LOCAL_WINDOW : side.steps
+  return hash((step < 0 ? all.slice(Math.max(0, at - steps), at) : all.slice(at + 1, at + steps + 1)).map(unit => unit.key).join(), RUN)
+}
 
 function pointOf(tree: MarkdownTree, block: Block): string {
   const units = unitsOf(tree), unit = units.of.get(block)!, exact = wholeOf(tree, block), sketch = sketchOf(tree, block)
@@ -172,7 +163,20 @@ export function climbQuotes(tree: MarkdownTree, block: Block, depth: number): Bl
   }
   return at
 }
+export function limitedTo(place: Place, shown: string): Place {
+  const start = place.indexOf("/") + 1
+  return `${place.slice(0, start)}+${shown.length.toString(36)}.${hash(shown)}.${place.slice(start)}` as Place
+}
+
+export function limitOf(place: Place) {
+  const start = place.indexOf("/") + 1
+  if (!start || place[start] !== "+") return null
+  const match = /^\+([0-9a-z]+)\.([0-9a-z]{8})\./.exec(place.slice(start))
+  return match ? { length: parseInt(match[1]!, 36), proof: match[2]!, place: (place.slice(0, start) + place.slice(start + match[0].length)) as Place } : null
+}
+
 export function read(place: Place): Written | null {
+  place = limitOf(place)?.place ?? place
   const slash = place.indexOf("/")
   if (slash < 0) return { file: place, first: null, last: null, cell: null, wrap: 0, whole: null, words: null }
   const parts = /^([^!*:]+)(?::(q\d*|@[^!*]*))?(?:\*([0-9a-z]{8}))?(?:!([0-9a-z]{5})([0-9a-z]+))?$/.exec(place.slice(slash + 1))
@@ -208,11 +212,20 @@ function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | nul
   const kept = (unit: Unit): Hit => ({ state: exact.includes(unit) ? "same" : "changed", block: unit.block, by: "neighbours" })
 
   if (proof.runs) {
-    const [before, after] = proof.runs, ahead = all[left] && runOf(units, left, proof.before, -1) === before ? all[left] : undefined, behind = all[right] && runOf(units, right, proof.after, 1) === after ? all[right] : undefined
-    if (ahead && ahead === behind && sameKind(ahead.block, proof.kind) && exact.includes(ahead)) return kept(ahead)
+    const [before, after] = proof.runs
+    const matchesLeft = (unit: Unit) =>
+      proof.before.key === NOBODY
+        ? runOf(units, unit.index, proof.before, -1) === before
+        : unit.index === left && runOf(units, left, proof.before, -1) === before
+    const matchesRight = (unit: Unit) =>
+      proof.after.key === NOBODY
+        ? runOf(units, unit.index, proof.after, 1) === after
+        : unit.index === right && runOf(units, right, proof.after, 1) === after
+    const both = exact.filter(unit => sameKind(unit.block, proof.kind) && matchesLeft(unit) && matchesRight(unit))
+    if (both.length === 1) return kept(both[0]!)
     /** One side is enough for a text that had no twin; a twin needs both unchanged sides. */
-    const [only, more] = !point.twin ? [...new Set([ahead, behind])].filter(unit => unit && exact.includes(unit)) : []
-    return only && !more ? kept(only) : exact.length ? { state: "unsure", among } : { state: "gone", near }
+    const either = !point.twin ? exact.filter(unit => sameKind(unit.block, proof.kind) && (matchesLeft(unit) || matchesRight(unit))) : []
+    return either.length === 1 ? kept(either[0]!) : exact.length ? { state: "unsure", among } : { state: "gone", near }
   }
 
   const stands = (unit: Unit) => (unit.index === left ? 1 : 0) + (unit.index === right ? 1 : 0)

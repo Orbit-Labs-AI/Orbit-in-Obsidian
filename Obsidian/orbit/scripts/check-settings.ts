@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,6 +10,7 @@ export interface RegisterSetting {
   readonly feature: string;
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
+  readonly agent?: "may" | "asks";
   readonly type: {
     readonly kind: "flag" | "whole" | "text" | "one" | "list";
     readonly min?: number;
@@ -48,6 +50,7 @@ export interface CheckOptions {
     readonly dropped?: readonly Record<string, string>[];
     readonly finds?: readonly any[];
     readonly commands?: readonly any[];
+    readonly parts?: readonly any[];
   };
   readonly checkSources?: boolean;
 }
@@ -91,7 +94,6 @@ const TEXTS: Record<string, readonly string[]> = {
   "split.section-property": ["workspace"],
   "forge.api-address": ["https://github.example.org/api/v3"],
   "decision.tie-breaker": ["林澈"],
-  "guard.trusted-key": ["SHA256:9f2c…e1"],
   "alphaino.instructions": ["先说结论。"],
   "export.pdf-custom-css": ["h1 { color: black }"],
 };
@@ -325,6 +327,9 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const finds = options.overrides?.finds
     ? [...options.overrides.finds]
     : parseJsonl(path.join(dataDir, "finds.jsonl"), fail).map(x => x.data);
+  const parts = options.overrides?.parts
+    ? [...options.overrides.parts]
+    : parseJsonl(path.join(dataDir, "parts.jsonl"), fail).map(x => x.data);
   const commandRows = options.overrides?.commands
     ? [...options.overrides.commands]
     : parseJsonl(path.join(dataDir, "commands.jsonl"), fail).map(x => x.data);
@@ -433,6 +438,19 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const modulesWithFeatures = new Set([...validFeatures].map(id => id.split(".")[0]!));
   let sentenceCount = 0;
 
+  function checkSentence(raw: string, value: unknown, language: "zh" | "en", at: string): void {
+    const full = writeSentence(raw, value);
+    const marks = raw.match(/\{[^{}]+\}/g) ?? [];
+    if (marks.length !== 1) fail(`${at}: exactly one word is changed, found ${marks.length}`);
+    const plain = full.replace(/\{([^{}]*(?:\{name\}[^{}]*)?)\}/, "$1");
+    if (/<|>|undefined| {2}|\s[,;:]|\s\.(?!\w)/.test(plain)) fail(`${at}: reads badly: ${plain}`);
+    if (language === "zh" ? !/。$/.test(plain) : !/^[A-Z].*\.$/.test(plain)) fail(`${at}: not a whole sentence: ${plain}`);
+    if (language === "en" && marks[0] && raw.indexOf(marks[0]) > 0 && /^[A-Z]/.test(marks[0].slice(1)) && !NAMES.test(marks[0].slice(1))) {
+      fail(`${at}: a capital within the sentence: ${marks[0]}`);
+    }
+    checkForbidden(raw.replace(/[{}]|<[^>]*>/g, ""), at);
+  }
+
   function checkSentences(s: RegisterSetting, ctx: string): void {
     const says = s.says ?? {};
     const wanted = new Set(valuesOf(s).map(([key]) => key));
@@ -444,16 +462,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
       for (const language of ["zh", "en"] as const) {
         const at = `${ctx} says.${key}.${language}`;
         const raw = entry[language];
-        const full = writeSentence(raw, value);
-        const marks = raw.match(/\{[^{}]+\}/g) ?? [];
-        if (marks.length !== 1) fail(`${at}: exactly one word is changed, found ${marks.length}`);
-        const plain = full.replace(/\{([^{}]*(?:\{name\}[^{}]*)?)\}/, "$1");
-        if (/<|>|undefined| {2}|\s[,;:]|\s\.(?!\w)/.test(plain)) fail(`${at}: reads badly: ${plain}`);
-        if (language === "zh" ? !/。$/.test(plain) : !/^[A-Z].*\.$/.test(plain)) fail(`${at}: not a whole sentence: ${plain}`);
-        if (language === "en" && marks[0] && raw.indexOf(marks[0]) > 0 && /^[A-Z]/.test(marks[0].slice(1)) && !NAMES.test(marks[0].slice(1))) {
-          fail(`${at}: a capital within the sentence: ${marks[0]}`);
-        }
-        checkForbidden(raw.replace(/[{}]|<[^>]*>/g, ""), at);
+        checkSentence(raw, value, language, at);
         if (s.for === "device" && !(language === "zh" ? /这台设备/ : /\bthis device\b/i).test(raw)) {
           fail(`${at}: holds on this device only and doesn't say so`);
         }
@@ -482,6 +491,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (!["team", "person", "device"].includes(s.for)) fail(`${ctx}: invalid for "${s.for}"`);
     if (NEVER_TEAM_LOCKED.has(s.id) && s.for === "team") fail(`${ctx}: personal/device choice must never be for:"team"`);
     if (!["main", "advanced"].includes(s.level)) fail(`${ctx}: invalid level "${s.level}"`);
+    if (s.agent !== "may" && s.agent !== "asks") fail(`${ctx}: invalid agent "${String(s.agent)}"`);
 
     checkValueMatchesType(s.normal, s.type, ctx);
 
@@ -612,6 +622,20 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     }
   }
 
+  for (const part of parts) {
+    const ctx = `parts.jsonl (${part.id})`, place = groups.get(`${part.page}/${part.group}`);
+    if (!place?.group.parts?.some((one: any) => one.part === part.id)) fail(`${ctx}: pages.jsonl doesn't have it in ${part.page}/${part.group}`);
+    for (const field of ["why", "does"]) if (!part[field]?.trim()) fail(`${ctx}: missing ${field}`);
+    const alone = place?.page.when?.workspace !== "team";
+    for (const [key, entry] of Object.entries<any>({ name: part.name, ...part.says, ...part.captions, ...part.notes })) for (const language of ["zh", "en"] as const) {
+      const at = `${ctx} ${key}.${language}`;
+      if (!entry?.[language]?.trim()) { fail(`${at}: missing`); continue; }
+      checkForbidden(entry[language].replace(/[{}]|<[^>]*>/g, ""), at);
+      if (alone && (language === "zh" ? /成员|团队|维护者/ : /\b(members?|team|maintainers?)\b/i).test(entry[language])) fail(`${at}: somebody who works alone would read ${JSON.stringify(entry[language])}`);
+    }
+    for (const [key, entry] of Object.entries<any>(part.says)) for (const language of ["zh", "en"] as const) checkSentence(entry[language] ?? "", "Minimal", language, `${ctx} says.${key}.${language}`);
+  }
+
   for (const [at, { group, used }] of groups) if (!used && !group.parts) fail(`pages.jsonl: nothing stands in ${at}`);
   const settingsById = new Map(register.map(x => [x.data.id, x.data]));
   for (const page of pages) {
@@ -715,7 +739,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const result = checkSettings();
   if (result.errors.length) {
     console.error(`FAIL: ${result.errors.length} error(s):`);

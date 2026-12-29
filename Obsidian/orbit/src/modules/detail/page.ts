@@ -1,9 +1,8 @@
-import { act, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
-import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
-import { asking, compared, looked, readable, type Question as Asked } from "../../shared/question.ts";
+import { act, cameOf, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
-import { controlOf } from "./rules.ts";
+import { draftActKey } from "./drafts.ts";
 
 export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
 export interface Ports {
@@ -13,15 +12,17 @@ export interface Ports {
   tell(note: Note): void;
   report(error: unknown): void;
   wait(ms: number, run: () => void): () => void;
+  random?(): string;
 }
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
 type Undoing = (event: unknown) => Promise<unknown>;
-export interface Writing { readonly field?: unknown; settle(): Promise<unknown> }
+export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
-export interface Question extends Asked { readonly fields: readonly string[] }
+/** Words that are the act itself, such as what is missing when work goes back. Once the item has changed so that it can't be done any more, it is gone. */
+export interface Question { readonly step: Step; readonly gone: boolean }
 export type Saved = { readonly done: true; readonly base?: Text } | { readonly failed: Name } | { readonly changed: Text };
 
 type Shown = Extract<ItemNow, { readonly item: Seen }>;
@@ -58,6 +59,12 @@ export const reasonOf = (error: unknown): Name => {
 };
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
 const SHOWN_AFTER_MS = 2_000, DRAWN_AFTER_MS = 300;
+function revisionTipMatches(revision: Revision, id: ActId): boolean {
+  try {
+    const parsed = JSON.parse(revision) as unknown;
+    return Array.isArray(parsed) && parsed.length === 4 && parsed[3] === digest(id);
+  } catch { return false; }
+}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function namesOfChanges(data: ItemData, was: Shown, now: Shown): string[] {
@@ -90,10 +97,11 @@ export class Page {
   readonly stay: Stay;
   readonly now = state<ItemNow | null>(null);
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
+  /** What parts that draw themselves say about themselves; null while they have nothing to say. */
+  readonly says: Readonly<Record<string, State<Name | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
   readonly rivals = state<readonly Rival[]>([]);
-  readonly news = state<readonly string[]>([]);
   readonly #ports: Ports;
   readonly #send: Send;
   readonly #doing = new Set<string>();
@@ -101,10 +109,10 @@ export class Page {
   readonly #home: Home | undefined;
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
+  readonly #ownTexts = new Map<string, string>();
   readonly #waiting = new Set<() => void>();
   readonly #texts = new Set<Writing>();
   mayLeave = false;
-  #writing: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
   #last: Undoing | null = null;
   #settled: Shown | null = null;
@@ -121,9 +129,11 @@ export class Page {
     this.code = code;
     this.parts = [...Object.entries(data.parts).map(([name, part]) => ({ name, data: part, code: code.parts[name] })), ...others];
     this.stay = ports.during(this.#end.signal);
-    this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows").map(part => [part.name, state<readonly Row[] | null>(null)]));
+    this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows" || part.code?.rows).map(part => [part.name, state<readonly Row[] | null>(null)]));
+    this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
+    for (const { name, code } of this.parts) code?.says?.(key, this.stay, words => { this.says[name]!.value = words; });
     code.watch(key, this.stay, now => { this.#show(now); });
-    for (const { name, data, code } of this.parts) if (data.as === "rows") code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#compare(); this.#wake(); });
+    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#follow(); this.#wake(); });
   }
 
   async ready(): Promise<void> {
@@ -152,22 +162,37 @@ export class Page {
   }
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
-  change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
+  change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item, actKey?: string): Promise<boolean> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
-    return seen ? this.#try(name, write(seen, value), [name], event, { value }) : Promise.resolve(false);
+    return seen ? this.#try(name, write(seen, value), [name], event, { value }, actKey) : Promise.resolve(false);
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
+  async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item, key?: string): Promise<boolean> {
     const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
     this.#clear(name);
-    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#send({ by, input }, event)).out), event, seen); } catch (error) { this.#fail(name, error); return false; }
+    try {
+      const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
+      let out: unknown;
+      if (actKey) {
+        const outcome = await this.#ports.stay.became(by, actKey);
+        if (outcome.is === "done") out = outcome.out;
+        else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
+      } else {
+        ({ out } = await this.#send({ by, input }, event));
+      }
+      return await this.change(name, (made as (out: unknown) => unknown)(out), event, seen, actKey ? `${actKey}:set` : undefined);
+    } catch (error) { this.#fail(name, error); return false; }
   }
 
   async save(name: string, text: string, base: Text): Promise<Saved> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
     try {
-      await this.#do(write({ key: this.key, title: this.title, revision: base.revision }, text), [name]);
+      await this.#do(() => {
+        const revision = this.#newest(base.revision);
+        const was = revision === base.revision ? base.text : (this.#ownTexts.get(`${name}:${revision}`) ?? base.text);
+        return write({ key: this.key, title: this.title, revision, was }, text);
+      }, [name], undefined, { writtenTexts: { [name]: text } });
       const now = this.text(name);
       return { done: true, ...(now?.text === text && { base: now }) };
     } catch (error) {
@@ -185,36 +210,34 @@ export class Page {
     }
   }
 
-  take(step: Step, event: unknown): Promise<boolean> {
+  /** Does it at once and says in one line what came of it, with Undo. Only words that are the act itself are asked for, or those that a person wants to give along. */
+  take(step: Step, event: unknown, words = step.words?.needed === true): Promise<boolean> {
     const now = this.now.peek();
     if (!this.writable && !(now?.fate === "deleted" && now.steps.some(one => one.id === step.id && step.item.key === this.key))) return Promise.resolve(false);
-    const own = step.item.key === this.key, plain = step.along || step.words || step.says ? null : step.act({ words: "", along: [] });
-    if (plain && !(plain.by.agent === "never" && own && this.news.peek().length)) return this.#step(step, plain, event);
+    if (!words) return this.#step(step, step.act({ words: "", along: step.along?.items ?? [] }), event);
     this.#clear(step.id);
-    this.question.value = { ...asking(step), fields: own ? this.news.peek() : [] };
+    this.question.value = { step, gone: false };
     return Promise.resolve(false);
   }
-  look(): void {
-    const question = this.question.peek();
-    if (question) this.question.value = looked(question);
-  }
   drop(): void { this.question.value = null; }
-  async confirm(words: string, chosen: ReadonlySet<string>, event: unknown): Promise<boolean> {
+  async confirm(words: string, event: unknown, actKey?: string): Promise<boolean> {
     const question = this.question.peek();
-    if (!question || question.again || question.gone || this.#confirming) return false;
-    const { step } = question, { along } = step;
+    if (!question || question.gone || this.#confirming) return false;
+    const { step } = question;
     this.#confirming = true;
-    const done = await this.#step(step, step.act({ words, along: along ? along.whole ? along.items : along.items.filter(one => chosen.has(one.key)) : [] }), event);
+    const done = await this.#step(step, step.act({ words, along: step.along?.items ?? [] }), event, actKey);
     this.#confirming = false;
-    if (done) this.question.value = null; else this.#compare();
+    if (done) this.question.value = null; else this.#follow();
     return done;
   }
 
-  async add(part: string, given: { readonly words: string } | { readonly all: readonly Seen[] }, event?: unknown): Promise<boolean> {
+  async add(part: string, given: { readonly words: string; readonly key?: string } | { readonly all: readonly Seen[] }, event?: unknown): Promise<boolean> {
     const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, all: readonly Seen[], rank: string): Act }, item = this.item;
     if (!item) return false;
+    let actKey = "words" in given ? given.key : undefined;
+    if ("words" in given && !actKey) actKey = await draftActKey(this.#ports.stay, this.key, `add:${part}`, given.words, this.#ports.random);
     const rows = (this.rows[part]?.peek() ?? []).map(row => ({ key: row.key, rank: row.rank ?? "" })), rank = rankAfter(rows, `${item.revision.length}${item.key}${rows.length}`);
-    return this.#try(part, "all" in given ? add.chosen(item, given.all, rank) : add.typed(item, given.words, rank), this.#own(part), event);
+    return this.#try(part, "all" in given ? add.chosen(item, given.all, rank) : add.typed(item, given.words, rank), this.#own(part), event, undefined, actKey);
   }
   remove(part: string, row: Row, event?: unknown): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part), event); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
@@ -263,6 +286,15 @@ export class Page {
 
   writes(text: Writing): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
   get writing(): boolean { return [...this.#texts].some(({ field }) => field); }
+  unsavedText(): string {
+    const parts: string[] = [];
+    for (const one of this.#texts) {
+      if (!one.field) continue;
+      const value = one.text?.() ?? (typeof one.field === "object" && "text" in one.field && typeof (one.field as { text?: unknown }).text === "string" ? (one.field as { text: string }).text : "");
+      if (value.trim()) parts.push(value.trim());
+    }
+    return parts.join("\n\n");
+  }
   async keeps(): Promise<boolean> { return (await Promise.allSettled([...this.#texts].map(text => text.settle()))).every(one => one.status === "fulfilled" && one.value !== "only here"); }
   async leave(): Promise<void> {
     if (this.#left) return;
@@ -273,15 +305,15 @@ export class Page {
     this.#end.abort();
   }
 
-  async #step(step: Step, act: Act, event: unknown): Promise<boolean> {
+  async #step(step: Step, act: Act, event: unknown, actKey?: string): Promise<boolean> {
     const doing = `${step.item.key} ${step.id}`;
     if (this.#doing.has(doing)) return false;
     this.#doing.add(doing);
     this.#clear(step.id);
     try {
-      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event);
-      if (step.item.key === this.key) this.news.value = [];
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: step.after, undo: event => this.#undoTold(step, undoing, event) });
+      if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
+      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, { actKey });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
   }
@@ -292,34 +324,64 @@ export class Page {
       this.#ports.tell({ key: `${step.item.key}:undo`, title: step.item.title, says: reasonOf(error), tone: "warn", item: step.item.key });
     }
   }
-  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }): Promise<boolean> {
+  async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }, actKey?: string): Promise<boolean> {
     if (!this.writable) return false;
     this.#clear(spot);
-    try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
+    try {
+      if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
+      await this.#do(act, writes, event, { actKey });
+      return true;
+    } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(act: Act, writes: readonly string[], event?: unknown): Promise<Undoing | null> {
+  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> } = {}): Promise<Undoing | null> {
+    let committed: ActId | undefined;
     return this.#inTurn(writes, async () => {
-      const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event);
+      const act = typeof make === "function" ? make() : make;
+      const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event, actKey ? { key: actKey } : undefined);
+      committed = id;
       return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
+    }, (before, after) => {
+      if (committed) this.#confirmLocal(before, after, committed, writes, writtenTexts);
     });
   }
-  #inTurn<T>(writes: readonly string[], write: () => Promise<T>): Promise<T> {
+  #inTurn<T>(writes: readonly string[], write: () => Promise<T>, afterSettle?: (before: Shown | null, after: Shown | null) => void): Promise<T> {
     const work = this.#queue.then(async () => {
-      const before = this.#settled?.item.revision;
-      this.#writing = [...writes];
-      try {
-        const done = await write();
-        if (!done || !writes.length) return done;
-        let late = false;
-        const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
-        while (!late && !this.#left && (this.#settled?.item.revision === before || !this.#isSettled())) await this.#next();
-        stop();
-        return done;
-      } finally { this.#writing = []; }
+      const before = this.#settled;
+      const done = await write();
+      if (!done || !writes.length) return done;
+      let late = false;
+      const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
+      while (!late && !this.#left && (this.#settled?.item.revision === before?.item.revision || !this.#isSettled())) await this.#next();
+      stop();
+      if (!late && !this.#left) afterSettle?.(before, this.#settled);
+      return done;
     });
     this.#queue = work.catch(() => {});
     return work;
+  }
+  #confirmLocal(was: Shown | null, next: Shown | null, id: ActId, writes: readonly string[], writtenTexts?: Readonly<Record<string, string>>): void {
+    if (!was || !next || was.item.revision === next.item.revision) return;
+    if (!revisionTipMatches(next.item.revision, id)) return;
+    const row = this.#home && this.stay.get(this.#home.of, this.key);
+    if (row && (row.$.revision !== next.item.revision || row.$.last.act !== id)) return;
+    const own = new Set(writes), foreign = namesOfChanges(this.data, was, next).filter(name => !own.has(name));
+    if (foreign.length || !disputesThatChanged(was, next).every(field => own.has(field))) return;
+    if (writtenTexts) {
+      for (const [name, expected] of Object.entries(writtenTexts)) {
+        const isTitle = this.data.fields[name]?.in === "title";
+        const actual = isTitle ? next.item.title : next.texts[name]?.text;
+        if (actual !== (isTitle ? expected.trim() : expected)) return;
+      }
+    }
+    this.#newer.set(was.item.revision, next.item.revision);
+    for (const [name, field] of Object.entries(this.data.fields)) {
+      if (field.in !== "text") continue;
+      const text = writtenTexts && Object.hasOwn(writtenTexts, name)
+        ? writtenTexts[name]
+        : this.#ownTexts.get(`${name}:${was.item.revision}`) ?? was.texts[name]?.text;
+      if (text !== undefined) this.#ownTexts.set(`${name}:${next.item.revision}`, text);
+    }
   }
 
   #newest(revision: Revision): Revision {
@@ -336,27 +398,21 @@ export class Page {
   }
   #show(now: ItemNow): void {
     this.now.value = now;
-    const was = this.#settled, next = this.#isSettled() ? shownOf(now) : null;
+    const next = this.#isSettled() ? shownOf(now) : null;
     if (next) this.#settled = next;
-    if (was && next) {
-      const own = new Set(this.#writing), foreign = namesOfChanges(this.data, was, next).filter(name => !own.has(name));
-      if (was.item.revision !== next.item.revision && !foreign.length && disputesThatChanged(was, next).every(field => own.has(field))) this.#newer.set(was.item.revision, next.item.revision);
-      if (foreign.length) this.news.value = [...new Set([...this.news.peek(), ...foreign])];
-    }
     this.#findRivals(now).catch(error => { this.#ports.report(error); });
-    this.#compare();
+    this.#follow();
     this.#wake();
   }
 
-  #compare(): void {
+  /** While one writes, the step goes with what it is about now. */
+  #follow(): void {
     const question = this.question.peek(), now = this.now.peek();
     if (!question || !now || this.#confirming) return;
     const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
-    const reads = (key: Key) => { const of = this.#homes.get(key.split(":", 1)[0]!)?.of; return readable(key === this.key ? now.fate : of ? this.stay.fate(of, key) : "unknown"); };
-    const next = compared(question, fresh, reads, revision => this.#newest(revision));
-    this.question.value = { ...next, fields: next.again ? this.news.peek() : question.fields };
+    this.question.value = { step: fresh ?? step, gone: !fresh };
   }
 
   forget(spot: string): void { this.#clear(spot); }
@@ -373,5 +429,3 @@ export class Page {
     else this.troubles.value = new Map(this.troubles.peek()).set(spot, { says, ...(wanted && error instanceof Refusal && error.code === "changed" && { wanted }) });
   }
 }
-
-export const listOf = (data: ItemData, name: string): boolean => ["many", "words"].includes(controlOf(data.fields[name]!.type));

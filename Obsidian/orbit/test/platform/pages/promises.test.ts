@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ChangeSet, Transaction } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
+import { ChangeSet, Transaction, type StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { OriginTracker } from "../../../src/platform/services/index.ts";
-import { createObsidianPages, deviceClashes, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
-import { isolateHistory, MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
+import { createObsidianPages, deviceClashes, type ObsidianPagesController, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
+import { MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 interface HarnessPane {
@@ -88,7 +90,7 @@ function createMemoryHarness(): PagesHarness {
   };
 }
 
-function createObsidianHarness(): PagesHarness {
+function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: string) => Promise<void> = async () => {}, mobile = true): PagesHarness & Pick<ObsidianPagesController, "note"> & { read(pane: HarnessPane): () => readonly string[] } {
   const world = new World(2);
   const device = new Device(world, []);
   const lifetime = new AbortController();
@@ -120,7 +122,11 @@ function createObsidianHarness(): PagesHarness {
     lastSavedData: string | null = null;
     dirty = false;
     containerEl = { isConnected: true, contains: () => true } as unknown as HTMLElement;
-    editor: { cm: MemoryPane & { hasFocus: boolean; contentDOM?: { closest: () => null } } };
+    editor: { cm: MemoryPane & { hasFocus: boolean; contentDOM?: { closest: () => null }; scrollSnapshot(): StateEffect<unknown> } };
+    /** Obsidian's own view has one too, not only a card of a canvas. */
+    readonly editMode = {};
+    mode: "source" | "preview" = "source";
+    page = "";
     windowId: string;
     constructor(app: App, mp: MemoryPane, file: TFile, windowId: string) {
       this.app = app;
@@ -129,13 +135,13 @@ function createObsidianHarness(): PagesHarness {
       this.lastSavedData = files.get(file.path) ?? mp.text;
       this.windowId = windowId;
       this.editor = {
-        cm: Object.assign(mp, { hasFocus: false, contentDOM: { closest: () => null } }),
+        cm: Object.assign(mp, { hasFocus: false, contentDOM: { closest: () => null }, scrollSnapshot: () => EditorView.scrollIntoView(0) }),
       };
     }
     getViewType() { return "markdown"; }
-    getMode() { return "source"; }
-    getViewData() { return this.editor.cm.text; }
-    setViewData(data: string, _clear: boolean) { this.data = data; }
+    getMode() { return this.mode; }
+    getViewData() { return this.mode === "preview" ? this.page : this.editor.cm.text; }
+    setViewData(data: string, _clear: boolean) { this.data = data; if (this.mode === "preview") this.page = data; }
     requestSave() { this.dirty = true; }
     async save(clear = false) {
       this.dirty = false;
@@ -172,7 +178,9 @@ function createObsidianHarness(): PagesHarness {
   const app = {
     vault: {
       adapter: {
-        exists: async (p: string) => files.has(p),
+        exists: async (p: string) => p === "Archive" || files.has(p),
+        writeBinary: async (p: string, bytes: ArrayBuffer) => { files.set(p, new TextDecoder().decode(bytes)); },
+        readBinary: async (p: string) => new TextEncoder().encode(files.get(p)).buffer,
         read: async (p: string) => {
           const v = files.get(p);
           if (v === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
@@ -180,6 +188,7 @@ function createObsidianHarness(): PagesHarness {
         },
       },
       getAbstractFileByPath: (p: string): TAbstractFile | null => (files.has(p) ? ensureFile(p) : null),
+      readBinary: async (f: TFile) => new TextEncoder().encode(files.get(f.path)).buffer,
       read: async (f: TFile) => {
         const v = files.get(f.path);
         if (v === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
@@ -225,7 +234,7 @@ function createObsidianHarness(): PagesHarness {
   } as unknown as App;
 
   const ctrl = createObsidianPages({
-    app,
+    app, mobile,
     clock: device.clock,
     emit: (_sig, change) => { events.push(change); },
     signal: lifetime.signal,
@@ -233,6 +242,11 @@ function createObsidianHarness(): PagesHarness {
     composePollMs: 10,
     viewPrototype: FakeMarkdownView.prototype as unknown as Record<string, unknown>,
     origins,
+    protection: {
+      excluded: path => path.startsWith("Archive/"),
+      check(path) { if (this.excluded(path)) throw new Error("read only"); },
+      keep,
+    },
     clashes: deviceClashes(() => undefined),
     keptAside: () => {},
     outlived: () => {},
@@ -287,6 +301,7 @@ function createObsidianHarness(): PagesHarness {
   return {
     name: "createObsidianPages (adapter)",
     service: ctrl.service,
+    note: ctrl.note,
     events,
     world,
     seed: (path, raw) => {
@@ -305,6 +320,7 @@ function createObsidianHarness(): PagesHarness {
         path,
         text: initialText,
         windowId,
+        onChange: (target, tr) => ctrl.engine.onPaneChanged(path, target, tr),
         onEdit: (target, nextText, typed) => {
           if (!ctrl.engine.isInTurn(path)) {
             ctrl.engine.onPaneEdited(path, target, nextText, typed, false);
@@ -322,7 +338,7 @@ function createObsidianHarness(): PagesHarness {
         text: () => mp.text,
         holds: () => true,
         isComposing: () => mp.composing,
-        apply: () => true,
+        apply: () => true, withdraw: () => false,
       }, diskRaw);
       return wrapView(view);
     },
@@ -383,6 +399,12 @@ function createObsidianHarness(): PagesHarness {
     setRawDiskQuietly: (path, raw) => { files.set(path, raw); },
     setBeforeProcess: fn => { beforeProcess = fn; },
     advance: ms => world.run(world.now + ms),
+    read: pane => {
+      const view = viewMap.get(pane)!;
+      view.page = view.editor.cm.text;
+      view.mode = "preview";
+      return () => [view.editor.cm.text, view.data, view.page];
+    },
     dispose: () => {
       lifetime.abort();
       ctrl.dispose();
@@ -392,6 +414,140 @@ function createObsidianHarness(): PagesHarness {
 
 const ORBIT: Origin = { is: "orbit", by: { person: "ada", agent: { id: "helper" } }, module: "docmodel" };
 
+for (const open of [false, true]) it("a desktop carrier stages the whole " + (open ? "open" : "closed") + " note and a stop leaves the old words intact", { tags: ["guard.kept-versions", "sync.delivery-status"] }, async t => {
+  const path = "Plan.md", next = new TextEncoder().encode("arrived");
+  const h = createObsidianHarness(async () => assert.fail("no second copy"), false);
+  t.after(() => h.dispose());
+  h.seed(path, "before");
+  const pane = open ? h.openPane(path) : null;
+  const saved: string[] = [];
+  const guard = { async beforeWrite(file: string, bytes: Uint8Array, reason: string) {
+    saved.push([file, new TextDecoder().decode(bytes), reason].join(":"));
+  } };
+  const seen = (bytes: Uint8Array | null) => bytes !== null && new TextDecoder().decode(bytes) === "before";
+  assert.equal(await h.note(path, seen, next), false);
+  await assert.rejects(h.note(path, seen, next, { guard, async install() { throw new Error("stopped after staging"); } }), /stopped after staging/);
+  assert.equal(h.readDisk(path), "before");
+  if (pane) assert.equal(pane.text(), "before");
+  assert.deepEqual(saved, ["Plan.md:before:carrier"]);
+  assert.equal(await h.note(path, seen, next, { guard, async install(ready) {
+    assert.equal(ready(), true);
+    h.setRawDiskQuietly(path, "arrived");
+  } }), true);
+  assert.equal(h.readDisk(path), "arrived");
+  if (pane) assert.equal(pane.text(), "arrived");
+});
+
+it("checks typing and composition again after keeping and before the staged deletion", { tags: ["guard.kept-versions", "sync.delivery-status"] }, async t => {
+  const h = createObsidianHarness(undefined, false), path = "Plan.md";
+  t.after(() => h.dispose());
+  h.seed(path, "before");
+  const pane = h.openPane(path);
+  const seen = () => true;
+  assert.equal(await h.note(path, seen, null, {
+    guard: { async beforeWrite() { pane.setComposing(true); } },
+    async install() { assert.fail("a character is being composed"); },
+  }), false);
+  pane.setComposing(false);
+  await assert.rejects(h.note(path, seen, null, {
+    guard: { async beforeWrite() {} },
+    async install(ready) {
+      pane.type("!", 6);
+      assert.equal(ready(), false);
+      throw new Error("stopped before displacement");
+    },
+  }), /stopped before displacement/);
+  assert.equal(h.readDisk(path), "before");
+  assert.equal(pane.text(), "before!");
+});
+
+it("a carrier may replace an archived note but not a newer revision arriving while the copy is made", { tags: ["guard.kept-versions", "guard.excluded-folders"] }, async t => {
+  const path = "Archive/X.md", next = new TextEncoder().encode("remote"), saved: string[] = [];
+  let race = true;
+  const h = createObsidianHarness(async (file, bytes, reason) => {
+    saved.push(reason + ":" + new TextDecoder().decode(bytes));
+    if (race) h.setRawDiskQuietly(file, "later");
+  });
+  t.after(() => h.dispose());
+  h.seed(path, "old");
+  const seen = (text: string) => (bytes: Uint8Array | null) => bytes && new TextDecoder().decode(bytes) === text ? true : false;
+  assert.equal(await h.note(path, seen("old"), next), false);
+  assert.equal(h.readDisk(path), "later");
+  race = false;
+  assert.equal(await h.note(path, seen("later"), next), true);
+  assert.equal(h.readDisk(path), "remote");
+  assert.deepEqual(saved, ["carrier:old", "carrier:later"]);
+});
+
+it("a closed or open excluded note can be read, but only its owner can type and save", { tags: ["guard.excluded-folders"] }, async t => {
+  const h = createObsidianHarness(), path = "Archive/X.md", signal = new AbortController().signal;
+  t.after(() => h.dispose());
+  h.seed(path, "start");
+  const edit = () => h.service.turn(path, ORBIT, () => ({ write: "bad", then: () => true }), signal);
+  await assert.rejects(edit(), /read only/);
+  const pane = h.openPane(path);
+  pane.type("!", 5);
+  assert.equal(await h.service.turn(path, ORBIT, now => ({ write: null, then: () => now.raw }), signal), "start!");
+  await assert.rejects(edit(), /read only/);
+  assert.equal(pane.text(), "start!");
+  assert.equal(h.readDisk(path), "start");
+  await h.save(path);
+  assert.equal(h.readDisk(path), "start!");
+});
+
+it("ten saves of my words need no space, even on close; joining a foreign edit still keeps it", { tags: ["guard.kept-versions"] }, async t => {
+  const path = "Notes/Writer.md", kept: string[] = [];
+  let full = true;
+  const h = createObsidianHarness(async (_, bytes) => {
+    kept.push(new TextDecoder().decode(bytes));
+    if (full) throw new Error("full");
+  });
+  t.after(() => h.dispose());
+  h.seed(path, "\uFEFFone\r\n\r\ntwo");
+  const pane = h.openPane(path);
+  for (let i = 0; i < 10; i++) {
+    pane.type("x", 0);
+    await h.save(path);
+    assert.equal(plain(h.readDisk(path)!), pane.text());
+  }
+  assert.equal(kept.length, 0);
+  full = false;
+  pane.type("y", 0);
+  const remote = h.readDisk(path)!.replace("two", "theirs");
+  await h.externalWrite(path, remote);
+  await h.save(path);
+  assert.deepEqual(kept, [remote.replace(/^\uFEFF/, "")]);
+  assert.ok(h.readDisk(path)!.includes("theirs"));
+  full = true;
+  pane.type("z", 0);
+  await h.closePane(pane);
+  assert.equal(kept.length, 1);
+  assert.ok(plain(h.readDisk(path)!).startsWith("z"));
+});
+
+it("the complete bytes before a note edit and a clash are kept, and a full disk changes neither pane nor file", { tags: ["guard.kept-versions"] }, async t => {
+  const seen: string[] = [], path = "Notes/X.md", signal = new AbortController().signal;
+  let full = false;
+  const h = createObsidianHarness(async (name, bytes, reason) => {
+    assert.equal(name, path);
+    seen.push(reason + ":" + new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
+    if (full) throw new Error("no space");
+  });
+  t.after(() => h.dispose());
+  h.seed(path, "\uFEFFstart\r\nnext");
+  const edit = () => h.service.turn(path, ORBIT, () => ({ write: "edit\nnext", then: () => true }), signal);
+  assert.equal(await edit(), true);
+  assert.deepEqual(seen, ["module:\uFEFFstart\r\nnext"]);
+  const pane = h.openPane(path);
+  pane.type("mine", 0, 4);
+  h.setRawDiskQuietly(path, "theirs\nnext");
+  full = true;
+  await assert.rejects(h.save(path), /no space/);
+  assert.equal(seen.at(-1), "merge:theirs\nnext");
+  assert.equal(pane.text(), "mine\nnext");
+  assert.equal(h.readDisk(path), "theirs\nnext");
+});
+
 describe("Pages contract tokens", () => {
   it("exposes service host.pages restricted to docmodel and signal host.pageChanged", () => {
     assert.equal(pages.id, "host.pages");
@@ -399,6 +555,30 @@ describe("Pages contract tokens", () => {
     assert.equal(pageChanged.id, "host.pageChanged");
   });
 });
+
+for (const isDispatched of [true, false]) for (const end of ["written", "cancelled", "refused by the disk"]) {
+  it(`a note that is open as a page to read: what is ${end}${isDispatched ? " by a module that changes the editor itself" : ""} ${end === "written" ? "stands everywhere" : "stays nowhere"}`, async t => {
+    const h = createObsidianHarness();
+    t.after(() => h.dispose());
+    h.seed("notes/read.md", "one\n");
+    const parts = h.read(h.openPane("notes/read.md"));
+    const stop = new AbortController();
+    let waiting: readonly string[] = [];
+    h.setBeforeProcess(() => {
+      waiting = parts();
+      if (end === "cancelled") stop.abort();
+      if (end === "refused by the disk") throw new Error("EBUSY");
+    });
+    const turn = h.service.turn("notes/read.md", ORBIT, now => {
+      if (isDispatched) for (const pane of now.panes) pane.dispatch({ changes: { from: 0, insert: "ORBIT\n" }, annotations: isolateHistory.of("full") });
+      return { write: "ORBIT\n" + now.raw, then: saved => saved };
+    }, stop.signal);
+    if (end === "refused by the disk") await assert.rejects(turn, /EBUSY/);
+    else assert.equal(await turn, end === "written" ? true : null);
+    const text = end === "written" ? "ORBIT\none\n" : "one\n";
+    assert.deepEqual([...waiting, ...parts(), h.readDisk("notes/read.md")], ["ORBIT\none\n", "ORBIT\none\n", "ORBIT\none\n", text, text, text, text]);
+  });
+}
 
 for (const make of [createMemoryHarness, createObsidianHarness]) {
   describe(`Pages promises on ${make().name}`, () => {
@@ -986,7 +1166,7 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
       text: () => p3.text,
       holds: () => true,
       isComposing: () => false,
-      apply: () => true,
+      apply: () => true, withdraw: () => false,
     }, "A\n");
     assert.equal(await kit.save("notes/rank.md"), true);
     assert.equal(kit.readRaw("notes/rank.md"), "A12\n");

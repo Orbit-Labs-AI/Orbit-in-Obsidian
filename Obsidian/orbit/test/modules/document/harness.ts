@@ -194,6 +194,15 @@ export function expectState<K extends FileState["is"]>(state: FileState, is: K):
   return state as Extract<FileState, { readonly is: K }>;
 }
 
+/** The real register in a team that is told what core can't say yet: that every note is shared. Without this a team's notes are refused. */
+export const sharedRegister: Module = {
+  of: documentModule,
+  load: async () => {
+    const { default: register } = await import("../../../src/modules/document/index.ts");
+    return { default: (context, caller) => register({ ...context, workspace: { ...context.workspace, kind: "solo" } }, caller) };
+  },
+};
+
 export const documentEntry: Module = {
   of: documentModule,
   load: () => import("../../../src/modules/document/index.ts"),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { parse } from "../../../src/shared/markdown/parser.ts"
 import type { MarkdownTree } from "../../../src/shared/markdown/tree.ts"
-import { plan } from "../../../src/modules/docmodel/patch.ts"
+import { checked, editsOutside, plan } from "../../../src/modules/docmodel/patch.ts"
 import { proveInSource } from "../../../src/modules/docmodel/prove.ts"
 import type { Edit, Where } from "../../../src/modules/docmodel/types.ts"
 import { find, placeOf, spanOf, spotOf } from "../../../src/shared/markdown/place.ts"
@@ -405,4 +405,42 @@ test("read again, every block is the text that was given, in random notes", { ta
   }
   console.log("texts read again:", applied)
   assert.ok(applied > worlds * 10)
+})
+
+test("multi-edit patches removing or replacing frontmatter always produce an applicable way back", { tags: ["docmodel.patch"] }, () => {
+  const src = "---\ntitle: plan\nowner: Anna\n---\n\n- First item\n- Second item\n\nParagraph body.\n"
+  const tree = parse(src)
+  const [props, list, para] = tree.roots
+  const edits: Edit[] = [
+    { do: "remove", at: placeOf(tree, FILE, spotOf([props!])) },
+    { do: "replace", at: placeOf(tree, FILE, spotOf([list!.children[0]!])), text: "- Updated item" },
+    { do: "remove", at: placeOf(tree, FILE, spotOf([para!])) },
+  ]
+  const made = plan(tree, edits, place => proveInSource(tree, place))
+  assert.ok(!("refused" in made), "multi-edit removing frontmatter should plan cleanly")
+  assert.ok(!made.after.text.startsWith("\n"), "loose removal at offset 0 must not leave a leading blank line")
+  const back = plan(made.after, made.back, place => proveInSource(made.after, place))
+  assert.ok(!("refused" in back), "wayBack must apply cleanly to restore frontmatter")
+  assert.equal(back.after.roots[0]?.kind, "properties")
+  assert.deepEqual(words(back.after), words(tree))
+})
+
+test("whatever may be written into a note can be said as edits that lead to the same blocks", { tags: ["docmodel.managed-regions"] }, () => {
+  let said = 0
+  for (let run = 0; run < worlds * 20; run++) {
+    const d = dice(seed * 9173 + run), { tree } = new World(d, 10), { from, to } = d.pick(unitsOf(tree).all), at = from + d.below(Math.max(1, to - from)), line = tree.text.indexOf("\n", at) + 1 || tree.text.length
+    const changes = d.pick([
+      [{ from: at, to: Math.min(to, at + d.below(8)), insert: d.pick(["neu", "7", ""]) }], [{ from: line, to: line, insert: d.pick(["- one more\n", "\nA new paragraph.\n\n"]) }],
+      [{ from, to, insert: sentence(d) }], [{ from, to: from + 1, insert: "Q" }, { from: Math.max(from + 1, to - 1), to, insert: "Z" }],
+    ]), wanted = checked(tree, changes, [])
+    if ("refused" in wanted || wanted.after.text === tree.text) continue
+    const edits = editsOutside(tree, changes, []), tell = `run ${run}: ${JSON.stringify(changes)}\n${JSON.stringify(tree.text)}`
+    assert.ok(edits?.length, tell)
+    const done = plan(tree, edits, place => proveInSource(tree, place))
+    assert.ok(!("refused" in done), tell)
+    assert.deepEqual(blocksIn(done.after.text), blocksIn(wanted.after.text), tell)
+    said++
+  }
+  console.log("changes said as edits:", said)
+  assert.ok(said > worlds * 10)
 })

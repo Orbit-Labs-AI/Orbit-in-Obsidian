@@ -2,6 +2,7 @@ import type { ExportHostAdapter, ExportNoteRef, PdfDesktopBackend, PdfSettings }
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { counted, toast, type Screens, type Words } from "../../ui/index.ts";
 import { openSession } from "./dialog.ts";
+import { fontChoices } from "./pdf/fonts.ts";
 import { ExportPdfModule, type ExportMemory } from "./pdf/module.ts";
 import { inspectNotesForWord, runExportOperation, type ExportRunInput, type ExportRunOutput, type ExportRunProgress, type WordInspectionResult } from "./run.ts";
 import { notMade, wasSaved, type Format } from "./session.ts";
@@ -67,7 +68,8 @@ export class ExportModule {
   run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
     return runExportOperation(input, {
       adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
-      rememberDir: dir => this.pdf.rememberSettings(null, dir), ...options,
+      rememberDir: dir => this.pdf.rememberSettings(null, dir),
+      fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
     });
   }
 

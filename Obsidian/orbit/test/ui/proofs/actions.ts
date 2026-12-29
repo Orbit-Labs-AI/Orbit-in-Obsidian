@@ -112,12 +112,29 @@ export const actions: readonly Proof[] = [
     const inSight = () => screen.run(() => [...document.querySelectorAll("#group button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.querySelector(".orbit-unfolding-action-words")!.textContent));
     await screen.rest(60);
     assert.deepEqual(await inSight(), ["复制", "复制"]);
-    await screen.run(() => { (window as unknown as { label: { value: unknown } }).label.value = ["复制这项任务的完整链接", "Copy"]; });
+    await screen.run(() => { (window as unknown as { label: { value: unknown } }).label.value = ["复制这项任务的完整链接地址用于分享", "Copy"]; });
     await screen.rest(60);
     assert.deepEqual(await inSight(), ["更多"]);
     await screen.run(() => { orbit.speak("en"); });
     await screen.rest(60);
     assert.deepEqual(await inSight(), ["Copy", "Copy"]);
+  } },
+  { name: "a row toolbar re-folds when the text size grows inside a fixed width", async run({ screen }) {
+    await screen.size(360, 800, true);
+    await screen.run(() => {
+      orbit.stand("grow", () => orbit.createElement("div", { class: "orbit", style: { display: "flex", width: "320px" } },
+        orbit.createElement(orbit.Toolbar, { label: ["任务的操作", "Actions"], actions: orbit.taskActions() })), "padding:0 20px");
+    });
+    await screen.rest(60);
+    await screen.run(() => { document.body.style.setProperty("--font-text-size", "20px"); });
+    await screen.rest(80);
+    const over = await screen.run(() => {
+      const bar = document.querySelector<HTMLElement>("#grow .orbit-toolbar")!.getBoundingClientRect();
+      const group = document.querySelector<HTMLElement>("#grow .orbit-toolbar-group")!.getBoundingClientRect();
+      document.body.style.removeProperty("--font-text-size");
+      return Math.round(Math.max(0, group.right - bar.right, bar.left - group.left));
+    });
+    assert.equal(over, 0);
   } },
   { name: "for whoever wants no movement the words stand there at once", async run({ screen }) {
     await screen.run(group, "row at the right edge" as Group);

@@ -246,4 +246,25 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
     { me: HEX_A, workspace: "team", device: "dev-a", identity: stubIdentity(() => openByline()) },
   );
   assert.deepEqual(authorLabel(unknownColleagueAgent), ["尚未识别的人的 Agent", "Somebody not known yet’s Agent"]);
+
+  const humanIdMatchesCalled = nameAuthor(
+    { by: { person: "Alice", agent: { id: "alphaino" } }, device: ED25519_KEY },
+    {
+      me: "Bob",
+      workspace: "team",
+      device: "dev-a",
+      identity: stubIdentity(() => ({
+        you: false,
+        name: "Alice",
+        person: "Alice",
+        agent: { name: "Alice’s helper", model: null, mine: false },
+        sure: "known",
+      })),
+    },
+  );
+  assert.deepEqual(authorLabel(humanIdMatchesCalled), ["Alice’s helper", "Alice’s helper"]);
+  for (const text of ["Alice's helper", "ALICE’S helper", "Alice的助手", "Alice 的 助手"]) {
+    assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: [text, text] }), [text, text]);
+  }
+  assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: ["Alicea", "Alicea"] }), ["Alice的 Alicea", "Alice’s Alicea"]);
 });

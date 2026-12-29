@@ -12,6 +12,7 @@ import type {
 } from "../../contracts/config.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { SettingField, unsavedWords } from "./field.ts";
+import { picturedIn, PicturedChoice, type Offers } from "./pictures.ts";
 import {
   Checkbox,
   EditableWord,
@@ -25,6 +26,8 @@ import {
   UnfoldingAction,
   component,
   h,
+  menu,
+  modOf,
   mount,
   s,
   sentence,
@@ -128,7 +131,7 @@ function tellFailure(ground: Ground, error: unknown, unsaid: Words): void {
   toast(ground, { text: says ? toWords(says) : unsaid, tone: "crit" });
 }
 
-async function attempt(ground: Ground, run: () => unknown): Promise<boolean> {
+export async function attempt(ground: Ground, run: () => unknown): Promise<boolean> {
   try {
     await run();
     return true;
@@ -160,7 +163,7 @@ export const SettingRowView = component({
     setting: s.own<Setting>(),
     as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
-    mod: s.preset(s.text(), "⌘"),
+    mod: s.optional(s.text()),
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
@@ -273,7 +276,8 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+    const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
@@ -289,7 +293,7 @@ export const SettingRowView = component({
     const pendingRestart = isRestartPending(stay, setting, exp.value);
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value;
-    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod) : undefined;
+    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod, stay.me) : undefined;
 
     if (as === "checks" && kind === "flag") {
       return h(Checkbox, {
@@ -317,7 +321,9 @@ export const SettingRowView = component({
             return true;
           },
         }
-      : undefined;
+      : setting.normal === null && kind === "text" && setting.says?.none
+        ? { label: splitSentence(setting, "", mod).word, icon: exp.value === "" ? "check" : "circle", onPress: () => commit("") }
+        : undefined;
     const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
     const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
 
@@ -343,12 +349,14 @@ export const SettingRowView = component({
       }
       if (isText) {
         const wrote = foreignExplain?.wrote;
-        const who = wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
+        const ownElsewhere = Boolean(stay.me && wrote?.by.id === stay.me);
+        const who = !ownElsewhere && wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
+        const changedBy: Words | undefined = ownElsewhere ? ["你在别处", "You elsewhere"] : who ? [who, who] : undefined;
         return h(SettingField, {
           setting,
           stored,
           keep,
-          ...(who ? { changedBy: [who, who] } : {}),
+          ...(changedBy ? { changedBy } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
           onOpen: open => { typing.value = open; },
@@ -421,9 +429,9 @@ const PartChoiceWord = component({
           along: "column",
           value: active,
           options: word.choose.map(c => ({ id: c.id, label: toWords(c.caption) })),
-          onPick: id => {
+          onPick: (id, event) => {
             const picked = word.choose.find(c => c.id === id);
-            if (picked) void attempt(ui.ground, () => stay.invoke?.(picked.act));
+            if (picked) void attempt(ui.ground, () => stay.invoke?.(picked.act, { event }));
             close();
           },
         }),
@@ -438,6 +446,7 @@ function renderLineWord(word: LineWord, stay: SettingsStay, ground: Ground): Pla
   }
   if (word.act) {
     const act = word.act;
+    if ("opens" in act) return h(EditableWord, { name: toWords(act.name ?? word.words), value: toWords(word.words), change: { turn: () => attempt(ground, () => stay.invoke?.(act)) } });
     return h(UnfoldingAction, {
       icon: act.icon ?? "chevron-right",
       label: toWords(word.words),
@@ -455,6 +464,8 @@ export const PartRowView = component({
   props: {
     part: s.own<SettingsPartItem>(),
     stay: s.own<SettingsStay>(),
+    /** Given on the first page: there a choice stands in pictures, and what is marked beforehand waits here for the button. */
+    offers: s.optional(s.own<Offers>()),
   },
   words: {},
   role: "group",
@@ -464,11 +475,15 @@ export const PartRowView = component({
   const lines = state<readonly Line[] | null>(null);
   const slow = state(false);
   const failed = state(false);
-  const { part, stay } = ui.props.peek();
+  const { part, stay, offers } = ui.props.peek();
+  /** A choice that began in pictures stays so until the page closes, also when the window wears something else. */
+  const pictured = new Set<string>();
 
+  const waited = ui.life.after(300, () => { slow.value = lines.peek() === null && !failed.peek(); });
   const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
     try {
       const stop = fn(stay, next => {
+        waited();
         lines.value = next;
         slow.value = false;
       });
@@ -483,19 +498,11 @@ export const PartRowView = component({
     attach(part.code);
   } else {
     let alive = true;
-    const timer = ui.life.after(300, () => {
-      if (alive && lines.value === null && !failed.value) slow.value = true;
-    });
-    ui.life.own(() => {
-      alive = false;
-      timer();
-    });
+    ui.life.own(() => { alive = false; });
     void part.load().then(fn => {
-      timer();
       if (!alive) return;
       attach(fn);
     }, error => {
-      timer();
       if (!alive) return;
       failed.value = true;
       ui.ground.report(error);
@@ -510,27 +517,30 @@ export const PartRowView = component({
     const rest = current.filter(line => line.kind !== "act");
     const nodes: Child[] = rest.map(line => {
       if (line.kind === "todo") {
-        const act = line.act;
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
-          ...(act?.name ? { actionLabel: toWords(act.name), onAction: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) } : {}),
+          actions: [...line.act ? [line.act] : [], ...line.or ?? []].flatMap(act => act.name ? [{ label: toWords(act.name), onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) }] : []),
         });
       }
       if (line.kind === "says") {
+        const shown = offers && (picturedIn(line.places) ?? (pictured.has(line.id) ? Object.values(line.places).find(word => "choose" in word) : undefined));
+        if (shown) {
+          pictured.add(line.id);
+          return h(PicturedChoice, { key: line.id, id: line.id, word: shown, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
+        }
         const placeMap: Record<string, Place> = {};
         for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay, ui.ground);
         return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
       }
-      const actNodes: Child[] = (line.acts ?? []).map((act: Press, index) =>
-        h(UnfoldingAction, {
-          key: String(index),
-          icon: act.icon ?? "chevron-right",
-          label: act.name ? toWords(act.name) : ["打开", "Open"],
-          toward: "start",
-          words: currentStay.form === "phone" ? "slip" : "unfold",
-          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
-        }));
+      const choices = (line.acts ?? []).map((act: Press, index) => ({
+        id: String(index), icon: act.icon ?? "chevron-right", label: act.name ? toWords(act.name) : ["打开", "Open"] as Words,
+        onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
+      }));
+      const phone = currentStay.form === "phone";
+      const actNodes = phone && choices.length > 1
+        ? [h(UnfoldingAction, { icon: "ellipsis", label: ["更多", "More"], words: "icon", onPress: menu(choices, { label: toWords(line.name) }) })]
+        : choices.map(({ id, ...action }) => h(UnfoldingAction, { key: id, ...action, toward: "start", words: phone ? "slip" : "unfold" }));
       return h(SettingItemRow, {
         key: line.id,
         ...(line.icon ? { icon: line.icon } : {}),
@@ -571,7 +581,7 @@ export function drawSettingRow(
   setting: Setting,
   as: As,
   feature: Name,
-  mod = "⌘",
+  mod: string = modOf(host),
   onChanged?: () => void,
 ): (into: unknown) => () => void {
   return into => {

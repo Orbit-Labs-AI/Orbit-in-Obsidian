@@ -2,6 +2,7 @@ import type { ExportHostAdapter, ExportNoteRef } from "../../platform/export-ada
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Still, StillDocument, StillFootnote, StillImageData } from "../../shared/still.ts";
+import type { StillPaperSize } from "../../shared/still-theme.ts";
 import { detectImageKind, readImageDimensions } from "./image-size.ts";
 import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
 import { walkStill } from "./still-walk.ts";
@@ -258,15 +259,16 @@ export function describeWarnings(warnings: readonly WordExportWarning[]): readon
   });
 }
 
-export async function renderStillToWordBytes(doc: StillDocument): Promise<WordExportResult> {
+export async function renderStillToWordBytes(doc: StillDocument, availableFonts?: ReadonlySet<string>, paperSize?: StillPaperSize): Promise<WordExportResult> {
   const { exportWord, mergeTheme, themeForLanguage } = await import("./word/index.ts");
   const base = themeForLanguage(doc.meta.language);
   const theme = mergeTheme(base, {
+    ...(paperSize ? { paper: { size: paperSize } } : {}),
     cover: { enabled: false },
     contents: { enabled: false },
     headerFooter: {
       differentFirstPage: false,
     },
   });
-  return exportWord(doc, { theme });
+  return exportWord(doc, { theme, ...(availableFonts && { availableFonts }) });
 }

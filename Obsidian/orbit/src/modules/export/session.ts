@@ -9,7 +9,7 @@ import { parsePageRange } from "./pdf/layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./pdf/preview.ts";
 import { settingsKey } from "./pdf/settings.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
-import { themeForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "./word/themes.ts";
 
 export type Format = "pdf" | "docx";
 type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
@@ -45,7 +45,6 @@ export class ExportSession {
   readonly vaultLinks = state(0);
   /** Whether the look at Word shows the document to its end. */
   readonly whole = state(true);
-  readonly toldOpen = state(true);
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
   readonly #module: ExportModule;
   readonly #life: Life;
@@ -59,7 +58,7 @@ export class ExportSession {
     this.#life = life;
     this.files = files;
     this.title = title;
-    this.options = new Options(module.settings);
+    this.options = new Options(module.settings, module.ui.here.win.peek().document);
     this.format = state(format);
     this.chosen = derived(() => parsePageRange(this.pages.value === "some" && !this.separate ? this.range.value : "", this.printed.value?.info.pages ?? 0));
     life.own(() => { this.#drop(); });
@@ -130,7 +129,8 @@ export class ExportSession {
 
   async #inspect() {
     const [found, formula] = await Promise.all([this.#module.inspect(this.files, this.title), this.#module.adapter.formulas()]);
-    this.look.value = { found, formula, theme: themeForLanguage(found.doc.meta.language) };
+    const theme = mergeTheme(themeForLanguage(found.doc.meta.language), { paper: { size: defaultPaperForLanguage(this.#module.adapter.getLanguage()) } });
+    this.look.value = { found, formula, theme };
   }
 
   async #print() {

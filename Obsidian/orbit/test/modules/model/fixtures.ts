@@ -9,7 +9,7 @@ import type {
   RevokeAccountResult,
   SecretStorageKind,
   StartSignInRequest,
-} from "../../../src/modules/model/index.ts";
+} from "../../../src/modules/model/types.ts";
 import type {
   PiAnyModel,
   PiChatModel,

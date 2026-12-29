@@ -61,6 +61,7 @@ test("a borrowed theme switch that fails when called is disabled without losing 
       theme: "",
       readThemes() { attempts++; throw new Error("incompatible version"); },
       setTheme() {},
+      async loadTheme() {},
     },
     vault: { getConfig() { return 17; } },
   }, { desktop: false });
@@ -73,20 +74,30 @@ test("a borrowed theme switch that fails when called is disabled without losing 
   assert.equal(report.get("vaultConfig")?.getConfig("baseFontSize"), 17);
 });
 
-test("customCss switches themes when available and reports a plain bilingual message when absent", async () => {
+test("customCss switches themes, and answers whether the window wears the one that was asked for", async () => {
   const calls: string[] = [];
+  let read = async (name: string) => name;
   const report = probeBorrowed({
     customCss: {
-      theme: "",
+      theme: "", loadedTheme: "",
       async readThemes() {
         calls.push("readThemes");
       },
       setTheme(name: string) {
         calls.push("setTheme:" + name);
+        this.theme = name;
+      },
+      async loadTheme() {
+        calls.push("loadTheme");
+        this.loadedTheme = await read(this.theme);
       },
     },
   }, { desktop: false });
+  assert.equal(await switchTheme(report, "Orbit"), true);
+  assert.deepEqual(calls, ["readThemes", "setTheme:Orbit", "loadTheme"]);
+  read = async () => "";
+  assert.equal(await switchTheme(report, "Held back"), false);
+  read = async () => { throw new Error("EIO: the disk cannot be read"); };
+  assert.equal(await switchTheme(report, "Unreadable"), false);
   assert.equal(report.has("customCss"), true);
-  await switchTheme(report, "Orbit");
-  assert.deepEqual(calls, ["readThemes", "setTheme:Orbit"]);
 });

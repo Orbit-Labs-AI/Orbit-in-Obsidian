@@ -1,9 +1,10 @@
-import { BEFORE_NAME, CJK, linkTo, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
-import type { Key } from "../../kernel/index.ts";
+import { BEFORE_NAME, CJK, mentionLink, placeLink, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target, type Unclear, type UnclearWhy as Why } from "../../contracts/mention.ts";
+import { linkAddress, readLink } from "../../contracts/links.ts";
+import { Refusal, type Key } from "../../kernel/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
+import { diffHunks } from "../../shared/hunks.ts";
+import { parse, reparse } from "../../shared/markdown/parser.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
-
-export type Why = "several" | "unknown" | "gone" | "coming" | "broken";
-export interface Unclear extends Span { readonly words: string; readonly why: Why; readonly could: readonly Address[] }
 
 export interface Listed {
   readonly address: Address;
@@ -11,7 +12,7 @@ export interface Listed {
   readonly was?: readonly string[];
 }
 
-const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
+export const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
 const EVERYONE = ["all", "everyone", "所有人"];
 const HAS_CJK = new RegExp(CJK, "u");
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
@@ -19,9 +20,11 @@ const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 export class Names {
   readonly known: readonly Listed[];
   readonly team: boolean;
+  readonly here: { readonly vault: string; readonly person: string } | undefined;
   readonly longest: number;
   readonly #by = new Map<string, Listed[]>();
-  constructor(known: readonly Listed[], team: boolean) {
+  constructor(known: readonly Listed[], team: boolean, here?: Names["here"]) {
+    this.here = here;
     this.known = known;
     this.team = team;
     for (const one of known) for (const key of new Set(one.names.map(fold))) this.#by.set(key, [...(this.#by.get(key) ?? []), one]);
@@ -52,18 +55,19 @@ const AT = new RegExp(String.raw`(?<=${BEFORE_NAME})@(?:\{([^{}\r\n]+)\}|([\p{L}
 const LATIN_THEN_CJK = new RegExp(`^([A-Za-z0-9_-]+)(?=${CJK})`, "u");
 
 interface Beginning { readonly could: readonly Address[]; readonly length: number }
-function beginning(token: string, names: Names): Beginning | null {
+type Saved = ReadonlyMap<string, readonly Address[]>;
+function beginning(token: string, names: Names, saved?: Saved): Beginning | null {
   const latin = LATIN_THEN_CJK.exec(token)?.[1];
-  if (latin) { const could = names.all(latin); if (could.length || (names.team && LOGIN.test(latin.toLowerCase()))) return { could, length: latin.length }; }
+  if (latin) { const could = saved?.get("@" + latin) ?? names.all(latin); if (could.length || (names.team && LOGIN.test(latin.toLowerCase()))) return { could, length: latin.length }; }
   if (!HAS_CJK.test(token)) return null;
-  for (let length = Math.min(token.length - 1, names.longest); length > 0; length--) {
-    const start = token.slice(0, length), could = HAS_CJK.test(start) ? names.all(start) : [];
+  for (let length = Math.min(token.length - 1, saved?.size ? Math.max(200, names.longest) : names.longest); length > 0; length--) {
+    const start = token.slice(0, length), could = HAS_CJK.test(start) ? saved?.get("@" + start) ?? names.all(start) : [];
     if (could.length) return { could, length };
   }
   return null;
 }
 
-export function namesIn(text: string, literal: readonly Span[], names: Names): Found {
+export function namesIn(text: string, literal: readonly Span[], names: Names, saved?: Saved): Found {
   const found: Name[] = [], unclear: Unclear[] = [], add = (from: number, to: number, could: readonly Address[]): void => {
     if (could.length === 1) found.push({ from, to, target: could[0]! });
     else unclear.push({ from, to, words: text.slice(from, to), why: could.length ? "several" : "unknown", could });
@@ -72,9 +76,9 @@ export function namesIn(text: string, literal: readonly Span[], names: Names): F
   for (let hit: RegExpExecArray | null; (hit = AT.exec(text)); ) {
     const from = hit.index, to = from + hit[0].length, braced = hit[1], token = braced ?? hit[2]!;
     if (literal.some(span => span.from < to && from < span.to)) continue;
-    const pair = braced?.split("@"), could = pair && pair.length > 1 ? (pair.length === 2 ? names.agentsOf(pair[0]!, pair[1]!) : []) : names.all(token);
+    const pair = braced?.split("@"), could = saved?.get(hit[0]) ?? (pair && pair.length > 1 ? (pair.length === 2 ? names.agentsOf(pair[0]!, pair[1]!) : []) : names.all(token));
     if (could.length) { add(from, to, could); continue; }
-    const start = braced === undefined ? beginning(token, names) : null;
+    const start = braced === undefined ? beginning(token, names, saved) : null;
     if (start) { add(from, from + 1 + start.length, start.could); AT.lastIndex = from + 1 + start.length; }
     else if (names.team && (pair?.length === 2 ? names.all(pair[0]!).length > 0 : LOGIN.test(fold(token)))) add(from, to, []);
   }
@@ -90,11 +94,14 @@ const LINK = /^obsidian:\/\/orbit\?(person|agent|group|task|decision|project|thr
 function decoded(text: string): string | null { try { return decodeURIComponent(text); } catch (error) { if (error instanceof URIError) return null; throw error; } }
 
 export function linked(link: string, names: Names, look: Look): Target | Why | null {
-  const hit = LINK.exec(link);
+  const current = readLink(mentionLink, link);
+  if (current) return names.byId(current.target) ?? (names.team ? "unknown" : null);
+  const place = readLink(placeLink, link);
+  const hit = place ? [link, "block", encodeURIComponent(place.block)] : LINK.exec(link);
   if (!hit) return null;
   const [, kind, raw] = hit, id = decoded(raw!);
   if (!id) return "broken";
-  const who = (address: Address): Target | "unknown" => names.byId(address) ?? "unknown";
+  const who = (address: Address): Target | "unknown" | null => names.byId(address) ?? (names.team ? "unknown" : null);
   const thing = (target: Exclude<Reference, { to: "place" }>): Target | Why => { const is = look.is(target); return is === "here" ? target : is; };
   switch (kind) {
     case "person": return who({ to: "person", person: id });
@@ -110,48 +117,71 @@ export function linked(link: string, names: Names, look: Look): Target | Why | n
 export interface Read extends Name { readonly block: Block; readonly quoted: boolean }
 
 const leaf = (block: Block): boolean => !block.children.length;
-export function read(tree: MarkdownTree, names: Names, look: Look): { readonly names: readonly Read[]; readonly unclear: readonly Unclear[] } {
-  const found: Read[] = [], unclear: Unclear[] = [];
-  const walk = (blocks: readonly Block[], quoted: boolean): void => {
-    for (const block of blocks) {
-      if (block.kind === "properties" || block.kind === "code" || block.kind === "formula" || block.kind === "comment") continue;
-      const own = tree.locate(block).own;
-      if (leaf(block) || block.kind === "heading" || block.kind === "callout") {
-        const text = tree.text.slice(own.from, own.to), at = (span: Span): Span => ({ from: span.from - own.from, to: span.to - own.from });
-        const links = tree.inline(block).filter(part => part.kind === "link"), literal = [...tree.literals(block), ...links, ...tree.inline(block).filter(part => part.kind === "wikilink" || part.kind === "reference" || part.kind === "address")].map(at);
-        const here = namesIn(text, literal, names);
-        for (const name of here.names) found.push({ ...name, from: name.from + own.from, to: name.to + own.from, block, quoted });
-        for (const one of here.unclear) unclear.push({ ...one, from: one.from + own.from, to: one.to + own.from });
-        for (const link of links) {
-          const target = link.kind === "link" && !link.embed ? linked(link.address, names, look) : null, { from, to } = link;
-          if (typeof target === "string") unclear.push({ from, to, words: tree.text.slice(from, to), why: target, could: [] });
-          else if (target) found.push({ from, to, target, block, quoted });
-        }
-      }
-      walk(block.children, quoted || block.kind === "quote");
-    }
+export function fieldTree(): (text: string) => MarkdownTree {
+  let last: MarkdownTree | undefined;
+  return text => {
+    if (last?.text === text) return last;
+    last = last ? reparse(last, diffHunks(last.text, text)) : parse(text);
+    return last;
   };
-  walk(tree.roots, false);
+}
+
+export const nowhere: Look = { place: () => null, is: () => "unknown" };
+
+export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved): { readonly names: readonly Read[]; readonly unclear: readonly Unclear[] } {
+  const found: Read[] = [], unclear: Unclear[] = [];
+  const seen = new Set<Block>();
+  for (const match of tree.text.matchAll(/@|obsidian:\/\/orbit\?/g)) {
+    const block = tree.blockAt(match.index);
+    if (!block || seen.has(block)) continue;
+    seen.add(block);
+    let quoted = false;
+    for (let parent = tree.locate(block).parent; parent; parent = tree.locate(parent).parent) {
+      if (parent.kind === "quote") quoted = true;
+    }
+    if (block.kind === "properties" || block.kind === "code" || block.kind === "formula" || block.kind === "comment") continue;
+    const own = tree.locate(block).own;
+    if (leaf(block) || block.kind === "heading" || block.kind === "callout") {
+      const text = tree.text.slice(own.from, own.to), at = (span: Span): Span => ({ from: span.from - own.from, to: span.to - own.from });
+      const links = tree.inline(block).filter(part => part.kind === "link"), literal = [...tree.literals(block), ...links, ...tree.inline(block).filter(part => part.kind === "wikilink" || part.kind === "reference" || part.kind === "address")].map(at);
+      const here = namesIn(text, literal, names, saved);
+      for (const name of here.names) found.push({ ...name, from: name.from + own.from, to: name.to + own.from, block, quoted });
+      for (const one of here.unclear) unclear.push({ ...one, from: one.from + own.from, to: one.to + own.from });
+      for (const link of links) {
+        const target = link.kind === "link" && !link.embed ? linked(link.address, names, look) : null, { from, to } = link;
+        if (typeof target === "string") unclear.push({ from, to, words: tree.text.slice(from, to), why: target, could: [] });
+        else if (target) found.push({ from, to, target, block, quoted });
+      }
+    }
+  }
   return { names: found.sort((a, b) => a.from - b.from), unclear: unclear.sort((a, b) => a.from - b.from) };
 }
 
 const MARKUP = /[\\`$%<>[\]*~=#^|]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=www)\.|:(?=\/\/)|(?<=mailto):/giu;
-const link = (label: string, target: Exclude<Address, { to: "everyone" }>): string => `[${label.replace(MARKUP, "\\$&")}](${linkTo(target)})`;
 
 export function written(target: Address, names: Names, everyone = "所有人"): string {
   if (target.to === "everyone") return `@${everyone}`;
   const mine = names.known.find(({ address }) => sameAddress(address, target)), own = mine?.names ?? [];
   const plain = (name: string): string => (/^[\p{L}\p{N}_-]+$/u.test(name) ? `@${name}` : `@{${name}}`);
   const owners = target.to === "agent" ? names.known.find(({ address }) => address.to === "person" && address.person === target.person)?.names ?? [] : [];
-  const id = target.to === "agent" ? String(target.agent) : "", spelled = own.find(name => fold(name) === fold(id)) ?? id;
-  const tries = target.to === "agent" ? (names.team ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
+  const id = target.to === "agent" ? String(target.agent) : "", spelled = own.find(name => fold(name) === fold(id) && !isOpaqueId(name)) ?? own[0] ?? "";
+  const tries = target.to === "agent" ? (names.team && owners.length ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
   const good = tries.find(text => { if (text.search(MARKUP) >= 0) return false; const { names: back } = namesIn(`${text} `, [], names); return back.length === 1 && back[0]!.to === text.length && sameAddress(back[0]!.target as Address, target); });
   if (good) return good;
   return linkOf(target, names);
 }
-function linkOf(target: Address, names: Names): string {
-  const first = (address: Address): string => names.known.find(one => sameAddress(one.address, address))?.names[0] ?? "?";
-  if (target.to === "everyone") return "@所有人";
-  const label = `@${target.to === "agent" && names.team ? `${first({ to: "person", person: target.person })}@${first(target)}` : first(target)}`;
-  return link(label, target);
+export function linkOf(target: Exclude<Address, { to: "everyone" }>, names: Names): string {
+  const first = (address: Address): string | undefined => names.known.find(one => sameAddress(one.address, address))?.names[0];
+  const owner = target.to === "agent" && names.team ? first({ to: "person", person: target.person }) : undefined;
+  const label = `@${owner ? owner + "@" : ""}${first(target) ?? "?"}`.replace(MARKUP, "\\$&");
+  const here = names.here;
+  if (here?.vault && target.to !== "group" && target.person === here.person && names.byId(target)) {
+    try {
+      const link = linkAddress(mentionLink, { target }, here.vault).replaceAll("(", "%28").replaceAll(")", "%29");
+      return `[${label}](${link})`;
+    } catch (error) {
+      if (!(error instanceof Refusal && error.code === "invalid") && !(error instanceof URIError)) throw error;
+    }
+  }
+  return label.replaceAll("@", "\\@");
 }
