@@ -92,7 +92,7 @@ test("a view opened before the first frame leaves a write-only dependency cold u
   const stop = orbit.me.live(books, {}, () => {});
   await world.run();
   assert.equal(orbit.store.has(catalogs), false);
-  await call(revise, { title: "Second" });
+  await world.finish(orbit.me.call(revise, { title: "Second" }));
   assert.equal(orbit.store.has(catalogs), true);
   stop();
   await device.close();
