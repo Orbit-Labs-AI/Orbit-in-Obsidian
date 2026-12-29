@@ -53,7 +53,8 @@ try {
       app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" });
     });
-    await hand.until("folder list", () => document.body.innerText.includes("Templates"));
+    await hand.until("folder list", () => Array.from(document.querySelectorAll<HTMLElement>(".orbit-settings-row"))
+      .some(row => row.getClientRects().length > 0 && row.innerText.includes("Templates")));
     for (const dark of [false, true]) {
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       await hand.until("settled", () => !document.getAnimations().some(animation => animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity));

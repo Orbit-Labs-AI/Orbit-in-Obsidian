@@ -1,6 +1,6 @@
 import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { act, amongOf, cameOf, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { act, amongOf, cameOf, copyLinkMenu, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
@@ -12,6 +12,7 @@ import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/autho
 import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { BoardCache, sameDeleted } from "../cache.ts"
+import { ACCOUNT_CHANGED, assertAuthorStays } from "../many.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { builtins } from "../views.ts"
@@ -192,7 +193,13 @@ export class Board {
       life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code }).dispose)
     }
     if (typeof stay.on === "function") {
-      stay.on(identityChanged, () => { this.#identityTick.value += 1 })
+      stay.on(identityChanged, () => {
+        this.#identityTick.value += 1
+        if (this.chosen.peek().size > 0) this.chosen.value = new Set()
+      })
+    }
+    if (shared) {
+      life.own(shared.onRefresh(() => { this.refreshNow() }))
     }
 
     const day = () => { this.today.value = localDay(clock.now()) }
@@ -263,6 +270,14 @@ export class Board {
   }
 
   place(_layout?: string) { return `${this.opened.visit ? "visit:" : ""}board/${this.stay.me}/${this.opened.start.value}` }
+  actor(): string {
+    return this.stay.by?.person ?? this.stay.me
+  }
+  refreshNow() {
+    this.#now = new WeakMap()
+    this.loadFailed.value = null
+    this.#watch()
+  }
   retry() {
     this.loadFailed.value = null
     this.#watch()
@@ -352,7 +367,7 @@ export class Board {
   }
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined }) }
   clearFilters() { this.set({ filters: undefined }) }
-  resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ density: undefined, group: undefined, swimlane: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   now(item: Item): ItemNow | null {
@@ -406,7 +421,7 @@ export class Board {
   }
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
-    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
+    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key }).filter(line => !(item.row.$.private && line.id === copyLinkMenu.id))].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
   copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
     return this.#call({ by: copyViewLink, input }, event)
@@ -423,18 +438,20 @@ export class Board {
   }
 
   restore({ key, title, revision, along, stays }: InTrash, event: Event): Promise<Came> {
+    const startedAs = this.actor()
     const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
     if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")
     const left = stays.length ? pair(stayedInTrash(stays).names) : null
     const said = left ? () => n ? fill(words.restoredWithLeft, { title, n, left }) : fill(words.restoredLeft, { title, left }) : () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title })
-    return this.#during(keys, this.#send({ key, title }, back, event, said).then(came => {
+    return this.#during(keys, this.#send({ key, title }, back, event, said, undefined, undefined, startedAs).then(came => {
       if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
       return came
     }))
   }
   /** A change that a layout of another module asks for. */
   async does({ key, title }: { readonly key: string; readonly title: string }, what: Act, says: Name, event: unknown): Promise<boolean> {
-    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says)))
+    const startedAs = this.actor()
+    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says), undefined, undefined, startedAs))
     if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
     return came === "done"
   }
@@ -443,14 +460,18 @@ export class Board {
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
   async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after, detail }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void; readonly detail?: Words | undefined } = {}): Promise<Came> {
-    const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
+    const startedAs = this.actor(), tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
       await before
+      if (!this.alone && this.actor() !== startedAs) {
+        toast(ground, { ...about, text: pair(ACCOUNT_CHANGED) })
+        return "refused"
+      }
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
         if (!row) { toast(ground, { ...about, text: this.stay.fate(taskRecords, item.key) === "deleted" ? fill(words.gone, { title: item.title }) : words.hidden }); return "refused" }
-        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail)
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail, startedAs)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)
         if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
@@ -466,9 +487,10 @@ export class Board {
     const detail: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined
     return this.act({ ...item, title }, () => step.act({ words: said, along }), event, () => fill(words.came, { title, says: pair(cameOf(step)) }), { asks, detail })
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words): Promise<Came> {
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words, startedAs?: string): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
+      if (startedAs !== undefined) assertAuthorStays(startedAs, this.actor(), this.stay.workspace.kind)
       const { act } = await this.#call(what, event)
       if (!act) return "done"
       this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)

@@ -472,11 +472,11 @@ test("textCommands ranks most likely command first: exact > prefix > word-start 
   } as unknown as InternalApp;
 
   const slash = textCommands(app);
-  const ask = (query: string, where: "short" | "line" = "short") =>
-    slash.find({
+  const ask = (query: string, trigger = slash) =>
+    trigger.find({
       query,
       note: "Note.md",
-      where,
+      where: "short",
       sends: false,
       inside: [],
       signal: new AbortController().signal,
@@ -498,4 +498,5 @@ test("textCommands ranks most likely command first: exact > prefix > word-start 
   assert.deepEqual(executed, ["editor:insert-callout"]);
   assert.equal(ask("")[0]?.id, "editor:insert-callout");
   assert.equal(ask("insert")[0]?.id, "editor:insert-callout");
+  assert.equal(ask("", textCommands(app))[0]?.id, "editor:insert-wikilink");
 });

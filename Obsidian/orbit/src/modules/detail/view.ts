@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole, type Workspace } from "../../contracts/detail.ts";
+import { copyLinkMenu, history, noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
@@ -7,9 +7,10 @@ import { repeatWords } from "../../shared/days/repeat.ts";
 import type { Day, Key, Name, Open, Revision, Stamp, Stay, Type } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
+import { privateWords } from "../../shared/private.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, claimKeys, component, Contribution, dateSlip, dayWords, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, component, Contribution, dateSlip, dayWords, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, Switch, toast, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type PickerOption, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -26,6 +27,10 @@ export const pair = ({ zh, en }: Name): Words => [zh, en];
 /** One of several choices, or a day such as Today, as it stands in the middle of a sentence. */
 const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^(?:[A-Z][a-z]+$|(?:Today|Tomorrow|Yesterday)\b)/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
+export const momentOf = (at: string): Words => {
+  const time = new Date(at);
+  return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+};
 const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
 const LINKED = ["task", "decision", "project"] as const;
 /** What a link to an item leads to, for its sign and for whoever hears it read. */
@@ -654,6 +659,7 @@ export class PageView extends View {
   readonly page: Page;
   /** What was asked for under Add: a text that has no words yet, or a part that is being changed. */
   readonly #begun = state<ReadonlySet<string>>(new Set());
+  readonly historyAt = state<{ act: string } | null>(null);
   /** What a link leads to stands open, whatever this person has folded. */
   readonly #unfolded = state<Unfolded>(undefined);
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
@@ -784,6 +790,8 @@ export class PageView extends View {
     } });
   }
 
+  authorName(input: AuthorInput): Words { return authorLabel(this.#author(input)); }
+
   #author(input: AuthorInput) {
     void this.#identityTick.value;
     const { stay } = this.page;
@@ -797,17 +805,14 @@ export class PageView extends View {
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
-    const when = at ? (() => {
-      const time = new Date(at);
-      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    })() : null;
+    const when = at ? momentOf(at) : null;
     if (!by) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
     const named = this.#author(stamp);
     if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
     const who = authorLabel(named);
     return when ? fill(words.wroteBy, { who, when }) : who;
   }
-  version({ path, field }: Rival, { value }: Version): Words {
+  version({ path, field }: Pick<Rival, "path" | "field">, { value }: Version): Words {
     const described = this.page.code.version?.(this.page.key, path, value, this.page.stay);
     if (described !== undefined) return asWritten(described);
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
@@ -840,9 +845,13 @@ export class PageView extends View {
 
   /** `listed`: in a row, where a day is written the short way of every list. */
   lineWords(line: Line, { linked = false, listed = false } = {}): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(listed ? dayWords(one.day) : both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "at" in one ? momentOf(one.at) : "day" in one ? inside(listed ? dayWords(one.day) : both(language => formatDay(one.day, language)))! : this.authorName(one)]])));
   }
   line(line: Line, at: number): Child {
+    const read = line.read;
+    if (read && this.page.parts.some(part => part.name === history.id)) return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line), exits: [{
+      label: ["阅读全文", "Read all"], onPress: () => { this.historyAt.value = { act: read }; this.#unfolded.value = history.id; },
+    }] });
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: kindOf(one.item), bare: true, onOpen: beside => { this.go(one.item, beside); } })]] : []));
     const { mends } = line, exits = mends && this.page.may(mends.field) ? { exits: [{ label: pair(mends.name), onPress: popover({ title: this.nameOf(mends.field), head: "heard", draw: close => this.opened(mends.field, close) }) }] as const } : {};
     return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, { linked: true }), places, tone: line.tone ?? "ink", ...exits });
@@ -931,7 +940,7 @@ export class PageView extends View {
     return [
       ...act(left.filter(step => !step.destroys)),
       ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "pencil", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
-      ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }),
+      ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }).filter(line => !(shownOf(now)?.private && line.id === copyLinkMenu.id)),
       ...this.tools().map(tool => ({ ...tool, id: `detail.${tool.id}`, section: "open" as const })),
       ...this.screen.places(page).map(line => ({ ...line, section: "open" as const })),
       ...act(left.filter(step => step.destroys)),
@@ -1105,11 +1114,31 @@ export class PageView extends View {
     const said = !n ? pair(data.name) : data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
+  #privacy(shown: ReturnType<typeof shownOf>): Child {
+    if (this.workspace !== "team" || !shown) return null;
+    if (shown.private) return sentence(pair(privateWords.stays), {}, "side");
+    if (!shown.privateCopy) return null;
+    return [
+      sentence(pair(privateWords.cannotMake), {}, "side"),
+      h(ActionRow, { key: "private-copy", label: pair(privateWords.onlyForMe) }, h(Button, {
+        icon: "lock", label: pair(privateWords.copy),
+        onPress: async ({ event }: From) => {
+          const created = await this.page.copyPrivate(event);
+          if (created) {
+            toast(this.screen.ui.here, { key: "detail.private-copy", text: pair(privateWords.copied) });
+            await this.go(created);
+          }
+        },
+      })),
+    ];
+  }
+
   folds(): readonly Fold[] {
-    const { page } = this, { folded, facts, advanced } = this.arranged.value, lines = shownOf(page.now.value)?.lines.slice(1) ?? [], n = facts.length + lines.length;
+    const { page } = this, shown = shownOf(page.now.value), { folded, facts, advanced } = this.arranged.value, lines = shown?.lines.slice(1) ?? [], n = facts.length + lines.length;
+    const hasPrivacy = this.workspace === "team" && Boolean(shown?.private || shown?.privateCopy);
     return [
       ...folded.map(name => page.parts.find(part => part.name === name)!).map(part => ({ id: part.name, says: this.says(part), waits: part.data.waits && (page.rows[part.name]?.value ?? []).some(row => row.tick && !row.tick.done), draw: () => this.part(part) })),
-      ...n + advanced.length > 0 ? [{ id: "facts", says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced, draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced)] }] : [],
+      ...n + advanced.length > 0 || hasPrivacy ? [{ id: "facts", says: n > 1 ? fill(words.more, { n }) : n ? words.oneMore : words.advanced, draw: () => [...lines.map((line, at) => this.line(line, at + 1)), this.facts(facts), this.facts(advanced, words.advanced), this.#privacy(shown)] }] : [],
     ];
   }
   part(part: Part): Child {
@@ -1129,7 +1158,7 @@ export class PageView extends View {
           key: here ? `${name}:${here}:${turn}` : name,
           of: { module: part.module ?? page.data.kind, load },
           ui: screen.ui,
-          input: { item: page.key, at: here },
+          input: name === history.id ? this : { item: page.key, at: here },
           cause: words.failed,
           density: "inline",
           onClose: () => { screen.close(); },
@@ -1178,16 +1207,20 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { words: said, centre, add } = this.arranged.value, main = this.main(), editing = this.editing(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
-    const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
+    const editableState = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : null;
+    const stateCell: Child | Words = this.workspace === "team" && shown.private
+      ? [editableState ?? sentence(pair(shown.state.words), {}), h(Chip, { key: "private", icon: "lock", label: pair(privateWords.onlyForMe) })]
+      : editableState ?? pair(shown.state.words);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
-      this.sentence(said, stateWord, this.where()),
+      this.sentence(said, stateCell, this.where()),
       now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 1).map((line, at) => this.line(line, at)),
       this.keptAfterDelete(now),
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
+      page.report.value && this.line(page.report.value, -1),
       page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : main && this.#typing.value === main.name ? this.typing(main) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
     ];
@@ -1201,15 +1234,18 @@ export class BlankView extends View {
   readonly blank: Blank;
   form: DetailForm | null = null;
   #text: { focus(): void } | null = null;
+  readonly #privateOn: State<boolean>;
 
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
       data: blank.data, key: blank.key, stay, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
-      choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
+      choices: name => blank.code.choices(name, null, stay, blank.privateLocked ? { ...blank.values.peek(), private: true } : blank.values.peek()), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
       problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
+    this.#privateOn = state(Boolean(blank.values.peek()["private"] || blank.privateLocked));
+    life.effect(() => { this.#privateOn.value = Boolean(blank.values.value["private"] || blank.privateLocked); });
     blank.fields = this.drafts;
     let warning: Name | null = null;
     life.effect(() => {
@@ -1355,6 +1391,11 @@ export class BlankView extends View {
       this.sentence(said, stateWord),
       this.facts([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]),
       ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
+      workspace === "team" && creates?.private && h(Switch, {
+        key: "private", label: pair(privateWords.onlyForMe), on: this.#privateOn,
+        ...(blank.privateLocked ? { locked: pair(privateWords.parentLocked) } : { onChange: (next: boolean) => { blank.change("private", next); } }),
+        ...(!blank.code.hasPrivate?.(blank.stay) && { note: pair(privateWords.firstNote) }),
+      }),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble), ...(blank.overrules.value && { exits: [{ label: pair(blank.overrules.value), onPress: ({ event }: From) => screen.desk.create(blank, event, true) }] as const }) }),
       h(ActionRow, { key: `${kind}:foot`, label: words.doable },
         h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) }),

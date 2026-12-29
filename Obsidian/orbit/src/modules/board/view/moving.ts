@@ -1,7 +1,7 @@
 import { refusals, taskKind, type Name, type Value } from "../../../contracts/board.ts"
 import type { Seen } from "../../../contracts/detail.ts"
 import type { ProjectKey } from "../../../contracts/project.ts"
-import { limits, moveTask, priorities, statuses, type Assignee, type Priority, type Status, type TaskKey } from "../../../contracts/task.ts"
+import { createTask, limits, moveTask, priorities, statuses, type Assignee, type Priority, type Status, type TaskKey } from "../../../contracts/task.ts"
 import { asWritten, derived, fill, toast, type Moves, type Spot, type Words } from "../../../ui/index.ts"
 import { asAct, dropOf, type Doing, type Drop } from "../moves.ts"
 import { indexForDrop, planDrop, type DropTarget } from "../rows/drop.ts"
@@ -84,6 +84,8 @@ function action(board: Board, item: Item, target: DropTarget, put: Drop, manual:
     const reason = board.tasks.peek()!.index.graph.relations.refusal("parent", put.parent, item.key)
     if (reason?.code === "cycle" || reason?.code === "family") return { refused: "cycle", says: moveTask.refuses!["circle"] }
     if (reason) return { refused: "read-only" }
+    const targetParent = put.parent ? board.tasks.peek()?.byKey.get(put.parent) : undefined
+    if (!item.row.$.private && targetParent?.row.$.private) return { refused: "read-only", says: createTask.refuses!["hidden"] }
     if (tooDeep(board, item, put.parent)) return { refused: "read-only", says: moveTask.refuses!["too-deep"] }
   }
   const along = put.status === "done" ? board.tasks.peek()!.openBelow(item.key) : []

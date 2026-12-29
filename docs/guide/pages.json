@@ -303,7 +303,10 @@
           ],
           "owns": [
             "transfer.plugin-takeover",
-            "system.install-legacy-single-archive"
+            "system.install-legacy-single-archive",
+            "git.live-backup",
+            "git.saved-states",
+            "git.worktrees"
           ],
           "says": "Which versions can come over, what to look at first, and that all devices of one vault change on the same day."
         },
@@ -315,7 +318,13 @@
           "from": [
             "transfer"
           ],
-          "owns": ["transfer.legacy-task-fields","component.old-blocks","config.project-root","task.legacy-records","project.legacy-records"],
+          "owns": [
+            "transfer.legacy-task-fields",
+            "component.old-blocks",
+            "config.project-root",
+            "task.legacy-records",
+            "project.legacy-records"
+          ],
           "says": "What one finds again and where; that notes and old blocks are not rewritten."
         },
         {
@@ -1236,7 +1245,12 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": ["export.word", "export.markdown", "export.markdown-copy", "export.markdown-look"],
+          "owns": [
+            "export.word",
+            "export.markdown",
+            "export.markdown-copy",
+            "export.markdown-look"
+          ],
           "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
           "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
         },
@@ -1334,7 +1348,14 @@
           "zh": "写下一项任务",
           "for": "everybody",
           "from": [],
-          "owns": ["board.open","task.create","task.description","detail.new","detail.draft","task.default-due"],
+          "owns": [
+            "board.open",
+            "task.create",
+            "task.description",
+            "detail.new",
+            "detail.draft",
+            "task.default-due"
+          ],
           "says": "Say each press that creates something: typed words alone create nothing."
         },
         {
@@ -2017,7 +2038,13 @@
           "from": [
             "mention"
           ],
-          "owns": ["mention.choose","mention.reference","mention.tool","mention.wish","alphaino.kept-passage"],
+          "owns": [
+            "mention.choose",
+            "mention.reference",
+            "mention.tool",
+            "mention.wish",
+            "alphaino.kept-passage"
+          ],
           "says": "A passage, a note, a tool; model and thinking level for this request."
         },
         {
@@ -2034,6 +2061,7 @@
             "mention.recipients",
             "mention.question",
             "context.pack",
+            "context.freshness",
             "context.privacy"
           ]
         },
@@ -2219,7 +2247,9 @@
           "en": "Find what waits for your review",
           "zh": "找到等你审阅的笔记",
           "for": "everybody",
-          "from": ["inbox"],
+          "from": [
+            "inbox"
+          ],
           "owns": [
             "review.explorer-list",
             "review.agent-notice",
@@ -2717,16 +2747,33 @@
           "en": "What stands there, and when it goes",
           "zh": "里面有什么，什么时候消失",
           "for": "everybody",
-          "from": ["review"],
-          "owns": ["inbox.task-card","inbox.comment-relevance","inbox.agent-report","inbox.mentions-view","inbox.auto-settle","inbox.progress","inbox.board-counts"]
+          "from": [
+            "review"
+          ],
+          "owns": [
+            "inbox.task-card",
+            "inbox.comment-relevance",
+            "inbox.agent-report",
+            "inbox.mentions-view",
+            "inbox.auto-settle",
+            "inbox.progress",
+            "inbox.board-counts"
+          ]
         },
         {
           "id": "act",
           "en": "Do it right there",
           "zh": "直接在那里处理",
           "for": "everybody",
-          "from": ["task", "review"],
-          "owns": ["inbox.reply","inbox.review-actions","inbox.task-deadline"],
+          "from": [
+            "task",
+            "review"
+          ],
+          "owns": [
+            "inbox.reply",
+            "inbox.review-actions",
+            "inbox.task-deadline"
+          ],
           "see": [
             "tasks#next",
             "agent-notes#answer",
@@ -3477,18 +3524,9 @@
           "zh": "连接账号",
           "for": "everybody",
           "from": [
-            "auth",
             "forge"
           ],
           "owns": [
-            "auth.github-auto",
-            "auth.github-connect",
-            "auth.github-consumers",
-            "auth.github-disconnect",
-            "auth.github-match",
-            "auth.github-retry",
-            "auth.github-secret",
-            "auth.wait-identity",
             "forge.settings"
           ],
           "says": "Where the token lies, how one knows which account is used, and how to end it."
@@ -3911,7 +3949,6 @@
           "for": "team",
           "from": [],
           "owns": [
-            "auth.per-member",
             "config.explain",
             "config.own-appearance"
           ]
@@ -4811,6 +4848,7 @@
         "comment.agent-read",
         "comment.agent-write",
         "editor.find-drafts",
+        "embed.read",
         "genui.skill",
         "logs.agent-read",
         "mention.places",
@@ -4826,6 +4864,20 @@
       "features": [
         "diagram.old-crop",
         "sync.merge-tasks"
+      ]
+    },
+    {
+      "why": "Shown inline in a note with its title, state and menu; commands and the card speak for themselves.",
+      "features": [
+        "embed.act",
+        "embed.block",
+        "embed.card",
+        "embed.form",
+        "embed.insert",
+        "embed.link",
+        "embed.paper",
+        "embed.places",
+        "embed.titles"
       ]
     }
   ]

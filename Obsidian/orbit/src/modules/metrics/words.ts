@@ -1,4 +1,5 @@
 import type { Unit } from "../../contracts/metrics.ts";
+import { daysBetween } from "../../shared/day.ts";
 import { fill, formatDay, formatValue, type Words } from "../../ui/index.ts";
 
 const MILLION = 1_000_000, FEW = 20;
@@ -12,16 +13,16 @@ export const dayOf = (day: string): Words => [formatDay(day, "zh", { relative: f
 /** After "the last" and before "before". */
 export const spanOf = (days: number): Words => days === 365 ? ["一年", "year"] : days === 1 ? ["1 天", "day"] : [`${days} 天`, `${days} days`];
 
-/** What has changed against the time before, which the sentence of the page names. Small numbers are compared by how many, not by percent. */
-export function changeOf(now: number, before: number): Words {
-  const by = Math.abs(now - before), more = now > before;
-  if (by === 0) return ["与之前相同", "as many as before"];
-  if (before === 0) return ["之前没有", "none before"];
-  if (now === 0 || Math.max(now, before) < FEW) return fill(more ? ["比之前多 {n}", "{n} more than before"] : ["比之前少 {n}", "{n} fewer than before"], { n: numberOf(by) });
-  if (now >= before * 3) return fill(["是之前的 {n} 倍", "{n} times as many as before"], { n: numberOf(Math.round(now / before * 10) / 10) });
+/** What has changed against the same time before. Small numbers are compared by how many, not by percent. */
+export function changeOf(now: number, before: number, { from, to }: { readonly from: string; readonly to: string }): Words {
+  const by = Math.abs(now - before), more = now > before, days = daysBetween(from, to) + 1, time: Words = [days === 365 ? "前一年" : days === 1 ? "前一天" : `前 ${spanOf(days)[0]}`, spanOf(days)[1]], say = (words: Words, n = by) => fill(words, { n: numberOf(n), time });
+  if (by === 0) return say(["与{time}相同", "as many as in the {time} before"]);
+  if (before === 0) return say(["{time}没有", "none in the {time} before"]);
+  if (now === 0 || Math.max(now, before) < FEW) return say(more ? ["比{time}多 {n}", "{n} more than in the {time} before"] : ["比{time}少 {n}", "{n} fewer than in the {time} before"]);
+  if (now >= before * 3) return say(["是{time}的 {n} 倍", "{n} times as many as in the {time} before"], Math.round(now / before * 10) / 10);
   const percent = Math.round(by / before * 100);
-  if (percent === 0) return ["与之前几乎相同", "almost as many as before"];
-  return fill(more ? ["比之前多 {n}%", "{n}% more than before"] : ["比之前少 {n}%", "{n}% less than before"], { n: percent });
+  if (percent === 0) return say(["与{time}几乎相同", "almost as many as in the {time} before"]);
+  return say(more ? ["比{time}多 {n}%", "{n}% more than in the {time} before"] : ["比{time}少 {n}%", "{n}% less than in the {time} before"], percent);
 }
 /** Several short things about one number, in one line. */
 export function lineOf(parts: readonly Words[]): Words {

@@ -11,6 +11,7 @@ import { closed } from "../../shared/tasks.ts";
 import { screens } from "../../ui/index.ts";
 import { cast, nothing } from "./ballots.ts";
 import { hourOf } from "./dated.ts";
+import { historyPart } from "./history.ts";
 import { options } from "./options.ts";
 import type { DecisionNotes } from "./places.ts";
 import type { ProposalReads } from "./proposal.ts";
@@ -162,6 +163,7 @@ export function page(context: Context, receipts: ProposalReads, notes: DecisionN
       return () => { generation++; stop(); };
     },
     parts: {
+      history: historyPart(context, who),
       options: { draw: options(context, who, receipts) },
       votes: {
         draw: votes(context, who),

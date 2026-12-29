@@ -137,7 +137,7 @@ export class Follows {
 }
 
 const local = (follow: Follow<any>) => "event" in follow ? follow.runs === "once" : follow.from === "here";
-function matches(event: Event<any>, change: Act["do"][number]): boolean {
+export function matches(event: Event<any>, change: Act["do"][number]): boolean {
   const what = change.made ? "created" : !("$gone" in change.set) ? "changed" : change.set.$gone ? "deleted" : "restored";
   const paths = Object.keys(change.set);
   return event.is === what && (!event.fields || paths.some(path => event.fields!.includes(path.split("/")[0]!)))

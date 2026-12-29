@@ -20,7 +20,7 @@ class Page {
   constructor(screen: Screen) { this.screen = screen; }
   async until<A extends unknown[]>(what: string, holds: (...all: A) => unknown, ...all: A) {
     for (let turn = 0; turn < 120; turn++) { if (await this.screen.run(holds, ...all).catch(() => false)) return; await new Promise(done => setTimeout(done, 40)); }
-    throw new Error(`never came: ${what}. ${JSON.stringify(await this.screen.run(() => ({ says: document.querySelector(".orbit-page-says")?.textContent, tiles: [...document.querySelectorAll<HTMLElement>("[data-tile]")].map(one => one.dataset.tile), look: statistics.look(), errors: statistics.errors.slice(0, 4) })).catch(String))}`);
+    throw new Error(`never came: ${what}. ${JSON.stringify(await this.screen.run(() => ({ above: document.querySelector(".orbit-page-second")?.textContent, tiles: [...document.querySelectorAll<HTMLElement>("[data-tile]")].map(one => one.dataset.tile), look: statistics.look(), errors: statistics.errors.slice(0, 4) })).catch(String))}`);
   }
   /** The control with these words, by the pointer a person has here. */
   async press(words: string, within = "body", finger = false) {
@@ -38,13 +38,24 @@ class Page {
     if (finger) { await this.screen.touch("touchStart", at); await this.screen.touch("touchEnd"); } else await this.screen.click(at);
     await this.screen.rest(120);
   }
-  /** What stands above the numbers, without the names that only a screen reader says. */
-  says() {
-    return this.screen.run(() => {
-      const at = document.querySelector(".orbit-page-says")!.cloneNode(true) as HTMLElement;
-      for (const one of at.querySelectorAll("[data-unseen], [hidden]")) one.remove();
-      return at.textContent!.replace(/\s+/g, "");
-    });
+  /** A tool of the page, which a phone keeps under More. */
+  async tool(words: string, finger = false) {
+    const seen = await this.screen.run((words: string) => [...document.querySelectorAll(".orbit-page-tool button")].some(one => one.getClientRects().length > 0 && one.textContent!.includes(words)), words);
+    if (!seen) {
+      const at = await this.screen.at(".orbit-page-more button");
+      if (finger) { await this.screen.touch("touchStart", at); await this.screen.touch("touchEnd"); } else await this.screen.click(at);
+    }
+    await this.press(words, seen ? ".orbit-page-tool" : ".orbit-layer", finger);
+  }
+  /** The period that is chosen, on a phone with its line in the menu. */
+  period() { return this.screen.run(() => document.querySelector('.orbit-page-views [aria-checked="true"] .orbit-segmented-name')!.textContent!); }
+  /** What narrows the page, and what is said about its numbers, without the names that only a screen reader says. */
+  above() {
+    return this.screen.run(() => [".orbit-page-counts", ".orbit-page-news"].map(at => {
+      const copy = document.querySelector(at)?.cloneNode(true) as HTMLElement | undefined;
+      for (const one of copy?.querySelectorAll("[data-unseen], [hidden]") ?? []) one.remove();
+      return copy?.textContent ?? "";
+    }).join("").replace(/\s+/g, ""));
   }
   tile(id: string) { return this.screen.run((id: string) => document.querySelector<HTMLElement>(`[data-tile="${id}"]`)?.innerText.replace(/\s+/g, " ") ?? null, id); }
   asked(from = 0) { return this.screen.run((from: number) => statistics.questions.slice(from).map(({ days, to }) => `${days} to ${to === statistics.today ? "today" : to}`), from); }
@@ -69,7 +80,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     const { screen } = page;
     assert.deepEqual(await screen.run(() => [
       document.querySelectorAll(".orbit-metric").length,
-      document.querySelectorAll(".orbit-page-tools button").length,
+      document.querySelectorAll(".orbit-page-more button").length,
       document.querySelectorAll(".orbit-chart-grid, .orbit-heatmap, .orbit-disclosure-body").length,
       document.querySelectorAll(".orbit-trend-chart").length,
       document.documentElement.scrollWidth <= innerWidth,
@@ -79,10 +90,10 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the new subject", () => statistics.look().centre === "tasks" && document.querySelector(".orbit-metric-label")?.textContent === "完成的任务");
     await page.press("现在", ".orbit-disclosure", narrow);
     await page.until("daily details", () => !!document.querySelector(".orbit-disclosure-body [role=gridcell]"));
-    await page.press("更多", ".orbit-page-tools", narrow);
+    await page.press("更多", ".orbit-page-more", narrow);
     await page.press("全部数字", ".orbit-layer", narrow);
     await page.until("the whole grid", () => statistics.look().all && !!document.querySelector('[data-tile="year"]'));
-    await page.press("返回", ".orbit-page-tools", narrow);
+    await page.tool("返回", narrow);
     await page.until("the subject stayed", () => !statistics.look().all && statistics.look().centre === "tasks" && !!document.querySelector(".orbit-disclosure-body"));
   }));
 
@@ -93,11 +104,10 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
         Object.assign(window, { csv: await (await item!.getType("text/plain")).text() });
       } } });
     });
-    await page.press("More", ".orbit-page-tools");
+    await page.press("More", ".orbit-page-more");
     await page.press("Copy as CSV", ".orbit-layer");
     await page.until("the period", () => (window as unknown as { csv: string }).csv.split("\n").length === 31);
-    await page.press("30 days", ".orbit-page-says");
-    await page.press("year", ".orbit-layer");
+    await page.press("Year", ".orbit-page-views");
     await page.until("the year only", () => !!document.querySelector(".orbit-heatmap") && !document.querySelector(".orbit-trend-chart"));
     assert.ok((await page.asked()).includes("371 to today"));
     await page.press("Other numbers", ".orbit-action-row");
@@ -109,9 +119,9 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   for (const span of [1, 365]) test(`the other widgets share the period and offer their tables, including long folder names (${span})`, { timeout: 40_000, tags: ["metrics.hours", "metrics.folder-links", "metrics.score"] }, () => stand({
     size: span === 1 ? [360, 780, true] : [1440, 900], input: { days: span },
   }, async page => {
-    await page.press("自定义", ".orbit-page-tools");
+    await page.tool("自定义");
     for (const title of ["活跃时段", "关联文件夹", "活跃度"]) await page.press(title, ".orbit-chart-grid-offers");
-    await page.press("完成", ".orbit-page-tools");
+    await page.tool("完成");
     const ids = ["sources", "folders", "keywords", "hours", "related", "score"];
     await page.until("every widget", (ids: string[]) => ids.every(id => !!document.querySelector(`[data-tile="${id}"] :is(.orbit-bar-chart, .orbit-heatmap, .orbit-metric)`)), ids);
     assert.deepEqual(await page.screen.run((ids: string[]) => ids.filter(id => {
@@ -124,51 +134,51 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the empty answer", () => !document.querySelector(".orbit-loading-state"));
   }));
 
-  test("the team sentence opens my own figures and reacts when permission to inspect one member goes away", { timeout: 40_000, tags: ["metrics.member-scope", "metrics.ranking"] }, () => stand({ team: true, front: true }, async page => {
+  test("the word beside the periods opens my own figures and reacts when permission to inspect one member goes away", { timeout: 40_000, tags: ["metrics.member-scope", "metrics.ranking"] }, () => stand({ team: true, front: true }, async page => {
     const { screen } = page;
-    assert.match(await page.says(), /全体/);
-    await page.press("全体", ".orbit-page-says");
+    assert.match(await page.above(), /全体/);
+    await page.press("全体", ".orbit-page-counts");
     assert.doesNotMatch(await screen.run(() => document.querySelector(".orbit-layer")?.textContent ?? ""), /Robin/);
     await page.press("我", ".orbit-layer");
     await page.until("my figures", () => statistics.look().who === "me" && document.querySelector(".orbit-metric-label")?.textContent === "我写的字数");
     await screen.run(() => statistics.allow(true));
-    await page.press("我", ".orbit-page-says");
+    await page.press("我", ".orbit-page-counts");
     await page.press("Robin", ".orbit-layer");
     await page.until("a member", () => statistics.look().who === "p-robin" && statistics.questions.at(-1)?.who === "p-robin");
     await screen.run(() => statistics.allow(false));
-    await page.until("back to the team", () => statistics.look().who === "everyone" && !document.querySelector(".orbit-page-says")?.textContent?.includes("Robin"));
+    await page.until("back to the team", () => statistics.look().who === "everyone" && !document.querySelector(".orbit-page-counts")?.textContent?.includes("Robin"));
   }));
 
-  test("the sentence names the time and what it is compared with; another time asks anew, and nothing is compared with days that weren't counted", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {
-    assert.equal(await page.says(), "最近30天，与之前的30天对比。");
+  test("one period is chosen, and a number says what it is compared with; another period asks anew, and nothing is compared with days that weren't counted", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {
+    assert.equal(await page.period(), "30 天");
+    assert.match((await page.tile("words"))!, /前 30 天/);
     assert.deepEqual(await page.asked(), ["30 to today", "371 to today"]);
-    await page.press("30 天", ".orbit-page-says");
-    await page.press("一年", ".orbit-layer");
-    await page.until("the year", () => document.querySelector(".orbit-page-says")!.textContent!.includes("一年"));
-    assert.equal(await page.says(), "最近一年。");
+    await page.press("一年", ".orbit-page-views");
+    await page.until("the year", () => statistics.look().days === 365 && !document.querySelector(".orbit-loading-state"));
+    assert.equal(await page.period(), "一年");
     assert.deepEqual(await page.asked(2), ["365 to today"]);
-    assert.doesNotMatch((await page.tile("words"))!, /之前/);
+    assert.doesNotMatch((await page.tile("words"))!, /前一年/);
   }));
 
-  test("a chosen day is the day of the whole page; the same press, Escape and the sentence lead back, and a day before the period widens it", { timeout: 40_000, tags: ["metrics.day-focus", "metrics.trend", "metrics.heatmap"] }, () => stand({}, async page => {
+  test("a chosen day is the day of the whole page; the same press, Escape and its cross lead back, and a day before the period widens it", { timeout: 40_000, tags: ["metrics.day-focus", "metrics.trend", "metrics.heatmap"] }, () => stand({}, async page => {
     const { screen } = page, period = await page.tile("words"), day = await page.day(3);
     const focus = (where: string) => screen.run((where: string) => { document.querySelector<HTMLElement>(where)!.focus(); }, where);
     await focus('[data-tile="trend"] [tabindex="0"][role=img]');
     for (const key of ["End", "ArrowLeft", "ArrowLeft", "ArrowLeft", "Enter"]) await screen.key(key);
-    await page.until("the day", () => /这一天/.test(document.querySelector(".orbit-page-says")!.textContent!));
+    await page.until("the day", () => !!document.querySelector(".orbit-page-counts .orbit-filter-chip"));
     assert.equal((await page.asked()).at(-1), `1 to ${day}`);
     const cell = await screen.run((day: string) => { const at = document.querySelector(`[data-tile="daily"] [data-id="${day}"]`)!; return [at.textContent!.includes("所选"), at.querySelectorAll('[role=gridcell]')[1]!.textContent]; }, day);
     assert.equal(cell[0], true);
     assert.match((await page.tile("words"))!, new RegExp(`我写的字数 .*${cell[1]}`));
-    assert.doesNotMatch((await page.tile("words"))!, /之前/);
+    assert.doesNotMatch((await page.tile("words"))!, /前 30 天/);
     await screen.key("Enter");
-    await page.until("the period", () => !/这一天/.test(document.querySelector(".orbit-page-says")!.textContent!));
+    await page.until("the period", () => !document.querySelector(".orbit-page-counts .orbit-filter-chip"));
     assert.equal(await page.tile("words"), period);
-    for (const way of ["Escape", "sentence"]) {
+    for (const way of ["Escape", "cross"]) {
       await screen.key("Enter");
-      await page.until("the day again", () => /这一天/.test(document.querySelector(".orbit-page-says")!.textContent!));
-      if (way === "Escape") await screen.key("Escape"); else await page.press("最近 30 天", ".orbit-page-says");
-      await page.until(`back by ${way}`, () => !/这一天/.test(document.querySelector(".orbit-page-says")!.textContent!));
+      await page.until("the day again", () => !!document.querySelector(".orbit-page-counts .orbit-filter-chip"));
+      if (way === "Escape") await screen.key("Escape"); else await screen.click(await screen.at(".orbit-page-counts .orbit-filter-chip"));
+      await page.until(`back by ${way}`, () => !document.querySelector(".orbit-page-counts .orbit-filter-chip"));
       await focus('[data-tile="trend"] [tabindex="0"][role=img]');
     }
     await focus('[data-tile="year"] [role=grid]');
@@ -190,7 +200,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   }));
 
   test("nothing is asked for what is hidden, and what is added again has its numbers", { timeout: 40_000, tags: ["metrics.layout"] }, () => stand({}, async page => {
-    await page.press("自定义", ".orbit-page-tools");
+    await page.tool("自定义");
     await page.press("隐藏", '[data-tile="year"]');
     const before = await page.count();
     await page.screen.run(() => { statistics.recount(); });
@@ -201,7 +211,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.ok((await page.asked(before)).includes("371 to today"));
     await page.press("收到的请求", ".orbit-chart-grid-offers");
     await page.until("a number of its own", () => /\d/.test(document.querySelector<HTMLElement>('[data-tile="requests"] .orbit-metric-value')?.innerText ?? ""));
-    await page.press("完成", ".orbit-page-tools");
+    await page.tool("完成");
   }));
 
   test("a day without numbers is empty and never 0: in the table, in what is copied, and as the day of the page", { timeout: 40_000, tags: ["metrics.partial-results", "metrics.daily"] }, () => stand({ vault: "half" }, async page => {
@@ -220,7 +230,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   }));
 
   for (const lang of [undefined, "en"] as const) test(`alone no word speaks of others, with everything added (${lang ?? "zh"})`, { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({ ...lang && { lang } }, async page => {
-    await page.press(lang ? "Customize" : "自定义", ".orbit-page-tools");
+    await page.tool(lang ? "Customize" : "自定义");
     const offers = await page.screen.run(() => document.querySelectorAll("[data-offer]").length);
     assert.ok(offers >= 7);
     for (let left = offers; left > 0; left--) { await page.screen.click(await page.screen.at("[data-offer] button")); await page.until("one offer fewer", (left: number) => document.querySelectorAll("[data-offer]").length < left, left); }
@@ -230,7 +240,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   test("by finger at 360 px nothing is wider than the page, buttons are 44 px high, and a tap on a row chooses the day", { timeout: 40_000, tags: ["metrics.statistics", "metrics.daily"] }, () => stand({ lang: "en", size: [360, 780, true] }, async page => {
     const { wide, low } = await page.screen.run(() => {
       const body = document.querySelector<HTMLElement>(".orbit-page-body")!, wide = [...body.querySelectorAll<HTMLElement>("[data-tile]")].filter(one => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > 361).map(one => one.dataset["tile"]);
-      const low = [...document.querySelectorAll<HTMLElement>(".orbit-page-tools button, .orbit-chart-grid-tile-head button, .orbit-metric button")].filter(one => one.getClientRects().length && one.getBoundingClientRect().height < 43.5).map(one => one.textContent);
+      const low = [...document.querySelectorAll<HTMLElement>(".orbit-page-actions button, .orbit-chart-grid-tile-head button, .orbit-metric button")].filter(one => one.getClientRects().length && one.getBoundingClientRect().height < 43.5).map(one => one.textContent);
       return { wide, low };
     });
     assert.deepEqual([wide, low], [[], []]);
@@ -238,27 +248,28 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.screen.rest(80);
     await page.screen.touch("touchStart", at);
     await page.screen.touch("touchEnd");
-    await page.until("the tapped day", (day: string) => statistics.look().day === day && document.querySelector(".orbit-page-says")?.textContent?.startsWith("On"), day);
-    assert.match(await page.says(), /^On.*Showthelast30daysagain\.$/);
+    await page.until("the tapped day", (day: string) => statistics.look().day === day && !!document.querySelector(".orbit-page-counts .orbit-filter-chip"), day);
+    await page.screen.click(await page.screen.at(".orbit-page-counts .orbit-filter-chip"));
+    await page.until("the period", () => statistics.look().day === null);
   }));
 
   test("a tab keeps its period, its day and its metrics; opened with something else, that counts once", { timeout: 40_000, tags: ["metrics.statistics"] }, async () => {
     const look = { days: 90, day: null, metrics: { trend: "task.done" }, from: "{}" };
     await stand({ look }, async page => {
-      assert.match(await page.says(), /^最近90天/);
+      assert.equal(await page.period(), "90 天");
       assert.match(await page.screen.run(() => document.querySelector('[data-tile="trend"] h3')!.textContent!), /完成的任务/);
     });
     await stand({ look, input: { days: 14 } }, async page => {
-      assert.match(await page.says(), /^最近14天/);
+      assert.equal(await page.period(), "14 天");
       assert.deepEqual(await page.screen.run(() => [statistics.look().days, statistics.look().from]), [14, '{"days":14}']);
     });
-    await stand({ look: { ...look, from: '{"days":14}' }, input: { days: 14 } }, async page => { assert.match(await page.says(), /^最近90天/); });
+    await stand({ look: { ...look, from: '{"days":14}' }, input: { days: 14 } }, async page => { assert.equal(await page.period(), "90 天"); });
   });
 
   test("numbers that can't be read are said and asked for again; a module that is off takes its numbers along", { timeout: 40_000, tags: ["metrics.partial-results"] }, () => stand({ off: "comment", vault: "failed" }, async page => {
     assert.equal(await page.tile("comments"), null);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector<HTMLElement>('[data-tile="daily"] [role=row]')!.innerText), /评论/);
-    assert.match(await page.says(), /暂时读不了Git历史，已有的数字保持不变。重试$/);
+    assert.match(await page.above(), /暂时读不了Git历史，已有的数字保持不变。重试$/);
     const words = await page.tile("words");
     await page.screen.run(() => { statistics.breaks(true); });
     await page.until("the message", () => !!document.querySelector(".orbit-alert-bar"));
@@ -275,7 +286,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.until("seven days", () => statistics.look().days === 7 && !!document.querySelector("[data-tile] .orbit-metric"));
     const shown = await page.screen.run(async () => (await statistics.orbit.as({ person: "me", agent: { id: "alphaino" } }, "agent").call(statistics.orbit.named("metrics.open"), { days: 90 })).out);
     assert.deepEqual(shown, { shown: "offered" });
-    assert.match(await page.says(), /^最近7天/);
+    assert.equal(await page.period(), "7 天");
     await page.press("打开统计", ".orbit-toast");
     await page.until("ninety days", () => statistics.look().days === 90);
   }));

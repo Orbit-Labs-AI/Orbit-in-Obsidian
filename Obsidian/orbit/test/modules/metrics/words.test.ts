@@ -6,10 +6,11 @@ import { together } from "../../../src/modules/metrics/widget.ts";
 import { amountOf, changeOf, lineOf, numberOf, spanOf } from "../../../src/modules/metrics/words.ts";
 
 test("a change is told by how many while the numbers are small, by percent when they are large, and never against nothing", { tags: ["metrics.statistics"] }, () => {
-  const said = (now: number, before: number) => changeOf(now, before)[1];
-  assert.deepEqual([said(7, 11), said(11, 7), said(5, 5), said(5, 0), said(0, 40)], ["4 fewer than before", "4 more than before", "as many as before", "none before", "40 fewer than before"]);
-  assert.deepEqual([said(1_120, 1_000), said(720, 1_000), said(1_002, 1_000), said(4_200, 1_000)], ["12% more than before", "28% less than before", "almost as many as before", "4.2 times as many as before"]);
-  assert.deepEqual(changeOf(720, 1_000), ["比之前少 28%", "28% less than before"]);
+  const month = { from: "2026-12-01", to: "2026-12-30" }, said = (now: number, before: number) => changeOf(now, before, month)[1].replace("in the 30 days before", "…");
+  assert.deepEqual([said(7, 11), said(11, 7), said(5, 5), said(5, 0), said(0, 40)], ["4 fewer than …", "4 more than …", "as many as …", "none …", "40 fewer than …"]);
+  assert.deepEqual([said(1_120, 1_000), said(720, 1_000), said(1_002, 1_000), said(4_200, 1_000)], ["12% more than …", "28% less than …", "almost as many as …", "4.2 times as many as …"]);
+  assert.deepEqual(changeOf(720, 1_000, month), ["比前 30 天少 28%", "28% less than in the 30 days before"]);
+  assert.deepEqual([changeOf(720, 1_000, { from: "2026-01-01", to: "2026-12-31" }), changeOf(5, 5, { from: "2026-12-30", to: "2026-12-30" })], [["比前一年少 28%", "28% less than in the year before"], ["与前一天相同", "as many as in the day before"]]);
   assert.deepEqual(lineOf([["之前没有", "none before"], ["新建 3 篇", "3 new"]]), ["之前没有，新建 3 篇", "None before, 3 new"]);
 });
 

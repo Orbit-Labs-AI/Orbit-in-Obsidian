@@ -5,9 +5,8 @@ import { Refusal, type Context, type Json } from "../../kernel/index.ts";
 import type { Line, Reply } from "./once.ts";
 import { Limits } from "./limits.ts";
 
-import { graphOf } from "./connection/host.ts";
-
 export const api = "https://api.github.com";
+
 export class Failure extends Error {
   readonly problem: Problem;
   readonly definite: boolean;
@@ -62,14 +61,8 @@ export class Wire {
   readonly #ctx: Timing;
   readonly #net: Net;
   readonly #token: string;
-  readonly base: string;
-  readonly graph: string;
-  readonly #current: () => boolean;
 
-  constructor(ctx: Timing, net: Net, token: string, api: string, current: () => boolean) {
-    this.base = api;
-    this.graph = graphOf(api);
-    this.#current = current;
+  constructor(ctx: Timing, net: Net, token: string) {
     this.#ctx = ctx;
     this.#net = net;
     this.#token = token;
@@ -77,10 +70,9 @@ export class Wire {
   }
 
   async request(url: string, signal: AbortSignal, method: Method, body?: string, tag = "", before?: () => void, background = false) {
-    const bucket = url === this.graph ? "graphql" : url.startsWith(this.base + "/search/") ? "search" : "core";
+    const bucket = url === api + "/graphql" ? "graphql" : url.startsWith(api + "/search/") ? "search" : "core";
     const guard = () => {
       signal.throwIfAborted();
-      if (!this.#current()) throw new Failure("signed-out", true);
       if (this.limits.wait(background ? bucket : undefined).until) throw new Failure("limited", true);
       if (!this.#net.online) throw new Failure("offline", true);
     };
@@ -130,7 +122,7 @@ export class Wire {
     const ask = async (method: Method, path: string, signal: AbortSignal, data?: Json, background = false): Promise<Reply> => {
       if (!current() || life.aborted) return no("account");
       if (!/^\/(?!\/)/.test(path) || /[\\#\s]/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return no("refused");
-      const url = path === "/graphql" ? this.graph : this.base + path;
+      const url = api + path;
       const clock = new AbortController(), key = "forge-send-" + ++serial;
       const scope = AbortSignal.any([signal, life, clock.signal]);
       let sent = false;

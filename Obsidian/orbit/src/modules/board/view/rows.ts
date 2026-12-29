@@ -1,6 +1,7 @@
 import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { repeatWords } from "../../../shared/days/repeat.ts"
+import { privateBadge } from "../../../shared/private.ts"
 import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
@@ -13,7 +14,7 @@ import { noneOf } from "./words.ts"
 const MANY = 200, SEVEN = 7
 const words = {
   openProject: ["打开项目", "Open project"], children: ["{all} 个子任务，完成 {done} 个", "{all} subtasks, {done} done"], child: ["1 个子任务，完成 {done} 个", "1 subtask, {done} done"], comments: ["评论", "Comments"],
-  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
+  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], chooseSeveral: ["选择多项", "Choose several"], canceled: ["已取消 {count} 项", "{count} canceled"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
@@ -60,25 +61,38 @@ export class Rows {
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
-    const { repeat, due } = item.row
+    const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
     const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
     const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
-    if (!repeat && !waits && !comments) return progress
-    const label: Words | null = repeat ? [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)] : null
-    return [
-      progress && sentence(progress, {}),
-      comments > 0 && h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }),
-      label && h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })),
-      waits,
-    ]
+    if (!repeat && !waits && !comments && !priv) return progress
+    const parts: Child[] = []
+    if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
+    if (progress) parts.push(sentence(progress, {}))
+    if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
+    if (repeat) {
+      const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+      parts.push(h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
+    }
+    if (waits) parts.push(waits)
+    return parts.length === 1 ? parts[0] : parts
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row, beside = false) => this.board.open(row.item, beside)
   actions = (row: Row) => {
     const actions = actionsOf(this.board, row)
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
-    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
+    const chooseAction = {
+      id: "choose-several",
+      icon: "check-square",
+      label: words.chooseSeveral,
+      onPress: () => {
+        const next = new Set(this.board.chosen.peek())
+        next.add(row.key)
+        this.board.chosen.value = next
+      },
+    }
+    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, chooseAction, ...actions.slice(1)]
   }
   defaults = (group: string) => {
     const field = this.board.asked.peek().group

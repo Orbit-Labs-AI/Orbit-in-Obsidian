@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 export const orbit = resolve(import.meta.dirname, "../../..");
 const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".ts": "text/javascript", ".css": "text/css", ".json": "application/json" };
 const packages: Record<string, string> = {
+  "@codemirror/commands": "dist/index.js", "@codemirror/state": "dist/index.js", "@codemirror/view": "dist/index.js",
+  "@codemirror/language": "dist/index.js", "@codemirror/streamparser": "dist/index.js",
+  "@lezer/common": "dist/index.js", "@lezer/highlight": "dist/index.js", "@marijn/find-cluster-break": "src/index.js",
+  crelt: "index.js", "style-mod": "src/style-mod.js", "w3c-keyname": "index.js",
   preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs", yaml: "browser/index.js",
 };
 /** Inside the real program its own module is already there; it is handed on by the window. */
