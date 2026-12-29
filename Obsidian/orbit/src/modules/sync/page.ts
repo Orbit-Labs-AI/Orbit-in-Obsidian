@@ -57,13 +57,21 @@ export const page: Draw = (screen, stay) => {
     });
     const openSetting = attempt(() => stay.call(openSettings, { page: "sync" }));
 
-    const deletions = (one: Waiting) => h(Disclosure, {
-      key: one.batch, place: "sync:" + one.batch, title: one.earlier ? ["这里退回旧版或删除的文件", "Files set back or deleted here"] : one.direction === "going" ? ["这里删除的文件", "Files deleted here"] : ["别处删除的文件", "Files deleted elsewhere"],
-      summary: [one.count + " 个", String(one.count)], note: pair(one.says),
-    }, list({
-      label: ["涉及的文件", "The files concerned"], place: "sync.deletions." + one.direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
-      more: ({ record, earlier }) => earlier ? ["退回到了以前的版本", "Set back to an earlier version"] : record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
-    }));
+    const deletions = (one: Waiting) => {
+      const label: Words = one.earlier ? ["这里退回旧版或删除的文件", "Files set back or deleted here"]
+        : one.direction === "going" ? ["这里删除的文件", "Files deleted here"] : ["别处删除的文件", "Files deleted elsewhere"];
+      return h(Disclosure, {
+        key: one.batch, place: "sync:" + one.batch, label,
+        folds: [{
+          id: one.batch,
+          says: fill(["{label}（{count} 个）：{why}", "{label} ({count}): {why}"], { label, count: one.count, why: one.says }),
+          draw: () => list({
+            label: ["涉及的文件", "The files concerned"], place: "sync.deletions." + one.direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
+            more: ({ record, earlier }) => earlier ? ["退回到了以前的版本", "Set back to an earlier version"] : record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
+          }),
+        }],
+      });
+    };
     const answers = (one: Waiting) => one.decided
       ? h(StateMark, { state: "waiting", label: ["已选择，正在处理", "Chosen, under way"] })
       : h(ActionRow, { label: ["怎样处理这些文件", "What to do about these files"] },
