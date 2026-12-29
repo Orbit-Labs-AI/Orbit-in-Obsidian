@@ -330,8 +330,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     }
 
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
-    const tellsSetting = (page.tells ? settingsById.get(page.tells) : undefined)
-      ?? (page.id === "general" && !tellsPart ? settingsById.get("ui.language") : undefined);
+    const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
     pageEntries.push({
       id: page.id,
       name: sayName(page.name, language),
@@ -348,7 +347,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             : shortValueOf(tellsSetting, val, mod);
           return words[language === "zh" ? 0 : 1];
         }
-        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(), language);
+        if (tellsPart?.data.tells) return sayName(tellsPart.data.tells(options.stay.workspace), language);
         return "";
       },
       warns: () => partsHere.some(p => Boolean(p.data.warns?.())),
@@ -403,7 +402,6 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     const watched = new Map<string, Setting>();
     for (const page of PAGES) {
       if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
-      else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
       for (const group of page.groups) {
         if (group.level !== "advanced") continue;
         for (const s of byId.values()) {
