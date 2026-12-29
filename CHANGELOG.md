@@ -23,6 +23,7 @@ See the [roadmap](ROADMAP.md) for work still planned.
 
 ### Fixed
 
+- Open tabs that earlier builds saved into shared history while you worked alone are removed from it when Orbit opens and before Git sends. Other people no longer receive those note paths, also after a solo vault becomes a team vault. Your other records stay as they were.
 - In a solo vault, you can now set the interval for [grouping repeated notifications](docs/guide/notices.md) in the **Advanced** section of **Notifications**.
 - A maintainer can set a default tie-breaker for new team decisions. A decision’s own choice takes precedence. Existing votes and solo decisions are unchanged.
 - With automatic authorship off, **New note** lets you [credit yourself on one shared note](docs/guide/together.md) without changing the team setting.

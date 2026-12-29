@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import { guardModule } from "../../../src/contracts/guard.ts";
 import {
-  layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, tabHandoff,
+  layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, startupConfig, tabHandoff,
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, Refusal, type Act, type Module } from "../../../src/kernel/index.ts";
 import guard from "../../../src/modules/guard/index.ts";
@@ -19,9 +19,9 @@ const deviceName = "Studio laptop";
 const tabDetails = /Salary review|未发布预算|Care plan|Studio laptop|layout\.(?:save-tab-handoff|tab-handoff)/;
 
 async function start(t: TestContext, device: Device, options: {
-  team?: string; carrier?: "git" | "obsidian-sync"; paths?: string[];
+  team?: string; carrier?: "git" | "obsidian-sync"; paths?: string[]; doomed?: boolean;
 } = {}) {
-  const { world } = device, { team, carrier = "obsidian-sync", paths = [] } = options;
+  const { world } = device, { team, carrier = "obsidian-sync", paths = [], doomed = false } = options;
   const opened: string[] = [];
   const orbit = await world.finish(Orbit.open({
     ...device.host(),
@@ -37,7 +37,7 @@ async function start(t: TestContext, device: Device, options: {
       openMarkdownTabs: async files => { opened.push(...files); return { opened: files.length, skippedMissing: 0 }; },
     })],
   }));
-  t.after(async () => { await world.finish(orbit.close()); });
+  if (!doomed) t.after(async () => { await world.finish(orbit.close()); });
   await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
@@ -57,14 +57,31 @@ function log(device: Device, folder = "log/") {
 }
 
 async function oldSnapshot(world: World, orbit: Orbit, device: string) {
+  return (await world.finish(oldAct(orbit, device))).key;
+}
+
+async function oldAct(orbit: Orbit, device: string) {
   const person = orbit.person, key = `${person}--${device}`;
-  await world.finish(orbit.store.commit({
+  await orbit.store.commit({
     by: { person }, via: "sync", op: saveTabHandoff.id,
     do: [{ in: tabHandoff.id, id: key, made: true, seen: [], set: {
       key, person, device, deviceName, form: "computer", paths: [first], active: first, savedAt: new Date(0).toISOString(),
     } }],
-  }));
-  return key;
+  });
+  return { key };
+}
+
+function acts(device: Device): Act[] {
+  return device.disk.names("log/").filter(name => !name.includes("/.")).flatMap(name => device.disk.peek(name)!.split("\n"))
+    .filter(line => line.includes('"act"')).map(line => JSON.parse(line) as Act).sort((a, b) => a.n - b.n);
+}
+
+async function mixedHistory(world: World, orbit: Orbit) {
+  const mark = (target: string) => orbit.me.call(setStartupViews, {
+    scope: "person", entries: [{ kind: "note", target, place: "tab" }],
+  }, { press: orbit.press() });
+  await world.finish(Promise.all([mark("Welcome.md"), oldAct(orbit, "oldphone"), mark("Index.md"), oldAct(orbit, "oldtablet"), mark("Plan.md")]));
+  await world.finish(orbit.still());
 }
 
 describe("tab handoff stays personal when the vault changes hands", { tags: ["layout.account-tabs"] }, () => {
@@ -194,5 +211,67 @@ describe("tab handoff stays personal when the vault changes hands", { tags: ["la
     await save(second);
     assert.doesNotMatch(log(laptop), tabDetails);
     assert.ok(log(laptop, "private/log/").includes(second));
+  });
+});
+
+describe("shared history from earlier builds loses its tab handoffs before it travels", { tags: ["layout.account-tabs"] }, () => {
+  it("a mixed shared file keeps every other act in order and replays it the same", async t => {
+    const world = new World(125), laptop = new Device(world, modules);
+    const first = await start(t, laptop);
+    await first.save(second);
+    await mixedHistory(world, first.orbit);
+    assert.ok(log(laptop).split("\n").some(line => line.includes(setStartupViews.id)) && tabDetails.test(log(laptop)));
+    const kept = acts(laptop).filter(act => act.op !== saveTabHandoff.id), shown = JSON.stringify([...first.orbit.me.all(startupConfig)]);
+    await world.finish(laptop.disk.leave());
+    assert.doesNotMatch(log(laptop), tabDetails);
+    assert.deepEqual(acts(laptop), kept);
+    assert.ok(log(laptop, "private/log/").includes(second));
+    await world.finish(first.orbit.close());
+    const again = await start(t, laptop);
+    assert.equal(JSON.stringify([...again.orbit.me.all(startupConfig)]), shown);
+    assert.deepEqual(await again.offers(), []);
+    assert.deepEqual([...again.orbit.store.log.unread], []);
+  });
+
+  it("a power cut at any step of the scrub leaves whole files, all other acts, and finishes on restart", async t => {
+    let cuts = 0;
+    for (let nth = 0; ; nth++) {
+      const world = new World(300 + nth), laptop = new Device(world, modules);
+      const first = await start(t, laptop, { doomed: true });
+      await mixedHistory(world, first.orbit);
+      const kept = acts(laptop).filter(act => act.op !== saveTabHandoff.id);
+      laptop.fuse.left = nth;
+      void laptop.disk.leave().catch(() => {});
+      await world.run(world.now + 60_000);
+      if (!laptop.fuse.dead) {
+        laptop.fuse.left = Infinity;
+        assert.doesNotMatch(log(laptop), tabDetails);
+        await world.finish(first.orbit.close());
+        break;
+      }
+      cuts++;
+      laptop.cut("power");
+      const again = await start(t, laptop);
+      assert.doesNotMatch(log(laptop), tabDetails, `cut at step ${nth}`);
+      assert.deepEqual(acts(laptop), kept, `cut at step ${nth}`);
+      assert.deepEqual([...again.orbit.store.log.unread], [], `cut at step ${nth}`);
+    }
+    assert.ok(cuts > 2);
+  });
+
+  it("neither Git nor Obsidian Sync carries an old handoff that appears while Orbit runs", async t => {
+    for (const [carrier, kind] of [["git", "git"], ["obsidian-sync", "sync"]] as const) {
+      const world = new World(kind === "git" ? 126 : 127), hub = new Hub(world);
+      const laptop = new Device(world, modules), phone = new Device(world, modules);
+      const { orbit } = await start(t, laptop, { carrier });
+      await mixedHistory(world, orbit);
+      const kept = acts(laptop).filter(act => act.op !== saveTabHandoff.id);
+      await world.finish(hub.meet(laptop, kind));
+      const carried = [...hub.files].filter(([name]) => name.startsWith("log/")).map(([, raw]) => raw).join("\n");
+      assert.doesNotMatch(carried, tabDetails, carrier);
+      await world.finish(hub.meet(phone, kind));
+      assert.doesNotMatch(log(phone), tabDetails, carrier);
+      assert.deepEqual(acts(phone), kept, carrier);
+    }
   });
 });

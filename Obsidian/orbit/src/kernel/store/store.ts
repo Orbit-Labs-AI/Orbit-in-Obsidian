@@ -597,6 +597,7 @@ export class Store {
     for (const id of head.skips) order.skipped.add(id);
     for (const [act, past] of head.blocked) this.#receive(act, past);
     this.#previous = JSON.stringify(head);
+    await this.scrubShared();
   }
   origin(act: Act): boolean { return this.log.owns(act); }
   async hash(value: unknown): Promise<string> { return (await this.#host.hash(canonical(value))).slice(0, 20); }

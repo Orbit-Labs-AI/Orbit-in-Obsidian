@@ -15,7 +15,7 @@
 
 一次写入不能同时修改两份日志。互不相关的修改应分开保存。若要用一条命令改变共享范围，先用本人选择公开的文字新建记录，再按已审阅的修订版本结束旧记录。两步分别使用可重复提交的请求键。共享历史只说明记录已移动，不要写入私密编号、路径或原文。若中途被打断，沿用原请求键重试。[移动测试](../../../test/kernel/store/private.test.ts)会在两步之间中断写入。
 
-`Orbit-Ob/private/log/` 和 `Orbit-Ob/log/` 的格式相同，写入者、序号、前序操作和合并文件各自独立。共享范围取决于所在文件夹，而非 JSON 行内的标记。未解决的冲突段落调用 `store.privateFiles.write` 写入 `conflicts/<id>.json`；二进制附件通过宿主 `privateFiles` 服务（由 `store.putPrivateFile` / `store.getPrivateFile` 支撑）以 `Orbit-Ob/private/files/<sha256>.bin` 保存在与私密日志相同的位置（`reach` 报告 `my-devices` 或 `this-device`）。单个附件不超过 20 MB，可能通过 Obsidian Sync 同步且超过 5 MB 时给出提示，读取时核对 SHA-256 摘要（损坏文件列在 `health().aside`），拒绝回复可能共享的运行以及写入 `privateFile()` 字段的共享记录，并隔离同设备上的不同用户。重新上传只在本机续期，不会改写完好的文件。手机端替换文件后，会读回并校验新文件，通过后才移除备份。
+`Orbit-Ob/private/log/` 和 `Orbit-Ob/log/` 的格式相同，写入者、序号、前序操作和合并文件各自独立。共享范围取决于所在文件夹，而非 JSON 行内的标记。声明为 `neverShared` 的集合（标签页接续）不得出现在 `Orbit-Ob/log/` 中。早期版本写在那里的操作由[同一个改写步骤](scrub-legacy.ts)移除：存储层打开时执行一次，载体取走文件前再执行一次，即宿主磁盘的 `leaving` 钩子，Git 载体和测试中的同步中心在发送前都会调用。其他操作的编号、序号和字节保持不变；被改动的封印组重新封印且不带签名，因此每台设备写出的替换文件完全相同。只有替换文件读回完整后，才删除旧文件。Obsidian Sync 没有这样的钩子，对它而言，打开时的改写就是防护。未解决的冲突段落调用 `store.privateFiles.write` 写入 `conflicts/<id>.json`；二进制附件通过宿主 `privateFiles` 服务（由 `store.putPrivateFile` / `store.getPrivateFile` 支撑）以 `Orbit-Ob/private/files/<sha256>.bin` 保存在与私密日志相同的位置（`reach` 报告 `my-devices` 或 `this-device`）。单个附件不超过 20 MB，可能通过 Obsidian Sync 同步且超过 5 MB 时给出提示，读取时核对 SHA-256 摘要（损坏文件列在 `health().aside`），拒绝回复可能共享的运行以及写入 `privateFile()` 字段的共享记录，并隔离同设备上的不同用户。重新上传只在本机续期，不会改写完好的文件。手机端替换文件后，会读回并校验新文件，通过后才移除备份。
 
 启动、删除记录或移除引用后，Orbit 会在空闲时对照私密日志检查文件。若集合、字段或变更缺失或无法识别，清理就会停止。用于撤销的 30 天从最后一处引用被删除或替换时算起。文件先于记录到达时，宽限期从本机第一次看到文件时算起；发现有效引用就会取消过期清理。清理回收站需要在临近或超过到期时间时再次核实，避免一次启动时时钟快进就清空文件。
 
