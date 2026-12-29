@@ -154,6 +154,7 @@ test("google route streams deltas through real pi-ai, carries only scoped payloa
   const { seen, last: settled } = await peer.collectUntil("settled");
   assert.equal(settled.status, "done");
   assert.equal(settled.text, "Whales sleep half at a time.");
+  assert.equal("cut" in settled, false);
   const drafts = seen.filter((e): e is Extract<WorkerEvent, { kind: "draft" }> => e.kind === "draft");
   assert.equal(drafts.map(d => d.text).join(""), "Whales sleep half at a time.");
   const readBytes = seen.filter((e): e is Extract<WorkerEvent, { kind: "read" }> => e.kind === "read").reduce((sum, r) => sum + r.bytes, 0);
@@ -444,8 +445,8 @@ test("cancel mid-stream emits abort once, reports interrupted usage and settles 
   await peer.close();
 });
 
-test("host refusal and non-2xx status fail honestly without leaking provider text", { tags: ["model.why-not", "model.usage"] }, async () => {
-  const { worker } = lab();
+test("host refusal and non-2xx status fail honestly without leaking provider text in events or stored records", { tags: ["model.why-not", "model.usage"] }, async () => {
+  const { worker, disks } = lab();
   const peer = worker();
   await peer.open();
   const route = googleRoute();
@@ -474,6 +475,133 @@ test("host refusal and non-2xx status fail honestly without leaking provider tex
   assert.equal(JSON.stringify(s2).includes("SECRET_ECHO_NEVER_LEAK"), false);
   const used2 = s2.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
   assert.deepEqual(used2.usage, { status: "unknown", reason: "failed" });
+
+  peer.send({ kind: "submit", callId: "err-stream", revision: "r1", model: route.model, text: "Mid?", route });
+  await peer.next("accepted");
+  const req3 = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: req3.exchangeId, status: 200, contentType: "text/event-stream" });
+  peer.send({ kind: "bytes", exchangeId: req3.exchangeId, bytes: sseData({ promptFeedback: { blockReason: "SAFETY", blockReasonMessage: "PRIVATE_STREAM_ECHO" } }) });
+  peer.send({ kind: "end", exchangeId: req3.exchangeId });
+  const { seen: s3, last: settled3 } = await peer.collectUntil("settled");
+  assert.equal(settled3.status, "failed");
+  assert.equal(JSON.stringify(s3).includes("PRIVATE_STREAM_ECHO"), false);
+
+  const stored = JSON.stringify([...disks.values()].map(disk => disk.writes));
+  assert.equal(stored.includes("SECRET_ECHO_NEVER_LEAK"), false);
+  assert.equal(stored.includes("PRIVATE_STREAM_ECHO"), false);
+  await peer.close();
+});
+
+test("answers cut at the longest length mark cut in settled and keep it after reopening, including empty text", { tags: ["model.longest-answer", "alphaino.program"] }, async () => {
+  const { worker, locks } = lab();
+  const route = googleRoute({ longest: 2000 });
+  const cases = [
+    {
+      id: "cut-partial",
+      parts: [{ text: "cut by the lim" }],
+      usage: { promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 13 },
+      expectedText: "cut by the lim",
+    },
+    {
+      id: "cut-thinking-empty",
+      parts: [{ text: "deep thought using the whole limit", thought: true }],
+      usage: { promptTokenCount: 10, candidatesTokenCount: 0, thoughtsTokenCount: 2000, totalTokenCount: 2010 },
+      expectedText: "",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const first = worker();
+    await first.open();
+    first.send({ kind: "submit", callId: item.id, revision: "r1", model: route.model, text: "Write long", route });
+    const receipt = await first.next("accepted");
+    const req = await first.next("send");
+    first.send({ kind: "status", exchangeId: req.exchangeId, status: 200, contentType: "text/event-stream" });
+    first.send({
+      kind: "bytes",
+      exchangeId: req.exchangeId,
+      bytes: sseData({
+        candidates: [{ content: { role: "model", parts: item.parts }, finishReason: "MAX_TOKENS" }],
+        usageMetadata: item.usage,
+      }),
+    });
+    first.send({ kind: "end", exchangeId: req.exchangeId });
+    const { seen, last } = await first.collectUntil("settled");
+    const used = seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+    assert.equal(used.evidence.stopReason, "length", item.id);
+    assert.equal(last.status, "done", item.id);
+    assert.equal(last.text, item.expectedText, item.id);
+    assert.equal((last as { cut?: true }).cut, true, item.id);
+    await first.close();
+    assert.equal(locks.size, 0);
+
+    const reopened = worker();
+    await reopened.open();
+    reopened.send({ kind: "submit", callId: item.id, revision: "r1", model: route.model, text: "Write long", route });
+    assert.deepEqual(await reopened.next("accepted"), receipt);
+    const replayed = await reopened.next("settled");
+    assert.deepEqual(replayed, last, item.id);
+    await reopened.close();
+    assert.equal(locks.size, 0);
+  }
+});
+
+test("unbuildable status or non-Latin-1 contentType ends the exchange honestly without hanging or keeping the lock", { tags: ["model.why-not", "alphaino.program"] }, async () => {
+  const cases = [
+    { id: "status-101", status: 101, contentType: undefined },
+    { id: "status-204", status: 204, contentType: undefined },
+    { id: "status-205", status: 205, contentType: undefined },
+    { id: "status-304", status: 304, contentType: undefined },
+    { id: "ct-non-latin1", status: 200, contentType: "text/event-stream; charset=中文" },
+  ] as const;
+
+  for (const item of cases) {
+    const { worker, locks } = lab();
+    const peer = worker();
+    await peer.open();
+    const route = googleRoute();
+    peer.send({ kind: "submit", callId: item.id, revision: "r1", model: route.model, text: "Ping", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    peer.send({ kind: "status", exchangeId: req.exchangeId, status: item.status, ...(item.contentType !== undefined ? { contentType: item.contentType } : {}) });
+    const { seen, last } = await peer.collectUntil("settled");
+    assert.ok(seen.some(e => e.kind === "refused" && e.reason === "invalid"), item.id);
+    assert.equal(last.status, "failed", item.id);
+    assert.equal(last.reason, "broken", item.id);
+    await peer.close();
+    assert.equal(locks.size, 0, item.id);
+  }
+});
+
+test("cancel skips late buffered drafts and stops dispatch right before send", { tags: ["agent.stop"] }, async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  const route = googleRoute();
+  peer.send({ kind: "submit", callId: "late-draft", revision: "r1", model: route.model, text: "Stream", route });
+  await peer.next("accepted");
+  const req = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: req.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData({ candidates: [{ content: { role: "model", parts: [{ text: "one" }] } }] }) });
+  peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData({ candidates: [{ content: { role: "model", parts: [{ text: "two" }] } }] }) });
+  peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData({ candidates: [{ content: { role: "model", parts: [{ text: "three" }] } }] }) });
+  peer.send({ kind: "cancel", callId: "late-draft" });
+  const { seen, last } = await peer.collectUntil("settled");
+  assert.equal(last.status, "cancelled");
+  assert.deepEqual(seen.filter(e => e.kind === "draft"), []);
+
+  peer.send({ kind: "submit", callId: "out-of-order", revision: "r1", model: route.model, text: "Order", route });
+  await peer.next("accepted");
+  const req2 = await peer.next("send");
+  peer.send({ kind: "bytes", exchangeId: req2.exchangeId, bytes: enc.encode("early") });
+  assert.equal((await peer.next("refused")).reason, "invalid");
+  peer.send({ kind: "end", exchangeId: req2.exchangeId });
+  assert.equal((await peer.next("refused")).reason, "invalid");
+  peer.send({ kind: "status", exchangeId: req2.exchangeId, status: 200 });
+  peer.send({ kind: "status", exchangeId: req2.exchangeId, status: 200 });
+  assert.equal((await peer.next("refused")).reason, "invalid");
+  peer.send({ kind: "no", exchangeId: req2.exchangeId, reason: "stopped" });
+  await peer.collectUntil("settled");
   await peer.close();
 });
 

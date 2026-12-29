@@ -379,6 +379,7 @@ export interface ActiveStreamBridge {
   readonly exchangeId: string;
   readonly callId: string;
   receive(reply: WorkerStreamReply): "ok" | "stale" | "invalid";
+  fail(reason: RouteFailureReason): void;
   abort(): void;
 }
 
@@ -387,6 +388,7 @@ export interface RoutedStreamCallbacks {
   readonly attach: (bridge: ActiveStreamBridge) => void;
   readonly detach: (exchangeId: string) => void;
   readonly onFailureReason: (reason: RouteFailureReason) => void;
+  readonly isCancelling?: () => boolean;
 }
 
 export function createRoutedStream(
@@ -487,10 +489,6 @@ export function createRoutedStream(
         }
         case "status": {
           if (streamState !== "awaiting-status" || !statusResolve) return "invalid";
-          streamState = "streaming";
-          const resolve = statusResolve;
-          statusResolve = undefined;
-          statusReject = undefined;
           const contentType = reply.contentType ?? (reply.status >= 200 && reply.status < 300 ? "text/event-stream" : "application/json");
           const bodyStream = new ReadableStream<Uint8Array>({
             start(ctrl) {
@@ -506,7 +504,19 @@ export function createRoutedStream(
               }
             },
           }, { highWaterMark: 0 });
-          resolve(new Response(bodyStream, { status: reply.status, headers: { "content-type": contentType } }));
+          let response: Response;
+          try {
+            response = new Response(bodyStream, { status: reply.status, headers: { "content-type": contentType } });
+          } catch {
+            callbacks.onFailureReason("broken");
+            terminateBridge(new Error("Invalid status response"), false);
+            return "invalid";
+          }
+          streamState = "streaming";
+          const resolve = statusResolve;
+          statusResolve = undefined;
+          statusReject = undefined;
+          resolve(response);
           return "ok";
         }
         case "bytes": {
@@ -533,6 +543,10 @@ export function createRoutedStream(
           return "ok";
         }
       }
+    },
+    fail(reason) {
+      callbacks.onFailureReason(reason);
+      terminateBridge(new Error("Invalid host reply"), false);
     },
     abort() {
       terminateBridge(new Error("Request aborted"), false);
@@ -590,7 +604,7 @@ export function createRoutedStream(
       if (value !== null) headers[name] = value;
     }
 
-    if (controller.signal.aborted || request.signal.aborted) throw new Error("Request aborted");
+    if (controller.signal.aborted || request.signal.aborted || callbacks.isCancelling?.()) throw new Error("Request aborted");
 
     return new Promise<Response>((resolve, reject) => {
       statusResolve = resolve;

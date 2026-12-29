@@ -121,7 +121,13 @@ export class Session {
         return;
       }
       default: {
-        if (!validReply(message)) return this.send({ kind: "refused", reason: "invalid" });
+        if (!validReply(message)) {
+          this.send({ kind: "refused", reason: "invalid" });
+          if (this.exchange.pending?.mode === "stream" && message.exchangeId === this.exchange.pending.exchangeId) {
+            this.exchange.failActiveStream("broken");
+          }
+          return;
+        }
         const { pending, call } = this.exchange;
         if (message.kind === "failed" && call && pending?.taskId !== undefined && pending.exchangeId === message.exchangeId) {
           return this.cancel(call.callId, { effect: "operation", taskId: pending.taskId });
@@ -249,6 +255,7 @@ export class Session {
     const message = entry?.model?.[0];
     if (message?.role !== "assistant") throw new Error("Missing assistant message");
     const text = message.content.map(block => block.type === "text" ? block.text : "").join("");
-    this.send({ ...receipt, status: "done", text });
+    const cut = message.stopReason === "length";
+    this.send({ ...receipt, status: "done", text, ...(cut ? { cut: true as const } : {}) });
   }
 }

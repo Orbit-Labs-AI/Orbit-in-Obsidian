@@ -49,7 +49,11 @@ export function isStreamReply(reply: Reply): reply is WorkerStreamReply {
 }
 
 function validContentType(value: unknown): boolean {
-  return value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\r\n\0]/.test(value));
+  return value === undefined || (typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\r\n\0]|[^\x00-\xff]/.test(value));
+}
+
+function validBodyStatus(status: number): boolean {
+  return Number.isSafeInteger(status) && status >= 200 && status <= 599 && status !== 204 && status !== 205 && status !== 304;
 }
 
 export function validReply(reply: Reply) {
@@ -68,7 +72,7 @@ export function validReply(reply: Reply) {
         outputTokens >= 0 && Number.isSafeInteger(inputTokens + outputTokens) && (tool === undefined || isOperation(tool));
     }
     case "status":
-      return Number.isSafeInteger(reply.status) && reply.status >= 100 && reply.status <= 599 && validContentType(reply.contentType);
+      return validBodyStatus(reply.status) && validContentType(reply.contentType);
     case "bytes":
       return reply.bytes instanceof Uint8Array;
     case "no":

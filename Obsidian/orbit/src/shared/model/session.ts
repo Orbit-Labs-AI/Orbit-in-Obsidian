@@ -39,7 +39,7 @@ export type WorkerEvent<Input = object, Messages = unknown> =
   | ({ kind: "invoke"; exchangeId: string; callId: string; taskId: number } & Operation<Input>)
   | { kind: "abort"; exchangeId: string }
   | ({ kind: "settled" } & Receipt & (
-    | { status: "done"; text: string }
+    | { status: "done"; text: string; cut?: true }
     | { status: "cancelled" | "turns" }
     | { status: "failed"; reason?: RouteFailureReason }
     | ({ status: "unknown" } & Uncertain)
