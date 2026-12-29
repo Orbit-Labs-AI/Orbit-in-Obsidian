@@ -126,11 +126,11 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "guard.",
+          "guard.private-folder",
           "sync.state"
         ],
-        "zh": "删除前的确认",
-        "en": "asking before many files are deleted"
+        "zh": "私有文件",
+        "en": "private files"
       }
     ],
     "tells": "sync.method",
@@ -163,6 +163,14 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "这台设备上 Git 的检查间隔、分支和程序",
         "en": "how often Git looks on this device, its branch and program"
+      },
+      {
+        "of": [
+          "guard.deletion-limit",
+          "sync.state"
+        ],
+        "zh": "删除前的确认",
+        "en": "asking before many files are deleted"
       }
     ]
   },

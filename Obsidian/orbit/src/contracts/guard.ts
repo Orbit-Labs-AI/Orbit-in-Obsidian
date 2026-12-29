@@ -148,7 +148,7 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
-  at: "sync/method", order: 30, level: "advanced", agent: "asks",
+  at: "sync/git", order: 30, level: "advanced", agent: "asks",
   name: { zh: "删除限额", en: "Deletion limit" },
   what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
