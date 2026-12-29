@@ -314,6 +314,7 @@ export class Orbit {
       }
     }, person, workspace.kind === "team", onAside);
     this.store.onRewrite = () => { for (const hear of this.#rewriteListeners) void this.work.watch("store.erase-status", () => hear()); };
+    this.store.log.syncSettingOff = () => this.#syncSettingOff();
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#voices.bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     this.#voices = new Voices(person, this.work, act => this.store.origin(act), caller => this.#speaker(caller));
     this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller),
@@ -815,6 +816,13 @@ export class Orbit {
       : { en: (along.length ? `Switched off ${main.en} (and ${enMore}). Notes and records stay.` : `Switched off ${main.en}. Notes and records stay.`).slice(0, 1000),
           zh: (along.length ? `已停用“${main.zh}”（${zhMore} 也已停用）。笔记和记录都会留着。` : `已停用“${main.zh}”。笔记和记录都会留着。`).slice(0, 1000) };
     return { along: along.map(p => p.id), says };
+  }
+
+  #syncSettingOff(): boolean {
+    if (this.#workspace.kind !== "solo") return false;
+    if (!this.store.has(deviceSettings) || this.store.unavailable(deviceSettings.id)) return false;
+    const heads = this.store.table(deviceSettings).heads("sync", "values/sync.git");
+    return !heads.some(head => head.unreadable || (head.value !== null && head.value !== false));
   }
 
   #value(module: string, name: string, person = this.person, observe?: Caller["observe"]): unknown {

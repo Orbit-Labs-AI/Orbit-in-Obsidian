@@ -147,6 +147,7 @@ export class Log {
   checkWriter?: (act: Act) => boolean;
   /** Ranks copies of one act that share an ID: an admitted copy never loses to a refused one. */
   admit?: (act: Act) => boolean;
+  syncSettingOff?: () => boolean;
   readonly #view: (act: Act, mine: boolean) => Act | undefined;
   constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
     this.#view = view;
@@ -588,6 +589,14 @@ export class Log {
     return undefined;
   }
 
+  #needsArrival(writer: Writer, isLocal: boolean): boolean {
+    if (isLocal || !this.#carried(writer)) return false;
+    const carrier = this.#host.carrier;
+    if (!carrier || carrier.kind === "none") return false;
+    if (carrier.kind === "folder" && carrier.configured === false && this.syncSettingOff?.() === true) return false;
+    return true;
+  }
+
   async #markersArrived(ids: ReadonlySet<ActId>): Promise<boolean> {
     const missing = new Set(ids);
     for (const [name, file] of this.files) {
@@ -719,8 +728,7 @@ export class Log {
         replacement = newName;
         if (!isLocal && this.#carried(writer)) void Promise.resolve().then(this.#nudge);
       }
-      const carrier = this.#host.carrier;
-      const carried = !isLocal && this.#carried(writer) && !!carrier && carrier.kind !== "none";
+      const carried = this.#needsArrival(writer, isLocal);
       const replacementFile = this.files.get(replacement);
       const canRemove = !!replacementFile && (!carried || this.#arrived(replacement, replacementFile)
         && (writer === this.personal || await this.#markersArrived(markers)));
