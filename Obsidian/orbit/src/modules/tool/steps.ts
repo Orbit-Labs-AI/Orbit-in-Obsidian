@@ -325,14 +325,15 @@ export class Changes implements Steps {
     const off = this.#context.live(plans, { where: plan => plan.plan === work.plan }, check);
     const answered = this.#context.live(questions, {}, check);
     this.#context.work.after(Math.max(0, Date.parse(work.until) - this.#context.now()), alarm, finish);
-    work.signal.addEventListener("abort", finish, { once: true });
+    const stopped = AbortSignal.any([work.signal]);
+    stopped.onabort = finish;
     try {
-      if (!work.signal.aborted) { check(); await ready.promise; }
+      if (!stopped.aborted) { check(); await ready.promise; }
       return this.#book.get(work.plan) ?? row;
     } finally {
       off();
       answered();
-      work.signal.removeEventListener("abort", finish);
+      stopped.onabort = null;
       this.#context.work.forget(alarm);
     }
   }
