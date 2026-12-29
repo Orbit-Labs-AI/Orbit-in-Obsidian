@@ -26,7 +26,7 @@ export class Desk extends Device {
       write: async (path, seen, text) => { if (seen !== null || this.pages.files.has(path)) return false; this.pages.files.set(path, text); this.pages.meanwhile("replaced", path); return true }, move: async () => false, trash: async () => {},
     }
     const base = super.setup()
-    return { ...base, services: [...base.services!, offer(files, vault), ...(this.hasPages ? [offer(pages, this.pages)] : [])] }
+    return { ...base, services: [...base.services!, offer(files, { for: () => vault }), ...(this.hasPages ? [offer(pages, this.pages)] : [])] }
   }
   get agent() { return this.orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "tool") }
   finish<T>(call: Call<T, never>) { return this.world.finish(call.then(({ out }) => out)) }
