@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { open } from "./adapter.ts";
 import { hash } from "./disk.ts";
 
-test("a carrier that filters JSONL leaves the actual local files marked as held, never as delivered", async () => {
+test("a carrier that filters JSONL leaves the actual local files marked as held, never as delivered", { tags: ["store.held-records"] }, async () => {
   let nudges = 0, enabled = false;
   const a = await open(1, { carrier: { most: 5_000_000, nudge: () => { nudges++; },
     carries: path => enabled || path.endsWith(".md") ? { yes: true } : { yes: false, why: "type-off", says: { en: "JSONL disabled", zh: "未启用 JSONL" } },
@@ -24,7 +24,7 @@ test("a carrier that filters JSONL leaves the actual local files marked as held,
   assert.equal((await a.store.archive.travel(made.act!)).is, "elsewhere");
 });
 
-test("the carrier limit counts the closing line too and a refusal never opens a sequence gap", async () => {
+test("the carrier limit counts the closing line too and a refusal never opens a sequence gap", { tags: ["store.capacity-limits"] }, async () => {
   let most = 5_000_000;
   const a = await open(1, { carrier: { get most() { return most; }, nudge() {}, carries: () => ({ yes: true }), arrived: () => "never" } });
   const first = await a.create("任务");

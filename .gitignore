@@ -8,6 +8,7 @@ node_modules/
 /Obsidian/orbit/dist/
 coverage/
 /.orbit-test-impact/
+/.cache/
 .pi/
 *.log
 *.tmp
