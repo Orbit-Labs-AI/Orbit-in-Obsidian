@@ -135,9 +135,10 @@ const note: Steps = [
     assert.equal(providers.answers.length, 0, "a picked name asks by itself");
     await hand.clickOn(".orbit-note-pick-action");
     asking = await next();
-    assert.ok(asking.body.includes("how many boats pay?") && asking.body.includes("nine of them pay"), asking.body.slice(0, 600));
     await hand.until("at work", shows, "Working");
     await hand.picture("2-at-work");
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("nine of them pay"), "the note isn't in what was sent: " + asking.body.slice(asking.body.indexOf("If the material"), asking.body.indexOf("If the material") + 1000));
   }],
   ["the words grow beside the question, and the note itself keeps its text until the end", async () => {
     asking.say("Nine of ");
