@@ -48,7 +48,7 @@ function nameIndex(files, readFile) {
   };
 }
 
-const allowsVersionStrings = file => /^(?:THIRD_PARTY_NOTICES|ROADMAP)(?:\.zh-CN)?\.md$|^docs\/release-notes\//.test(file)
+const allowsVersionStrings = file => /^(?:README|THIRD_PARTY_NOTICES|ROADMAP)(?:\.zh-CN)?\.md$|^docs\/(?:install|update|faq|releases|team|maintainers)(?:\.zh-CN)?\.md$|^docs\/release-notes\//.test(file)
   || (isRetiredPluginDoc(file) && /(?:^|\/)README(?:\.zh-CN)?\.md$/.test(file));
 
 function nameSites(file, text, missing) {
@@ -90,6 +90,64 @@ describe("names in active pages outside the changelogs", () => {
       "unknown key: orbit-old-key", "unknown identifier: oldFlag", "unknown identifier: NO_SUCH_ERROR",
       "build outside Older builds: 0.1.0-dev.3", "build outside Older builds: dev.4",
     ]);
+  });
+
+  it("allows build numbers only on pages that keep them current and still rejects invented names there", () => {
+    const check = nameIndex(["src/known.js"], () => "const known = 1;");
+    const line = "This is 0.1.0-dev.24 and `known` plus `gone.js`.";
+    const keys = (file, text) => nameSites(file, text, check).map(site => site.key);
+    for (const file of [
+      "README.md", "README.zh-CN.md", "THIRD_PARTY_NOTICES.md", "ROADMAP.zh-CN.md",
+      "docs/install.md", "docs/install.zh-CN.md", "docs/update.md", "docs/update.zh-CN.md",
+      "docs/faq.md", "docs/faq.zh-CN.md", "docs/releases.md", "docs/releases.zh-CN.md",
+      "docs/team.md", "docs/team.zh-CN.md", "docs/maintainers.md", "docs/maintainers.zh-CN.md",
+      "docs/release-notes/0.1.0-dev.24.md", "docs/release-notes/0.1.0-dev.24.zh-CN.md",
+    ]) {
+      assert.deepEqual(keys(file, line), ["unknown file: gone.js"], file);
+    }
+    for (const file of ["docs/README.md", "docs/README.zh-CN.md", "docs/wiki/overview.md", "docs/wiki/overview.zh-CN.md", "docs/architecture.md", "docs/privacy.md", "AGENTS.md"]) {
+      assert.ok(keys(file, line).includes("build outside Older builds: 0.1.0-dev.24"), file);
+    }
+  });
+
+  const badgeVersionSites = (files, readPage, version) => {
+    const sites = [];
+    for (const file of files) {
+      let found = false;
+      for (const [index, line] of readPage(file).split(/\r?\n/).entries()) {
+        for (const tag of line.matchAll(/<img\b[^>]*>/gi)) {
+          const attrs = {};
+          for (const a of tag[0].matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) attrs[a[1].toLowerCase()] = a[2] ?? a[3] ?? a[4] ?? "";
+          const src = attrs.src ?? "";
+          const match = /img\.shields\.io\/badge\/version-([A-Za-z0-9._-]+?)-([0-9a-f]{3,8})(?:\?|#|$)/i.exec(src);
+          if (!match) continue;
+          found = true;
+          const shown = match[1].replaceAll("__", "_").replaceAll("--", "-");
+          if (shown !== version) sites.push({ file, line: index + 1, key: `badge version: ${shown} / manifest ${version}` });
+          if (!(attrs.alt ?? "").includes(version)) sites.push({ file, line: index + 1, key: `badge alt lacks ${version}: ${attrs.alt ?? ""}` });
+        }
+      }
+      if (!found) sites.push({ file, line: 1, key: "missing version badge" });
+    }
+    return sites;
+  };
+
+  it("requires both READMEs to show the manifest version in the version badge", () => {
+    const version = "0.1.0-dev.24";
+    const goodEn = '<a href="Obsidian/orbit/manifest.json"><img alt="Version 0.1.0-dev.24" src="https://img.shields.io/badge/version-0.1.0--dev.24-c4963a?style=flat-square"></a>';
+    const goodZh = goodEn.replace("Version", "版本");
+    const keys = sample => badgeVersionSites(Object.keys(sample), file => sample[file], version).map(site => site.key);
+    assert.deepEqual(keys({ "README.md": goodEn, "README.zh-CN.md": goodZh }), []);
+    assert.deepEqual(keys({ "README.md": goodEn.replace("--dev.24", "--dev.23"), "README.zh-CN.md": goodZh }), ["badge version: 0.1.0-dev.23 / manifest 0.1.0-dev.24"]);
+    assert.deepEqual(keys({
+      "README.md": '<img alt="Development build" src="https://img.shields.io/badge/build-development-5f6b6f?style=flat-square">',
+      "README.zh-CN.md": '<img alt="版本" src="https://img.shields.io/badge/version-0.1.0--dev.24-c4963a?style=flat-square">',
+    }), ["missing version badge", "badge alt lacks 0.1.0-dev.24: 版本"]);
+  });
+
+  it("both READMEs show the version in Obsidian/orbit/manifest.json in their version badge", t => {
+    const version = JSON.parse(read("Obsidian/orbit/manifest.json")).version;
+    checkDocs(t, "badge", badgeVersionSites(["README.md", "README.zh-CN.md"], read, version));
   });
 
   it("backticked names occur in the source or a test and builds appear only under Older builds", t => {

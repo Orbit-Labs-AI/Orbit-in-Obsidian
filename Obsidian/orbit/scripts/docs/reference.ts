@@ -233,6 +233,8 @@ type LoadedData = {
   readonly allOperations: ReadonlyMap<string, { readonly module: string; readonly op: OperationLike }>;
   readonly allCommands: ReadonlyMap<string, NormalizedCommand>;
   readonly allSettings: ReadonlyMap<string, NormalizedSetting>;
+  readonly allEvents: ReadonlySet<string>;
+  readonly allCollections: ReadonlySet<string>;
   readonly kernelRefusals: ReadonlyMap<string, Words | null>;
   readonly renamedDeclarations: readonly RenamedRow[];
   readonly oldFeatureMappings: readonly Old[];
@@ -419,6 +421,8 @@ function extractPlannedIds(exported: Record<string, unknown>, ownerId: string): 
         ids.add(g.id);
       }
     }
+    for (const col of p.collections ?? []) if (col?.id) ids.add(col.id);
+    for (const ev of p.events ?? []) if (ev?.id) ids.add(ev.id);
   }
   return [...ids].sort(cmp);
 }
@@ -840,6 +844,8 @@ async function loadAllData(root: string): Promise<LoadedData> {
 
   const operationsByModule = new Map<string, OperationLike[]>();
   const allOperations = new Map<string, { readonly module: string; readonly op: OperationLike }>();
+  const allEvents = new Set<string>();
+  const allCollections = new Set<string>();
   const contractSettingsById = new Map<string, SettingLike>();
   const commandsById = new Map<string, NormalizedCommand>();
   const renamedMap = new Map<string, RenamedRow>();
@@ -873,9 +879,11 @@ async function loadAllData(root: string): Promise<LoadedData> {
     }
 
     for (const col of c.collections ?? []) {
+      allCollections.add(col.id);
       for (const oldKey of replacesKeys(col.replaces)) addRenamed(oldKey, "record", col.id, ownerFor(col.id));
     }
     for (const ev of c.events ?? []) {
+      allEvents.add(ev.id);
       for (const oldKey of replacesKeys(ev.replaces)) addRenamed(oldKey, "event", ev.id, ownerFor(ev.id));
     }
     for (const sig of c.signals ?? []) {
@@ -991,6 +999,8 @@ async function loadAllData(root: string): Promise<LoadedData> {
     allOperations,
     allCommands: commandsById,
     allSettings,
+    allEvents,
+    allCollections,
     kernelRefusals,
     renamedDeclarations,
     oldFeatureMappings,
@@ -1914,6 +1924,9 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
     ...data.allOperations.keys(),
     ...data.allCommands.keys(),
     ...data.allSettings.keys(),
+    ...data.allEvents,
+    ...data.allCollections,
+    ...data.featureById.keys(),
   ]);
   const planned = new Set<string>(data.allLoadedContracts.flatMap(loaded => loaded.plannedIds));
 
@@ -1936,7 +1949,7 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
         faults.push({
           file: loaded.file,
           line: findLineNumber(rawFile, id, "skill:"),
-          message: `module "${loaded.contract.id}" note (${lang}) names undeclared "${id}" (not a declared operation, command or setting)`,
+          message: `module "${loaded.contract.id}" note (${lang}) names undeclared "${id}" (not a declared operation, command, setting, event, collection or feature)`,
           fix: `declare "${id}" or remove it from ${loaded.contract.id}.skill`,
         });
       }
@@ -1958,8 +1971,8 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
           faults.push({
             file: rel,
             line: row.line,
-            message: `${label} names undeclared "${id}" (not a declared operation, command or setting)`,
-            fix: `use a declared operation, command or setting ID in ${rel}`,
+            message: `${label} names undeclared "${id}" (not a declared operation, command, setting, event, collection or feature)`,
+            fix: `use a declared operation, command, setting, event, collection or feature ID in ${rel}`,
           });
         }
       }

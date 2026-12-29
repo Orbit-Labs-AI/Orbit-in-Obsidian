@@ -11,7 +11,7 @@ import { checkGuide } from "../../scripts/docs/guide.ts";
 import { checkEntries, MARK_END, MARK_START, renderEntrySection, syncEntries } from "../../scripts/docs/entries.ts";
 import { generatePreviewHandout } from "../../scripts/docs/handout.ts";
 import { collectInterfaceLabels, extractLabelsFromSource } from "../../scripts/docs/labels.ts";
-import { boldSites, isChinese, pairOf, pairSites, parseOneLanguageExemptions, proseDriftSites } from "../../scripts/docs/pairs.ts";
+import { boldSites, isChinese, pairOf, pairSites, parseOneLanguageExemptions, pictureSites, proseDriftSites } from "../../scripts/docs/pairs.ts";
 import { checkGuideValues, syncGuideValues } from "../../scripts/docs/values.ts";
 import { loadRepoDocsContext, runDocsCheck } from "../../scripts/docs.ts";
 import type { LabelPair, PageEntry, PagesBook, SectionEntry } from "../../scripts/docs/types.ts";
@@ -702,6 +702,68 @@ describe("three entry pages, preview handout, and value markers", () => {
     assert.deepEqual(res.faults, []);
     assert.ok(res.summary.written >= 6);
     assert.ok(res.summary.owned > 0);
+  });
+
+  it("compares Mermaid diagrams by nodes, edges and order and leaves shown texts out", () => {
+    const en = [
+      "# Page", "", "```mermaid", "sequenceDiagram", "    participant P as You", "    P->>P: Press Done", "    P-->>P: Task shows Done", "```", "",
+      "```mermaid", "flowchart LR", '  A["Draft note"] --> B["Review"]', '  B --> C["Done"]', "```", "",
+    ].join("\n");
+    const zh = [
+      "# 页面", "", "```mermaid", "sequenceDiagram", "    participant P as 你", "    P->>P: 点“完成”", "    P-->>P: 任务显示“已完成”", "```", "",
+      "```mermaid", "flowchart LR", '  A["笔记草稿"] --> B["审阅"]', '  B --> C["完成"]', "```", "",
+    ].join("\n");
+    const sites = (left: string, right: string) => pairSites(["page.md", "page.zh-CN.md"], f => f.endsWith(".zh-CN.md") ? right : left);
+    assert.deepEqual(sites(en, zh), []);
+    assert.ok(sites(en, zh.replace('B --> C["完成"]', 'C --> B["完成"]')).some(site => site.key.startsWith("code:")));
+    assert.ok(sites(en, zh.replace("participant P as 你", "participant Q as 你")).some(site => site.key.startsWith("code:")));
+    assert.ok(sites(en, zh.replace('B --> C["完成"]', 'B --> D["完成"]\n  C --> D["完成"]')).some(site => site.key.startsWith("code:")));
+    const plain = (text: string) => `# Page\n\n\`\`\`text\n${text}\n\`\`\`\n`;
+    assert.ok(pairSites(["a.md", "a.zh-CN.md"], f => f.endsWith(".zh-CN.md") ? plain("中文") : plain("English")).some(site => site.key.startsWith("code:")));
+  });
+
+  it("checks shown pictures exist, carry alt text and their other-language partner, and reports unused assets", () => {
+    const pages: Record<string, string> = {
+      "README.md": [
+        "# Orbit",
+        '<img src="docs/assets/readme/plate-overview-en.png" alt="Overview">',
+        '<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/diagram-en-dark.svg"><img src="docs/assets/readme/diagram-en-light.svg" alt="Diagram"></picture>',
+        "![A task](docs/guide/task-states.svg)",
+        "![](docs/assets/readme/no-alt.png)",
+        "![Gone](docs/assets/readme/missing-en.png)",
+        "![Solo](docs/assets/readme/solo-en.png)",
+        '<img src="https://img.shields.io/badge/version-0.1.0--dev.24-c4963a" alt="Version">',
+        "`![Ignored](docs/assets/readme/code-only.png)`",
+        "```md",
+        '<img src="docs/assets/readme/code-only.png">',
+        "```",
+      ].join("\n"),
+      "docs/wiki/README.md": [
+        "# 总览",
+        "![总览](../assets/readme/plate-overview-zh.png)",
+        '<picture><source media="(prefers-color-scheme: dark)" srcset="../assets/readme/diagram-zh-dark.svg"><img src="../assets/readme/diagram-zh-light.svg" alt="示意图"></picture>',
+      ].join("\n"),
+    };
+    const assets = [
+      "docs/assets/readme/plate-overview-en.png",
+      "docs/assets/readme/plate-overview-zh.png",
+      "docs/assets/readme/diagram-en-light.svg",
+      "docs/assets/readme/diagram-en-dark.svg",
+      "docs/assets/readme/diagram-zh-light.svg",
+      "docs/assets/readme/diagram-zh-dark.svg",
+      "docs/assets/readme/no-alt.png",
+      "docs/assets/readme/solo-en.png",
+      "docs/assets/readme/orphan.png",
+      "docs/guide/task-states.svg",
+    ];
+    const found = pictureSites(Object.keys(pages), file => pages[file]!, assets, file => assets.includes(file));
+    assert.deepEqual(found.map(site => site.key).sort(), [
+      "missing alt text: docs/assets/readme/no-alt.png",
+      "missing partner picture: docs/assets/readme/solo-zh.png",
+      "missing picture: docs/assets/readme/missing-en.png",
+      "unused picture",
+    ]);
+    assert.ok(found.some(site => site.key === "unused picture" && site.file === "docs/assets/readme/orphan.png"));
   });
 
   it("reads legacy page names from the archived dev.23 guides and pairs docs/wiki pages", async () => {
