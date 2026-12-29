@@ -1,5 +1,5 @@
 import { deleteDraft, drafts, setDraft, type DraftBase, type DraftKey } from "../../contracts/editor.ts";
-import { digest, Refusal, type Rec, type Stay } from "../../kernel/index.ts";
+import { digest, Refusal, type Rec, type Revision, type Stay } from "../../kernel/index.ts";
 import { writtenAt } from "../../shared/author.ts";
 import { state, type Life } from "../../ui/index.ts";
 
@@ -13,6 +13,17 @@ export interface SavedDraft {
   readonly base: DraftBase | null;
   readonly at: string;
   readonly sending: string | null;
+  readonly revision: Revision | null;
+}
+
+export interface DraftTarget {
+  readonly revision?: Revision | null;
+  readonly text?: string;
+}
+
+export interface DraftSeen {
+  readonly text: string;
+  revision: Revision | null;
 }
 
 export interface FieldDraftOptions {
@@ -20,13 +31,29 @@ export interface FieldDraftOptions {
   readonly done?: (draft: SavedDraft) => Promise<boolean>;
 }
 
+interface DesiredDraft {
+  readonly text: string;
+  readonly base: DraftBase | null;
+  readonly at: string;
+  readonly sending: string | null;
+  readonly target: DraftSeen;
+}
+
 interface SlotState {
-  desired: { readonly text: string; readonly base: DraftBase | null; readonly at: string; readonly sending: string | null } | null;
+  desired: DesiredDraft | null;
+  clearTarget: DraftTarget | null;
   dirty: boolean;
   pending: number;
   pumping: boolean;
   full: boolean;
   saving: Promise<unknown>;
+}
+
+function matchesTarget(draft: { readonly text: string; readonly revision: Revision | null } | undefined, target: DraftTarget): boolean {
+  if (!draft) return false;
+  if (target.revision && draft.revision && draft.revision !== target.revision) return false;
+  if (target.text !== undefined && draft.text !== target.text) return false;
+  return true;
 }
 
 let fallbackSeq = 0;
@@ -90,13 +117,19 @@ export async function draftActKey(stay: Stay, itemKey: string, slot: string, wor
   }
 }
 
-export async function clearItemDrafts(stay: Stay, itemKey: string): Promise<void> {
+export async function clearItemDrafts(stay: Stay, itemKey: string, expected?: ReadonlyMap<string, Revision | null>): Promise<void> {
   const rows = [...stay.all(drafts)].filter(row => matchesItem(partsOf(row), stay.me, stay.workspace.name, itemKey));
   for (const row of rows) {
+    const slot = partsOf(row)[4];
+    if (expected) {
+      if (!slot || !expected.has(slot)) continue;
+      const seen = expected.get(slot);
+      if (seen && seen !== row.$.revision) continue;
+    }
     try {
       await stay.call(deleteDraft, { draft: row.key }, { expect: row.$.revision });
     } catch (error) {
-      if (!(error instanceof Refusal && error.code === "missing")) throw error;
+      if (!(error instanceof Refusal && (error.code === "missing" || error.code === "changed"))) throw error;
     }
   }
 }
@@ -144,10 +177,16 @@ export class FieldDrafts {
     return false;
   }
 
-  save(slot: string, text: string, base: DraftBase | null): void {
+  revisions(): ReadonlyMap<string, Revision | null> {
+    const map = new Map<string, Revision | null>();
+    for (const [slot, draft] of this.entries.peek()) map.set(slot, draft.revision);
+    return map;
+  }
+
+  save(slot: string, text: string, base: DraftBase | null, seen?: DraftTarget | null): DraftSeen | null {
     if (base ? text === base.text : !text.trim()) {
-      this.clear(slot);
-      return;
+      this.clear(slot, seen);
+      return null;
     }
     const entry = this.#slot(slot);
     const current = entry.pending > 0 || entry.full ? entry.desired : this.#disk.get(slot);
@@ -155,11 +194,14 @@ export class FieldDrafts {
       ? (current && current.text === text && current.sending ? current.sending : nextToken(this.#random))
       : null;
     const at = new Date().toISOString();
-    entry.desired = { text, base, at, sending };
+    const target: DraftSeen = { text, revision: null };
+    entry.desired = { text, base, at, sending, target };
+    entry.clearTarget = null;
     entry.dirty = true;
     entry.pending += 1;
     this.#rebuild();
     this.#pump(slot, entry);
+    return target;
   }
 
   rebase(slot: string, storedText: string, revision: string): void {
@@ -168,16 +210,51 @@ export class FieldDrafts {
     this.save(slot, current.text, { text: storedText, revision });
   }
 
-  clear(slot: string): void {
+  clear(slot: string, target?: DraftTarget | null): void {
+    if (target === null) return;
+    const id = draftId(this.keyOf(slot));
+    const row = this.#stay.get(drafts, id);
+    const disk = this.#disk.get(slot);
     const existing = this.#slots.get(slot);
-    const hasDisk = this.#disk.has(slot) || this.hasOnDisk(slot);
-    if (!existing && !hasDisk) return;
+    const hasPendingWrite = Boolean(existing && (existing.pending > 0 || existing.full) && existing.desired);
+    let effective: DraftTarget;
+    if (target !== undefined) {
+      effective = {
+        revision: target.revision ?? null,
+        ...(target.text !== undefined && { text: target.text }),
+      };
+    } else {
+      const seen = this.get(slot);
+      if (seen) effective = { revision: seen.revision, text: seen.text };
+      else if (row) effective = { revision: row.$.revision };
+      else return;
+    }
+    if (hasPendingWrite && !matchesTarget({ text: existing!.desired!.text, revision: existing!.desired!.target.revision }, effective)) {
+      return;
+    }
+    const diskMismatch = Boolean(
+      (row && effective.revision && row.$.revision !== effective.revision)
+      || (disk && !matchesTarget(disk, effective)),
+    );
+    if (diskMismatch) {
+      if (hasPendingWrite && existing) {
+        existing.desired = null;
+        existing.clearTarget = null;
+        existing.dirty = false;
+        existing.pending = 0;
+        existing.full = false;
+        this.#rebuild();
+      }
+      return;
+    }
+    if (!hasPendingWrite && !disk && !row) return;
     const entry = existing ?? this.#slot(slot);
     entry.desired = null;
+    entry.clearTarget = effective;
     entry.dirty = true;
     entry.pending += 1;
     entry.full = false;
-    this.#disk.delete(slot);
+    if (disk && matchesTarget(disk, effective)) this.#disk.delete(slot);
     this.#rebuild();
     this.#pump(slot, entry);
   }
@@ -197,7 +274,7 @@ export class FieldDrafts {
   #slot(slot: string): SlotState {
     let found = this.#slots.get(slot);
     if (!found) {
-      found = { desired: null, dirty: false, pending: 0, pumping: false, full: false, saving: Promise.resolve() };
+      found = { desired: null, clearTarget: null, dirty: false, pending: 0, pumping: false, full: false, saving: Promise.resolve() };
       this.#slots.set(slot, found);
     }
     return found;
@@ -212,6 +289,7 @@ export class FieldDrafts {
           entry.dirty = false;
           const seen = entry.pending;
           const wanted = entry.desired;
+          const clearTarget = entry.clearTarget;
           const key = this.keyOf(slot);
           const id = draftId(key);
           try {
@@ -225,12 +303,18 @@ export class FieldDrafts {
                 base: wanted.base,
                 sending: wanted.sending,
               });
+              const wrote = this.#stay.get(drafts, id);
+              if (wrote) wanted.target.revision = wrote.$.revision;
               entry.full = false;
             } else {
-              await this.#deleteRow(id);
+              const removed = await this.#deleteRow(id, clearTarget);
               entry.full = false;
+              if (!removed) void this.#sync([...this.#stay.all(drafts)]);
             }
-            if (entry.pending === seen) entry.pending = 0;
+            if (entry.pending === seen) {
+              entry.pending = 0;
+              entry.clearTarget = null;
+            }
           } catch (error) {
             entry.full = true;
             if (!(error instanceof Refusal && error.code === "full")) this.#report(error);
@@ -246,18 +330,23 @@ export class FieldDrafts {
     });
   }
 
-  async #deleteRow(id: string): Promise<void> {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const row = this.#stay.get(drafts, id);
-      if (!row) return;
-      try {
-        await this.#stay.call(deleteDraft, { draft: id }, { expect: row.$.revision });
-        return;
-      } catch (error) {
-        if (error instanceof Refusal && error.code === "missing") return;
-        if (error instanceof Refusal && error.code === "changed" && attempt === 0) continue;
-        throw error;
-      }
+  async #deleteRow(id: string, target: DraftTarget | null): Promise<boolean> {
+    const row = this.#stay.get(drafts, id);
+    if (!row) return true;
+    if (target?.revision && row.$.revision !== target.revision) return false;
+    if (target?.text !== undefined) {
+      const { text } = await this.#stay.text(drafts, id, "text");
+      const again = this.#stay.get(drafts, id);
+      if (!again || again.$.revision !== row.$.revision) return false;
+      if (text !== target.text) return false;
+    }
+    try {
+      await this.#stay.call(deleteDraft, { draft: id }, { expect: target?.revision ?? row.$.revision });
+      return true;
+    } catch (error) {
+      if (error instanceof Refusal && error.code === "missing") return true;
+      if (error instanceof Refusal && error.code === "changed") return false;
+      throw error;
     }
   }
 
@@ -284,6 +373,7 @@ export class FieldDrafts {
         base: row.base ?? null,
         at,
         sending: row.sending ?? null,
+        revision: row.$.revision,
       };
       return { row, draft };
     });
@@ -320,8 +410,8 @@ export class FieldDrafts {
     for (const [slot, entry] of this.#slots) {
       if (entry.pending > 0 || entry.full) {
         if (entry.desired) {
-          merged.set(slot, { slot, key: this.keyOf(slot), text: entry.desired.text, base: entry.desired.base, at: entry.desired.at, sending: entry.desired.sending });
-        } else {
+          merged.set(slot, { slot, key: this.keyOf(slot), text: entry.desired.text, base: entry.desired.base, at: entry.desired.at, sending: entry.desired.sending, revision: entry.desired.target.revision });
+        } else if (!entry.clearTarget || matchesTarget(this.#disk.get(slot), entry.clearTarget)) {
           merged.delete(slot);
         }
       }

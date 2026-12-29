@@ -6,7 +6,7 @@ import { createProject, projectModule, projects } from "../../../src/contracts/p
 import { archiveTask, cancelTask, createTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Refusal, resolveConflict, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
-import { draftId } from "../../../src/modules/detail/drafts.ts";
+import { clearItemDrafts, draftId } from "../../../src/modules/detail/drafts.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import { Page, reasonOf, type Rival } from "../../../src/modules/detail/page.ts";
 import { arrange, controlOf } from "../../../src/modules/detail/rules.ts";
@@ -1274,4 +1274,95 @@ test("W1: J3 crash between making a project and clearing its draft does not dupl
   strictEqual(rView.restoredDraft("add:project"), undefined);
   strictEqual(third.me.get(drafts, draftId(rView.drafts.keyOf("add:project"))), undefined);
   await device.close();
+});
+
+test("W1: J4 two instances editing the same task: closing an older input must not erase a newer one", async () => {
+  const here = await alone(), { world, me } = here;
+  const [key] = await here.make({ title: "Race", estimate: 12 }) as [TaskKey];
+  const pg = await here.open(key), a = viewOf(here, pg), b = viewOf(here, pg), base = { text: "12", revision: pg.item!.revision };
+  a.recordDraft("estimate", "40", base);
+  await world.run();
+  const active = given(a.opened("estimate", () => {}));
+  const held = active.hold();
+  b.recordDraft("estimate", "55", base);
+  await world.run();
+  const pf = given([active.draw(held)].flat(3).find(one => one?.props?.keep));
+  pf.keep.write("estimate", null);
+  await world.run();
+  strictEqual(b.drafts.get("estimate")?.text, "55");
+  strictEqual(a.drafts.get("estimate")?.text, "55");
+  ok(me.get(drafts, draftId(a.drafts.keyOf("estimate"))));
+});
+
+test("W1: J4 saving or discarding an older draft preserves newer words from another window across slips, restored rows, and blanks", async () => {
+  const here = await alone(), { world, me } = here;
+  const [key] = await here.make({ title: "Commit race", estimate: 12 }) as [TaskKey];
+  const pg = await here.open(key), a = viewOf(here, pg), b = viewOf(here, pg), base = { text: "12", revision: pg.item!.revision };
+  a.recordDraft("estimate", "40", base);
+  await world.run();
+  const active = given(a.opened("estimate", () => {}));
+  const held = active.hold();
+  const pf = given([active.draw(held)].flat(3).find(one => one?.props?.onCommit));
+  const saving = pf.onCommit("40", click);
+  b.recordDraft("estimate", "55", base);
+  await world.finish(saving);
+  await world.run();
+  strictEqual(me.get(tasks, key)?.estimate, 40);
+  strictEqual(b.drafts.get("estimate")?.text, "55");
+  strictEqual(a.drafts.get("estimate")?.text, "55");
+  ok(me.get(drafts, draftId(b.drafts.keyOf("estimate"))));
+
+  a.recordDraft("add:subtasks", "Old child", null);
+  await world.run();
+  const subPart = pg.parts.find(one => one.name === "subtasks")!;
+  const drawnOld = a.part(subPart) as { props?: { children?: unknown } };
+  const findButtons = (node: unknown): { label: readonly string[]; onPress?: (from?: unknown) => unknown }[] => {
+    if (!node || typeof node !== "object") return [];
+    if (Array.isArray(node)) return node.flatMap(findButtons);
+    const rec = node as { props?: Record<string, unknown>; places?: Record<string, unknown>; children?: unknown };
+    const out: { label: readonly string[]; onPress?: (from?: unknown) => unknown }[] = [];
+    if (rec.props && Array.isArray(rec.props["label"]) && typeof rec.props["onPress"] === "function") {
+      out.push({ label: rec.props["label"] as readonly string[], onPress: rec.props["onPress"] as (from?: unknown) => unknown });
+    }
+    if (rec.props) {
+      if (rec.props["children"]) out.push(...findButtons(rec.props["children"]));
+      if (rec.props["places"] && typeof rec.props["places"] === "object") {
+        for (const value of Object.values(rec.props["places"] as Record<string, unknown>)) out.push(...findButtons(value));
+      }
+    }
+    if (rec.children) out.push(...findButtons(rec.children));
+    return out;
+  };
+  const staleDiscard = findButtons(drawnOld).find(btn => btn.label[1] === "Throw it away");
+  ok(staleDiscard, "restored subtask row renders Throw it away");
+  b.recordDraft("add:subtasks", "New child", null);
+  await world.run();
+  staleDiscard.onPress?.({ event: click });
+  await world.run();
+  strictEqual(b.drafts.get("add:subtasks")?.text, "New child");
+  strictEqual(a.drafts.get("add:subtasks")?.text, "New child");
+
+  const staleAdd = findButtons(drawnOld).find(btn => btn.label[1] === "Add");
+  ok(staleAdd, "restored subtask row renders Add");
+  await world.finish(Promise.resolve(staleAdd.onPress?.({ event: click })));
+  await world.run();
+  strictEqual(b.drafts.get("add:subtasks")?.text, "New child", "saving stale subtask draft must not clear newer subtask draft from another window");
+
+  await world.finish(here.desk.openNew("task.create", {}));
+  const blank = here.blank(), v1 = blankOf(here, blank), v2 = blankOf(here, blank);
+  v1.recordDraft("estimate", "5", { text: "", revision: "" });
+  await world.run();
+  const seenAtV1 = v1.drafts.get("estimate");
+  ok(seenAtV1);
+  v2.recordDraft("estimate", "9", { text: "", revision: "" });
+  await world.run();
+  v1.drafts.clear("estimate", seenAtV1);
+  await world.run();
+  strictEqual(v2.drafts.get("estimate")?.text, "9");
+  await world.finish(clearItemDrafts(me, blank.key, new Map([["estimate", seenAtV1.revision]])));
+  await world.run();
+  strictEqual(v2.drafts.get("estimate")?.text, "9", "clearItemDrafts skips a blank field draft that moved to a newer revision");
+  await world.finish(blank.drop());
+  await world.run();
+  strictEqual(me.get(drafts, draftId(v2.drafts.keyOf("estimate"))), undefined, "explicit blank drop clears remaining blank drafts");
 });

@@ -144,11 +144,12 @@ export class Blank {
     return !this.#full && fields !== "only here";
   }
   keep(): Promise<unknown> { return this.#keep(false); }
-  async drop(): Promise<void> {
+  async drop(onlySeen = false): Promise<void> {
     this.#dropped = true;
     this.#dirty = false;
+    const expected = onlySeen && this.fields ? this.fields.revisions() : undefined;
     await this.#remove();
-    await clearItemDrafts(this.#ports.stay, this.key);
+    await clearItemDrafts(this.#ports.stay, this.key, expected);
   }
 
   async leave(): Promise<"kept" | "only here" | "empty" | "made"> {
@@ -158,7 +159,7 @@ export class Blank {
     this.#dirty = false;
     if (pending && this.touched) await this.#keep(false);
     await this.#saving;
-    if (!this.touched && this.#kept) await this.drop();
+    if (!this.touched && this.#kept) await this.drop(true);
     this.#end.abort();
     return !this.touched ? "empty" : this.#full || fields === "only here" ? "only here" : this.#kept ? "kept" : "empty";
   }
