@@ -42,6 +42,13 @@ switch (name) {
     break;
   }
   case "hold": sleep(); break;
+  case "session": {
+    const own = spawn(process.execPath, [process.argv[1], "hold"], { detached: true, stdio: "ignore" });
+    own.unref();
+    process.stdout.write(String(own.pid));
+    sleep();
+    break;
+  }
   case "branch":
     process.stdout.write([process.ppid, process.pid, helper("hold").pid].join(",") + "\n");
     sleep();
