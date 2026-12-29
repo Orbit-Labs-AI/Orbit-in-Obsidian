@@ -4,11 +4,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { probes, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask, listTasks } from "../../../src/contracts/task.ts";
 import { outside } from "../../../src/contracts/tool.ts";
 import { contract, give, implement, type Module, type Speaker } from "../../../src/kernel/index.ts";
+import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
+import { programLines } from "../../../src/modules/agent/programs-view.ts";
 import { LINE } from "../alphaino/harbour.ts";
 import { begun, desk, gone, type Desk } from "./program-lab.ts";
 
@@ -117,6 +118,11 @@ test("Pi status containing credentials is rejected without forwarding or recordi
   const profile = await at.about("pi");
   assert.equal(profile.signIn, "out");
   assert.equal(profile.act, "check");
+  const folder = checks(at)[0]![1]!;
+  const rows = programLines({ canRunHere: true, note: null, programs: [profile] }, { folder, profile: selectPi(null, { slot: 1, add: "openai-codex" }) });
+  const current = rows.find(row => row.id === "agent.pi-current");
+  assert.ok(current?.kind === "item" && current.beside?.en.includes(`pi --agent-dir "${folder}" auth login openai-codex`));
+  assert.ok(!JSON.stringify(profile).includes(folder));
   await assert.rejects(at.connect("pi"), { code: "not-connected" });
   assert.equal(checks(at).length, 1);
   const saved: unknown[] = [at.seen(), profile, at.orbit.problems];

@@ -20,8 +20,8 @@ export interface Provider {
 
 const plan = (zh: string, en: string, why: string, says: Words) => ({ name: { zh, en }, why, says });
 const notRegistered = (name: string): Words => ({
-  zh: `Orbit 还没有在 ${name} 登记，暂时不能用订阅登录。可以改用 API 密钥。`,
-  en: `Orbit isn't registered at ${name} yet, so signing in with a subscription isn't possible. An API key works.`,
+  zh: `Orbit 尚未在 ${name} 登记，不能直接用订阅登录。请在电脑的“其他 Agent 程序”中通过 Pi 登录，或改用 API 密钥。`,
+  en: `Orbit isn't registered for direct sign-in at ${name}. On a computer, sign in through Pi under Other agent programs, or use an API key.`,
 });
 
 const bearer = (key: string) => ({ authorization: `Bearer ${key}` });

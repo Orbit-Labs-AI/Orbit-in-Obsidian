@@ -115,8 +115,10 @@ async function checkPiFolder(name: string, vault?: string) {
 
 export async function entry(command: ProcessOpenCommand, vault?: string) {
   const { program, args } = command;
-  if (args.includes("auth") && !isPiCheck(args)) refused();
-  if (args.some(word => /^(?:--credentials|--api-key|print-bearer-token|print-api-key)(?:=|$)/.test(word))) refused();
+  if (/^pi(?:\.exe|\.[cm]?js)?$/i.test(basename(program)) || args.includes("--agent-dir")) {
+    if (args.includes("auth") && !isPiCheck(args)) refused();
+    if (args.some(word => /^(?:--credentials|--api-key|print-bearer-token|print-api-key)(?:=|$)/.test(word))) refused();
+  }
   if (args.includes("--agent-dir")) {
     if (args.lastIndexOf("--agent-dir") !== 0) refused();
     await checkPiFolder(args[1] ?? "", vault);
