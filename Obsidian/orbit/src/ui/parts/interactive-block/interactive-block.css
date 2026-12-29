@@ -93,9 +93,4 @@
     color: var(--orbit-warn);
     font-size: var(--orbit-small);
   }
-
-  .orbit-interactive-block-frozen-note {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-  }
 }
