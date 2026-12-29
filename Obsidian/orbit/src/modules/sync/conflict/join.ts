@@ -91,7 +91,9 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       ? path === taskPage ? taskVersions(original, first, second) : { base: original, ours: first, theirs: second } : null;
     const result = triple ? merge(kind(path), triple) : null;
     const joined = result?.origin === "given" ? result : null;
-    const bytes = joined ? encoder.encode(joined.text) : a.bytes;
+    const byPassage = joined && joined.clashes.length <= conflictLimits.perFile &&
+      joined.clashes.every(clash => [clash.base, clash.ours, clash.theirs, clash.quote].every(fits));
+    const bytes = byPassage ? encoder.encode(joined.text) : a.bytes;
     if (joined && !joined.clashes.length) {
       if (hooks?.apply && !await hooks.apply(hooks.keepTarget ? null : bytes)) return hold;
       return ready(bytes);
@@ -111,10 +113,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       return { by: side.by, sum: side.sum, words: !binary && text !== null && fits(text) ? text : null, copy };
     }
     const planned: { at: unknown; make: (id: FileKey | null) => ConflictIssue }[] = [];
-    let whole = !joined;
-    if (joined) for (const clash of joined.clashes) {
-      if (planned.length === conflictLimits.perFile - 1 && joined.clashes.length > conflictLimits.perFile ||
-          ![clash.base, clash.ours, clash.theirs, clash.quote].every(fits)) { whole = true; break; }
+    if (byPassage) for (const clash of joined.clashes) {
       const { reason, quote, prefix, suffix, line, from, to, pointer, repeat } = clash;
       const anchor = { reason, quote, prefix, suffix, line, from, to, ...(pointer && { pointer }),
         ...(repeat && { repeat: { index: repeat[0], count: repeat[1] } }) };
@@ -125,7 +124,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       });
     }
     let wholeData: Omit<ConflictIssue, "file"> | undefined;
-    if (whole) {
+    if (!byPassage) {
       const copy = binary || !!joined || !!b.bytes || !base || !!hooks?.keepTarget || ![first, second, original].every(text => text === null || fits(text));
       const reason = !b.bytes ? "deletion" : !base ? "missing" : result?.origin === "unrelated" ? "unrelated" : "unsafe";
       const anchor = !copy && first !== null ? { reason, quote: first, prefix: "", suffix: "", from: 0, to: first.length, line: 0 } as const : null;

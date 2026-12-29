@@ -32,14 +32,12 @@ interface ReducedState {
   readonly status: "none" | "single" | "conflict";
   readonly entry?: PreparedBallotEvent | undefined;
   readonly heads?: readonly PreparedBallotEvent[] | undefined;
-  readonly atMs: number;
 }
 
 export function prepareBallots(decisionId: string, ballots: readonly BallotEvent[]): PreparedBallots {
   if (ballots.length === 0) return { buckets: [] };
   const byVoter = new Map<string, VoterBucket>();
-  for (let i = 0; i < ballots.length; i++) {
-    const ev = ballots[i]!;
+  for (const ev of ballots) {
     if (ev.decisionId !== decisionId || ev.by?.person !== ev.voter) continue;
     let bucket = byVoter.get(ev.voter);
     if (!bucket) {
@@ -91,91 +89,42 @@ function latestEntry(list: readonly PreparedBallotEvent[]): PreparedBallotEvent 
   return best;
 }
 
+const none: ReducedState = { status: "none" };
+
 function reduceHeads(subset: readonly PreparedBallotEvent[]): ReducedState {
-  if (subset.length === 0) return { status: "none", atMs: NaN };
-  if (subset.length === 1) {
-    const only = subset[0]!;
-    return { status: "single", entry: only, atMs: only.atMs };
-  }
-  const parentIds = new Set<string>();
-  for (let i = 0; i < subset.length; i++) {
-    const parents = subset[i]!.event.parents;
-    if (!parents) continue;
-    for (let p = 0; p < parents.length; p++) parentIds.add(parents[p]!);
-  }
-  const heads: PreparedBallotEvent[] = [];
-  for (let i = 0; i < subset.length; i++) {
-    const item = subset[i]!;
-    if (!parentIds.has(item.event.id)) heads.push(item);
-  }
-  if (heads.length === 0) {
-    const fallback = latestEntry(subset);
-    return { status: "single", entry: fallback, atMs: fallback.atMs };
-  }
-  const first = heads[0]!;
-  let conflicted = false;
-  let best = first;
-  for (let i = 1; i < heads.length; i++) {
-    const h = heads[i]!;
-    if (!samePreparedAnswer(first, h)) conflicted = true;
-    if (compareMoments(h.atMs, best.atMs, h.event.id, best.event.id) > 0) best = h;
-  }
-  if (conflicted) return { status: "conflict", entry: best, heads, atMs: best.atMs };
-  return { status: "single", entry: best, heads, atMs: best.atMs };
+  if (!subset.length) return none;
+  if (subset.length === 1) return { status: "single", entry: subset[0] };
+  const parents = new Set<string>();
+  for (const { event } of subset) for (const id of event.parents ?? []) parents.add(id);
+  const heads = subset.filter(item => !parents.has(item.event.id));
+  if (!heads.length) return { status: "single", entry: latestEntry(subset) };
+  const conflict = heads.some(head => !samePreparedAnswer(heads[0]!, head));
+  return { status: conflict ? "conflict" : "single", entry: latestEntry(heads), heads };
 }
 
 function reduceAsOf(events: readonly PreparedBallotEvent[], cutoffMs: number | null): { timely: ReducedState; latest: ReducedState } {
-  if (events.length === 0) {
-    const none: ReducedState = { status: "none", atMs: NaN };
-    return { timely: none, latest: none };
-  }
-  if (events.length === 1) {
-    const only = events[0]!;
-    const single: ReducedState = { status: "single", entry: only, atMs: only.atMs };
-    if (cutoffMs === null || (Number.isFinite(only.atMs) && only.atMs <= cutoffMs)) {
-      return { timely: single, latest: single };
-    }
-    return { timely: { status: "none", atMs: NaN }, latest: single };
-  }
-
   const latest = reduceHeads(events);
   if (cutoffMs === null) return { timely: latest, latest };
-
-  const inTime: PreparedBallotEvent[] = [];
-  for (let i = 0; i < events.length; i++) {
-    const item = events[i]!;
-    if (Number.isFinite(item.atMs) && item.atMs <= cutoffMs) inTime.push(item);
-  }
-  if (inTime.length === 0) return { timely: { status: "none", atMs: NaN }, latest };
-  if (inTime.length === events.length) return { timely: latest, latest };
-
-  const byId = new Map<string, PreparedBallotEvent>();
-  for (let i = 0; i < events.length; i++) byId.set(events[i]!.event.id, events[i]!);
-
-  const keptSet = new Set<PreparedBallotEvent>();
-  const stack: PreparedBallotEvent[] = [];
-  for (let i = 0; i < inTime.length; i++) {
-    const item = inTime[i]!;
-    if (!keptSet.has(item)) {
-      keptSet.add(item);
-      stack.push(item);
-    }
-  }
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    const parents = cur.event.parents;
-    if (!parents) continue;
-    for (let p = 0; p < parents.length; p++) {
-      const parent = byId.get(parents[p]!);
-      if (parent && !keptSet.has(parent)) {
-        keptSet.add(parent);
+  const timely = (item: PreparedBallotEvent) => Number.isFinite(item.atMs) && item.atMs <= cutoffMs;
+  if (events.every(timely)) return { timely: latest, latest };
+  const kept = new Set(events.filter(timely));
+  if (!kept.size) return { timely: none, latest };
+  const byId = new Map(events.map(item => [item.event.id, item]));
+  const stack = [...kept];
+  while (stack.length) {
+    for (const id of stack.pop()!.event.parents ?? []) {
+      const parent = byId.get(id);
+      if (parent && !kept.has(parent)) {
+        kept.add(parent);
         stack.push(parent);
       }
     }
   }
-  if (keptSet.size === events.length) return { timely: latest, latest };
-  const kept = [...keptSet];
-  return { timely: reduceHeads(kept), latest };
+  return { timely: kept.size === events.length ? latest : reduceHeads([...kept]), latest };
+}
+
+function cast(state: ReducedState) {
+  return state.status === "single" && state.entry && isCastableShape(state.entry) ? state.entry : null;
 }
 
 function normalizeOtherText(raw: string): string {
@@ -235,16 +184,12 @@ function voidReasonOf(
   return null;
 }
 
+function answerOf({ event: { choices, at, wordingId }, otherText }: PreparedBallotEvent) {
+  return { choices, otherText, at, ...(wordingId !== undefined && { wordingId }) };
+}
+
 function toVoidBallot(voter: string, item: PreparedBallotEvent, reason: VoidReason, late?: LateBallotChange): VoidBallot {
-  return {
-    voter,
-    choices: item.event.choices,
-    otherText: item.otherText,
-    at: item.event.at,
-    ...(item.event.wordingId !== undefined ? { wordingId: item.event.wordingId } : {}),
-    reason,
-    ...(late ? { late } : {}),
-  };
+  return { voter, ...answerOf(item), reason, ...(late && { late }) };
 }
 
 export function countVotersAt(
@@ -258,13 +203,12 @@ export function countVotersAt(
   const allowedSet = options.length > 8 ? new Set(options.map(o => o.id)) : null;
   let voters = 0;
 
-  for (let i = 0; i < prepared.buckets.length; i++) {
-    const bucket = prepared.buckets[i]!;
+  for (const bucket of prepared.buckets) {
     if (bucket.human.length === 0) continue;
     if (eligibleSet && !eligibleSet.has(bucket.voter)) continue;
     const { timely } = reduceAsOf(bucket.human, cutoffMs);
-    if (timely.status !== "single" || !timely.entry || !isCastableShape(timely.entry)) continue;
-    if (voidReasonOf(bucket.voter, timely.entry.event, wording, eligibleSet, allowedSet) === null) voters++;
+    const entry = cast(timely);
+    if (entry && !voidReasonOf(bucket.voter, entry.event, wording, eligibleSet, allowedSet)) voters++;
   }
   return voters;
 }
@@ -313,8 +257,7 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
   let voters = 0;
   let excluded = 0;
 
-  for (let i = 0; i < prepared.buckets.length; i++) {
-    const bucket = prepared.buckets[i]!;
+  for (const bucket of prepared.buckets) {
     if (bucket.human.length === 0) {
       if (bucket.agent && bucket.agent.length > 0) {
         excluded++;
@@ -324,8 +267,7 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
     }
 
     const { timely, latest } = reduceAsOf(bucket.human, cutoffMs);
-    const timelyCast = timely.status === "single" && timely.entry && isCastableShape(timely.entry) ? timely.entry : null;
-    const latestCast = latest.status === "single" && latest.entry && isCastableShape(latest.entry) ? latest.entry : null;
+    const timelyCast = cast(timely), latestCast = cast(latest);
 
     if (timelyCast) {
       let late: LateBallotChange | undefined;
@@ -338,13 +280,7 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
           conflicted: true,
         };
       } else if (latest.status === "single" && latest.entry && !samePreparedAnswer(timelyCast, latest.entry)) {
-        late = {
-          choices: latest.entry.event.choices,
-          otherText: latest.entry.otherText,
-          withdrawn: latest.entry.withdrawn,
-          at: latest.entry.event.at,
-          ...(latest.entry.event.wordingId !== undefined ? { wordingId: latest.entry.event.wordingId } : {}),
-        };
+        late = { ...answerOf(latest.entry), withdrawn: latest.entry.withdrawn };
       }
 
       const reason = voidReasonOf(bucket.voter, timelyCast.event, wording, eligibleSet, allowedOptions);
@@ -370,10 +306,7 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
 
       ballotsOut.push({
         voter: bucket.voter,
-        choices: timelyCast.event.choices,
-        otherText: timelyCast.otherText,
-        at: timelyCast.event.at,
-        ...(timelyCast.event.wordingId !== undefined ? { wordingId: timelyCast.event.wordingId } : {}),
+        ...answerOf(timelyCast),
         preEdit,
         ...(late ? { late } : {}),
       });
@@ -424,20 +357,10 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
   if (held > 0) {
     incomplete = true;
   } else if (wState.mode === "single" && !empty && !belowQuorum) {
-    const order: string[] = [];
-    for (let i = 0; i < wState.options.length; i++) order.push(wState.options[i]!.id);
+    const order = options.map(option => option.id);
     if (wState.allowOther) order.push("other");
-
-    let top = -1;
-    for (let i = 0; i < order.length; i++) {
-      const c = counts[order[i]!] ?? 0;
-      if (c > top) top = c;
-    }
-    const leaders: string[] = [];
-    for (let i = 0; i < order.length; i++) {
-      const id = order[i]!;
-      if ((counts[id] ?? 0) === top) leaders.push(id);
-    }
+    const top = order.reduce((best, id) => Math.max(best, counts[id] ?? 0), -1);
+    const leaders = order.filter(id => (counts[id] ?? 0) === top);
 
     let otherAnswers: Set<string> | null = null;
     if (leaders.includes("other")) {

@@ -85,7 +85,7 @@ const folderRefusals = {
 export const setPeople = operation({
   ...authority("people"), feature: "project.people", does: "write", when: { workspace: "team" },
   name: { zh: "设置项目负责人与成员", en: "Set lead and members of a project" },
-  what: { zh: "说明找谁商量、谁在做；不给任何人权限。", en: "Says whom to ask and who works on it; gives nobody a right." },
+  what: { zh: "只有项目负责人和维护者可以更换负责人或调整成员。列为项目成员不会获得管理权限。没有负责人时，团队中的任何人都可编辑、归档或取消归档项目，但只有维护者可以指定负责人、调整成员、删除项目或从回收站恢复项目。", en: "Only the lead and maintainers can change the lead or members. Listing someone as a member gives no management rights. Without a lead, any team member can edit, archive or unarchive the project, but only maintainers can assign a lead, change members, delete the project or restore it from the trash." },
   input: shape({ project: which, set: patch(projects, ["lead", "members"], { zh: "只写要改的", en: "Only what changes" }) }),
   output: written,
   writes: [writes(projects, { fields: ["lead", "members"] })],
@@ -185,7 +185,7 @@ export const connectProject = operation({
 export const createProject = operation({
   ...authority("create"), feature: "project.record", does: "write",
   name: { zh: "创建项目", en: "Create a project" },
-  what: { zh: "新建项目，不自动合并同名项目；所有更改均可撤销。团队空间中将使用者设为项目负责人，不授予额外权限。团队中仅维护者可绑定文件夹或仓库，智能体须先征得确认。", en: "Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights. Only maintainers can bind folders or repositories in a team. Agents must ask first." },
+  what: { zh: "新建项目，不合并同名项目。更改可撤销。在团队中，你会成为项目负责人。负责人和维护者可以编辑、归档、取消归档、删除或恢复项目，也可以更换负责人和调整成员。移交后，创建人仍可编辑、归档或取消归档。团队中只有维护者能关联文件夹或 Git 仓库，智能体关联前须征得确认。", en: "Creates a project without merging it with another of the same name. You can undo the changes. In a team, you become the lead. The lead and maintainers can edit, archive, unarchive, delete or restore the project and change its lead and members. The creator can still edit, archive or unarchive it after handing it over. Only maintainers can link folders or repositories in a team. Agents must ask before linking either." },
   input: shape({
     name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files), repositories: maybe(projects.fields.repositories), folders: maybe(list(folder, projectLimits.folders)),
     again: maybe(flag({ zh: "这是某个项目以前的名称；仍要新建", en: "It is a former name of a project; make a new one all the same" })),

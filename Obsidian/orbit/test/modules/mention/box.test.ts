@@ -619,3 +619,18 @@ test("guards on turnStanding, sendFrom, field.busy and box.again reject invalid 
   assert.deepEqual(await raced.bench.soon(raced.box.again(source, here, new raced.win.Event("click"))), whyNot("changed"));
   assert.equal(raced.bench.program.runs.length, 1);
 });
+test("a comment that can't be saved says what failed instead of blaming the agent", { tags: ["mention.ask"] }, async t => {
+  const { bench, me, asker } = await chatBox(t, here);
+  const unconfirmed = "Orbit could not confirm the save. Existing records are still on disk.";
+  const direct = sendFrom(me, {
+    source: () => commentOf("c1"), about: () => [], otherwise: () => null,
+    write: async () => { throw new Error(unconfirmed); },
+  }, {
+    asker, fileOf: async () => "file:boats", now: () => bench.world.now, signal: me.signal,
+    press: () => ({ press: undefined, terms: asker.terms() }),
+  });
+  assert.deepEqual(
+    await bench.soon(direct("A plain comment", { key: "save-fails", picks: [], lapsed: [], action: "send", base: undefined, question: "none" })),
+    { failed: me.say({ zh: unconfirmed, en: unconfirmed }) },
+  );
+});

@@ -11,7 +11,7 @@ import { receiveRequest, requests, stopRequest } from "../../../src/contracts/ag
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
 import { triggers, type TriggerCode } from "../../../src/contracts/editor.ts";
-import { unlinkRecords, updateAgent } from "../../../src/contracts/identity.ts";
+import { removeDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, digestOf, sendings, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { verify } from "../../../src/modules/delivery/proof.ts";
@@ -206,7 +206,7 @@ test("a stop must name Alice’s device and stands even if the request comes lat
   assert.equal((await alice.state(request)).events.at(-1)?.why, "stopped");
 });
 
-for (const withdrawal of ["rule", "trust", "stop"]) test(withdrawal + " withdrawn while running blocks the answer, even if Bob had no start receipt", { tags: ["agent.stop", "agent.rules", "delivery.proof"] }, async t => {
+for (const withdrawal of ["rule", "removal", "stop"]) test(withdrawal + " withdrawn while running blocks the answer, even if Bob had no start receipt", { tags: ["agent.stop", "agent.rules", "delivery.proof"] }, async t => {
   const { alice, bob } = await pair(t);
   await alice.permit(bob);
   alice.program.work = () => new Promise(() => {});
@@ -218,7 +218,7 @@ for (const withdrawal of ["rule", "trust", "stop"]) test(withdrawal + " withdraw
     await bob.press(stop, { request, to: alice.address });
     await alice.copy(bob);
   } else if (withdrawal === "rule") await alice.permit(bob, false);
-  else await alice.press(unlinkRecords, { source: bob.address.key });
+  else await alice.press(removeDevice, { key: bob.address.key });
   assert.equal(handoff.signal.aborted, true);
   await assert.rejects(handoff.publish(async () => { throw new Error("must not publish"); }), error => ["rule", "over"].includes((error as Error & { code: string }).code));
   assert.equal(alice.orbit.me.get(comments, commentOf(request + "/reply")), undefined);
@@ -270,7 +270,7 @@ test("a phone and its owner's computer have different local IDs but name one ano
   assert.equal((await phone.state(input.ask.request)).state, "answered");
 });
 
-for (const withdrawal of ["rule", "trust"]) test(withdrawal + " withdrawn after arrival while the model terms are still being read prevents a start", { tags: ["agent.rules", "delivery.proof"] }, async t => {
+for (const withdrawal of ["rule", "removal"]) test(withdrawal + " withdrawn after arrival while the model terms are still being read prevents a start", { tags: ["agent.rules", "delivery.proof"] }, async t => {
   const { alice, bob } = await pair(t);
   await alice.permit(bob);
   const { request } = await bob.send(alice);
@@ -279,7 +279,7 @@ for (const withdrawal of ["rule", "trust"]) test(withdrawal + " withdrawn after 
   const incoming = alice.copy(bob);
   await read.promise;
   if (withdrawal === "rule") await alice.orbit.me.call(allow, { key: bob.address.key, agent, allow: false }, { press: alice.orbit.press() });
-  else await alice.orbit.me.call(unlinkRecords, { source: bob.address.key }, { press: alice.orbit.press() });
+  else await alice.orbit.me.call(removeDevice, { key: bob.address.key }, { press: alice.orbit.press() });
   release.resolve();
   await incoming;
   assert.equal(alice.program.runs.length, 0);

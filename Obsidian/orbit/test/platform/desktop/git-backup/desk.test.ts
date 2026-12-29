@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { GitChoice, Recording } from "../../../../src/contracts/git-backup.ts";
@@ -41,7 +41,7 @@ async function device(t: TestContext) {
   };
   const edit = async (text: string) => { await writeFile(join(root, "Plan.md"), text); carrier.touched("Plan.md"); };
   const there = (...args: string[]) => at(server, ...args);
-  return { root, carrier, local, desk, states, use, pass, settled, edit, there, road,
+  return { at, root, carrier, local, desk, states, use, pass, settled, edit, there, road,
     cost: () => ({ opens, checks }), now: () => desk.now(t.signal) };
 }
 
@@ -97,6 +97,29 @@ test("the existing edit window, hold and reconnect drive backup without announci
   await pass(1);
   assert.equal(await settled(), "settled");
   assert.equal(await there("show", "orbit/history:Plan.md"), "offline");
+});
+
+test("a later edit backs up the note touched before an unfinished merge stopped the last round", { tags: ["git.live-backup", "git.safe-stops"] }, async t => {
+  const { at, root, carrier, desk, use, pass, now, settled, there } = await device(t);
+  use(backup);
+  assert.equal((await now()).phase, "settled");
+
+  const merge = join(root, ".git", "MERGE_HEAD");
+  await writeFile(merge, await at(root, "rev-parse", "HEAD") + "\n");
+  await writeFile(join(root, "NoteA.md"), "must be backed up\n");
+  carrier.touched("NoteA.md");
+  await pass(3_000);
+  assert.equal(await settled(), "stopped");
+  assert.equal(desk.status().cause, "unfinished");
+
+  await rm(merge);
+  await writeFile(join(root, "NoteB.md"), "later note\n");
+  carrier.touched("NoteB.md");
+  await pass(3_000);
+  assert.equal(await settled(), "settled");
+  assert.equal(desk.status().waiting, 0);
+  assert.equal(await there("show", "orbit/history:NoteB.md"), "later note");
+  assert.equal(await there("show", "orbit/history:NoteA.md"), "must be backed up");
 });
 
 test("a mode switch cancels a journaled send and waits for the old owner to release the worktree", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {

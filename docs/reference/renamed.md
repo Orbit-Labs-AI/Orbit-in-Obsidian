@@ -171,7 +171,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-split-explorer/setting/splitOff` | Setting | [`split.layout`](split.md) | — |
 | `personal/orbit-tweet-card/command/refresh-cards` | Command | [`card.refresh`](card.md) | — |
 | `personal/orbit-tweet-card/command/switch-card-link` | Command | [`card.toggle`](card.md) | — |
-| `personal/orbit-tweet-card/command/toggle-offline` | Command | Retired | Settings, Writing and export, This device goes online to load link cards. |
+| `personal/orbit-tweet-card/command/toggle-offline` | Command | [`card.set-online`](card.md) | — |
+| `personal/orbit-tweet-card/operation/cards.refresh` | Operation | [`card.refresh`](card.md) | — |
+| `personal/orbit-tweet-card/operation/cards.resize` | Operation | [`card.update`](card.md) | — |
+| `personal/orbit-tweet-card/operation/cards.switch` | Operation | [`card.update`](card.md) | — |
+| `personal/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | Record | [`card.cache`](card.md) | — |
 | `personal/orbit-tweet-card/setting/offline` | Setting | [`card.fetch-online`](card.md) | — |
 | `team/orbit-board/command/new-task` | Command | [`task.new`](task.md) | — |
 | `team/orbit-board/command/open-board` | Command | [`board.open`](board.md) | — |
@@ -413,10 +417,15 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/setting/letObsidianGit` | Setting | [`git.runner`](git.md) | — |
 | `team/orbit-sync/setting/protection.privateFolder` | Setting | [`guard.private-folder`](guard.md) | — |
 | `team/orbit-sync/setting/remoteHeadProbe` | Setting | [`git.ask-github-first`](git.md) | — |
-| `team/orbit-tweet-card/command/line-card-menu` | Command | Retired | Right-click the card or press the menu key. |
+| `team/orbit-tweet-card/command/line-card-menu` | Command | [`card.open-menu`](card.md) | — |
 | `team/orbit-tweet-card/command/refresh-cards` | Command | [`card.refresh`](card.md) | — |
 | `team/orbit-tweet-card/command/toggle-line-card` | Command | [`card.toggle`](card.md) | — |
+| `team/orbit-tweet-card/operation/cards.refresh` | Operation | [`card.refresh`](card.md) | — |
+| `team/orbit-tweet-card/operation/cards.resize` | Operation | [`card.update`](card.md) | — |
+| `team/orbit-tweet-card/operation/cards.switch` | Operation | [`card.update`](card.md) | — |
+| `team/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | Record | [`card.cache`](card.md) | — |
 | `team/orbit-tweet-card/setting/align` | Setting | [`card.align`](card.md) | — |
+| `team/orbit-tweet-card/setting/blurSensitive` | Setting | [`card.x-cover-sensitive`](card.md) | — |
 | `team/orbit-tweet-card/setting/cacheSize` | Setting | [`card.cache-limit`](card.md) | — |
 | `team/orbit-tweet-card/setting/dateStyle` | Setting | [`card.date-format`](card.md) | — |
 | `team/orbit-tweet-card/setting/density` | Setting | [`card.density`](card.md) | — |
@@ -426,18 +435,19 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-tweet-card/setting/namedLinks` | Setting | [`card.named-links`](card.md) | — |
 | `team/orbit-tweet-card/setting/offline` | Setting | [`card.fetch-online`](card.md) | — |
 | `team/orbit-tweet-card/setting/pasteLinks` | Setting | [`card.paste-as-card`](card.md) | — |
-| `team/orbit-tweet-card/setting/playInline` | Setting | [`card.x-show-media`](card.md) | — |
+| `team/orbit-tweet-card/setting/playInline` | Setting | [`card.x-play-here`](card.md) | — |
 | `team/orbit-tweet-card/setting/readingView` | Setting | [`card.show-in`](card.md) | — |
 | `team/orbit-tweet-card/setting/refreshHours` | Setting | [`card.refresh-hours`](card.md) | — |
 | `team/orbit-tweet-card/setting/scheme` | Setting | [`card.color-scheme`](card.md) | — |
-| `team/orbit-tweet-card/setting/showMedia` | Setting | [`card.x-show-media`](card.md) | — |
-| `team/orbit-tweet-card/setting/showMetrics` | Setting | [`card.x-show-details`](card.md) | — |
-| `team/orbit-tweet-card/setting/showNotes` | Setting | [`card.x-show-details`](card.md) | — |
-| `team/orbit-tweet-card/setting/showPreviews` | Setting | [`card.x-show-media`](card.md) | — |
-| `team/orbit-tweet-card/setting/showQuotes` | Setting | [`card.x-show-media`](card.md) | — |
-| `team/orbit-tweet-card/setting/showReplyTo` | Setting | [`card.x-show-details`](card.md) | — |
+| `team/orbit-tweet-card/setting/showMedia` | Setting | [`card.x-media`](card.md) | — |
+| `team/orbit-tweet-card/setting/showMetrics` | Setting | [`card.x-counts`](card.md) | — |
+| `team/orbit-tweet-card/setting/showNotes` | Setting | [`card.x-community-notes`](card.md) | — |
+| `team/orbit-tweet-card/setting/showPreviews` | Setting | [`card.x-previews`](card.md) | — |
+| `team/orbit-tweet-card/setting/showQuotes` | Setting | [`card.x-quotes`](card.md) | — |
+| `team/orbit-tweet-card/setting/showReplyTo` | Setting | [`card.x-reply-to`](card.md) | — |
 | `team/orbit-tweet-card/setting/skipArchive` | Setting | [`card.show-in-archive`](card.md) | — |
 | `team/orbit-tweet-card/setting/width` | Setting | [`card.width`](card.md) | — |
+| `team/orbit-tweet-card/view/settings:orbit-tweet-card` | settings | [`card.kept`](card.md) | — |
 
 ## Retired settings
 
@@ -531,12 +541,35 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team | `orbit-sync` | `sync.json:plugins.*.policy` | Merged into `config.team-policy` |
 | Team | `orbit-sync` | `sync.json:startup` | Stored as record |
 | Team | `orbit-sync` | `upstream` | Stored as state |
-| Team | `orbit-tweet-card` | `blurSensitive` | Decided by Orbit |
 
 ## Feature mappings
 
 | Previous origin | Now |
 | --- | --- |
+| `content/card.agent` | [`card.agent`](card.md) |
+| `content/card.cache` | [`card.cache`](card.md) |
+| `content/card.diagnostics` | [`card.diagnostics`](card.md) |
+| `content/card.github` | [`card.github`](card.md) |
+| `content/card.github-private` | [`card.github-private`](card.md) |
+| `content/card.language` | [`card.language`](card.md) |
+| `content/card.link-rule` | [`card.link-rule`](card.md) |
+| `content/card.load-policy` | [`card.load-policy`](card.md) |
+| `content/card.look` | [`card.look`](card.md) |
+| `content/card.menu` | [`card.menu`](card.md) |
+| `content/card.offline` | [`card.offline`](card.md) |
+| `content/card.paste` | [`card.paste`](card.md) |
+| `content/card.refresh` | [`card.refresh`](card.md) |
+| `content/card.refused-reason` | [`card.refused-reason`](card.md) |
+| `content/card.respect-rules` | [`card.respect-rules`](card.md) |
+| `content/card.safe-fetch` | [`card.safe-fetch`](card.md) |
+| `content/card.show` | [`card.show`](card.md) |
+| `content/card.skip-archive` | [`card.skip-archive`](card.md) |
+| `content/card.team-settings` | [`card.team-settings`](card.md) |
+| `content/card.web` | [`card.web`](card.md) |
+| `content/card.width` | [`card.width`](card.md) |
+| `content/card.x-article` | [`card.x-article`](card.md) |
+| `content/card.x-fetch` | [`card.x-fetch`](card.md) |
+| `content/card.x-post` | [`card.x-post`](card.md) |
 | `content/component.choice-block` | [`component.decision-block`](component.md) |
 | `content/component.vote-block` | [`component.decision-block`](component.md) |
 | `content/diagram.buttons` | [`diagram.buttons`](diagram.md) |
@@ -1049,6 +1082,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/board.bridge-layout` | [`graph.positions`](graph.md) |
 | `kernel/calendar.bridge-ack` | [`calendar.acknowledge`](calendar.md) |
 | `kernel/calendar.bridge-reminders` | [`calendar.reminders`](calendar.md) |
+| `kernel/card.bridge-control` | [`card.agent`](card.md) |
 | `kernel/comment.bridge-attributed` | [`comment.agent-write`](comment.md) |
 | `kernel/comment.bridge-reactions` | [`comment.react`](comment.md) |
 | `kernel/comment.bridge-receipt` | [`comment.send-once`](comment.md) |
@@ -1200,11 +1234,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/ui.owner-overlays` | [`ui.owner-overlays`](ui.md) |
 | `kernel/ui.window-styles` | [`ui.window-styles`](ui.md) |
 | `settings/board.commands-and-menus` | [`board.open`](board.md) |
+| `settings/card.commands-and-menus` | [`card.menu`](card.md) |
 | `settings/comment.commands-hotkeys-menus` | [`comment.write`](comment.md) |
 | `settings/config.appearance-keep` | [`config.own-appearance`](config.md) |
 | `settings/config.board-project-root` | [`config.project-root`](config.md) |
 | `settings/config.board-scan-scope` | [`document.scan-scope`](document.md) |
 | `settings/config.board-team-defaults` | [`board.shared-views`](board.md) |
+| `settings/config.cards-settings` | [`card.look`](card.md) |
 | `settings/config.comments-settings` | [`comment.margin`](comment.md) |
 | `settings/config.corrupt-settings-guard` | [`config.corrupt-guard`](config.md) |
 | `settings/config.diagrams-settings` | [`diagram.settings`](diagram.md) |
