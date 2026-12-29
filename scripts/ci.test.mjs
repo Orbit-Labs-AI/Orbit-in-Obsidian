@@ -14,6 +14,7 @@ import {
   plan
 } from "./ci-plan.mjs";
 import {
+  checkLineEndings,
   discoverPackageTests,
   packageGroupArgs,
   packageTestArgs,
@@ -21,6 +22,7 @@ import {
   reproduce,
   verify
 } from "./ci.mjs";
+import { stageNextPackage } from "./stage-next-package.mjs";
 
 const old = [
   "kit/tools/test/run-suites.mjs", "kit/tools/test/startup-budget.test.mjs",
@@ -312,12 +314,68 @@ test("four test groups partition every file discovered by Obsidian/orbit/scripts
   assert.equal(packageGroupArgs("ui", ["test/kernel/a.test.ts"]), null);
 });
 
-test("parseCli supports default, fast, changed, group:<name>, and CI_TEST_GROUP and rejects invalid flags", () => {
+test("windowsChecks automatically triggers on platform, installer, scripts, and EOL/workflow changes only", () => {
+  const repo = [
+    ...old,
+    "package.json",
+    ".gitattributes",
+    ".github/workflows/verify.yml",
+    ".github/workflows/next-daily.yml",
+    ".github/workflows/next-package.yml",
+    ".github/labels.json",
+    "Obsidian/install.sh",
+    "Obsidian/installer/install.ps1",
+    "Obsidian/installer/package-release.mjs",
+    "Obsidian/orbit-collab-core/test/run-suites.mjs",
+    "Obsidian/orbit-collab-core/test/startup-budget.test.mjs",
+    "Obsidian/orbit-collab-core/test/installer-one-step.test.mjs",
+    "Obsidian/orbit/tsconfig.json",
+    "Obsidian/orbit/src/platform/desktop/disk.ts",
+    "Obsidian/orbit/src/platform/README.md",
+    "Obsidian/orbit/test/platform/desktop/disk.test.ts",
+    "Obsidian/orbit/src/ui/button.ts",
+    "Obsidian/orbit/src/modules/board/view.ts",
+    "Obsidian/orbit/src/kernel/store.ts",
+    "Obsidian/orbit/test/ui/page.test.ts"
+  ];
+  for (const file of [
+    "Obsidian/orbit/src/platform/desktop/disk.ts",
+    "Obsidian/orbit/test/platform/desktop/disk.test.ts",
+    "Obsidian/installer/install.ps1",
+    "Obsidian/installer/package-release.mjs",
+    "Obsidian/install.sh",
+    "scripts/ci.mjs",
+    "scripts/stage-next-package.mjs",
+    ".gitattributes",
+    ".github/workflows/verify.yml",
+    ".github/workflows/next-daily.yml"
+  ]) {
+    assert.equal(plan(repo, [file]).windowsChecks, true, `expected windowsChecks for ${file}`);
+  }
+  for (const file of [
+    "README.md",
+    "docs/releases.md",
+    "Obsidian/orbit/src/platform/README.md",
+    "Obsidian/orbit/src/ui/button.ts",
+    "Obsidian/orbit/src/modules/board/view.ts",
+    "Obsidian/orbit/src/kernel/store.ts",
+    "Obsidian/orbit/test/ui/page.test.ts",
+    ".github/labels.json",
+    ".github/workflows/next-package.yml"
+  ]) {
+    assert.equal(plan(repo, [file]).windowsChecks, false, `expected no windowsChecks for ${file}`);
+  }
+  assert.equal(plan(old, ["scripts/ci.mjs"]).windowsChecks, false);
+});
+
+test("parseCli supports default, fast, changed, windows, daily, group:<name>, and CI_TEST_GROUP and rejects invalid flags", () => {
   assert.deepEqual(parseCli([], {}), { ref: "origin/next", phase: "all", group: null });
   assert.deepEqual(parseCli(["HEAD~1"], { PR_BASE: "base1" }), { ref: "HEAD~1", phase: "all", group: null });
   assert.deepEqual(parseCli([], { PR_BASE: "base1" }), { ref: "base1", phase: "all", group: null });
   assert.deepEqual(parseCli(["--phase", "fast", "next"], {}), { ref: "next", phase: "fast", group: null });
   assert.deepEqual(parseCli(["--phase=changed"], { PR_BASE: "base1" }), { ref: "base1", phase: "changed", group: null });
+  assert.deepEqual(parseCli(["--phase", "windows"], { PR_BASE: "base1" }), { ref: "base1", phase: "windows", group: null });
+  assert.deepEqual(parseCli(["--phase", "daily"], {}), { ref: "origin/next", phase: "daily", group: null });
   assert.deepEqual(parseCli(["--phase", "group:kernel"], {}), { ref: "origin/next", phase: "group", group: "kernel" });
   assert.deepEqual(parseCli(["--phase", "group"], { CI_TEST_GROUP: "rest" }), { ref: "origin/next", phase: "group", group: "rest" });
   assert.throws(() => parseCli(["--phase", "unknown"], {}), /Unknown phase/);
@@ -336,15 +394,18 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "Obsidian/orbit/tsconfig.json",
     "Obsidian/orbit/registry/words.jsonl",
     "Obsidian/orbit/src/main.ts",
+    "Obsidian/orbit/src/platform/desktop/disk.ts",
     "Obsidian/orbit/test/kernel/a.test.ts",
     "Obsidian/orbit/test/modules/b.test.ts",
     "Obsidian/orbit/test/ui/c.test.ts",
+    "Obsidian/orbit/test/platform/desktop/disk.test.ts",
     "Obsidian/orbit/test/registry/repo.test.ts"
   ];
   const samplePackageTests = [
     "test/kernel/a.test.ts",
     "test/modules/b.test.ts",
     "test/ui/c.test.ts",
+    "test/platform/desktop/disk.test.ts",
     "test/registry/repo.test.ts"
   ];
   const manifestText = JSON.stringify({ name: "@orbit-labs-ai/orbit-in-obsidian", license: "MIT" });
@@ -373,6 +434,10 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       checkTitle: title => steps.push(`checkTitle:${title}`),
       checkRange: (base, head) => steps.push(`checkRange:${base}..${head}`),
       checkLicenses: manifests => steps.push(`checkLicenses:${manifests.map(([name]) => name).join(",")}`),
+      checkLineEndings: () => {
+        steps.push("checkLineEndings");
+        return { total: repoFiles.length, lf: repoFiles.length, crlf: 0, none: 0 };
+      },
       run: (program, ...args) => steps.push(`run:${program} ${args.join(" ")}`),
       npm: (...args) => steps.push(`npm:${args.join(" ")}`),
       reproduce: build => {
@@ -428,7 +493,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run test:changed -- --base base123",
         "npm:test -- test/registry/"
       ],
-      outputs: ["full_tests=false"]
+      outputs: ["full_tests=false", "windows_checks=false"]
     }
   );
 
@@ -454,7 +519,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:test -- test/kernel/a.test.ts",
       "npm:test -- test/modules/b.test.ts",
       "npm:test -- test/ui/c.test.ts",
-      "npm:test -- test/registry/repo.test.ts",
+      "npm:test -- test/platform/desktop/disk.test.ts test/registry/repo.test.ts",
       "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
     ]
   );
@@ -485,7 +550,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:budgets",
         "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
       ],
-      outputs: ["full_tests=true"]
+      outputs: ["full_tests=true", "windows_checks=true"]
     }
   );
 
@@ -493,7 +558,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     runRecorded([], { phase: "group", group: "rest", env: { GITHUB_ACTIONS: "true" } }).steps,
     [
       "npm:ci --ignore-scripts --no-audit --no-fund",
-      "npm:test -- test/registry/repo.test.ts"
+      "npm:test -- test/platform/desktop/disk.test.ts test/registry/repo.test.ts"
     ]
   );
 
@@ -503,6 +568,64 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:ci --ignore-scripts --no-audit --no-fund",
       "npm:run test:changed -- --base base123",
       "npm:test -- test/registry/"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/src/platform/desktop/disk.ts"], {
+      phase: "fast",
+      env: { GITHUB_ACTIONS: "true", PR_TITLE: "fix(platform): retry rename" }
+    }).outputs,
+    ["full_tests=false", "windows_checks=true"]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/src/platform/desktop/disk.ts"], {
+      phase: "windows",
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "checkLineEndings",
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:run check:registry",
+      "npm:run typecheck",
+      "npm:run check:boundaries",
+      "npm:run check:budgets",
+      "npm:test -- test/platform/desktop/disk.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/src/main.ts"], {
+      phase: "windows",
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "checkLineEndings",
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:run check:registry",
+      "npm:run typecheck",
+      "npm:run check:boundaries",
+      "npm:run check:budgets",
+      "npm:run test:changed -- --base base123"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded([], {
+      phase: "daily",
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "checkLineEndings",
+      "checkLicenses:package.json",
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:run check:docs",
+      "npm:run check:registry",
+      "npm:run typecheck",
+      "npm:run check:boundaries",
+      "npm:run check:budgets",
+      "run:node --test --test-timeout=60000 --test-concurrency=2 scripts/ci.test.mjs"
     ]
   );
 
@@ -547,6 +670,7 @@ test("policy-only changes run scripts/ci.test.mjs with zero third-party dependen
     "./ci.mjs",
     "./ci.test.mjs",
     "./repo-check.mjs",
+    "./stage-next-package.mjs",
     "../Obsidian/orbit/scripts/test-files.ts"
   ]) {
     const source = readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -617,12 +741,13 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   });
 
   assert.notEqual(forkBase, nextHead);
-  assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:full_tests=false"]);
+  assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:full_tests=false", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
     "run check:docs",
     "run check:registry",
-    "output:full_tests=false"
+    "output:full_tests=false",
+    "output:windows_checks=false"
   ]);
 });
 
@@ -665,62 +790,198 @@ test("two fresh builds must produce identical non-empty files and clean up even 
   assert.ok(dirs.every(dir => !existsSync(dir)));
 });
 
-test("workflows enforce read-only permissions, pinned actions, safe run steps, timeouts, cancellation, parallel groups, merge checkout and Verify gate", () => {
+test("gitattributes enforces LF on source/markdown/jsonl fixtures while preserving intentional CRLF under core.autocrlf", t => {
+  const attrsText = readFileSync(new URL("../.gitattributes", import.meta.url), "utf8");
+  for (const rule of ["*.ts text eol=lf", "*.md text eol=lf", "*.jsonl text eol=lf", "*.store text eol=lf", "*.cmd text eol=crlf"]) {
+    assert.ok(attrsText.split(/\r?\n/).includes(rule), `missing .gitattributes rule: ${rule}`);
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "orbit-eol-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  Object.assign(gitEnv, { GIT_CONFIG_GLOBAL: join(dir, "empty"), GIT_CONFIG_NOSYSTEM: "1" });
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: gitEnv, timeout: 20000 });
+
+  git("init", "-q", "-b", "next");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  git("config", "core.autocrlf", "true");
+  writeFileSync(join(dir, ".gitattributes"), attrsText + "fixtures/mixed.txt -text\n");
+  mkdirSync(join(dir, "fixtures"), { recursive: true });
+  writeFileSync(join(dir, "sample.ts"), "export const a = 1;\n");
+  writeFileSync(join(dir, "note.md"), "# Title\nBody\n");
+  writeFileSync(join(dir, "records.jsonl"), '{"id":1}\n{"id":2}\n');
+  writeFileSync(join(dir, "snapshot.store"), "ORBIT-STORE v1\nline2\n");
+  writeFileSync(join(dir, "launch.cmd"), "@echo off\r\necho hi\r\n");
+  writeFileSync(join(dir, "fixtures/mixed.txt"), "lf\ncrlf\r\n");
+  git("add", ".");
+  git("commit", "-qm", "test(repo): seed eol fixtures");
+
+  for (const file of ["sample.ts", "note.md", "records.jsonl", "snapshot.store", "launch.cmd", "fixtures/mixed.txt"]) {
+    rmSync(join(dir, file));
+  }
+  git("checkout", "--", ".");
+
+  for (const file of ["sample.ts", "note.md", "records.jsonl", "snapshot.store"]) {
+    const raw = readFileSync(join(dir, file));
+    assert.equal(raw.includes(13), false, `${file} must stay LF even with core.autocrlf=true`);
+  }
+  assert.equal(readFileSync(join(dir, "launch.cmd"), "utf8"), "@echo off\r\necho hi\r\n");
+  assert.equal(readFileSync(join(dir, "fixtures/mixed.txt"), "utf8"), "lf\ncrlf\r\n");
+  const summary = checkLineEndings((...args) => git(...args), () => {});
+  assert.equal(summary.crlf, 1);
+
+  assert.throws(
+    () => checkLineEndings(() => "i/lf    w/crlf  attr/text eol=lf      \tsrc/a.ts\0", () => {}),
+    /expected LF worktree line endings/
+  );
+  assert.throws(
+    () => checkLineEndings(() => "i/lf    w/lf    attr/                 \tsrc/a.ts\0", () => {}),
+    /missing explicit \.gitattributes eol rule/
+  );
+  assert.throws(
+    () => checkLineEndings(() => "i/lf    w/lf    attr/text eol=crlf    \tObsidian/installer/Install-Orbit.cmd\0", () => {}),
+    /expected CRLF worktree line endings/
+  );
+
+  const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+  if (existsSync(join(repoRoot, ".git"))) {
+    const real = checkLineEndings(
+      (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", timeout: 20000 }),
+      () => {}
+    );
+    assert.ok(real.total > 100 && real.lf > 100 && real.crlf >= 1);
+  }
+});
+
+test("stageNextPackage builds a clean, deterministic staging folder and rejects missing or invalid assets", t => {
+  const root = mkdtempSync(join(tmpdir(), "orbit-stage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dist = join(root, "dist");
+  const notices = join(root, "THIRD_PARTY_NOTICES.txt");
+  const out1 = join(root, "stage1");
+  const out2 = join(root, "stage2");
+  mkdirSync(dist, { recursive: true });
+  writeFileSync(join(dist, "main.js"), "module.exports = {};\n");
+  writeFileSync(join(dist, "manifest.json"), JSON.stringify({ id: "orbit", version: "0.1.0-dev.24" }) + "\n");
+  writeFileSync(join(dist, "styles.css"), ".orbit{}\n");
+  writeFileSync(notices, "MIT Notice\n");
+
+  const outputs = [];
+  const res1 = stageNextPackage({
+    out: out1,
+    from: dist,
+    notices,
+    sha: "a9fef3178deadbeef",
+    allowInsideRepo: true,
+    writeOutput: (k, v) => outputs.push(`${k}=${v}`),
+    log: () => {}
+  });
+  const res2 = stageNextPackage({
+    out: out2,
+    from: dist,
+    notices,
+    sha: "a9fef3178deadbeef",
+    allowInsideRepo: true,
+    writeOutput: () => {},
+    log: () => {}
+  });
+
+  assert.equal(res1.shortSha, "a9fef3178");
+  assert.equal(res1.artifactName, "orbit-next-a9fef3178");
+  assert.deepEqual(outputs, ["short_sha=a9fef3178", "artifact_name=orbit-next-a9fef3178"]);
+  assert.deepEqual(res1.files, [
+    "THIRD_PARTY_NOTICES.txt",
+    "main.js",
+    "manifest.json",
+    "orbit-next-a9fef3178.zip",
+    "styles.css",
+    "SHA256SUMS"
+  ]);
+  assert.deepEqual(
+    readFileSync(join(out1, res1.zipName)),
+    readFileSync(join(out2, res2.zipName)),
+    "staged zip must be reproducible byte for byte"
+  );
+  assert.equal(readFileSync(join(out1, "SHA256SUMS"), "utf8"), readFileSync(join(out2, "SHA256SUMS"), "utf8"));
+
+  assert.throws(
+    () => stageNextPackage({ out: out1, from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
+    /Expected an empty staging folder/
+  );
+  writeFileSync(join(dist, "styles.css"), "");
+  assert.throws(
+    () => stageNextPackage({ out: join(root, "empty-css"), from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
+    /Empty built package file/
+  );
+  writeFileSync(join(dist, "styles.css"), ".orbit{}\n");
+  writeFileSync(join(dist, "manifest.json"), JSON.stringify({ id: "wrong", version: "0.1.0" }));
+  assert.throws(
+    () => stageNextPackage({ out: join(root, "bad-id"), from: dist, notices, sha: "a9fef3178", allowInsideRepo: true, log: () => {} }),
+    /Unexpected manifest metadata/
+  );
+});
+
+test("workflows enforce read-only permissions, pinned actions, full-history checkouts, safe run steps, Windows/daily/artifact jobs, no-op names and Verify gate", () => {
   const workflow = readFileSync(new URL("../.github/workflows/verify.yml", import.meta.url), "utf8");
+  const dailyWorkflow = readFileSync(new URL("../.github/workflows/next-daily.yml", import.meta.url), "utf8");
+  const packageWorkflow = readFileSync(new URL("../.github/workflows/next-package.yml", import.meta.url), "utf8");
   const ruleset = JSON.parse(readFileSync(new URL("../.github/rulesets/next.json", import.meta.url), "utf8"));
   const requiredContexts = ruleset.rules
     .filter(rule => rule.type === "required_status_checks")
     .flatMap(rule => rule.parameters.required_status_checks.map(check => check.context));
   assert.deepEqual(requiredContexts, ["Verify"]);
 
-  const actions = [...workflow.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]);
-  assert.ok(actions.length > 0);
-  for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/);
-  assert.doesNotMatch(workflow, /pull_request_target/);
+  function auditWorkflow(name, text, expectedCheckouts, expectedRuns) {
+    const actions = [...text.matchAll(/^\s*-\s*uses:\s*(\S+)/gm)].map(match => match[1]);
+    assert.ok(actions.length > 0, name);
+    for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/, `${name}: ${ref}`);
+    assert.doesNotMatch(text, /pull_request_target/, name);
 
-  const checkoutCount = actions.filter(ref => ref.startsWith("actions/checkout@")).length;
-  assert.equal(checkoutCount, 3);
-  assert.equal([...workflow.matchAll(/persist-credentials:\s*false/g)].length, checkoutCount);
-  assert.equal([...workflow.matchAll(/fetch-depth:\s*0/g)].length, checkoutCount);
-  assert.doesNotMatch(workflow, /^\s*ref:/m);
+    const checkoutCount = actions.filter(ref => ref.startsWith("actions/checkout@")).length;
+    assert.equal(checkoutCount, expectedCheckouts, name);
+    assert.equal([...text.matchAll(/persist-credentials:\s*false/g)].length, checkoutCount, name);
+    assert.equal([...text.matchAll(/fetch-depth:\s*0/g)].length, checkoutCount, name);
+    assert.doesNotMatch(text, /fetch-depth:\s*1\b/, name);
 
-  const permissionBlocks = [...workflow.matchAll(/^[ \t]*permissions:/gm)];
-  assert.equal(permissionBlocks.length, 1);
-  const topPermissions = workflow.match(/^permissions:\n((?:  [^\n]+\n)*)/m);
-  assert.ok(topPermissions);
-  assert.deepEqual(topPermissions[1].trim().split("\n").map(line => line.trim()), ["contents: read"]);
-  assert.doesNotMatch(workflow, /:\s*write\b/);
+    const permissionBlocks = [...text.matchAll(/^[ \t]*permissions:/gm)];
+    assert.equal(permissionBlocks.length, 1, name);
+    const topPermissions = text.match(/^permissions:\n((?:  [^\n]+\n)*)/m);
+    assert.ok(topPermissions, name);
+    assert.deepEqual(topPermissions[1].trim().split("\n").map(line => line.trim()), ["contents: read"], name);
+    assert.doesNotMatch(text, /:\s*write\b/, name);
 
-  const lines = workflow.split(/\r?\n/);
-  let runSteps = 0;
-  const runBodies = [];
-  for (let i = 0; i < lines.length; i++) {
-    assert.ok(lines[i].length <= 120, `verify.yml line ${i + 1} exceeds 120 chars`);
-    const match = lines[i].match(/^(\s*)run:\s*(.*)$/);
-    if (!match) continue;
-    runSteps++;
-    const indent = match[1].length;
-    const body = match[2] && !/^[|>][-+]?$/.test(match[2].trim()) ? [match[2]] : [];
-    if (!match[2] || /^[|>][-+]?$/.test(match[2].trim())) {
-      while (i + 1 < lines.length && (lines[i + 1].trim() === "" || lines[i + 1].search(/\S/) > indent)) {
-        body.push(lines[++i]);
+    const lines = text.split(/\r?\n/);
+    let runSteps = 0;
+    for (let i = 0; i < lines.length; i++) {
+      assert.ok(lines[i].length <= 120, `${name} line ${i + 1} exceeds 120 chars`);
+      const match = lines[i].match(/^(\s*)run:\s*(.*)$/);
+      if (!match) continue;
+      runSteps++;
+      const indent = match[1].length;
+      const body = match[2] && !/^[|>][-+]?$/.test(match[2].trim()) ? [match[2]] : [];
+      if (!match[2] || /^[|>][-+]?$/.test(match[2].trim())) {
+        while (i + 1 < lines.length && (lines[i + 1].trim() === "" || lines[i + 1].search(/\S/) > indent)) {
+          body.push(lines[++i]);
+        }
       }
+      assert.doesNotMatch(body.join("\n"), /\$\{\{/, `${name} run step interpolates expression`);
     }
-    const script = body.join("\n");
-    assert.doesNotMatch(script, /\$\{\{/);
-    runBodies.push(script);
+    assert.equal(runSteps, expectedRuns, name);
+
+    const jobsSection = text.slice(text.indexOf("\njobs:\n") + "\njobs:\n".length);
+    const jobBlocks = Object.fromEntries(
+      [...jobsSection.matchAll(/^  ([a-z-]+):\n([\s\S]*?)(?=^  [a-z-]+:\n|(?![\s\S]))/gm)].map(match => [match[1], match[2]])
+    );
+    const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
+    assert.equal(timeouts.length, Object.keys(jobBlocks).length, name);
+    for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= 6, `${name} timeout ${minutes} exceeds 6 min`);
+    return { actions, jobBlocks };
   }
-  assert.equal(runSteps, 4);
 
-  const jobsSection = workflow.slice(workflow.indexOf("\njobs:\n") + "\njobs:\n".length);
-  const jobBlocks = Object.fromEntries(
-    [...jobsSection.matchAll(/^  ([a-z-]+):\n([\s\S]*?)(?=^  [a-z-]+:\n|(?![\s\S]))/gm)].map(match => [match[1], match[2]])
-  );
-  assert.deepEqual(Object.keys(jobBlocks), ["fast", "package-tests", "cross-platform", "verify"]);
-
-  const timeouts = [...workflow.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
-  assert.equal(timeouts.length, Object.keys(jobBlocks).length);
-  for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= 6, `timeout ${minutes} exceeds 6 min`);
+  const { jobBlocks } = auditWorkflow("verify.yml", workflow, 4, 5);
+  assert.doesNotMatch(workflow, /^\s*ref:/m);
+  assert.deepEqual(Object.keys(jobBlocks), ["fast", "package-tests", "windows", "cross-platform", "verify"]);
 
   const cancellations = [...workflow.matchAll(/^\s*cancel-in-progress:\s*(.+)$/gm)].map(match => match[1].trim());
   assert.deepEqual(cancellations, ["true"]);
@@ -728,9 +989,11 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
 
   assert.match(jobBlocks.fast, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/);
   assert.match(jobBlocks.fast, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(jobBlocks.fast, /fetch-depth:\s*0/);
   assert.match(jobBlocks.fast, /run:\s*node scripts\/ci\.mjs --phase fast/);
   assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
   assert.match(jobBlocks.fast, /full_tests:\s*\$\{\{\s*steps\.check\.outputs\.full_tests\s*\}\}/);
+  assert.match(jobBlocks.fast, /windows_checks:\s*\$\{\{\s*steps\.check\.outputs\.windows_checks\s*\}\}/);
 
   assert.match(jobBlocks["package-tests"], /needs:\s*\[fast\]/);
   assert.match(jobBlocks["package-tests"], /if:\s*needs\.fast\.outputs\.full_tests == 'true'/);
@@ -740,18 +1003,50 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
   assert.match(jobBlocks["package-tests"], /CI_TEST_GROUP:\s*\$\{\{\s*matrix\.group\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
-  assert.match(jobBlocks.verify, /^    name:\s*Verify$/m);
-  assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, cross-platform\]/);
-  assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
-  assert.match(jobBlocks.verify, /runs-on:\s*ubuntu-latest/);
-  assert.match(jobBlocks.verify, /CROSS_PLATFORM_RESULT:\s*\$\{\{\s*needs\.cross-platform\.result\s*\}\}/);
+  assert.match(jobBlocks.windows, /needs:\s*\[fast\]/);
+  assert.match(jobBlocks.windows, /runs-on:\s*windows-latest/);
+  assert.match(jobBlocks.windows, /fetch-depth:\s*0/);
+  assert.match(jobBlocks.windows, /run:\s*node scripts\/ci\.mjs --phase windows/);
 
-  const nonCrossPlatform = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
-  assert.doesNotMatch(nonCrossPlatform, /windows-latest|macos-latest/);
-  assert.match(jobBlocks["cross-platform"], /os:\s*\[windows-latest, macos-latest\]/);
+  assert.match(jobBlocks["cross-platform"], /needs:\s*\[fast\]/);
+  assert.match(jobBlocks["cross-platform"], /runs-on:\s*macos-latest/);
   assert.match(jobBlocks["cross-platform"], /github\.event\.action == 'labeled' && github\.event\.label\.name == 'ci: cross-platform'/);
   assert.match(jobBlocks["cross-platform"], /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
   assert.match(jobBlocks["cross-platform"], /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+
+  assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, windows, cross-platform\]/);
+  assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
+  assert.match(jobBlocks.verify, /runs-on:\s*ubuntu-latest/);
+  assert.match(jobBlocks.verify, /WINDOWS_RESULT:\s*\$\{\{\s*needs\.windows\.result\s*\}\}/);
+  assert.match(jobBlocks.verify, /WINDOWS_CHECKS:\s*\$\{\{\s*needs\.fast\.outputs\.windows_checks\s*\}\}/);
+  assert.match(jobBlocks.verify, /CROSS_PLATFORM_RESULT:\s*\$\{\{\s*needs\.cross-platform\.result\s*\}\}/);
+
+  const linuxOnly = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
+  assert.doesNotMatch(linuxOnly, /windows-latest|macos-latest/);
+
+  const daily = auditWorkflow("next-daily.yml", dailyWorkflow, 2, 2);
+  assert.deepEqual(Object.keys(daily.jobBlocks), ["checks", "package-tests"]);
+  assert.match(dailyWorkflow, /schedule:\n\s+- cron:\s*'[^']+'/);
+  assert.match(dailyWorkflow, /workflow_dispatch:/);
+  assert.match(dailyWorkflow, /ref:\s*\$\{\{\s*github\.event_name == 'schedule' && 'next' \|\| ''\s*\}\}/);
+  assert.match(daily.jobBlocks.checks, /os:\s*\[ubuntu-latest, windows-latest\]/);
+  assert.match(daily.jobBlocks.checks, /run:\s*node scripts\/ci\.mjs --phase daily/);
+  assert.match(daily.jobBlocks["package-tests"], /os:\s*\[ubuntu-latest, windows-latest\]/);
+  assert.match(daily.jobBlocks["package-tests"], /group:\s*\[kernel, modules, ui, rest\]/);
+  assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
+
+  const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1);
+  assert.deepEqual(Object.keys(pkg.jobBlocks), ["package"]);
+  assert.match(packageWorkflow, /push:\n\s+branches:\s*\[next\]/);
+  assert.match(packageWorkflow, /workflow_dispatch:/);
+  assert.match(packageWorkflow, /npm ci --ignore-scripts --no-audit --no-fund/);
+  assert.match(packageWorkflow, /npm run build/);
+  assert.match(packageWorkflow, /npm run check:budgets/);
+  assert.match(packageWorkflow, /node scripts\/stage-next-package\.mjs --out "\$STAGE_DIR"/);
+  assert.ok(pkg.actions.some(ref => /^actions\/upload-artifact@[a-f0-9]{40}$/.test(ref)));
+  assert.match(packageWorkflow, /retention-days:\s*7/);
+  assert.match(packageWorkflow, /if-no-files-found:\s*error/);
+  assert.doesNotMatch(packageWorkflow, /gh release|git tag|git push|\bmain\b|orbit-collab|orbit-personal/);
 
   const readYamlField = (block, key, indent) => {
     const blockLines = block.split(/\r?\n/);
@@ -892,7 +1187,9 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
   const concurrencyGroupExpr = readYamlField(workflow, "group", 2);
   const fastIf = readYamlField(jobBlocks.fast, "if", 4);
   const packageTestsIf = readYamlField(jobBlocks["package-tests"], "if", 4);
+  const windowsIf = readYamlField(jobBlocks.windows, "if", 4);
   const crossPlatformIf = readYamlField(jobBlocks["cross-platform"], "if", 4);
+  const verifyNameExpr = readYamlField(jobBlocks.verify, "name", 4);
   const verifyIf = readYamlField(jobBlocks.verify, "if", 4);
   const crossPlatformRequestedExpr = readYamlField(jobBlocks.verify, "CROSS_PLATFORM_REQUESTED", 10);
 
@@ -902,8 +1199,10 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     labels = [],
     changes = {},
     fullTests = "false",
+    windowsChecks = "false",
     fastResult = "success",
     testsResult = "success",
+    windowsResult = "success",
     crossPlatformResult = "success",
     cancelled = false
   }) => {
@@ -918,22 +1217,29 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     };
     const group = evalTemplate(concurrencyGroupExpr, { github, cancelled });
     const fastRuns = evalJobIf(fastIf, { github, needs: {}, cancelled });
-    const fast = fastRuns ? { result: fastResult, outputs: { full_tests: fastResult === "success" ? fullTests : "" } } : { result: "skipped", outputs: { full_tests: "" } };
+    const fast = fastRuns
+      ? { result: fastResult, outputs: { full_tests: fastResult === "success" ? fullTests : "", windows_checks: fastResult === "success" ? windowsChecks : "" } }
+      : { result: "skipped", outputs: { full_tests: "", windows_checks: "" } };
     const packageTestsRuns = evalJobIf(packageTestsIf, { github, needs: { fast }, cancelled });
     const packageTests = packageTestsRuns ? { result: testsResult } : { result: "skipped" };
-    const crossPlatformRuns = evalJobIf(crossPlatformIf, { github, needs: {}, cancelled });
+    const windowsRuns = evalJobIf(windowsIf, { github, needs: { fast }, cancelled });
+    const windows = windowsRuns ? { result: windowsResult } : { result: "skipped" };
+    const crossPlatformRuns = evalJobIf(crossPlatformIf, { github, needs: { fast }, cancelled });
     const crossPlatform = crossPlatformRuns ? { result: crossPlatformResult } : { result: "skipped" };
-    const needs = { fast, "package-tests": packageTests, "cross-platform": crossPlatform };
+    const needs = { fast, "package-tests": packageTests, windows, "cross-platform": crossPlatform };
+    const verifyName = evalTemplate(verifyNameExpr, { github, needs, cancelled });
     const verifyRuns = evalJobIf(verifyIf, { github, needs, cancelled });
     const crossPlatformRequested = evalTemplate(crossPlatformRequestedExpr, { github, needs, cancelled });
-    return { group, fastRuns, packageTestsRuns, crossPlatformRuns, verifyRuns, crossPlatformRequested };
+    return { group, fastRuns, packageTestsRuns, windowsRuns, crossPlatformRuns, verifyName, verifyRuns, crossPlatformRequested };
   };
 
   assert.deepEqual(simulateWorkflow({ action: "labeled", label: "bug", labels: ["bug"] }), {
     group: "verify-42-noop-9001",
     fastRuns: false,
     packageTestsRuns: false,
+    windowsRuns: false,
     crossPlatformRuns: false,
+    verifyName: "Verify (no-op)",
     verifyRuns: false,
     crossPlatformRequested: "false"
   });
@@ -941,7 +1247,9 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     group: "verify-42-noop-9001",
     fastRuns: false,
     packageTestsRuns: false,
+    windowsRuns: false,
     crossPlatformRuns: false,
+    verifyName: "Verify (no-op)",
     verifyRuns: false,
     crossPlatformRequested: "false"
   });
@@ -949,7 +1257,9 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: true,
+    windowsRuns: true,
     crossPlatformRuns: true,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "true"
   });
@@ -957,7 +1267,9 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
+    windowsRuns: true,
     crossPlatformRuns: true,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "true"
   });
@@ -965,7 +1277,9 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     group: "verify-42-noop-9001",
     fastRuns: false,
     packageTestsRuns: false,
+    windowsRuns: false,
     crossPlatformRuns: false,
+    verifyName: "Verify (no-op)",
     verifyRuns: false,
     crossPlatformRequested: "true"
   });
@@ -973,7 +1287,9 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
+    windowsRuns: false,
     crossPlatformRuns: false,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "false"
   });
@@ -981,31 +1297,59 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
+    windowsRuns: true,
     crossPlatformRuns: true,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "true"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "false" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "false", windowsChecks: "false" }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
+    windowsRuns: false,
     crossPlatformRuns: false,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "false"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "true" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "false", windowsChecks: "true" }), {
     group: "verify-42-pr",
     fastRuns: true,
-    packageTestsRuns: true,
+    packageTestsRuns: false,
+    windowsRuns: true,
     crossPlatformRuns: false,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "false"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"], fullTests: "true", crossPlatformResult: "failure" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "true", windowsChecks: "true" }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: true,
+    windowsRuns: true,
+    crossPlatformRuns: false,
+    verifyName: "Verify",
+    verifyRuns: true,
+    crossPlatformRequested: "false"
+  });
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fastResult: "failure", windowsChecks: "true" }), {
+    group: "verify-42-pr",
+    fastRuns: true,
+    packageTestsRuns: false,
+    windowsRuns: false,
+    crossPlatformRuns: false,
+    verifyName: "Verify",
+    verifyRuns: true,
+    crossPlatformRequested: "false"
+  });
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"], fullTests: "true", windowsChecks: "true", crossPlatformResult: "failure" }), {
+    group: "verify-42-pr",
+    fastRuns: true,
+    packageTestsRuns: true,
+    windowsRuns: true,
     crossPlatformRuns: true,
+    verifyName: "Verify",
     verifyRuns: true,
     crossPlatformRequested: "true"
   });
@@ -1015,48 +1359,65 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
   );
 
   const verifyScript = readYamlField(jobBlocks.verify, "run", 8);
-  const checkGate = (FAST_RESULT, FULL_TESTS, TESTS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => spawnSync("sh", ["-c", verifyScript], {
-    env: {
-      PATH: process.env.PATH,
-      FAST_RESULT,
-      FULL_TESTS,
-      TESTS_RESULT,
-      CROSS_PLATFORM_REQUESTED,
-      CROSS_PLATFORM_RESULT
-    },
-    encoding: "utf8"
-  }).status;
-  assert.equal(checkGate("success", "false", "skipped", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "true", "success", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "false", "skipped", "true", "success"), 0);
-  assert.equal(checkGate("success", "true", "success", "true", "success"), 0);
-  for (const [fast, full, tests, cpReq, cpRes] of [
-    ["failure", "false", "skipped", "false", "skipped"],
-    ["failure", "true", "skipped", "true", "success"],
-    ["cancelled", "false", "skipped", "false", "skipped"],
-    ["skipped", "false", "skipped", "false", "skipped"],
-    ["success", "true", "failure", "false", "skipped"],
-    ["success", "true", "cancelled", "false", "skipped"],
-    ["success", "true", "skipped", "false", "skipped"],
-    ["success", "false", "failure", "false", "skipped"],
-    ["success", "false", "cancelled", "false", "skipped"],
-    ["success", "false", "success", "false", "skipped"],
-    ["success", "", "skipped", "false", "skipped"],
-    ["success", "false", "skipped", "true", "failure"],
-    ["success", "false", "skipped", "true", "cancelled"],
-    ["success", "false", "skipped", "true", "skipped"],
-    ["success", "true", "success", "true", "failure"],
-    ["success", "true", "success", "true", "cancelled"],
-    ["success", "true", "success", "true", "skipped"],
-    ["success", "false", "skipped", "false", "failure"],
-    ["success", "false", "skipped", "false", "cancelled"],
-    ["success", "false", "skipped", "false", "success"],
-    ["success", "false", "skipped", "", "skipped"]
+  const shBin = process.platform === "win32"
+    ? ["C:\\Program Files\\Git\\bin\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "sh"].find(candidate => candidate === "sh" || existsSync(candidate))
+    : "sh";
+  const checkGate = (FAST_RESULT, FULL_TESTS, TESTS_RESULT, WINDOWS_CHECKS, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
+    const res = spawnSync(shBin, ["-c", verifyScript], {
+      env: {
+        PATH: process.env.PATH,
+        FAST_RESULT,
+        FULL_TESTS,
+        TESTS_RESULT,
+        WINDOWS_CHECKS,
+        WINDOWS_RESULT,
+        CROSS_PLATFORM_REQUESTED,
+        CROSS_PLATFORM_RESULT
+      },
+      encoding: "utf8"
+    });
+    assert.equal(res.error, undefined, `failed to run ${shBin}: ${res.error?.message}`);
+    return res.status;
+  };
+  assert.equal(checkGate("success", "false", "skipped", "false", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "true", "success", "false", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "false", "skipped", "true", "success", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "true", "success", "true", "success", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "false", "skipped", "false", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "true", "success", "false", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "false", "skipped", "true", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "true", "success", "true", "success", "true", "success"), 0);
+  for (const [fast, full, tests, winChk, winRes, cpReq, cpRes] of [
+    ["failure", "false", "skipped", "false", "skipped", "false", "skipped"],
+    ["failure", "true", "skipped", "true", "skipped", "true", "skipped"],
+    ["cancelled", "false", "skipped", "false", "skipped", "false", "skipped"],
+    ["skipped", "false", "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "true", "failure", "false", "skipped", "false", "skipped"],
+    ["success", "true", "cancelled", "false", "skipped", "false", "skipped"],
+    ["success", "true", "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "false", "failure", "false", "skipped", "false", "skipped"],
+    ["success", "false", "success", "false", "skipped", "false", "skipped"],
+    ["success", "", "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "false", "skipped", "", "skipped", "false", "skipped"],
+    ["success", "false", "skipped", "true", "failure", "false", "skipped"],
+    ["success", "false", "skipped", "true", "cancelled", "false", "skipped"],
+    ["success", "false", "skipped", "true", "skipped", "false", "skipped"],
+    ["success", "false", "skipped", "false", "failure", "false", "skipped"],
+    ["success", "false", "skipped", "false", "success", "false", "skipped"],
+    ["success", "false", "skipped", "false", "skipped", "true", "success"],
+    ["success", "false", "skipped", "false", "failure", "true", "success"],
+    ["success", "false", "skipped", "false", "success", "true", "failure"],
+    ["success", "false", "skipped", "false", "success", "true", "cancelled"],
+    ["success", "false", "skipped", "false", "success", "true", "skipped"],
+    ["success", "true", "success", "true", "success", "true", "failure"],
+    ["success", "false", "skipped", "false", "skipped", "false", "failure"],
+    ["success", "false", "skipped", "false", "skipped", "false", "success"],
+    ["success", "false", "skipped", "false", "skipped", "", "skipped"]
   ]) {
     assert.notEqual(
-      checkGate(fast, full, tests, cpReq, cpRes),
+      checkGate(fast, full, tests, winChk, winRes, cpReq, cpRes),
       0,
-      `expected Verify gate to fail for ${fast}/${full}/${tests}/${cpReq}/${cpRes}`
+      `expected Verify gate to fail for ${fast}/${full}/${tests}/${winChk}/${winRes}/${cpReq}/${cpRes}`
     );
   }
 });

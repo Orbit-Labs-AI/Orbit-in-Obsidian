@@ -182,12 +182,26 @@ export function plan(files, changed, reads = () => "") {
     file.startsWith(dir + "test/registry/") ||
     (file.startsWith(dir + "src/modules/") && file.endsWith("/features.ts"))
   );
+  const isWindowsFile = file => !docs.test(file) && (
+    file === ".gitattributes" ||
+    file === ".github/workflows/verify.yml" ||
+    file === ".github/workflows/next-daily.yml" ||
+    file.startsWith("scripts/") ||
+    file === "Obsidian/install.sh" ||
+    file.startsWith("Obsidian/installer/") ||
+    Boolean(oldRoot && (file === oldRoot + "install.sh" || file.startsWith(oldRoot + "installer/"))) ||
+    tsRoots.some(dir =>
+      file.startsWith(dir + "src/platform/") ||
+      file.startsWith(dir + "test/platform/")
+    )
+  );
   const scripts = root && (self || fullTests || product.length > 0);
   const docsEnabled = root && checkDocs;
   const registry = root && (scripts || checkDocs);
   const registryTests = root && !fullTests && changed.some(isRegistryFile);
+  const windowsChecks = root && changed.some(isWindowsFile);
   return {
-    scripts, docs: docsEnabled, registry, registryTests, fullTests,
+    scripts, docs: docsEnabled, registry, registryTests, fullTests, windowsChecks,
     oldBuild: runner && (self || legacy.length > 0) ? oldBuild : null,
     tests: [...selected].sort(), reasons
   };

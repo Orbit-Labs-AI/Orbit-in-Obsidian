@@ -59,6 +59,45 @@ export function packageTestArgs(job, base) {
   return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
 }
 
+export function checkLineEndings(execGit = git, log = console.log) {
+  const entries = names(execGit("ls-files", "--eol", "-z"));
+  if (!entries.length) throw new Error("No tracked files returned by git ls-files --eol");
+  const errors = [];
+  let lf = 0;
+  let crlf = 0;
+  let none = 0;
+  for (const entry of entries) {
+    const match = entry.match(/^i\/(\S+)\s+w\/(\S+)\s+attr\/([^\t]*)\t(.+)$/);
+    if (!match) {
+      errors.push(`Unparsed git ls-files --eol entry: ${entry}`);
+      continue;
+    }
+    const [, , worktreeEol, rawAttrs, file] = match;
+    const attrs = rawAttrs.trim().split(/\s+/).filter(Boolean);
+    const hasLf = attrs.includes("eol=lf");
+    const hasCrlf = attrs.includes("eol=crlf");
+    const isBinary = attrs.includes("-text") || attrs.includes("binary");
+    if (worktreeEol === "lf") lf++;
+    else if (worktreeEol === "crlf") crlf++;
+    else if (worktreeEol === "none") none++;
+    if (/\.(?:[cm]?ts|md|jsonl)$/.test(file) && !hasLf && !hasCrlf && !isBinary) {
+      errors.push(`${file}: missing explicit .gitattributes eol rule`);
+    }
+    if (hasLf && worktreeEol !== "lf" && worktreeEol !== "none") {
+      errors.push(`${file}: expected LF worktree line endings (eol=lf), got w/${worktreeEol}`);
+    }
+    if (hasCrlf && worktreeEol !== "crlf" && worktreeEol !== "none") {
+      errors.push(`${file}: expected CRLF worktree line endings (eol=crlf), got w/${worktreeEol}`);
+    }
+  }
+  if (errors.length) {
+    const extra = errors.length > 20 ? `\n... and ${errors.length - 20} more` : "";
+    throw new Error(`Line ending check failed:\n${errors.slice(0, 20).join("\n")}${extra}`);
+  }
+  log(`Line endings: ${lf} lf, ${crlf} crlf, ${none} empty (${entries.length} tracked files)`);
+  return { total: entries.length, lf, crlf, none };
+}
+
 export function packageGroupArgs(group, packageTests) {
   if (!PACKAGE_TEST_GROUPS.includes(group)) {
     throw new Error(`Unknown package test group: ${group} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
@@ -74,11 +113,11 @@ export function parseCli(argv, env = process.env) {
     allowPositionals: true
   });
   if (positionals.length > 1) {
-    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|group:<name>|group] [ref]");
+    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|group:<name>|group] [ref]");
   }
   const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
   const raw = values.phase ?? "all";
-  if (raw === "all" || raw === "fast" || raw === "changed") {
+  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily") {
     return { ref, phase: raw, group: null };
   }
   if (raw === "group" || raw.startsWith("group:")) {
@@ -88,7 +127,7 @@ export function parseCli(argv, env = process.env) {
     }
     return { ref, phase: "group", group };
   }
-  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, or group:<name>)`);
+  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, or group:<name>)`);
 }
 
 export function verify(ref, io = {}) {
@@ -101,6 +140,7 @@ export function verify(ref, io = {}) {
   const verifyTitle = io.checkTitle ?? checkTitle;
   const verifyRange = io.checkRange ?? checkRange;
   const verifyLicenses = io.checkLicenses ?? checkLicenses;
+  const verifyLineEndings = io.checkLineEndings ?? checkLineEndings;
   const readPackageTests = io.discoverPackageTests ?? (() => discoverPackageTests("Obsidian/orbit"));
   const env = io.env ?? process.env;
   const log = io.log ?? console.log;
@@ -111,7 +151,7 @@ export function verify(ref, io = {}) {
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
   });
 
-  if (!["all", "fast", "changed", "group"].includes(phase)) {
+  if (!["all", "fast", "changed", "windows", "daily", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
   }
 
@@ -132,6 +172,24 @@ export function verify(ref, io = {}) {
     return;
   }
 
+  if (phase === "daily") {
+    verifyLineEndings(execGit, log);
+    const files = names(execGit("ls-files", "-z"));
+    const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
+    verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    execNpm("run", "check:docs");
+    execNpm("run", "check:registry");
+    execNpm("run", "typecheck");
+    execNpm("run", "check:boundaries");
+    execNpm("run", "check:budgets");
+    const scriptTests = files.filter(file => /^scripts\/.*\.test\.[cm]?[jt]s$/.test(file)).sort();
+    for (let i = 0; i < scriptTests.length; i += 64) {
+      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...scriptTests.slice(i, i + 64));
+    }
+    return;
+  }
+
   const base = execGit("merge-base", ref, "HEAD").trim();
   const files = names(execGit("ls-files", "-z"));
   const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
@@ -142,6 +200,37 @@ export function verify(ref, io = {}) {
       if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
       execNpm("run", "test:changed", "--", "--base", base);
       if (job.registryTests) execNpm("test", "--", "test/registry/");
+    }
+    return;
+  }
+
+  if (phase === "windows") {
+    verifyLineEndings(execGit, log);
+    const job = plan(files, changed, read);
+    log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
+    for (const file of changed.filter(file => files.includes(file) && /\.[cm]?js$/.test(file))) {
+      execRun(execPath, "--check", file);
+    }
+    if (job.scripts || job.docs || job.registry || job.windowsChecks) {
+      if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+      if (job.registry) execNpm("run", "check:registry");
+      if (job.scripts || job.windowsChecks) {
+        execNpm("run", "typecheck");
+        execNpm("run", "check:boundaries");
+        execNpm("run", "check:budgets");
+        if (job.windowsChecks || job.fullTests) {
+          const platformTests = readPackageTests().filter(file => file.startsWith("test/platform/"));
+          if (!platformTests.length) throw new Error("No platform tests discovered in Obsidian/orbit");
+          log(`Windows targeted platform tests: ${platformTests.length} files`);
+          execNpm("test", "--", ...platformTests);
+        } else {
+          execNpm("run", "test:changed", "--", "--base", base);
+          if (job.registryTests) execNpm("test", "--", "test/registry/");
+        }
+      }
+    }
+    for (let i = 0; i < job.tests.length; i += 64) {
+      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
     }
     return;
   }
@@ -199,6 +288,7 @@ export function verify(ref, io = {}) {
   }
   if (phase === "fast") {
     writeOutput("full_tests", job.fullTests ? "true" : "false");
+    writeOutput("windows_checks", job.windowsChecks ? "true" : "false");
   }
 }
 
