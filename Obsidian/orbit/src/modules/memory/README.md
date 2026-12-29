@@ -6,7 +6,7 @@ Lin writes in a comment that she is away until Monday. The agent keeps that as o
 
 ## Contract
 
-The [memory contract](../../contracts/memory.ts) declares three collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. Only this device keeps `memory.looks`: a verdict and a file timestamp per quote, never the text. `toBuild` in the same file lists what the other pieces of the module still bring: each one moves its own block into `memoryModule` and adds one line to [index.ts](index.ts).
+The [memory contract](../../contracts/memory.ts) declares three collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. Only this device keeps `memory.looks`: a verdict and a file timestamp per quote, never the text. [index.ts](index.ts) connects the operations, Memory page, detail dialog, comments and agent answers.
 
 - Entries are private by default, even before joining a team. Only a person can opt into a shared entry; an agent always writes privately.
 - A source is an address together with the words that were quoted there. The same comment can be quoted twice in one entry.
@@ -37,6 +37,14 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 [looks.ts](looks.ts) checks the sources of entries being read. The count and the filter for changed sources check all candidates. Quotes from the same note share a read. File changes invalidate the result without reading the file; unsaved edits count, but never enter the disk cache. Orbit checks access even on a cache hit.
 
 `memory.confirm` replaces a changed quote with the words there now, up to 400 characters. If the place is gone, it keeps the original quote and clears the warning. A note still arriving on this device is left alone. Undo restores the earlier quotes without opening their sources again.
+
+## Using Memory
+
+The [Memory page](page/index.ts) shows current entries and a timeline of beginnings and endings. Choose a subject, search, or filter by changed sources, ended entries or what agents remembered. In a team, **Only mine** and **Shared** filter before pagination. Open an entry to correct it, follow a source or review a change. Press **N** to write, **E** to record a change, **S** to confirm a changed source, **M** to merge selected entries or **Delete** to forget.
+
+[Remember this](ways/remember.ts) previews selected note text, a comment, a task or an answer before saving privately. Selections over 300 characters go into the details; quotes keep at most 400 characters. **Sum up** prepares a question about the selected entries or the current page in AlphainO. You review it before sending. The [answer line](ways/beside.ts) offers Undo and Change for private entries from that run. Tasks show entries sourced from them; projects show entries about them.
+
+[Sharing](page/actions.ts) previews the text and eligible sources. It never publishes earlier conversations. Forgetting keeps the reviewed revisions and runs separately for private and shared entries, with separate Undo actions.
 
 ## Tests
 

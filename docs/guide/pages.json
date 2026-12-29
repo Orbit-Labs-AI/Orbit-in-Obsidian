@@ -2543,7 +2543,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "By person, project, time and further dimensions."
+          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
         },
         {
           "id": "correct",

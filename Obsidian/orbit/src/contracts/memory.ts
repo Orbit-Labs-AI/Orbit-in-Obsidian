@@ -1,7 +1,8 @@
-import { act, detailModule, itemKind, items, openNew as openBlank } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew as openBlank, parts } from "./detail.ts";
+import { belowAnswer, requests } from "./agent.ts";
 import { beside } from "./context.ts";
 import { chats, turns } from "./alphaino.ts";
-import { comments, threads } from "./comment.ts";
+import { below, comments, threads } from "./comment.ts";
 import { decisions } from "./decision.ts";
 import { tasks } from "./task.ts";
 import { registeredFiles } from "./document.ts";
@@ -9,7 +10,7 @@ import { projects } from "./project.ts";
 import {
   collection, command, contract, day, digest, each, flag, give, key, list, long, maybe, one, operation, orNull, patch, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Contract, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
+import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
 export type MemoryKey = Key<"memory">;
 /** `along`: entries that go with one question. `each` and `day`: what agents may remember with one answer and in one day. */
@@ -322,6 +323,7 @@ export const listEntries = operation({
       coming: { zh: "以后才开始的", en: "What begins later" }, look: { zh: "来源有变化的", en: "What has a changed source" },
       agents: { zh: "成立的，由 Agent 记下的", en: "What holds and was remembered by an agent" }, all: { zh: "全部", en: "All of it" },
     }, { zh: "不写就是当天成立的", en: "Without it: what holds on that day" })),
+    scope: maybe(one({ mine: { zh: "仅自己", en: "Only mine" }, shared: { zh: "已共享", en: "Shared" } })),
     limit: maybe(whole(1, limits.page, { zh: "最多几条，默认 50", en: "How many at most, 50 unless said otherwise" })), after: maybe(text(400, { zh: "上一次回答中的 more", en: "`more` of the answer before" })),
   }),
   output: shape({ entries: list(entryShown, limits.page), more: orNull(text(400)) }),
@@ -446,7 +448,7 @@ export const memoryItem = on.item({
     made: on.part({ name: { zh: "由它总结出来的", en: "Made from it" }, place: "folded", order: 130, as: "rows" }),
   },
   creates: {
-    by: createEntry, name: { zh: "写下一条记忆", en: "Write down a memory" }, needs: ["text"], missing: { zh: "写下一句话就能记住。", en: "One sentence is enough." },
+    by: createEntry, name: { zh: "写下一条记忆", en: "Write down a memory" }, needs: ["text"], asks: { zh: "要记住什么？", en: "What should be remembered?" }, missing: { zh: "写下一句话就能记住。", en: "One sentence is enough." },
     act: (values: Of<typeof createEntry.input>) => act(createEntry, values, []), made: ({ entry }: Of<typeof createEntry.output>) => entry,
   },
 });
@@ -458,30 +460,24 @@ export const memoryPage = view({
 export const memoryModule = contract({
   id: "memory", name: { zh: "记忆", en: "Memory" },
   what: { zh: "记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。", en: "Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask." },
-  needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns, tasks, decisions],
+  needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns, tasks, decisions, requests],
   collections: [entries, forgotten, looks],
-  operations: { checkForget, confirmEntries, createEntry, endCopy, forgetEntries, getEntry, lendEntries, listEntries, listFitting, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, shareEntry, unshareEntry, updateEntry },
+  operations: { checkForget, confirmEntries, createEntry, endCopy, forgetEntries, getEntry, lendEntries, listEntries, listFitting, listSubjects, mergeEntries, openMemory, rememberThis, renameSubject, replaceEntry, setLook, shareEntry, unshareEntry, updateEntry },
   settings: [goesAlong, remembersItself, mostAlong],
-  gives: [give(beside, { id: "memory.along", feature: "memory.along", data: {} })],
+  gives: [
+    give(beside, { id: "memory.along", feature: "memory.along", data: {} }),
+    give(belowAnswer, { id: "memory.below", feature: "memory.by-itself", data: { order: 20 } }),
+    give(below, { id: "memory.comment", feature: "memory.write", data: {} }),
+    give(items, { id: "memory.item", feature: "detail.item", data: memoryItem }),
+    give(parts, { id: "memory.on-item", feature: "memory.in-item", data: { on: ["task", "project"], name: memoryPage.name, place: "folded", order: 170, as: "own" } }),
+    command(openMemory, { icon: "brain" }), memoryPage,
+    command(openBlank, { id: "memory.create", name: { zh: "新建记忆", en: "New memory" }, input: { by: createEntry.id }, icon: "brain" }),
+    command(rememberThis, { needs: "note", icon: "brain" }),
+    way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
+  ],
   labels: dimensions,
   skill: {
     zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.create 记下，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话，再在回答里接着说正事。事情变了用 memory.replace，原来记错了用 memory.update。不要记猜测、一时的状态、健康和家庭等私事，也不要记密码；本人撤销过的不再记。",
     en: "When an answer touches a person, a project or an earlier arrangement, first see with memory.list-subjects what is remembered and look it up with memory.list, so that the person needn't say things twice. An entry that has ended only tells the past; where look is true, check its source first; where more is true, read it whole with memory.get before you change its details. When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), keep it with memory.create: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words; then go on with the answer. If the matter has changed use memory.replace, and if it was wrong from the start memory.update. Never keep guesses, passing states, private matters such as health or family, or passwords, nor again what the person took back.",
   },
 });
-
-/**
- * What the other pieces bring (library/agent/design/memory.md). A declaration without its handler doesn't compile, so each piece moves its own part from here into memoryModule
- * and adds its handlers in modules/memory/index.ts; the last one removes this. `team` also takes `when` out of memoryModule.
- */
-export const toBuild = {
-  page: { operations: { openMemory }, gives: [command(openMemory, { icon: "brain" }), memoryPage] },
-  item: {
-    operations: { rememberThis },
-    gives: [
-      command(openBlank, { id: "memory.create", name: { zh: "新建记忆", en: "New memory" }, input: { by: createEntry.id }, icon: "brain" }),
-      give(items, { id: "memory.item", feature: "detail.item", data: memoryItem }), command(rememberThis, { needs: "note", icon: "brain" }),
-      way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
-    ],
-  },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

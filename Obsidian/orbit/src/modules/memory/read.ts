@@ -103,8 +103,8 @@ export function entryReads(context: Context, check: CheckSources) {
       return { entries: page.map(row => show(row, eye, day, checked)), left };
     },
 
-    async listEntries({ search, about, on = today(), only: which = "holds", limit = 50, after }: Of<typeof listEntries.input>, eye: Eye): Promise<Of<typeof listEntries.output>> {
-      let rows = [...eye.all(entries)].filter(row => only[which](row, on));
+    async listEntries({ search, about, scope, on = today(), only: which = "holds", limit = 50, after }: Of<typeof listEntries.input>, eye: Eye): Promise<Of<typeof listEntries.output>> {
+      let rows = [...eye.all(entries)].filter(row => (!scope || row.$.private === (scope === "mine")) && only[which](row, on));
       if (about !== undefined) {
         const subject = new Subjects(eye, context.me).find(about);
         rows = subject === null ? [] : rows.filter(bringing(subject, parse, beginsOn));
