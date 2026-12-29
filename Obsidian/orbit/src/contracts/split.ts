@@ -185,7 +185,7 @@ export const vaultRules = collection({
   key: { key: one(["default"]) },
   fields: {
     patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500),
-    legacy: maybe(shape({ source: text(100), patterns: list(globRuleShape, 10_000) })),
+    legacy: maybe(shape({ source: text(100), patterns: list(shape({ ...globRuleShape.fields, original: maybe(pathText) }), 10_000) })),
   },
   replaces: ["team/orbit-split-explorer/record/.split-explorer", "personal/orbit-split-explorer/record/.split-explorer"],
 });
@@ -502,13 +502,14 @@ export const followPaths = operation({
   id: "split.follow-paths", feature: "split.section-rules", does: "write", agent: "asks",
   name: { zh: "跟随文件改名", en: "Follow renamed files" },
   what: { zh: "改名时保留分区、标记和分栏文件夹。", en: "Keep sections, marks and pane folders when files move." },
-  input: shape({ scope: one(["vault", "device", "state"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
+  input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
   output: shape({}),
   writes: [
     writes(panes, { fields: ["panes"] }), writes(places, { create: true, fields: ["section", "kind"] }),
     writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy"] }),
     writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] }),
     writes(deviceState, { fields: ["scope", "reveals"] }),
+    writes(snapshots, { fields: ["layout", "panes", "vaultPlaces", "devicePlaces", "vaultPatterns", "devicePatterns", "vaultHidden", "deviceHidden"] }),
   ],
   says: ({ moves }, lang) => lang === "zh" ? `跟随 ${moves.length} 项改名` : `Follow ${moves.length} renames`,
 });

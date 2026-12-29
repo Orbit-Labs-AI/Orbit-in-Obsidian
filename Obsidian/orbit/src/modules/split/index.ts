@@ -17,7 +17,7 @@ function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   return context.has(svc) ? context.use(svc) : undefined;
 }
 
-export default implement(splitModule, async context => {
+export default implement(splitModule, context => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host);
@@ -43,31 +43,23 @@ export default implement(splitModule, async context => {
   watchChanged(deviceRules, "rules");
   watchChanged(deviceState, "unified");
 
-  const readLegacy = async () => {
+  let ready = false;
+  const importLegacy = async (caller: Speaker) => {
     const file = LEGACY_VAULT_RULES_FILE;
     const text = host?.readLegacyRules ? await host.readLegacyRules()
       : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
     const seen = context.get(deviceState, context.device)?.legacySource;
-    if (text === null && !seen) return undefined;
+    if (text === null && !seen) return;
     const { patterns } = takeoverLegacyRules(text ?? "");
-    return digest(JSON.stringify(patterns)) === seen ? undefined : patterns;
-  };
-  const importLegacy = async (caller: Speaker) => {
-    const patterns = engine.pendingLegacy;
-    if (!patterns) return;
-    if (context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(patterns))) {
+    const source = digest(JSON.stringify(patterns));
+    if (source === seen) return;
+    if (context.get(vaultRules, "default")?.legacy?.source !== source) {
       await caller.call(importRules, { scope: "vault", patterns });
     }
     await caller.call(importRules, { scope: "device", patterns });
-    engine.pendingLegacy = undefined;
-    engine.markDirty();
   };
-  const refreshRules = () => context.work.once("legacy", "soon", async caller => {
-    engine.pendingLegacy = await readLegacy();
-    await importLegacy(caller);
-  });
+  const refreshRules = () => { if (ready) context.work.once("legacy", "soon", importLegacy); };
   if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
-  engine.pendingLegacy = await readLegacy();
 
   context.hear(filesChanged, async (change, caller) => {
     for (const file of change.files) {
@@ -80,8 +72,7 @@ export default implement(splitModule, async context => {
       const moves = change.moved.map(({ from, to }) => ({ from, to }));
       const shared = moves.filter((m, i) => change.moved[i]!.origin.is !== "carrier" && !engine.isPrivate(m.to));
       if (shared.length) await caller.call(followPaths, { scope: "vault", moves: shared });
-      await caller.call(followPaths, { scope: "device", moves });
-      await caller.call(followPaths, { scope: "state", moves });
+      for (const scope of ["device", "state", "snapshots"] as const) await caller.call(followPaths, { scope, moves });
     }
 
     if (change.files.length || change.moved.length) {
@@ -160,10 +151,8 @@ export default implement(splitModule, async context => {
     async alarms(caller) {
       const pending = context.get(deviceState, context.device)?.pending;
       if (pending) await caller.call(restoreSnapshot, { snapshot: pending.snapshot });
-      await context.work.run({ keys: ["legacy"], from: caller }, async turn => {
-        if (!engine.pendingLegacy && context.get(deviceState, context.device)?.legacySource) engine.pendingLegacy = await readLegacy();
-        await importLegacy(turn);
-      });
+      ready = true;
+      await context.work.run({ keys: ["legacy"], from: caller }, importLegacy);
     },
     guard: {
       may(asked) {
@@ -301,8 +290,16 @@ export default implement(splitModule, async context => {
         if (patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
           throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
         }
-        const legacy = { source: digest(JSON.stringify(patterns)), patterns };
-        if (tx.get(vaultRules, "default")) tx.change(vaultRules, "default", { legacy });
+        const rules = tx.get(vaultRules, "default");
+        const moved = new Map(rules?.legacy?.patterns.filter(r => r.original).map(r => [r.original, r.pattern]));
+        const legacy = {
+          source: digest(JSON.stringify(patterns)),
+          patterns: patterns.map(rule => {
+            const pattern = moved.get(rule.pattern);
+            return pattern ? { ...rule, original: rule.pattern, pattern } : rule;
+          }),
+        };
+        if (rules) tx.change(vaultRules, "default", { legacy });
         else tx.create(vaultRules, { patterns: [], hiddenExceptions: [], legacy }, { key: "default" });
         engine.markDirty();
         return {};

@@ -23,7 +23,6 @@ export class SplitEngine {
   readonly classifier: Classifier;
   readonly files: Files | undefined;
   readonly #host: SplitHostAdapter | undefined;
-  pendingLegacy?: readonly GlobRule[] | undefined;
   #rulesSignature = "";
 
   constructor(context: Context, files: Files | undefined, host: SplitHostAdapter | undefined) {
@@ -106,7 +105,7 @@ export class SplitEngine {
     this.classifier.updateOptions({ sectionProperty: this.sectionProperty() });
     this.classifier.setState({
       vaultPlaces: this.readVaultPlaces(look), devicePlaces: device.places,
-      vaultPatterns: [...(this.pendingLegacy ?? vault.legacy?.patterns ?? []), ...vault.patterns],
+      vaultPatterns: [...(vault.legacy?.patterns ?? []), ...vault.patterns],
       devicePatterns: [...configured, ...device.patterns],
     });
     this.#rulesSignature = stamp;
