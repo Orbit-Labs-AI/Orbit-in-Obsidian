@@ -51,12 +51,12 @@
 
   .orbit-field-frame[data-framed] > .orbit-field-frame-control:focus-within {
     border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    /* A shadow would draw a hair at both sides where the field stands on half a pixel. */
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-field-frame[data-framed][data-wrong] > .orbit-field-frame-control {
     border-block-end-color: transparent;
-    box-shadow: none;
     background:
       radial-gradient(circle at 2px 0, transparent 1.1px, var(--orbit-crit) 1.4px 2.3px, transparent 2.6px) 0 100% / 8px 4px repeat-x,
       radial-gradient(circle at 6px 4px, transparent 1.1px, var(--orbit-crit) 1.4px 2.3px, transparent 2.6px) 0 100% / 8px 4px repeat-x;
@@ -65,7 +65,7 @@
   .orbit-field-frame[data-framed][data-locked] > .orbit-field-frame-control {
     border-block-end-style: dashed;
     border-block-end-color: var(--orbit-line);
-    box-shadow: none;
+    background: none;
   }
 
   .orbit-field-frame-locked {

@@ -9,6 +9,7 @@ export type ToastSpec = {
   /** One sentence that says what has happened. */
   readonly text: Words;
   readonly detail?: Words | undefined;
+  readonly note?: { readonly title: string; readonly onOpen: () => Promise<void> };
   readonly tone?: "ink" | "warn" | "crit" | undefined;
   /** The one way to go on from here, such as Undo. While its work is under way the message waits, and if it fails it stays. */
   readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } | undefined;
@@ -152,7 +153,11 @@ export class Shelf {
     const fresh = this.#usable().filter(note => !note.told);
     if (!fresh.length) return;
     for (const note of fresh) note.told = true;
-    this.#say(fresh.map(saying));
+    this.#say(fresh.map(note => {
+      const { text, tone } = saying(note);
+      const title = note.spec.note?.title;
+      return { tone, text: title ? [title + "：" + text[0], title + ": " + text[1]] as Words : text };
+    }));
     this.#silence = this.#life!.after(SAID_MS, () => this.#say([]));
   }
 

@@ -200,7 +200,17 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
-  const linksCtrl = createObsidianLinks({ app, clock: time, signal });
+  const linksCtrl = createObsidianLinks({
+    app, clock: time, signal,
+    hasPlace(path, part) {
+      const file = app.vault.getFileByPath(path), cache = file && app.metadataCache.getFileCache(file);
+      return !!cache && obsidian.resolveSubpath(cache, part) !== null;
+    },
+    linkText(path, from) {
+      const file = app.vault.getFileByPath(path);
+      return file ? app.metadataCache.fileToLinktext(file, from, true) : path;
+    },
+  });
 
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
