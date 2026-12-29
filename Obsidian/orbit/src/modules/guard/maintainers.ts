@@ -317,6 +317,7 @@ export function createMaintainersPart(
       const owner = change.id.slice(change.id.indexOf("@") + 1);
       return owner === by.person || owner === "me" && by.person === context.me;
     }
+    if (local && change.old) return true;
     if (by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
     if (operation === beginTeam.id) {
       if (!signedBy || via !== "window" || gitUnsettled()) return false;
@@ -330,7 +331,7 @@ export function createMaintainersPart(
     }
     if (role === "roster") {
       const previous = write.previous as MaintainerRoster | undefined, before = resolveRoster(previous, gitSnapshot);
-      if (operation === importMaintainers.team.id && change.old) return local || importsVerified(change, by.person, resolveRoster(undefined, gitSnapshot));
+      if (operation === importMaintainers.team.id && change.old) return importsVerified(change, by.person, resolveRoster(undefined, gitSnapshot));
       if (operation === keepErasesOp.id) return !(change.made && previous) && keepsErases(change, before, by.person);
       if (operation !== handOverMaintainers.id) return false;
       return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));

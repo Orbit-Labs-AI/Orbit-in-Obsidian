@@ -13,7 +13,7 @@ import { identityModule, identityReads, removeDevice, trustDevice, type Identity
 import { maintainers as maintainersPoint, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
 import { tasks } from "../../../src/contracts/task.ts";
-import { Orbit, contract, implement, offer, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { Orbit, contract, implement, offer, type Module, type Revision, type Setup } from "../../../src/kernel/index.ts";
 import { keepsErases, resolveRoster, TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { modules as allModules } from "../../../src/modules/index.ts";
 import { device as thisDeviceOf, logKeys } from "../../../src/platform/host/device.ts";
@@ -307,9 +307,9 @@ test("BLOCKER 2 (#sums unconditional poisoning): unsigned rogue file reusing bob
 
 test("BLOCKER 3 (keepsErases create invariant): made:true MUST NOT be accepted when administrator/written/source/genesis/logins are omitted", () => {
   const before = resolveRoster({
-    roster: TEAM_ROSTER_KEY, administrator: "admin", members: ["admin", "bob"], written: ["admin", "bob"],
+    roster: TEAM_ROSTER_KEY, administrator: "admin", founding: null, members: ["admin", "bob"], written: ["admin", "bob"],
     terms: {}, logins: { a: "admin" }, genesis: "g".repeat(40), source: "store",
-    $: { of: maintainerRoster.id, revision: "", made: { act: "a.1", n: 1, at: "2026-01-01T00:00:00Z", device: "d1" }, last: { act: "a.1", n: 1, at: "2026-01-01T00:00:00Z", device: "d1" }, private: false, open: [] },
+    $: { of: maintainerRoster.id, revision: "" as Revision, made: { act: "a.1", n: 1, at: "2026-01-01T00:00:00Z", device: "d1" }, last: { act: "a.1", n: 1, at: "2026-01-01T00:00:00Z", device: "d1" }, private: false, open: [] },
   });
   const okPartial = keepsErases({
     made: true,

@@ -69,8 +69,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         if (at < 0) {
           const firstChoice = beginning && change.id === "guard" &&
             Object.keys(change.set).every(path => path === "values/guard.private-folder");
-          const proposal = by.agent && operation === updateSettings && localRights(context, { person: by.person }).maintains;
-          if (!actor.maintains && !firstChoice && !proposal) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
+          if (by.agent ? !actor.maintains || operation !== updateSettings : !actor.maintains && !firstChoice) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
         } else {
           const module = change.id.slice(0, at), own = personSettings(module, false, actor.person);
           if (!restores && !change.made && context.keptSoloSettings && by.person === context.me && change.id === module + "@me"
