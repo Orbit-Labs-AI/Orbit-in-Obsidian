@@ -4,7 +4,9 @@ import {
 import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
-import { createTask } from "./task.ts";
+import { known } from "./identity.ts";
+import { pathRules } from "./reference.ts";
+import { createTask, tasks } from "./task.ts";
 
 export { touches, touching, type Deed, type Touch, type Touches } from "./access-touches.ts";
 
@@ -287,35 +289,29 @@ export const enforceRules = setting({
   ],
 });
 
-const protectWays = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
-  (["file", "folder"] as const).map(at => way("menu", protectPlace, { id: `access.${id}-${at}`, at, group: "change", input, name, icon, order }));
+const protectWay = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
+  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "change", input, name, icon, order });
 
-export const accessModule = contract({
-  id: "access", fixed: true, guards: true,
-  name: { zh: "权限", en: "Permissions" },
-  what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
-  collections: [places], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
-  operations: { carryRules, checkAccess, deleteRule, listPlaces, protectPlace, setPriority, updateRule },
-  gives: [
-    ...protectWays("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
-    ...protectWays("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
-    command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
-    ...protectWays("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
-    { ...recordRule(places, "owner"), id: "access.places" as const },
-    give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
-    touching(setPriority, ({ path }) => [{ does: "edit", path }]),
-    command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
-    ...protectWays("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
-  ],
-  skill: {
-    zh: "修改笔记前可用 access.check 查询能否修改。被拒绝时不要换一种方式写入：告诉本人原因和可以询问的人。锁定和对 Agent 的限制只能由本人解除。",
-    en: "Before you change a note, access.check says whether you may. If it is refused, don't look for another way to write: tell your person why and whom to ask. Only a person takes away a lock or lets agents in again.",
+export const editRequests = collection({
+  id: "access.requests", feature: "access.ask", name: { zh: "修改申请", en: "Requests to edit" },
+  key: { request: key("edit-request") },
+  fields: { task: maybe(key("task")) },
+});
+
+export const askToEdit = operation({
+  id: "access.ask", feature: "access.ask", does: "write", agent: "may", when: { workspace: "team" }, with: [createTask, ensureFile],
+  name: { zh: "申请修改", en: "Ask to edit" },
+  what: { zh: "为负责人新建一个任务，说明谁想修改哪些笔记。这不会授予权限；同一申请未处理时不会重复新建。", en: "Makes a task for whoever is in charge that says who would like to edit which notes. It gives no right, and the same request isn't made twice while it is open." },
+  input: shape({ paths: list(place, 50), why: maybe(text(500, { zh: "想修改什么", en: "What he would like to change" })) }),
+  output: shape({ tasks: list(key("task"), 50), open: list(key("task"), 50, { zh: "此前已申请、尚未处理", en: "Asked before and still open" }) }), writes: [writes(editRequests, { create: true, fields: ["task"] })],
+  refuses: { nobody: { zh: "这里没有负责人，也不知道维护者是谁。", en: "Nobody is in charge here, and no maintainer is known." }, "may-already": { zh: "你可以直接修改。", en: "You can edit it already." } },
+  says: ({ paths }, language, nameOf) => {
+    const first = named(paths[0] ?? "", nameOf);
+    return language === "zh" ? `申请修改${first}${paths.length > 1 ? `等 ${paths.length} 处` : ""}` : `Ask to edit ${first}${paths.length > 1 ? ` and ${paths.length - 1} more` : ""}`;
   },
 });
 
-/* ---- What the later pieces build. Each moves its part into `accessModule` with its handlers; whoever lands last removes `toBuild`. ---- */
-
-const whichPlace = shape({ path: maybe(place) });
+const whichPlace = shape({ path: maybe(place), review: maybe(flag()) });
 export const openAccess = operation({
   id: "access.open", feature: "access.rules", does: "read", agent: "may",
   name: { zh: "查看谁能修改这篇笔记", en: "Show who can edit this note" },
@@ -333,29 +329,52 @@ export const confirmPeople = operation({
   id: "access.confirm-people", feature: "access.previous-assignments", does: "write", agent: "never", when: { workspace: "team", role: "maintainer" },
   name: { zh: "确认旧规则中的人", en: "Confirm the people in old rules" },
   what: { zh: "确认从旧版带来的负责人和编辑者就是现在的这些成员，之后他们可以修改。", en: "Says that the people named in rules from an older version are these members. From then on they can edit." },
-  input: shape({ paths: list(place, 200) }), writes: [writes(places, { fields: ["owners", "editors"] })],
+  input: shape({ paths: list(place, 200) }), writes: [writes(places, { fields: ["owners", "editors", "edits"] })],
+  refuses: {
+    unclear: { zh: "有人尚未识别或重名。请先核对身份，再确认权限。", en: "A name is unknown or shared by two people. Check their identities before confirming access." },
+    changed: { zh: "规则已更改，请重新查看。", en: "The rule changed. Read it again." },
+  },
   says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
 });
-export const askToEdit = operation({
-  id: "access.ask", feature: "access.ask", does: "write", agent: "may", when: { workspace: "team" }, with: [createTask, ensureFile],
-  name: { zh: "申请修改", en: "Ask to edit" },
-  what: { zh: "为负责人新建一个任务，说明谁想修改哪些笔记。这不会授予权限；同一申请未处理时不会重复新建。", en: "Makes a task for whoever is in charge that says who would like to edit which notes. It gives no right, and the same request isn't made twice while it is open." },
-  input: shape({ paths: list(place, 50), why: maybe(text(500, { zh: "想修改什么", en: "What he would like to change" })) }),
-  output: shape({ tasks: list(key("task"), 50), open: list(key("task"), 50, { zh: "此前已申请、尚未处理", en: "Asked before and still open" }) }), writes: [],
-  refuses: { nobody: { zh: "这里没有负责人，也不知道维护者是谁。", en: "Nobody is in charge here, and no maintainer is known." }, "may-already": { zh: "你可以直接修改。", en: "You can edit it already." } },
-  says: ({ paths }, language, nameOf) => {
-    const first = named(paths[0] ?? "", nameOf);
-    return language === "zh" ? `申请修改${first}${paths.length > 1 ? `等 ${paths.length} 处` : ""}` : `Ask to edit ${first}${paths.length > 1 ? ` and ${paths.length - 1} more` : ""}`;
+
+export const accessModule = contract({
+  id: "access", fixed: true, guards: true,
+  name: { zh: "权限", en: "Permissions" },
+  what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
+  collections: [places, editRequests], reads: [tasks, known], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
+  operations: { askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, listPlaces, openAccess, protectPlace, setPriority, updateRule },
+  gives: [
+    accessWindow, foldersPart,
+    command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
+    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
+    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
+    protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
+    command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
+    protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
+    recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person
+      ? { yes: true }
+      : { yes: false, code: "not-yours", says: { zh: "只有申请人才能更改申请。", en: "Only the requester can change this request." } }),
+    { ...recordRule(places, "owner"), id: "access.places" as const },
+    give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
+    give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
+    touching(setPriority, ({ path }) => [{ does: "edit", path }]),
+    command(protectPlace, { id: "access.unlock", needs: "note", input: { locked: false }, icon: "lock-open", name: { zh: "解锁这篇笔记", en: "Unlock this note" } }),
+    protectWay("unlock", { locked: false }, { zh: "解锁", en: "Unlock" }, "lock-open", 70),
+  ],
+  skill: {
+    zh: "修改笔记前可用 access.check 查询能否修改。被拒绝时不要换一种方式写入：告诉本人原因和可以询问的人。锁定和对 Agent 的限制只能由本人解除。",
+    en: "Before you change a note, access.check says whether you may. If it is refused, don't look for another way to write: tell your person why and whom to ask. Only a person takes away a lock or lets agents in again.",
   },
 });
+
+/* ---- What the later pieces build. Each moves its part into `accessModule` with its handlers; whoever lands last removes `toBuild`. ---- */
 
 /** The panes of one open note. The host treats editor, properties and title alike, also in a second window. */
 export interface LockPane {
   path(): string;
   /** The text can still be read, selected and copied. */
   lock(on: boolean): void;
-  /** Above the text and outside of it. Empty, it takes no room. */
-  readonly bar: HTMLElement;
 }
 export interface NoteLock {
   /** For each pane that shows a note, and again when the note in it changes. What it returns runs when the pane goes. */
@@ -399,10 +418,8 @@ export const clearCrossings = operation({
 });
 
 export const toBuild = {
-  collections: [crossings], operations: { askToEdit, clearCrossings, confirmPeople, listCrossings, openAccess }, points: [goingRule],
+  collections: [crossings], operations: { clearCrossings, listCrossings }, points: [goingRule],
   gives: [
-    accessWindow, foldersPart, give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
-    command(openAccess, { needs: "note", icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
-    ...(["file", "folder"] as const).map(at => way("menu", openAccess, { id: `access.open-${at}`, at, group: "open", icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } })),
+    give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
   ],
 } as const;

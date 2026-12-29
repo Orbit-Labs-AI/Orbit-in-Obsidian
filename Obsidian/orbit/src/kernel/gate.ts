@@ -83,7 +83,7 @@ export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[]; readonly past?: true }
 export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
 export interface Guard {
-  reads?(of: AnyCollection): readonly AnyCollection[];
+  reads?(of: AnyCollection, sight?: true): readonly AnyCollection[];
   may(asked: Asked, visible?: Look): May;
   sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
@@ -190,6 +190,7 @@ export class Gate {
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #owners = new Map<string, Home>();
   readonly #guards: Home[] = [];
+  readonly #sightReads = new Set<string>();
   readonly #sharedGuards = new Map<string, Home>();
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
@@ -583,9 +584,11 @@ export class Gate {
     return asks;
   }
 
+  changesSight(name: string): boolean { return this.#sightReads.has(name); }
+
   async openForSight(of: AnyCollection) {
     await this.#store.load(of);
-    const opened = this.#store.table(of).rows.size && this.#openRules([{ in: of.id }], true);
+    const opened = this.#openRules([{ in: of.id }], true);
     if (opened) { await opened; this.#store.refresh(); }
   }
 
@@ -599,11 +602,12 @@ export class Gate {
       for (const home of this.#guards) if (home.on) try {
         const guard = home.living?.guard;
         if (!guard?.reads) continue;
-        const reads: unknown = guard.reads(of);
+        const reads: unknown = guard.reads(of, warming ? true : undefined);
         if (reads instanceof Promise) void reads.catch(error => this.#report(home.id, error));
         if (!Array.isArray(reads)) throw new Error("access reads must be a list");
         for (const read of reads) {
           if (!read || this.#find(read.id) !== read) throw new Error("unknown collection in access rule");
+          if (warming) this.#sightReads.add(read.id);
           if (!this.#store.has(read)) cold.add(read);
         }
       } catch (error) {
