@@ -1,4 +1,4 @@
-import { createNetController, requestNow, type NetController } from "../../../src/platform/services/index.ts";
+import { createNetController, type NetController } from "../../../src/platform/services/index.ts";
 import type { NetAnswer, NetRequest, NetResponse } from "../../../src/contracts/services.ts";
 
 export type FakeAnswer = (request: NetRequest, signal: AbortSignal) => Promise<NetResponse | NetAnswer>;
@@ -25,8 +25,7 @@ export function createFakeNet(options: {
     body: new TextEncoder().encode("ok"),
   }));
   const controller = createNetController({
-    transport: async (opening, signal) => {
-      const req = requestNow(opening);
+    transport: async (req, signal) => {
       requests.push(req);
       const answer = await handler(req, signal);
       return "out" in answer ? answer : { status: answer.status, headers: answer.headers, out: (async function* () { yield answer.body; })() };

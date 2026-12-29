@@ -1,6 +1,5 @@
 import http from "node:http";
 import https from "node:https";
-import type { NetOpening } from "../../contracts/services.ts";
 import { Refusal } from "../../kernel/index.ts";
 import { elsewhereRefusal, openHeaders, REDIRECT_CODES, unsent, type NetTransport } from "../services/net.ts";
 
@@ -19,7 +18,7 @@ function ask(
   url: URL,
   method: string,
   headers: Record<string, string>,
-  body: NetOpening["body"],
+  body: string | Uint8Array | undefined,
   signal: AbortSignal,
   sentBefore: boolean,
 ): Promise<http.IncomingMessage> {
@@ -28,28 +27,15 @@ function ask(
     let sent = sentBefore;
     const req = (secure ? https : http).request(url, { method, headers }, resolve);
     const stop = () => req.destroy(new Error("stopped"));
-    const send = () => {
-      if (signal.aborted || req.destroyed) return;
-      try {
-        const data = typeof body === "function" ? body() : body;
-        if (signal.aborted || req.destroyed) return;
-        sent = true;
-        req.end(data);
-      } catch (error) {
-        reject(error);
-        req.destroy();
-      }
-    };
-    req.on("error", error => reject(sent ? error : unsent(error)));
-    req.once("socket", socket => {
-      if (!socket.connecting && (!secure || "authorized" in socket && socket.authorized)) return send();
-      const ready = secure ? "secureConnect" : "connect";
-      socket.once(ready, send);
-      req.once("close", () => socket.off(ready, send));
-    });
-    if (signal.aborted) return stop();
+    if (signal.aborted) stop();
     signal.addEventListener("abort", stop, { once: true });
     req.once("close", () => signal.removeEventListener("abort", stop));
+    req.once("socket", socket => {
+      if (!socket.connecting) sent = true;
+      else socket.once(secure ? "secureConnect" : "connect", () => { sent = true; });
+    });
+    req.on("error", error => reject(sent ? error : unsent(error)));
+    req.end(body);
   });
 }
 

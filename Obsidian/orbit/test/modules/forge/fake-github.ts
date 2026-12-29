@@ -1,5 +1,5 @@
 import { digest } from "../../../src/kernel/index.ts";
-import { createNetController, elsewhereRefusal, requestNow } from "../../../src/platform/services/net.ts";
+import { createNetController, elsewhereRefusal } from "../../../src/platform/services/net.ts";
 import type { NetAnswer } from "../../../src/contracts/services.ts";
 
 export const repo = "Orbit/Tools";
@@ -277,8 +277,7 @@ export class FakeGitHub {
   readonly controller = createNetController({
     signal: new AbortController().signal,
     isOnline: () => this.online,
-    transport: async (opening, signal, follow) => {
-      const request = requestNow(opening);
+    transport: async (request, signal, follow) => {
       const url = new URL(request.url), base = new URL(this.#base);
       const path = url.pathname === "/api/graphql" ? "/graphql" : url.pathname.slice(base.pathname.replace(/\/$/, "").length);
       const headers = new Headers(request.headers), validator = headers.get("if-none-match") ?? "";
