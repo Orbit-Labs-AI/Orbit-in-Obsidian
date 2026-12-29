@@ -37,7 +37,7 @@ async function until(at: Lab, what: string, is: () => boolean, ms = 8_000): Prom
 }
 const press = (at: Lab) => ({ press: at.orbit.press() });
 const started = (seen: readonly Seen[]) => seen.filter(one => one.pid !== undefined);
-const inputs = (seen: readonly Seen[]) => Object.fromEntries(seen.filter(one => one.input !== undefined).map(one => [one.kind, one.input]));
+const inputs = (seen: readonly Seen[]): Record<string, string> => Object.fromEntries(seen.filter((one): one is Seen & { input: string } => one.input !== undefined).map(one => [one.kind, one.input]));
 const askRoot = async (at: Lab, text = "How many labels?", key = "asked") => {
   const sent = at.on(await at.question(`@{AlphainO} ${text}`, key), key), port = requestsBy(at.orbit.me, () => at.orbit.press());
   const offered = await at.soon(port.offer(sent));
