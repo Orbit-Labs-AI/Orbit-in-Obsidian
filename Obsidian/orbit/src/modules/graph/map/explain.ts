@@ -79,9 +79,9 @@ const WORDS = {
   cutBlocks: ["不再等“{from}”", "Stop waiting for “{from}”"],
   cutParent: ["移出“{from}”", "Move out of “{from}”"],
   cutRelated: ["取消关联", "Unlink"],
-  cutDoneBlocks: ["移除前置关系", "Remove prerequisite"],
+  cutDoneBlocks: ["移除前置依赖", "Remove prerequisite"],
   cutDoneParent: ["移出父任务", "Move out of parent"],
-  cutDoneRelated: ["取消相关关联", "Remove related link"],
+  cutDoneRelated: ["取消关联", "Remove related link"],
 } as const satisfies Record<string, Words>;
 
 const pair = (name: Name): Words => [name.zh, name.en];
