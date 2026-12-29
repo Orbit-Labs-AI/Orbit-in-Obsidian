@@ -1,51 +1,73 @@
 import {
-  decideDeletions, deletionDecided, deletionLimit, guardModule, guardReasons, oldFolder, pathPrivacy, policyChanged, privateFolder,
-  setupFolder, type Guard, type GuardReason, type Moving,
+  decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
+  setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
+import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 
 type Direction = "going" | "coming";
 type Decision = Of<typeof decideDeletions.input>["action"];
 type Loss = { path: string; device: string | null; version: string | undefined; record: boolean };
 interface Review {
-  batch: string;
-  applied?: boolean;
-  direction: Direction;
-  since: string;
-  why: "many" | "unexpected";
-  files: Map<string, Loss>;
-  order: readonly Loss[];
-  decided: Decision | null;
+  batch: string; direction: Direction; since: string; why: "many" | "unexpected";
+  files: Map<string, Loss>; order: readonly Loss[];
+  decided: Decision | null; applied?: boolean;
 }
 
 const log = /^Orbit\/log\//i;
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
+async function preserved(context: Context, { removed, kept }: LogPieces, signal: AbortSignal) {
+  const covered = new Set<string>(), acts = new Set<string>();
+  for (const files of [kept, removed]) for (const [path, raw] of files) {
+    signal.throwIfAborted();
+    if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
+    const content = await context.inspectLog(path.slice(6), raw);
+    if (content.warning || !content.acts.length) continue;
+    const device = path.split("/")[2]!;
+    const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
+    if (files === kept) for (const key of keys) acts.add(key);
+    else if (keys.every(key => acts.has(key))) covered.add(path);
+  }
+  return covered;
+}
+
 function policy(context: Context) {
-  const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
-  const base = context.get(settings, "guard"), folders = new Set<string>();
+  const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
+  const base = context.get(settings, "guard");
+  const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+  if (context.get(settings, "document")?.values[excludedFolders.id] == null)
+    for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
   let known = !team || base?.values[privateFolder.id] != null, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
-    if (key === privateFolder.id) {
+    if (key === excludedFolders.id && Array.isArray(value)) {
+      for (const folder of value) if (typeof folder === "string") excluded.add(normalize(folder));
+    } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) excluded.add(normalize(value));
+    else if (key === privateFolder.id) {
       const name = oldFolder(value);
       if (name === undefined) known = false;
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  for (const row of [base, me && context.get(settings, me), context.get(deviceSettings, "guard")]) {
-    if (!row) continue;
-    for (const [key, value] of Object.entries(row.values)) add(key, value);
-    for (const rival of row.$.open) {
-      if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
-      else known = false;
+  for (const module of ["guard", "document", "lifecycle"]) {
+    const me = personSettings(module, !team, context.me);
+    const solo = team && context.keptSoloSettings && context.get(settings, module + "@me");
+    for (const row of [context.get(settings, module), solo, me && context.get(settings, me), context.get(deviceSettings, module)]) {
+      if (!row) continue;
+      for (const [key, value] of Object.entries(row.values)) add(key, value);
+      for (const rival of row.$.open) {
+        if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
+        else if (module === "guard") known = false;
+      }
     }
   }
-  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit };
+  return { team, folder: known ? "" : null, additional: [...folders].sort(), limit, excluded: [...excluded].sort() };
 }
 
 export default implement(guardModule, context => {
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
+  const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[] }>();
   let next = 0, rules = policy(context), generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
   const changed = () => {
     generation++;
@@ -58,17 +80,30 @@ export default implement(guardModule, context => {
     rules = updated;
     changed();
   };
-  for (const table of [settings, deviceSettings]) context.live(table, { where: row => row.id.split("@")[0] === "guard" }, refresh);
-  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => pathPrivacy(path, { ...rules, ignored });
-  const waiting = () => [...reviews.values()].filter(one => !one.applied);
+  for (const table of [settings, deviceSettings]) context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh);
+  changed();
+  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...rules, ignored });
 
   const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal, logs) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     const held = new Map<string, GuardReason>(), missing = new Map<string, Loss>();
     const outgoing = direction === "going", old = reviews.get(direction);
-    const before = generation;
-    const covered = logs && await context.logCoverage(logs.removed, logs.kept, signal);
+    const before = generation, last = lists.get(direction), since = new Date(context.now()).toISOString();
+    const index = new Map<string, HeldFile>(), rows: HeldFile[] = [], added: HeldFile[] = [];
+    const hold = (path: string, why: GuardReason, device: string | null = null) => {
+      const prior = last?.index.get(path), setup = why === "unknown" && rules.team && rules.folder === null;
+      const item: HeldFile = {
+        path, direction, why, device, since: prior?.why === why ? prior.since : since,
+        role: setup || rules.team && why === "shared-before" ? "maintainer" : "person",
+        says: setup ? setupFolder.says : guardReasons[why],
+      };
+      index.set(path, item);
+      rows.push(item);
+      held.set(path, item.why);
+      if (prior?.why !== why) added.push(item);
+    };
+    const covered = logs && await preserved(context, logs, signal);
     let unexpected = false, overlapping = false, same = !!old;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
@@ -78,12 +113,12 @@ export default implement(guardModule, context => {
       }
       const { path, ignored, tracked, gone, version } = file;
       const scope = privacy(path, ignored);
-      if (scope === "private") held.set(path, tracked ? "shared-before" : ignored && privacy(path, false) !== "private" ? "excluded" : "private");
-      else if (scope === "unknown" && (outgoing || ignored === null)) held.set(path, "unknown");
+      if (scope === "private") hold(path, tracked ? "shared-before" : ignored && privacy(path, false) !== "private" ? "excluded" : "private");
+      else if (scope === "unknown" && (outgoing || ignored === null)) hold(path, "unknown");
       else if (gone) {
         const name = path.replaceAll("\\", "/"), piece = log.test(name), record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
         if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
-        const device = file.device ?? (outgoing ? context.device : null), previous = old?.files.get(path);
+        const device = file.device ?? null, previous = old?.files.get(path);
         missing.set(path, { path, device, version, record });
         unexpected ||= record;
         overlapping ||= !!previous && old?.why === "many";
@@ -92,52 +127,72 @@ export default implement(guardModule, context => {
     }
     signal.throwIfAborted();
     context.signal.throwIfAborted();
-    if (old !== reviews.get(direction) || before !== generation)
+    if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
-    const now = context.now(), window = recent[direction];
-    for (const [key, time] of window) if (now - time >= 600_000) window.delete(key);
-    const fresh = [...missing.values()].map(({ path, version, device }) => JSON.stringify([path, version, device])).filter(key => !window.has(key));
+    const now = context.now(), recentFiles = recent[direction];
+    for (const [key, time] of recentFiles) if (now - time >= 600_000) recentFiles.delete(key);
+    const fresh = [...missing.values()].map(({ path, version, device }) => JSON.stringify([path, version, device])).filter(key => !recentFiles.has(key));
     same &&= old?.files.size === missing.size;
     if (same && old?.decided) {
       reviews.set(direction, { ...old, applied: true });
-      if (old.decided === "restore") for (const path of missing.keys()) held.set(path, "restore");
-    } else if (missing.size && (unexpected || window.size + fresh.length > rules.limit || overlapping)) {
+      if (old.decided === "restore") for (const { path, device } of missing.values()) hold(path, "restore", device);
+    } else if (missing.size && (unexpected || recentFiles.size + fresh.length > rules.limit || overlapping)) {
       const why = unexpected ? "unexpected" : "many";
       if (!same) {
-        const since = new Date(now).toISOString();
         const batch = digest([context.device, direction, since, ++next].join(":"));
         reviews.set(direction, { batch, direction, since, why, files: missing, order: [...missing.values()], decided: null });
       }
-      for (const path of missing.keys()) held.set(path, why);
+      for (const { path, device } of missing.values()) hold(path, why, device);
     } else {
       reviews.delete(direction);
-      for (const key of fresh) window.set(key, now);
+      for (const key of fresh) recentFiles.set(key, now);
     }
+    lists.set(direction, { index, rows });
+    if (added.length) context.emit(filesHeld, added);
     return held;
   };
 
   return {
     gives: { "guard.check": {
-      get generation() { return generation; }, privacy,
+      get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
+      excluded(path) {
+        const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+        return context.signal.aborted || privacy(clean, false) === "private" ||
+          clean.split("/").some(part => !part || part.startsWith(".") || /^(?:archive|archived|archives|归档)$/.test(part)) ||
+          rules.excluded.some(folder => clean.startsWith(folder + "/"));
+      },
+      async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
       ignoresChanged(read) { lookup = read; changed(); },
-      delivered(direction) { if (reviews.get(direction)?.applied) reviews.delete(direction); },
+      delivered(direction) {
+        const review = reviews.get(direction), list = lists.get(direction);
+        if (!review?.applied) return;
+        reviews.delete(direction);
+        if (list && review.decided === "restore") {
+          for (const path of review.files.keys()) list.index.delete(path);
+          list.rows = [...list.index.values()];
+        }
+      },
       going: check("going"), coming: check("coming"),
     } },
     operations: {
+      listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
+      showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),
+      restoreKept: { run: ({ id }, turn) => context.use(keptVersions, turn).restore(id, turn.signal) },
       guardStatus({ offset = 0 }) {
         return {
           limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
-          git: { zh: "Git 同步和备份会先检查私有文件和删除。", en: "Git sync and backup check private files and deletions before sending." },
+          held: [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
+          git: { zh: "Git 同步和备份收发前都会检查私有文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
-          waiting: waiting().map(({ batch, direction, since, order, why, decided }) => ({
+          waiting: [...reviews.values()].map(({ batch, direction, since, order, why, decided }) => ({
             batch, direction, since, count: order.length, says: guardReasons[why], decided,
             files: order.slice(offset, offset + 100).map(({ path, device, record }) => ({ path, device, record })),
           })),
         };
       },
       decideDeletions: { async run({ batch, action }, turn) {
-        const review = waiting().find(one => one.batch === batch);
+        const review = [...reviews.values()].find(one => one.batch === batch);
         if (!review || review.decided || review.order.some(file => !file.version)) throw new Refusal("stale", decideDeletions.refuses!["stale"]!);
         review.decided = action;
         try { context.emit(deletionDecided, null, turn); }

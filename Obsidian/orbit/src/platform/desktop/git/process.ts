@@ -7,7 +7,7 @@ import { finishGroup, stopPid, trackGroup, untrackGroup } from "../processes.ts"
 
 export type FailureKind =
   | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked" | "hook-refused"
-  | "not-repository" | "damaged" | "cancelled" | "disposed" | "output-limit"
+  | "not-repository" | "subfolder" | "damaged" | "cancelled" | "disposed" | "output-limit"
   | "forbidden" | "branch-missing" | "ownership" | "no-space" | "checked-out" | "submodule"
   | "timeout" | "invalid-input" | "unsupported" | "shallow" | "failed";
 
