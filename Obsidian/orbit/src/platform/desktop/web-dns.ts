@@ -1,7 +1,12 @@
-import { read, untilStopped, type DesktopWeb } from "../net/channel.ts";
+import { read, untilStopped, type DesktopWeb, type Hop, type Proof } from "../net/channel.ts";
 import { blocked, range } from "../net/policy.ts";
 
-const resolvers = [["cloudflare-dns.com", "1.1.1.1"], ["dns.alidns.com", "223.5.5.5"]] as const;
+const resolvers = [
+  { name: "cloudflare-dns.com", number: "1.1.1.1" },
+  { name: "dns.alidns.com", number: "223.5.5.5" },
+] as const;
+
+class Unavailable extends Error {}
 
 function question(host: string, family: number) {
   const labels = host.split(".").map(label => Buffer.from(String.fromCharCode(label.length) + label, "ascii"));
@@ -9,18 +14,25 @@ function question(host: string, family: number) {
 }
 
 function answers(query: Buffer, data: Buffer): string[] {
-  if (data.length < query.length || data.readUInt16BE(0) !== 0 || (data.readUInt16BE(2) & 0xfa0f) !== 0x8000
-    || data.readUInt16BE(4) !== 1 || !data.subarray(12, query.length).equals(query.subarray(12))) throw blocked();
+  if (data.length < query.length) throw blocked();
+  const flags = data.readUInt16BE(2);
+  if ((flags & 0xf80f) !== 0x8000) {
+    if ((flags & 0xf80f) === 0x8002) throw new Unavailable();
+    throw blocked();
+  }
+  if (data.readUInt16BE(0) !== 0 || data.readUInt16BE(4) !== 1 || !data.subarray(12, query.length).equals(query.subarray(12))) throw blocked();
   const found: string[] = [];
   let at = query.length;
   for (let i = 0; i < data.readUInt16BE(6); i++) {
     for (;;) {
+      if (at >= data.length) throw blocked();
       const size = data.readUInt8(at++);
       if (!size) break;
-      if (size >= 192) { at++; break; }
-      if (size > 63) throw blocked();
+      if (size >= 192) { if (at >= data.length) throw blocked(); at++; break; }
+      if (size > 63 || at + size > data.length) throw blocked();
       at += size;
     }
+    if (at + 10 > data.length) throw blocked();
     const type = data.readUInt16BE(at), length = data.readUInt16BE(at + 8);
     if (data.readUInt16BE(at + 2) !== 1) throw blocked();
     at += 10;
@@ -35,34 +47,49 @@ function answers(query: Buffer, data: Buffer): string[] {
 }
 
 export async function verifyAddress(
-  host: string, signal: AbortSignal, send: DesktopWeb["send"], timeout = (ms: number) => AbortSignal.timeout(ms),
-) {
-  for (const [name, address] of resolvers) {
+  host: string, signal: AbortSignal, send: DesktopWeb["send"], via?: Hop["proxy"],
+  timeout = (ms: number) => AbortSignal.timeout(ms),
+): Promise<Proof> {
+  for (const resolver of resolvers) {
     signal.throwIfAborted();
-    const limit = timeout(2500);
-    const verified: string[] = [];
-    for (const family of [1, 28]) {
-      signal.throwIfAborted();
-      const query = question(host, family);
-      const url = new URL("https://" + name + "/dns-query?dns=" + query.toString("base64url"));
-      const end = new AbortController();
-      const scope = AbortSignal.any([signal, limit, end.signal]);
-      let list: string[];
-      try {
-        scope.throwIfAborted();
-        const response = await untilStopped(send({
-          url, address, proxy: undefined, signal: scope, headers: { Accept: "application/dns-message" },
-        }), scope);
-        if (response.status !== 200) break;
-        list = answers(query, Buffer.from(await untilStopped(read(response, 65535), scope)));
-      } catch {
+    const destinations: Array<string | undefined> = via ? [undefined, resolver.number] : [resolver.number];
+    for (const destination of destinations) {
+      const limit = timeout(via ? 1250 : 2500);
+      const verified: string[] = [];
+      let complete = true;
+      for (const family of [1, 28]) {
         signal.throwIfAborted();
-        break;
-      } finally { end.abort(); }
-      if (list.some(ip => range(ip) !== "public")) throw blocked();
-      verified.push(...list);
-      if (family === 28 && verified.length) return verified;
+        if (limit.aborted) { complete = false; break; }
+        const query = question(host, family);
+        const url = new URL("https://" + resolver.name + "/dns-query?dns=" + query.toString("base64url"));
+        const end = new AbortController();
+        const scope = AbortSignal.any([signal, limit, end.signal]);
+        let data: Buffer | undefined;
+        try {
+          scope.throwIfAborted();
+          const response = await untilStopped(send({
+            url,
+            ...(destination === undefined ? { name: resolver.name } : { address: destination }),
+            proxy: via, signal: scope, headers: { Accept: "application/dns-message" },
+          }), scope);
+          if (response.status === 200) data = Buffer.from(await untilStopped(read(response, 65535), scope));
+        } catch {
+          if (signal.aborted) throw signal.reason;
+        } finally { end.abort(); }
+        if (data === undefined) { complete = false; break; }
+        let list: string[];
+        try {
+          list = answers(query, data);
+        } catch (error) {
+          if (error instanceof Unavailable) { complete = false; break; }
+          throw error;
+        }
+        if (list.some(ip => range(ip) !== "public")) throw blocked();
+        verified.push(...list);
+      }
+      if (verified.length) return { kind: "public", addresses: verified };
+      if (complete) throw blocked();
     }
   }
-  throw blocked();
+  return { kind: "unreachable" };
 }
