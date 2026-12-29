@@ -281,10 +281,12 @@
     }
   }
 
-  .orbit-list-counts > .orbit-button {
-    min-block-size: 0;
-    padding-block: 0;
-    margin-inline-start: 0;
+  @media (hover: hover) {
+    .orbit-list-counts > .orbit-button {
+      min-block-size: 0;
+      padding-block: 0;
+      margin-inline-start: 0;
+    }
   }
 
   .orbit-list-name > .orbit-stems-tools {
