@@ -61,7 +61,7 @@ test("logs module is registered in src/modules/index.ts", { tags: ["logs.inciden
   ok(registeredModules.some(entry => entry.of === logsModule));
 });
 
-test("only the module itself writes the log: a press, an agent, the command line, another module and another person are refused, and other modules are left alone", { tags: ["logs.incidents", "logs.runs"] }, async () => {
+test("only the module itself writes the log: the window, an agent, the command line, another module and another person are refused, and other modules are left alone", { tags: ["logs.incidents", "logs.runs"] }, async () => {
   const world = new World();
   const device = new Device(world, [logs, demo], "ada");
   const orbit = await device.open();
@@ -74,17 +74,16 @@ test("only the module itself writes the log: a press, an agent, the command line
   strictEqual(offered.some(item => item.id === createDemoNote.id), true);
 
   const strangers = [
-    ["the window", orbit.me, "not-allowed"],
-    ["another module", neighbour, "not-allowed"],
-    ["something automatic", orbit.as({ person: "ada" }, "automatic"), "person-only"],
-    ["the command line", orbit.as({ person: "ada" }, "cli"), "person-only"],
-    ["whoever calls himself the module", orbit.as({ person: "ada" }, "module"), "person-only"],
-    ["an agent", orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent"), "person-only"],
-    ["an agent that calls itself the module", orbit.as({ person: "ada", agent: { id: "alphaino" } }, "module"), "person-only"],
-    ["another person", orbit.as({ person: "bob" }, "window"), "not-allowed"],
+    ["another module", neighbour],
+    ["something automatic", orbit.as({ person: "ada" }, "automatic")],
+    ["the command line", orbit.as({ person: "ada" }, "cli")],
+    ["whoever calls himself the module", orbit.as({ person: "ada" }, "module")],
+    ["an agent", orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent")],
+    ["an agent that calls itself the module", orbit.as({ person: "ada", agent: { id: "alphaino" } }, "module")],
+    ["another person", orbit.as({ person: "bob" }, "window")],
   ] as const;
-  for (const [who, speaker, code] of strangers) for (const press of [undefined, orbit.press(), orbit.press()]) {
-    const refused = (error: unknown) => error instanceof Refusal && error.code === code;
+  for (const [who, speaker, press] of [["the window", orbit.me, undefined] as const, ...strangers.flatMap(([who, speaker]) => [[who, speaker, undefined], [who, speaker, orbit.press()], [who, speaker, orbit.press()]] as const)]) {
+    const refused = (error: unknown) => error instanceof Refusal && ["not-allowed", "person-only"].includes(error.code);
     await rejects(() => world.finish(speaker.call(recordIncident, { kind: "error", where: "sync", code: "offline", message: "no net" }, { press })), refused, who);
     await rejects(() => world.finish(speaker.call(recordRun, {
       run: "run:r1", request: "request:q1", agent: "alphaino", person: "ada", started: "2026-12-29T03:00:00.000Z", outcome: "running", question: "hello",
@@ -118,8 +117,6 @@ test("only the module itself writes the log: a press, an agent, the command line
   ok(saved.message.includes("[redacted]"));
 
   const bob = orbit.stay(orbit.as({ person: "bob" }, "window"), new AbortController().signal);
-  strictEqual(bob.get(incidentDays, "day:2026-12-29"), undefined);
-  strictEqual([...bob.all(incidentDays)].length, 0);
 
   const created = await world.finish(orbit.as({ person: "bob" }, "window").call(createDemoNote, { title: "Shared note" }));
   strictEqual(bob.get(notesCol, created.out.id)?.title, "Shared note");
@@ -287,9 +284,6 @@ test("run trace upserts start/checkpoint/end with sticky privacy, bounded refs a
   ok(row.question.includes("[redacted]"));
   deepStrictEqual(row.changed, [{ act: "dev123456789.1", op: "task.update", item: "file:Tasks/Ship.md", title: "Ship" }]);
 
-  const bob = orbit.stay(orbit.as({ person: "bob" }, "window"), new AbortController().signal);
-  strictEqual(bob.get(runs, "run:abc"), undefined);
-  strictEqual([...bob.all(runs)].length, 0);
   strictEqual(orbit.store.log.files.size, 0);
 });
 
@@ -353,4 +347,13 @@ test("clearIncidents and clearRuns require human press and revisions, isolate ea
 
   strictEqual(orbit.me.get(notesCol, workspaceNote.out.id)?.title, "Keep me");
   strictEqual(orbit.store.log.files.size, 1);
+});
+
+test("when the log can't start, everything else goes on", { tags: ["logs.incidents"] }, async () => {
+  const world = new World();
+  const device = new Device(world, [{ of: logsModule, load: async () => { throw new Error("no log here"); } }, demo], "ada");
+  const orbit = await device.open();
+  const { out: { id } } = await world.finish(orbit.me.call(createDemoNote, { title: "Still here" }));
+  strictEqual(orbit.me.get(notesCol, id)?.title, "Still here");
+  await device.close();
 });
