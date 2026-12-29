@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
-import { contract, flag, implement, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, one, Orbit, Refusal, setting, text, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
@@ -59,6 +59,8 @@ test("installing or naming a service sends and starts nothing; no module borrows
   await assert.rejects(preview.for(call("unknown", "unknown.load")).fetch(page, signal), denied);
   await assert.rejects(programs.for(call("agent")).run({ program: "tool", args: [] }, signal), denied);
   assert.throws(() => programs.for(call("agent")).open({ program: "tool", args: [] }, signal), denied);
+  await assert.rejects(programs.for(call("forge")).run({ program: "gh", args: ["auth", "token", "--hostname", "github.com"], env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } }, signal), denied);
+  assert.throws(() => programs.for(call("forge")).open({ program: "gh", args: ["auth", "token", "--hostname", "github.com"], env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } }, signal), denied);
   assert.equal(sent.length, 0);
 });
 
@@ -157,4 +159,63 @@ test("the chosen program check can probe versions but cannot start an agent", { 
   assert.throws(() => scan.open({ program: "program", args: [] }, signal), denied);
   await assert.rejects(programs.for(call("other", "agent.scan-programs")).run({ program: "program", args: ["--version"] }, signal), denied);
   assert.equal(sent.length, 1);
+});
+
+test("forge desktop credential probe starts closed, runs only prompt-free github.com gh/git lookups, and stops on token-only or custom host", { tags: ["host.offline-default", "forge.settings"] }, async () => {
+  const { sent, access, programs } = device();
+  const world = new World(29), mac = new Device(world, []);
+  const label = { en: "GitHub sign-in", zh: "GitHub 登录" };
+  const source = setting({ id: "forge.auth-source", feature: "forge.settings", name: label, what: label, type: one(["auto", "token", "gh", "git"]), normal: "auto", for: "device", level: "advanced" });
+  const endpoint = setting({ id: "forge.api-address", feature: "forge.settings", name: label, what: label, type: text(200), normal: "https://api.github.com", for: "device", level: "advanced" });
+  const of = contract({ id: "forge", name: label, settings: [source, endpoint] });
+  const part: Module = { of, load: async () => ({ default: implement(of, () => ({})) }) };
+  const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" } }));
+  access.attach(orbit);
+  const set = (values: Record<string, string>) => world.finish(orbit.me.call(updateSettings, { for: "device", set: values }, { press: orbit.press() }));
+  const forge = programs.for(call("forge"));
+  const pressed = programs.for(call("forge", "forge.change-account"));
+  const ghProbe = { program: "gh", args: ["auth", "token", "--hostname", "github.com", "--user", "alice"], env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" } };
+  const gitProbe = { program: "git", args: ["credential", "fill"], env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" }, input: "protocol=https\nhost=github.com\n\n" };
+  await assert.rejects(forge.run(ghProbe, signal), denied);
+  await assert.rejects(programs.for({ ...call("forge", "forge.change-account"), by: { person: "me", agent: { id: "a1" } } }).run(ghProbe, signal), denied);
+  await assert.rejects(programs.for(call("other", "forge.change-account")).run(ghProbe, signal), denied);
+  await pressed.run(ghProbe, signal);
+  await pressed.run(gitProbe, signal);
+  assert.throws(() => pressed.open(ghProbe, signal), denied);
+  await set({ [source.id]: "auto" });
+  await forge.run(ghProbe, signal);
+  await forge.run(gitProbe, signal);
+  assert.throws(() => forge.open(ghProbe, signal), denied);
+  for (const bad of [
+    { program: "sh", args: ["-c", "id"] },
+    { program: "gh", args: ["auth", "token", "--hostname", "github.com"] },
+    { program: "gh", args: ["auth", "token", "--hostname", "evil.example"], env: { GH_PROMPT_DISABLED: "1" } },
+    { program: "gh", args: ["auth", "token", "--hostname", "github.com"], env: { GH_PROMPT_DISABLED: "1", NODE_OPTIONS: "--require=x" } },
+    { program: "gh", args: ["auth", "token", "--hostname", "github.com"], env: { GH_PROMPT_DISABLED: "1" }, cwd: "/tmp" },
+    { program: "git", args: ["status"], env: gitProbe.env },
+    { program: "git", args: ["credential", "fill"], input: "protocol=https\nhost=github.com\n\n" },
+    { program: "git", args: ["credential", "fill"], input: "protocol=https\nhost=evil.example\n\n", env: gitProbe.env },
+    { program: "git", args: ["credential", "fill"], input: "protocol=https\nhost=github.com\n\n", env: { ...gitProbe.env, GIT_ASKPASS: "/tmp/pwn" } },
+  ]) {
+    await assert.rejects(forge.run(bad, signal), denied);
+    await assert.rejects(pressed.run(bad, signal), denied);
+  }
+  await assert.rejects(programs.for(call("agent")).run(ghProbe, signal), denied);
+  await set({ [endpoint.id]: "https://enterprise.example/api/v3" });
+  assert.ok(sent[0]?.aborted && sent[1]?.aborted && sent[2]?.aborted && sent[3]?.aborted);
+  await assert.rejects(forge.run(ghProbe, signal), denied);
+  await assert.rejects(pressed.run(ghProbe, signal), denied);
+  await set({ [endpoint.id]: "https://api.github.com" });
+  await forge.run(ghProbe, signal);
+  await set({ [source.id]: "token" });
+  assert.ok(sent[4]?.aborted);
+  await assert.rejects(forge.run(ghProbe, signal), denied);
+  await assert.rejects(pressed.run(ghProbe, signal), denied);
+  await set({ [source.id]: "auto" });
+  await pressed.run(ghProbe, signal);
+  access.dispose();
+  assert.ok(sent[5]?.aborted);
+  await assert.rejects(pressed.run(ghProbe, signal), denied);
+  assert.equal(sent.length, 6);
+  await world.finish(orbit.close());
 });
