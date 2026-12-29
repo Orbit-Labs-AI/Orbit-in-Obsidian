@@ -25,7 +25,7 @@ Before marking a note or promoting one of its checkboxes, Orbit confirms the not
 
 ## Reading without Orbit
 
-After a quiet minute, `task.write-page` updates the marked part of `Orbit/Tasks.md`. It includes shared open tasks, up to 2,000 characters of each description, readable comments and the titles completed in the last 30 days. The page omits private and archived tasks. Unknown comment visibility or an unavailable discussion provider stops the update.
+After a quiet minute, `task.write-page` updates the marked part of `Orbit-Ob/Tasks.md`. It includes shared open tasks, up to 2,000 characters of each description, readable comments and the titles completed in the last 30 days. The page omits private and archived tasks. Unknown comment visibility or an unavailable discussion provider stops the update.
 
 Names and checklists remain readable without sending notifications or creating new work. Executable blocks, block IDs and page markers in task text are shown as plain text. A task whose note becomes private drops out on the next update.
 
