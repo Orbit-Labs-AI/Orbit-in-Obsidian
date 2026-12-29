@@ -99,6 +99,9 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
 
   const uiScreens: Screens = {
     host: ui.host,
+    here: ui.ground,
+    again() {},
+    lines: () => [],
     note: preactSignal(null),
     notes: {
       text: async path => pages.files.get(path) ?? null,
