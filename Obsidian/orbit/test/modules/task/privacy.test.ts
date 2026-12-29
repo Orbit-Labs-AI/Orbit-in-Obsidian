@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ItemCode, ItemNow } from "../../../src/contracts/detail.ts";
 import { archiveProject, createProject, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, deleteTask, finishTask, getTask, listDeleted, listTasks, moveTask, restoreTask, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, implement } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { Device, taskModules } from "./fixture.ts";
@@ -161,4 +161,138 @@ test("moving a visible task out of a hidden parent or hidden project never inher
   assert.equal(orbit.me.get(tasks, child!)?.parent, null);
   assert.equal(orbit.me.get(tasks, child!)?.project, null);
   await device.close();
+});
+
+test("deletedPlaces strips hidden parent, project and beforeMove while keeping visible references", async () => {
+  const { orbit, world, device, hidden, agent } = await guarded();
+  const bob = orbit.as({ person: "bob" }, "window");
+  const secretProject = (await world.finish(orbit.me.call(createProject, { name: "Secret P" }))).out.project;
+  const openProject = (await world.finish(orbit.me.call(createProject, { name: "Open P" }))).out.project;
+  const secretParent = (await world.finish(orbit.me.call(createTask, { title: "Secret Parent", project: secretProject }))).out.tasks[0]!;
+  const visibleParent = (await world.finish(orbit.me.call(createTask, { title: "Open Parent", project: openProject }))).out.tasks[0]!;
+  const hiddenRefs = (await world.finish(orbit.me.call(createTask, { title: "Child of hidden", parent: secretParent, project: secretProject }))).out.tasks[0]!;
+  const visibleRefs = (await world.finish(orbit.me.call(createTask, { title: "Child of open", parent: visibleParent, project: openProject }))).out.tasks[0]!;
+  await world.finish(orbit.me.call(createTask, { title: "Watcher A", parent: hiddenRefs }));
+  await world.finish(orbit.me.call(createTask, { title: "Watcher B", parent: visibleRefs }));
+  await world.finish(orbit.store.commit({
+    by: { person: "ada" }, via: "window", op: "task.update",
+    do: [
+      orbit.store.table(tasks).change(hiddenRefs, { beforeMove: secretProject }),
+      orbit.store.table(tasks).change(visibleRefs, { beforeMove: openProject }),
+    ],
+  }));
+  await world.finish(orbit.me.call(deleteTask, { tasks: [hiddenRefs, visibleRefs] }, {
+    expect: [orbit.me.get(tasks, hiddenRefs)!.$.revision, orbit.me.get(tasks, visibleRefs)!.$.revision],
+  }));
+  hidden.add(secretParent);
+  hidden.add(secretProject);
+  for (const caller of [bob, agent]) {
+    const { out } = await world.finish(caller.call(deletedPlaces, {}));
+    const secretPlace = out.places.find(place => place.key === hiddenRefs)!;
+    const openPlace = out.places.find(place => place.key === visibleRefs)!;
+    assert.deepEqual(
+      { parent: secretPlace.parent, project: secretPlace.project, beforeMove: secretPlace.beforeMove },
+      { parent: null, project: null, beforeMove: null },
+    );
+    assert.deepEqual(
+      { parent: openPlace.parent, project: openPlace.project, beforeMove: openPlace.beforeMove },
+      { parent: visibleParent, project: openProject, beforeMove: openProject },
+    );
+  }
+  await device.close();
+});
+
+test("every task write and description read answers identically for a hidden task or project and an absent one", async () => {
+  const absent = "task:zzzzzzzzzzzzzzzz" as TaskKey;
+  const noProject = "project:zzzzzzzzzzzzzzzz";
+  const plainly = (value: unknown, names: Record<string, string>) => {
+    let text = JSON.stringify(value, (name, one) => name === "seal" || name === "revision" ? "opaque" : one) ?? "undefined";
+    for (const [key, name] of Object.entries(names)) text = text.replaceAll(key, name);
+    return text;
+  };
+  const fail = (error: unknown) => {
+    const refused = error as { code?: string; message?: string; says?: unknown; detail?: unknown };
+    return { refused: refused.code, message: refused.message, says: refused.says, detail: refused.detail ?? null };
+  };
+  type Call = readonly [any, any, Record<string, unknown>?];
+  const table: readonly (readonly [string, (v: TaskKey, x: TaskKey, p: string, rev: (key: TaskKey) => string) => Call])[] = [
+    ["create below X", (_, x) => [createTask, { title: "n", parent: x }]],
+    ["create in PX", (_, __, p) => [createTask, { title: "n", project: p }]],
+    ["create subtask in PX", (_, __, p) => [createTask, { title: "n", subtasks: [{ title: "s", project: p }] }]],
+    ["create after X", (_, x) => [createTask, { title: "n", prerequisites: [x] }]],
+    ["create related X", (_, x) => [createTask, { title: "n", related: [x] }]],
+    ["split X", (_, x) => [splitTask, { task: x, into: [{ title: "a" }] }]],
+    ["split X by a step", (_, x) => [splitTask, { task: x, into: [{ title: "a", step: "- [ ] one step" }] }]],
+    ["split V into PX", (v, _, p, rev) => [splitTask, { task: v, into: [{ title: "a", project: p }] }, { expect: [rev(v)] }]],
+    ["split V after X", (v, x, _, rev) => [splitTask, { task: v, into: [{ title: "a", prerequisites: [x] }] }, { expect: [rev(v)] }]],
+    ["update X", (_, x) => [updateTask, { tasks: [x], set: { title: "x" } }]],
+    ["update V and X", (v, x, _, rev) => [updateTask, { tasks: [v, x], set: { title: "x" } }, { expect: [rev(v)] }]],
+    ["tie V after X", (v, x, _, rev) => [updateTask, { tasks: [v], set: { prerequisites: { add: [x] } } }, { expect: [rev(v)] }]],
+    ["tie V related X", (v, x, _, rev) => [updateTask, { tasks: [v], set: { related: { add: [x] } } }, { expect: [rev(v)] }]],
+    ["move V below X", (v, x, _, rev) => [moveTask, { tasks: [v], parent: x }, { expect: [rev(v)] }]],
+    ["move V to PX", (v, _, p, rev) => [moveTask, { tasks: [v], project: p }, { expect: [rev(v)] }]],
+    ["move X to top", (_, x) => [moveTask, { tasks: [x], parent: null }]],
+    ["assign X", (_, x) => [assignTask, { tasks: [x], add: [{ to: "person", person: "bob" }] }]],
+    ["submit X", (_, x) => [submitTask, { tasks: [x], report: "r" }]],
+    ["finish X", (_, x) => [finishTask, { tasks: [x] }]],
+    ["cancel X", (_, x) => [cancelTask, { tasks: [x] }]],
+    ["reopen X", (_, x) => [reopenTask, { tasks: [x] }]],
+    ["archive X", (_, x) => [archiveTask, { tasks: [x] }]],
+    ["delete X", (_, x) => [deleteTask, { tasks: [x] }]],
+    ["restore X", (_, x) => [restoreTask, { tasks: [x] }]],
+    ["setPermission X", (_, x) => [setPermission, { tasks: [x], editing: "asker" }]],
+    ["setAcceptor X", (_, x) => [setAcceptor, { tasks: [x], acceptor: "bob" }]],
+    ["getTask X", (_, x) => [getTask, { task: x }]],
+    ["getDescription X", (_, x) => [getDescription, { task: x }]],
+  ];
+
+  const states = ["open", "done", "archived", "deleted"] as const;
+  let step = 0;
+  for (const state of states) {
+    const { orbit, world, device, hidden, agent } = await guarded();
+    const bob = orbit.as({ person: "bob" }, "window");
+    const secretProject = (await world.finish(orbit.me.call(createProject, { name: "SECRET-P" }))).out.project;
+    const secretTask = (await world.finish(orbit.me.call(createTask, {
+      title: "SECRET-H", description: "- [ ] one step", project: secretProject,
+    }))).out.tasks[0]!;
+    const visibleTask = (await world.finish(orbit.me.call(createTask, {
+      title: "Visible", description: "- [ ] one step",
+    }))).out.tasks[0]!;
+    const rev = (key: TaskKey) => orbit.store.table(tasks).revision(key);
+    if (state === "done") await world.finish(orbit.me.call(finishTask, { tasks: [secretTask] }, { expect: [rev(secretTask)], press: orbit.press() }));
+    else if (state === "archived") await world.finish(orbit.me.call(archiveTask, { tasks: [secretTask] }, { expect: [rev(secretTask)] }));
+    else if (state === "deleted") await world.finish(orbit.me.call(deleteTask, { tasks: [secretTask] }, { expect: [rev(secretTask)] }));
+    hidden.add(secretProject);
+    hidden.add(secretTask);
+
+    for (const [name, build] of table) {
+      for (const caller of [bob, agent]) {
+        for (const dry of [true, false]) {
+          const answers: string[] = [];
+          for (const isHidden of [true, false]) {
+            const x = isHidden ? secretTask : absent;
+            const p = isHidden ? secretProject : noProject;
+            const before = rev(secretTask);
+            const [op, input, extra] = build(visibleTask, x, p, rev);
+            let answer: unknown;
+            try {
+              answer = await world.finish(caller.call(op, input, {
+                ...extra,
+                ...(op.agent === "never" ? { press: orbit.press() } : {}),
+                ...(dry && { dry: true }),
+                ...(caller === agent && !dry && { key: "k-" + (++step) }),
+              }));
+            } catch (error) {
+              answer = fail(error);
+            }
+            assert.equal(rev(secretTask), before, state + " " + name + " changed hidden task");
+            answers.push(plainly(answer, { [x]: "X", [p]: "PX" }));
+          }
+          assert.equal(answers[0], answers[1], state + " " + name + " (" + (caller === bob ? "person" : "agent") + ", " + (dry ? "dry" : "real") + ")");
+          assert.ok(!answers[0]!.includes("SECRET"), state + " " + name + " leaked secret");
+        }
+      }
+    }
+    await device.close();
+  }
 });

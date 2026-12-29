@@ -53,7 +53,7 @@ export function autocompletion() { return []; }
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === "@codemirror/view" && context.parentURL?.endsWith("/plain.ts")) return { url: "orbit-test://editor-reconcile-cm-view", shortCircuit: true };
+    if (specifier === "@codemirror/view" && (context.parentURL?.endsWith("/plain.ts") || context.parentURL?.endsWith("/native.ts"))) return { url: "orbit-test://editor-reconcile-cm-view", shortCircuit: true };
     if (specifier === "@codemirror/autocomplete") return { url: "orbit-test://editor-reconcile-cm-ac", shortCircuit: true };
     return nextResolve(specifier, context);
   },
@@ -258,4 +258,66 @@ test("indents keeps Tab inside lists and releases Tab outside lists, while Mod-E
   assert.equal(submitted, 1);
   assert.equal(escaped, 1);
   plain.close();
+
+  capturedKeymaps.length = 0;
+  capturedHandlers.length = 0;
+  let nativeSubmitted = 0;
+  let nativeEscaped = 0;
+  let nativeInst: { buildLocalExtensions(): unknown[] } | undefined;
+  class FakeNativeBase {
+    sourceMode = false;
+    parseFrontmatter = false;
+    editor = {};
+    clipboardManager = { getSourceFile: () => null };
+    cm = { state: EditorState.create({ doc: "body" }), contentDOM: {}, hasFocus: false, composing: false, dispatch() {}, focus() {}, setTabFocusMode() {} };
+    editorEl = makeEl();
+    app: unknown;
+    containerEl: unknown;
+    constructor(app: unknown, containerEl: unknown) { this.app = app; this.containerEl = containerEl; nativeInst = this; }
+    load() {}
+    unload() {}
+    destroy() {}
+    set() {}
+    buildLocalExtensions() { return []; }
+    onUpdate() {}
+    showSearch() {}
+    focus() {}
+  }
+  const nativeApp = {
+    ...fakeApp,
+    workspace: { activeEditor: null, containerEl: { ownerDocument: doc }, iterateAllLeaves() {}, on: () => ({}), offref() {} },
+  };
+  const native = nativeCore(
+    nativeApp as never,
+    makeEl() as never,
+    {
+      parent: makeEl() as never,
+      shape: "short",
+      text: "body",
+      hint: "",
+      enterSends: false,
+      sends: true,
+      note: () => "",
+      onChange() {},
+      onSubmit: () => { nativeSubmitted++; return true; },
+      onEscape: () => { nativeEscaped++; return true; },
+    },
+    FakeNativeBase as never,
+  );
+  nativeInst!.buildLocalExtensions();
+  const nativeBindings = capturedKeymaps.flat();
+  const nativeModEnter = nativeBindings.find(b => b.key === "Mod-Enter");
+  const nativeEsc = nativeBindings.findLast(b => b.key === "Escape");
+  const nativeKeydown = capturedHandlers.find(h => typeof h.keydown === "function")?.keydown;
+  assert.ok(nativeModEnter?.run && nativeEsc?.run && nativeKeydown);
+  const nv = { composing: true };
+  assert.equal(nativeKeydown({ isComposing: true, key: "Enter", keyCode: 229 }, nv), true);
+  assert.equal(nativeKeydown({ isComposing: false, key: "Enter", keyCode: 13 }, { composing: false }), false);
+  assert.equal(nativeModEnter.run(nv), false);
+  assert.equal(nativeEsc.run(nv), false);
+  nv.composing = false;
+  assert.equal(nativeModEnter.run(nv), true);
+  assert.equal(nativeEsc.run(nv), true);
+  assert.deepEqual([nativeSubmitted, nativeEscaped], [1, 1]);
+  native.close();
 });

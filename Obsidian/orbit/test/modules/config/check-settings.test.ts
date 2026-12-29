@@ -17,7 +17,13 @@ test("the settings register passes every rule with zero errors", () => {
   assert.deepEqual(result.errors, []);
   assert.equal(result.summary.settings, 76);
   assert.equal(result.summary.pages, 11);
-  assert.equal(result.summary.sentences, 374);
+  assert.equal(result.summary.sentences, 376);
+});
+
+test("a search word cannot name a team for someone working alone", () => {
+  const register = loadRegister(), row = register.find(({ data }) => data.id === "split.default-move-scope")!;
+  row.data = { ...row.data, words: [{ zh: "文件", en: "team files" }] };
+  assert.ok(checkSettings({ overrides: { register }, checkSources: false }).errors.some(e => e.includes("somebody who works alone")));
 });
 
 test("ten planted faults in the settings register are each caught", () => {

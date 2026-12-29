@@ -30,7 +30,7 @@ A provider that the worker can't speak to is refused as `unsupported-provider`, 
 
 ## What was used
 
-Each request is one row in `model.exchanges`, on this device. It is written at the dearest price and the full length before the request leaves, and corrected by what the provider counted. It becomes zero if the request never left or was turned away. An answer that broke off, was stopped after leaving, or came without a complete count stays at its most. The limits for the month and for one answer are sums over these rows, so a restart loses nothing. Reservations wait for each other, because two at once would both see the same rest.
+Each request is one row in `model.exchanges`, on this device. It is written at the dearest price and the full length with this session's `pending` mark, cleared right before `net.open` sends, and corrected by what the provider counted. When Orbit emits `leaving`, the door blocks new sends, lets in-flight writes finish, and settles unsent reservations to zero within the `leaving` time limit. On startup or when the module turns back on, rows still carrying another session's `pending` mark are excluded from the month's sum and swept to zero, while rows without `pending` (marked as leaving, sent, or written before this change) stay reserved until a complete count arrives. It becomes zero if the request never left or was turned away. An answer that broke off, was stopped after leaving, or came without a complete count stays at its most. The limits for the month and for one answer are sums over these rows, so a restart loses nothing. Reservations wait for each other, because two at once would both see the same rest.
 
 ## Tests
 

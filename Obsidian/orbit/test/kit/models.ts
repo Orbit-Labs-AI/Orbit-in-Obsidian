@@ -27,7 +27,7 @@ export const spend = operation({
 const sampleContract = contract({
   id: "sample-accounts", name: words("Sample accounts"), what: words("Accounts for tests, without a key or a network"),
   collections: [rows, spent], operations: { putAccount, removeAccount, spend },
-  gives: [give(supplies, { id: "sample-accounts.supply", feature: "sample-accounts.keep", data: {} })],
+  gives: [give(supplies, { id: "sample-accounts.supply", feature: "sample-accounts.keep", data: { accounts: true, used: true } })],
 });
 
 export const sampleAccounts: Module = { of: sampleContract, load: async () => ({ default: implement(sampleContract, () => ({

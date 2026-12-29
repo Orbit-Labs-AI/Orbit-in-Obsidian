@@ -204,7 +204,7 @@ test("B2.7: closing a dialog with unresolved conflict or failed save never auto-
   assert.equal(map.get(JSON.stringify(keyFail))?.text, "Edited title");
 });
 
-test("B2.8: Escape on a line title while save is in flight does not wipe the draft or close the box", async () => {
+test("B2.8: Escape on a line title while save is in flight does not wipe the draft or close the box", { tags: ["editor.submit-keys"] }, async () => {
   const { store, map } = makeMemoryStore();
   const writings = new Writings(store, systemClock);
   const shared: Shared = { triggers: [], writings, notify: () => {} };
