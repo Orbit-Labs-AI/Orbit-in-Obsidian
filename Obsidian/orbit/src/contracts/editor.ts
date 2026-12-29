@@ -172,6 +172,7 @@ export interface TextOptions extends WritingOptions {
 }
 
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly external?: boolean;
   readonly text: string;
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
