@@ -67,7 +67,7 @@ gh workflow run draft-release.yml --ref "$TAG"
 
 - `main.js`、`manifest.json`、`styles.css` 与 `orbit-<version>.zip`
 - `install.sh`、`install.ps1`、`Install-Orbit.command` 与 `Install-Orbit.cmd`
-- `orbit-installer-macos-linux.zip` 与 `orbit-installer-windows.zip`
+- `orbit-installer.zip` 与 `THIRD_PARTY_NOTICES.txt`
 - `release.json` 与 `SHA256SUMS`
 
 可在本地运行 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"` 预览相同检查。

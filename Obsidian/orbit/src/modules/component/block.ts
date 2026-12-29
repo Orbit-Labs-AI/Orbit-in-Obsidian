@@ -10,6 +10,8 @@ import { fill } from "../../shared/block/bind.ts";
 import { place } from "../../shared/block/place.ts";
 import { read } from "../../shared/block/read.ts";
 import { say } from "../../shared/block/say.ts";
+import { still } from "../../shared/block/still.ts";
+import { blockMenu } from "./menu.ts";
 import { repaired } from "../../shared/block/write.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { hash } from "../../shared/markdown/units.ts";
@@ -322,14 +324,15 @@ export function mountBlock(options: BlockMountOptions): void {
       if (layer) layer.life.own(() => resolve(yes)); else resolve(false);
     });
 
-    const onRepair = async (repair: Repair, _event: Event) => {
+    const actions = uiScreens && blockMenu(screen.el, ground, life, uiScreens);
+    const replace = async (nextBody: string, plain: BlockTarget | null) => {
       const current = snap.peek();
       const path = livePath();
       if (!path || checkArchivedNow()) return;
-      const nextBody = repaired(body, [repair]);
+      if (plain && (path !== plain.file || plain.since !== current.since || !nextBody.trim())) return;
       try {
-        const { out: doc } = await stay.call(getBlocks, { file: path });
         const wantedPlace = current.tree && current.block ? placeFor(current.tree, current.block) : null;
+        const { out: doc } = await stay.call(getBlocks, { file: path, ...(wantedPlace ? { at: wantedPlace } : {}) });
         const matchesBody = (b: typeof doc.blocks[number]) => {
           if (b.kind !== "code") return false;
           const lines = b.text.split(/\r\n?|\n/);
@@ -338,8 +341,9 @@ export function mountBlock(options: BlockMountOptions): void {
           const inner = (lines.length >= 2 ? lines.slice(1, -1) : lines.slice(1)).join("\n");
           return inner === body;
         };
-        const target = (wantedPlace ? doc.blocks.find(b => b.at === wantedPlace && matchesBody(b)) : undefined) ?? doc.blocks.find(matchesBody);
-        if (!target) {
+        const matches = doc.blocks.filter(b => (!wantedPlace || b.at === wantedPlace) && matchesBody(b));
+        const target = matches.length === 1 ? matches[0] : null;
+        if (!target || (plain && (plain.at !== target.at || plain.since !== doc.version.split("~")[0]))) {
           const lang = ground.host.language.peek();
           sayToast(lang === "zh" ? "这个块刚被修改，未写入任何内容，请重新查看。" : "This block changed since you opened it. Nothing was written; check it again.");
           return;
@@ -347,16 +351,17 @@ export function mountBlock(options: BlockMountOptions): void {
         const fenceLine = target.text.split(/\r\n?|\n/, 1)[0] ?? "```orbit";
         const fenceMatch = /^(`{3,}|~{3,})/.exec(fenceLine.trim());
         const closeFence = fenceMatch ? fenceMatch[1]! : "```";
-        const replacement = `${fenceLine}\n${nextBody}\n${closeFence}`;
+        const replacement = plain ? nextBody : `${fenceLine}\n${nextBody}\n${closeFence}`;
         const { out: written } = await stay.call(patchNote, {
           file: path,
           since: doc.version,
           edits: [{ do: "replace", at: target.at, text: replacement }],
         });
         const lang = ground.host.language.peek();
-        const msg = lang === "zh" ? "已按建议修改。" : "Updated as suggested.";
+        const msg = plain ? (lang === "zh" ? "已转成文字。" : "Turned into text.") : (lang === "zh" ? "已按建议修改。" : "Updated as suggested.");
         sayToast(msg, written.back.length ? async () => {
-          await stay.call(patchNote, { file: path, since: written.version, edits: written.back });
+          const undoStay = uiScreens?.stay(context.signal) ?? stay;
+          await undoStay.call(patchNote, { file: path, since: written.version, edits: written.back });
           return { says: lang === "zh" ? "已撤销修改。" : "Change undone." };
         } : undefined);
       } catch (error) {
@@ -366,7 +371,9 @@ export function mountBlock(options: BlockMountOptions): void {
       }
     };
 
+    const onRepair = (repair: Repair) => replace(repaired(body, [repair]), null);
     return (): Child => {
+      actions?.();
       tick.value;
       const lang = ground.host.language.value;
       const isNear = near.value;
@@ -624,7 +631,7 @@ export function mountBlock(options: BlockMountOptions): void {
       hasDrawnContent = true;
       applyHeldHeight(false);
       onDraw?.();
-      return drawBlock({
+      const view = drawBlock({
         shown,
         frame,
         findings: placed.findings,
@@ -634,6 +641,8 @@ export function mountBlock(options: BlockMountOptions): void {
         fieldsService,
         formSession, voteSlots,
       });
+      return target.file && blockPlace && !archivedNow && stands && actions
+        ? [actions(target, () => replace(still(shown, here), target)), view] : view;
     };
   });
 }

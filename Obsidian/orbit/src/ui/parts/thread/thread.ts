@@ -25,7 +25,10 @@ export type ThreadAuthor = {
   readonly kind: "person" | "me" | "agent";
   readonly behalf?: string | undefined;
   readonly model?: string | undefined;
+  readonly hue?: number | undefined;
   readonly left?: boolean | undefined;
+  /** Shows who that is. */
+  readonly onOpen?: (() => unknown) | undefined;
 };
 
 export type ThreadStepItem = {
@@ -413,6 +416,7 @@ export const Thread = component({
     applyPendingFocus(status);
   };
 
+  const markOf = ({ name, kind, behalf, model, hue, left }: ThreadAuthor) => createElement(PersonMark, { name, kind, behalf, model, hue, left, seal: true });
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined, newest?: boolean) => {
     if (!actions?.length) return null;
     const finger = ui.ground.win.value.matchMedia("(hover: none)").matches, line = newest !== undefined, most = finger ? 2 : 3;
@@ -458,14 +462,9 @@ export const Thread = component({
     author && plain && createElement("span", { class: "orbit", id: ui.id(`by-${entry.id}`), "data-unseen": "" }, author.name),
     author && !plain && createElement("header", ui.at("entry-head"),
       createElement("span", { ...ui.at("who"), id: ui.id(`by-${entry.id}`) },
-        createElement(PersonMark, {
-          name: author.name,
-          kind: author.kind,
-          behalf: author.behalf,
-          model: author.model,
-          left: author.left,
-          seal: true,
-        })),
+        author.onOpen
+          ? createElement("button", { ...ui.at("who-btn"), type: "button", "aria-haspopup": "dialog", onClick: () => { void (async () => author.onOpen!())().catch(error => ui.ground.report(error)); } }, markOf(author))
+          : markOf(author)),
       entry.streaming
         ? createElement("span", ui.at("writing"), ui.say("writing"))
         : entry.at !== undefined && createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
