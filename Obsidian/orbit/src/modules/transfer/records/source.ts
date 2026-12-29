@@ -124,7 +124,8 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
 export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>) {
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
-  const texts = new Set<string>(), stores = [];
+  const texts = new Set<string>();
+  const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];
   const notes = edition === "mixed" ? new Map<string, string>() : undefined;
   for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition]) {
     const source = await scan(host, store, kinds, note, pause, notes);
