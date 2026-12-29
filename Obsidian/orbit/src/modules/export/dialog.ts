@@ -19,7 +19,7 @@ const words = {
   range: ["哪些页面", "Which pages"],
   how: ["例如 2-5, 8。也可以单击预览中的一页作为开头，按住 Shift 单击另一页作为结尾。", "Such as 2-5, 8. Or click a page of the preview to start there, and Shift-click another to end there."],
   open: ["保存后打开", "Open when saved"],
-  holds: ["边距、内容、分页、页眉页脚、字体和链接。", "Margins, content, page breaks, header and footer, fonts and links."],
+  holds: ["边距、内容、分页、页眉页脚、字体和链接", "margins, content, page breaks, header and footer, fonts and links"], groups: ["不常用的选择", "Choices that are rarely needed"],
   links: ["这份 PDF 会包含仓库的名称和所链接笔记的路径。", "The PDF will hold the name of the vault and the paths of the linked notes."],
   plain: ["仅保留文字", "Text only"],
   drawing: ["正在排版…", "Laying out the pages…"],
@@ -75,8 +75,8 @@ function leftOut(session: ExportSession): Child {
   if (!look) return null;
   const { omissions } = look.found, { length: count } = omissions;
   if (!count) return sentence(words.same, {}, "side");
-  return h(Disclosure, { title: fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") }), open: session.toldOpen },
-    omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")));
+  const says = fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") });
+  return h(Disclosure, { key: "changes", label: says, place: "export.changes", folds: [{ id: "changes", says, waits: true, draw: () => omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")) }] });
 }
 
 function choices(session: ExportSession, module: ExportModule): Child {
@@ -88,7 +88,7 @@ function choices(session: ExportSession, module: ExportModule): Child {
     !isWord && !separate && session.pages.value === "some" && h(PlainField, { key: "range", label: words.range, value: session.range, note: words.how, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined }),
     module.wordAdapter.isMobile ? sentence(words.vault, {}, "side") : h(Switch, { key: "open", label: words.open, on: options.flag("openAfterExport") }),
     isWord ? leftOut(session) : h(Advanced, { key: "more", holds: words.holds, changed: options.changed.value, onReset: () => { options.reset(); }, place: "export" },
-      more.map(group => h(Disclosure, { key: group.id, title: group.title, place: `export.${group.id}` }, options.draw(group)))),
+      h(Disclosure, { label: words.groups, place: "export.groups", folds: more.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) })) })),
   ];
 }
 
@@ -97,7 +97,7 @@ export function openSession(module: ExportModule, files: readonly ExportNoteRef[
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
   const layer = openDialog(here, host.life, {
     key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "large",
-    draw: () => preview(session), aside: () => choices(session, module),
+    draw: () => [preview(session), choices(session, module)],
     save: { label: words.save, run: () => session.save(), refuse: () => session.refuse(), stops: true },
     onClose: () => { life.end(); if (layer) module.dialogs.delete(layer); },
   });

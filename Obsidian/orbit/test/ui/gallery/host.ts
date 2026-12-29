@@ -32,6 +32,12 @@ export function pageHost(language: Language = "zh"): Watched {
     get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
+    notes: () => [
+      { path: "东滩/候鸟手册.md", changed: 30, also: ["Flyway"] },
+      { path: "Field/Autumn census.md", changed: 20 },
+      { path: "东滩/潮沟地图.md", changed: 10 },
+    ],
+    get mod() { return document.body.classList.contains("mod-macos") ? "⌘" : "Ctrl"; },
     clock,
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
     icon(name) {

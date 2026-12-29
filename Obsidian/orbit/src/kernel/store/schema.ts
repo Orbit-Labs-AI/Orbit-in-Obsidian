@@ -33,7 +33,7 @@ export type Checked<T> = { readonly ok: true; readonly value: T } | { readonly o
 export interface Type<T> {
   readonly json: JsonSchema; readonly says?: Name; readonly optional?: true; readonly maybe?: true;
   readonly fields?: Fields; readonly options?: Readonly<Record<string, Name>>; readonly either?: readonly Type<unknown>[]; readonly keys?: readonly string[];
-  readonly of?: Type<any>; readonly plain?: boolean; readonly apart?: true; readonly merges?: "each" | "names" | "persons" | "words"; readonly names?: Type<string>; readonly prefix?: string;
+  readonly of?: Type<any>; readonly plain?: boolean; readonly apart?: true; readonly privateFile?: true; readonly merges?: "each" | "names" | "persons" | "words"; readonly names?: Type<string>; readonly prefix?: string;
   check(value: unknown): Checked<T>;
   check(value: unknown, path: string): T;
 }
@@ -43,7 +43,7 @@ export interface Each<M> extends Solid<readonly M[]> { readonly merges: "each"; 
 export interface Named<T, K extends string = string> extends Solid<Readonly<Record<K, T>>> { readonly merges: "names"; readonly member: Type<T> }
 export interface ByPerson<T> extends Solid<Readonly<Record<string, T>>> { readonly merges: "persons"; readonly member: Type<T> }
 export interface Long extends Solid<string> { readonly merges: "words"; readonly apart: true; readonly optional: true }
-export interface LongText { readonly long: true; readonly length: number }
+export interface LongText { readonly long: true; readonly length: number; readonly digest: string }
 export interface ListChange<M> { readonly add?: readonly M[]; readonly remove?: readonly M[]; readonly order?: readonly M[] }
 export type Fields = Readonly<Record<string, Type<any>>>;
 export type Of<T> = T extends Type<infer V> ? V : never;
@@ -88,6 +88,39 @@ const validDay = (x: string) => /^\d{4}-\d\d-\d\d$/.test(x) && Number.isFinite(D
 export const day = (says?: Name): Type<Day> => checked({ type: "string", format: "date" }, (x, p) => typeof x === "string" && validDay(x) ? x as Day : wrong(p, "a day such as 2026-12-11"), says);
 export const moment = (says?: Name): Type<Moment> => checked({ type: "string", format: "date-time" }, (x, p) =>
   typeof x === "string" && validDay(x.slice(0, 10)) && /^.{10}T\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(x) && Number.isFinite(Date.parse(x)) ? x : wrong(p, "an ISO date and time"), says);
+export const PRIVATE_FILE = /^[0-9a-f]{64}$/;
+export const privateFile = (says?: Name): Type<string> => ({
+  ...checked({ type: "string", pattern: "^[0-9a-f]{64}$" },
+    (x, p) => typeof x === "string" && PRIVATE_FILE.test(x) ? x : wrong(p, "a private file name"), says),
+  privateFile: true,
+});
+export function hasPrivateFile(type: Type<any>): boolean {
+  if (type.privateFile) return true;
+  if (type.of && hasPrivateFile(type.of)) return true;
+  if (type.names && hasPrivateFile(type.names)) return true;
+  if (type.either?.some(hasPrivateFile)) return true;
+  return !!type.fields && Object.values(type.fields).some(hasPrivateFile);
+}
+export function collectPrivateFiles(type: Type<any>, value: unknown, out: Set<string>): void {
+  if (value === null || value === undefined) return;
+  if (type.of && (type.maybe || !type.privateFile && !type.either && !type.fields && !type.merges && type.json.type !== "array")) return collectPrivateFiles(type.of, value, out);
+  if (type.privateFile) { if (typeof value === "string" && PRIVATE_FILE.test(value)) out.add(value); return; }
+  if (type.either) {
+    const matched = type.either.find(branch => branch.check(value).ok);
+    for (const branch of matched ? [matched] : type.either) collectPrivateFiles(branch, value, out);
+    return;
+  }
+  if (type.fields) { if (plain(value)) for (const [k, field] of Object.entries(type.fields)) if (Object.hasOwn(value, k)) collectPrivateFiles(field, value[k], out); return; }
+  if (type.merges === "names" || type.merges === "persons") {
+    if (plain(value)) for (const [k, item] of Object.entries(value)) {
+      if (type.names?.privateFile && PRIVATE_FILE.test(k)) out.add(k);
+      if (type.of) collectPrivateFiles(type.of, item, out);
+    }
+    return;
+  }
+  if (Array.isArray(value)) { if (type.of) for (const item of value) collectPrivateFiles(type.of, item, out); return; }
+  if (type.of) collectPrivateFiles(type.of, value, out);
+}
 export const key = <const K extends string>(kind: K | readonly K[], says?: Name): Type<Key<K>> => {
   const kinds: readonly string[] = typeof kind === "string" ? [kind] : kind;
   return { ...checked({ type: "string" }, (x, p) => typeof x === "string" && x.length <= 200 && kinds.some(k => x.startsWith(k + ":") && x.length > k.length + 1) ? x as Key<K> : wrong(p, "a record key"), says), prefix: kinds[0]!, keys: kinds };
@@ -132,8 +165,8 @@ export const named = <T, K extends string = string>(of: Type<T>, max: number, na
     plain(x) && Object.keys(x).length <= max ? Object.fromEntries(Object.keys(x).sort().map(name => [names?.check(name, p) ?? name, of.check(x[name], `${p}.${name}`)])) as Record<K, T> : wrong(p, "names with values"), says),
   merges: "names", member: of, of, ...(names && { names }) });
 export const byPerson = <T>(of: Type<T>, says?: Name): ByPerson<T> => ({ ...named(of, 1_000_000, undefined, says), merges: "persons" });
-export const set = (of: Type<string>): Type<readonly string[]> => checked({ type: "array", items: of.json, uniqueItems: true },
-  (x, p) => Array.isArray(x) ? [...new Set(x.map((item, i) => of.check(item, `${p}[${i}]`)))].sort() : wrong(p, "a list"));
+export const set = (of: Type<string>): Type<readonly string[]> => ({ ...checked({ type: "array", items: of.json, uniqueItems: true },
+  (x, p) => Array.isArray(x) ? [...new Set(x.map((item, i) => of.check(item, `${p}[${i}]`)))].sort() : wrong(p, "a list")), of });
 export const shape = <const F extends Fields>(fields: F, says?: Name): Solid<Shape<F>> & { readonly fields: F } => {
   const names = Object.keys(fields), needed = names.filter(name => !fields[name]!.optional);
   const empty = Object.fromEntries(needed.map(name => [name, (fields[name] as Solid<any>).empty])) as Shape<F>;

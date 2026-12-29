@@ -5,7 +5,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BUILD_FILES, EDITIONS } from "../installer/editions.mjs";
+import { BUILD_FILES, EDITIONS, enabledConflict } from "../installer/editions.mjs";
 import { installPlugins } from "../orbit-core/build/install-lib.mjs";
 import { PLUGIN_FOLDERS, PLUGIN_IDS, pluginIdOf } from "./plugins.mjs";
 
@@ -90,7 +90,11 @@ const cancel = () => cancellation.abort(new Error("Installation interrupted."));
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel);
 try {
   await refuseOtherEdition();
-  const installed = await installPlugins({ sources, vaultPath, configDirName, replace, enable, signal: cancellation.signal });
+  const orbitRefusal = {
+    match: id => Boolean(enabledConflict("team", [id])),
+    message: id => `This vault has ${EDITIONS.orbit.product} (${id}) enabled. ${EDITIONS.team.product} is never installed alongside it. Nothing was installed. Remove ${EDITIONS.orbit.product} first with the installer in Obsidian/installer (--edition orbit --uninstall).`,
+  };
+  const installed = await installPlugins({ sources, vaultPath, configDirName, replace, enable, refuseEnabled: orbitRefusal, signal: cancellation.signal });
   for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));

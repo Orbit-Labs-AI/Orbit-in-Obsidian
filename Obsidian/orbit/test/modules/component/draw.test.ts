@@ -288,20 +288,19 @@ describe("component frame drawing in Chrome", () => {
     const skippedBefore = await screen.run(() => {
       const disc = document.querySelector("#skipped-demo .orbit-disclosure")!;
       const toggle = disc.querySelector("button")!;
-      const body = disc.querySelector<HTMLElement>(".orbit-disclosure-body")!;
-      return { title: toggle.textContent ?? "", hidden: body.hidden };
+      return { title: toggle.textContent ?? "", expanded: toggle.getAttribute("aria-expanded"), body: !!disc.querySelector(".orbit-disclosure-body") };
     });
     assert.match(skippedBefore.title, /已忽略第 3 行/);
-    assert.equal(skippedBefore.hidden, true, "skipped disclosure is folded at rest");
+    assert.deepEqual([skippedBefore.expanded, skippedBefore.body], ["false", false], "the folded body is not mounted");
 
     await screen.click(await screen.at("#skipped-demo .orbit-disclosure button"));
     await screen.rest(60);
     const skippedAfter = await screen.run(() => ({
-      hidden: document.querySelector<HTMLElement>("#skipped-demo .orbit-disclosure-body")!.hidden,
+      expanded: document.querySelector("#skipped-demo .orbit-disclosure button")!.getAttribute("aria-expanded"),
       text: document.querySelector("#skipped-demo .orbit-block-skipped")?.textContent ?? "",
       fixBtn: document.querySelector("#skipped-demo .orbit-block-fix")?.textContent ?? "",
     }));
-    assert.equal(skippedAfter.hidden, false);
+    assert.equal(skippedAfter.expanded, "true");
     assert.match(skippedAfter.text, /第 3 行：不认识排序方式“bogus”/);
     assert.equal(skippedAfter.fixBtn, "删掉这一行");
 
@@ -310,7 +309,7 @@ describe("component frame drawing in Chrome", () => {
     assert.equal(await screen.run(() => (window as any).__wrongState.skippedRepairs.length), 1);
   });
 
-  test("off-module block renders switch-on primary action and open-settings exit", { tags: ["component.block", "component.kinds"] }, async () => {
+  test("off-module block renders one quiet line with text-coloured switch-on button and no icon, filled button, or open settings", { tags: ["component.block", "component.kinds"] }, async () => {
     await screen.size(720, 800);
     await screen.run(async () => {
       const orbit = (window as any).orbit;
@@ -339,29 +338,34 @@ describe("component frame drawing in Chrome", () => {
     assert.match(text, /报告/);
     assert.match(text, /可选报告/);
 
-    const switchPt = await screen.run(() => {
-      const btn = [...document.querySelectorAll<HTMLElement>("#off-demo button")].find(b => b.textContent?.includes("开启"))!;
-      const r = btn.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    const look = await screen.run(() => {
+      const root = document.querySelector<HTMLElement>("#off-demo")!;
+      const buttons = [...root.querySelectorAll<HTMLButtonElement>("button")];
+      const switchBtn = buttons.find(b => b.textContent?.includes("开启"))!;
+      const r = switchBtn.getBoundingClientRect();
+      return {
+        buttonCount: buttons.length,
+        hasIcon: Boolean(root.querySelector("svg, .orbit-icon, .orbit-empty-state")),
+        hasMainButton: Boolean(root.querySelector('button[data-tone="main"]')),
+        hasOpenSettings: /打开设置|Open settings/.test(root.textContent ?? ""),
+        tone: switchBtn.getAttribute("data-tone"),
+        pt: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+      };
     });
-    await screen.click(switchPt);
-    await screen.rest(50);
+    assert.equal(look.buttonCount, 1);
+    assert.equal(look.hasIcon, false);
+    assert.equal(look.hasMainButton, false);
+    assert.equal(look.hasOpenSettings, false);
+    assert.equal(look.tone, "quiet");
 
-    const settingsPt = await screen.run(() => {
-      const btn = [...document.querySelectorAll<HTMLElement>("#off-demo button")].find(b => b.textContent?.includes("打开设置"))!;
-      const r = btn.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    });
-    await screen.click(settingsPt);
+    await screen.click(look.pt);
     await screen.rest(50);
 
     const calls = await screen.run(() => (window as any).__offCalls);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
     assert.equal(calls[0].id, "runtime.switch-module");
     assert.deepEqual(calls[0].input, { module: "demo-optional", on: true, for: "device" });
     assert.equal(calls[0].hasPress, true);
-    assert.equal(calls[1].id, "config.open");
-    assert.deepEqual(calls[1].input, { setting: "demo-optional" });
   });
 
   test("multi-column callouts sit side by side when wide and stack into one column at 360 px", { tags: ["component.columns"] }, async () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  acts, addRow, addRowAct, checkBlocks, componentModule, getBlock, kinds, listKinds, nameSources,
+  acts, checkBlocks, componentModule, getBlock, kinds, listKinds, nameSources,
   type KindCode, type KindData, type Shown,
 } from "../../../src/contracts/component.ts";
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
@@ -115,12 +115,11 @@ const demoContract = contract({
   id: "demo-blocks",
   name: words("Demo blocks", "示例块"),
   what: words("Synthetic kinds for testing component frame.", "测试组件框架用的示例种类。"),
-  operations: { readItems, addRow },
+  operations: { readItems },
   gives: [
     give(kinds, { id: "demo.items", feature: "demo.items", data: demoKindData }),
     give(kinds, { id: "demo.form", feature: "demo.form", data: formKindData }),
     give(kinds, { id: "demo.messages", feature: "demo.messages", data: teamOnlyKindData }),
-    addRowAct,
     give(nameSources, { id: "demo.projects", feature: "demo.projects", data: { space: "project" } }),
   ],
 });
@@ -134,7 +133,6 @@ function demoModules(): readonly Module[] {
         default: implement(demoContract, () => ({
           operations: {
             readItems: ({ tag }) => ({ items: [{ id: "task:1", title: `Check ${tag}`, status: "open" }] }),
-            addRow: { async run() { return { path: "Notes/A.md", since: "v1", back: [] }; } },
           },
           gives: {
             "demo.items": demoKindCode,

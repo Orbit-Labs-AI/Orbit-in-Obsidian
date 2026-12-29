@@ -12,7 +12,6 @@ import { pageHost } from "../../../ui/gallery/host.ts"
 import themes from "../../../ui/host/themes.json" with { type: "json" }
 import ugly from "../../../ui/gallery/ugly.json" with { type: "json" }
 import { standIn } from "../../detail/page/fields.ts"
-import { rights } from "../../detail/page/rights.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
 import { named } from "../../identity/named.ts"
@@ -47,6 +46,18 @@ export const many = (count: number): Data => {
   const from = ugly as unknown as Data, rounds = Math.ceil(count / from.tasks.length)
   const tasks = Array.from({ length: rounds }, (_, round) => from.tasks.map((one): Raw => ({ ...one, id: `${one.id}.${round}`, title: `${round + 1} · ${one.title}`, ...one.parent ? { parent: `${one.parent}.${round}` } : {}, ...one.project ? { project: `${one.project}.${round % 6}` } : {}, blockedBy: [] }))).flat().slice(0, count)
   return { ...from, tasks, projects: Array.from({ length: 6 }, (_, round) => from.projects.map(one => ({ id: `${one.id}.${round}`, name: `${one.name} ${round + 1}` }))).flat() }
+}
+
+const order: Data = {
+  ...solo, tasks: [
+    { id: "proof", title: "Check the proof", status: "todo", project: "guide" },
+    { id: "print", title: "Print", status: "todo", project: "guide" },
+    { id: "wrap", title: "Wrap the copies", status: "todo", project: "guide" },
+    { id: "send", title: "Send to the authors", status: "in-progress", project: "guide" },
+    { id: "cover", title: "Check the cover", status: "todo", parent: "proof" },
+    { id: "index", title: "Check the index", status: "done", parent: "proof" },
+    { id: "ad", title: "Proofread the ad", status: "canceled", parent: "proof" },
+  ],
 }
 
 export async function start() {
@@ -108,10 +119,9 @@ export async function start() {
     })
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stay)
   }
-  const guard = rights()
-  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
+  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : kind === "order" ? order : (kind === "solo" ? solo : ugly) as unknown as Data
   const names = new Map([...data?.people ?? [], ...data?.agents ?? []].map(one => [one.id, one.name]))
-  orbit = await Orbit.open(kernel(), [...modules, named(names, me), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
+  orbit = await Orbit.open(kernel(), [...modules, named(names, me), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
       offer(screens, {
@@ -146,11 +156,10 @@ export async function start() {
     seedView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(createView, input as never).then(res => res.out.view),
     changeView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(updateView, input as never),
     deleteView: (view: string) => orbit.me.call(deleteView, { view } as never, { expect: [orbit.me.get(savedViews, view as never)!.$.revision] }),
-    get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
+    get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, rank: row.rank, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
     make: (input: object) => orbit.me.call(createTask, input as never).then(done => done.out.tasks[0]!),
     moveParent: (task: string, parent: string | null) => orbit.me.call(moveTask, { tasks: [task as TaskKey], parent: parent as TaskKey | null }).then(() => null),
-    hide: (key: string) => { guard.hidden.add(key); orbit.rightsChanged() },
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),
     change: (id: string, set: object) => orbit.me.call(updateTask, { tasks: [keys.get(id)!], set } as never).then(() => null),
     end: () => { shown?.abort(); place.replaceChildren() },

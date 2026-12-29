@@ -392,7 +392,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     clock: { now: () => clock.now(), after: (ms: number, run: () => void) => { const id = clock.setTimeout(run, ms); return () => { clock.clearTimeout(id); }; } },
   };
   const home = new Life(around), host = { language: state(language.startsWith("zh") ? "zh" : "en"), life: home, clock: around.clock } as unknown as Host;
-  const exports = new ExportModule(adapter, word.adapter, { host, here: null } as unknown as Screens, {
+  const exports = new ExportModule(adapter, word.adapter, { host, here: { ...around, host, view: home } } as unknown as Screens, {
     read: () => storedOwnData, write: async options => { storedOwnData = { ...options }; },
   });
   exports.say = said => { messages.push(exports.inLanguage(said)); };

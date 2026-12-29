@@ -64,9 +64,13 @@
 
   .orbit-root,
   .orbit-layer {
+    --orbit-room-top: 0px;
+    --orbit-room-right: 0px;
+    --orbit-room-bottom: 0px;
+    --orbit-room-left: 0px;
     --orbit-near: color-mix(in srgb, var(--text-normal) 4.5%, var(--orbit-ground));
     --orbit-line: var(--background-modifier-border);
-    --orbit-pen: color-mix(in oklab, var(--orbit-here) 72%, var(--orbit-ground));
+    --orbit-pen: color-mix(in oklab, var(--orbit-soft) 74%, var(--orbit-ground));
     --orbit-cover: var(--background-modifier-cover);
     --orbit-ink: var(--text-normal);
     --orbit-shadow: var(--shadow-l);

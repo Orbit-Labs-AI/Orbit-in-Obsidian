@@ -1430,7 +1430,6 @@
   "guard.kept-back",
   "guard.kept-versions",
   "guard.maintainer-chain",
-  "guard.maintainer-signatures",
   "guard.mass-deletion",
   "guard.personal-preflight",
   "guard.private-files",

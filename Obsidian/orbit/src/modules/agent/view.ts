@@ -104,10 +104,12 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
-  const { on, done, end } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
+  const { on, done, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
-  const ids = derived(() => found.value.map(({ request }) => request).join(" "));
-  const became = live<KeptAnswer>(answers, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: KeptAnswer) => mine.has(row.request) }; });
+  const became = live<KeptAnswer>(answers, () => {
+    const mine = new Map(found.value.map(({ request, state }) => [request, state]));
+    return { where: (row: KeptAnswer) => mine.has(row.request) && (row.whole || mine.get(row.request) !== "working") };
+  });
   const kept = derived(() => became.value.filter(({ state }) => state === "kept"));
   const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
   const inspection = state<{ readonly request: RequestKey; readonly revision: string; readonly note: Awaited<ReturnType<typeof checkNote>> } | null>(null);
@@ -184,7 +186,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         sentence(words.writes, {}),
         h(Native, { key: `closed ${revision}`, mount: drawPieces([{ text, differs: false }, { text: suffix, differs: true }], "ins") }),
       ] : [],
-      whole && !compared && !suffix ? body : h(Disclosure, { key: `part ${request}`, title: compared || suffix ? words.looks : words.part, place: `agent.${request}` }, body),
+      whole && !compared && !suffix ? body : h(Disclosure, { key: `part ${request}`, label: words.part, place: "agent.answer", folds: [{ id: "part", says: compared || suffix ? words.looks : words.part, draw: () => body }] }),
       ...note ? [
         sentence(words.checking, { path: [note.path, note.path] }),
         h(Native, { key: note.seen, mount: drawPieces([{ text: note.text, differs: false }], "ins") }),
@@ -220,6 +222,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
+    const canAgain = Boolean(again && is === "failed" && !answer && why !== "unclear" && (!again.ready || again.ready()));
     return [
       h(ActionRow, { key: request, label: words.about },
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
@@ -231,6 +234,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
           remaining.delete(request);
           undos.value = remaining;
         })) }),
+        canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
         end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
       isActive(is) && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer) : [],

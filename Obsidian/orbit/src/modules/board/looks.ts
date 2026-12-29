@@ -31,7 +31,7 @@ export const layoutOf = (view: BoardView, guests: Guests = []): string => {
 export const askedOf = (view: BoardView, guests: Guests = []): BoardView => {
   const layout = layoutOf(view, guests)
   if (layout === "today") return TODAY
-  const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : rest, layout }
+  const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : layout === "columns" ? view : rest, layout }
   return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
 }
 

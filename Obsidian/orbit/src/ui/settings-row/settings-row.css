@@ -194,24 +194,53 @@
   }
 
   .orbit-setting-item {
+    --orbit-setting-item-line: 36px;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 0 12px;
-    align-items: center;
-    min-block-size: 36px;
     padding: 4px 0;
+    border-radius: var(--orbit-round);
   }
 
   .orbit-setting-item-icon {
+    display: flex;
+    align-items: center;
+    block-size: var(--orbit-setting-item-line);
     color: var(--orbit-soft);
   }
 
+  .orbit-setting-item-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0 12px;
+    min-inline-size: 0;
+  }
+
+  .orbit-setting-item-body:first-child {
+    grid-column: 1 / -1;
+  }
+
   .orbit-setting-item-main {
+    flex: 1 1 10em;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 10px;
     min-inline-size: 0;
+    /* The first line stands level with the icon and the actions, however many follow. */
+    padding-block: calc((var(--orbit-setting-item-line) - 1.6em) / 2);
+  }
+
+  .orbit-setting-item-note {
+    flex: 0 0 100%;
+    /* Its lines end like those of an alert bar. A limit of its width would let it stand beside the words. */
+    padding: 0 max(0px, 100% - 44em) 4px 0;
+    margin-block-start: -4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
   }
 
   .orbit-setting-item-beside[data-waits] {
@@ -222,6 +251,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    min-block-size: var(--orbit-setting-item-line);
   }
 
   .orbit-setting-list-editor,
@@ -256,7 +286,11 @@
     }
 
     .orbit-setting-item {
-      min-block-size: 44px;
+      --orbit-setting-item-line: 44px;
+    }
+
+    .orbit-setting-item-note {
+      margin-block-start: 0;
     }
   }
 }

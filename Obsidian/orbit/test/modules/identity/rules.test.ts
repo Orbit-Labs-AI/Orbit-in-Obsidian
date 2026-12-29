@@ -6,6 +6,7 @@ import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import * as rules from "../../../src/modules/identity/rules.ts";
 import type { List, Me, Row } from "../../../src/modules/identity/rules.ts";
+import { random } from "../../kernel/store/disk.ts";
 
 const host = () => thisDeviceOf(projection());
 const cardOf = (device: ThisDevice, person: string, more: Partial<Card> = {}): Card => ({
@@ -28,6 +29,9 @@ const put = (list: List, row: Row | rules.No | null): List => {
   if (typeof row === "string") throw new Error(row);
   return row ? new Map(list).set(row.source, row) : list;
 };
+
+const accept = (list: List, me: Me, found: rules.Found, device: ThisDevice, whose: string) =>
+  rules.hear(put(list, rules.trust(list, me, device.key!, found.get(device.key!), whose, [])), me, found, [device.key!]);
 
 test("only a card that was checked can be heard, and malformed keys never throw", { tags: ["identity.trust", "identity.devices"] }, async () => {
   const [a, b] = await Promise.all([host(), host()]);
@@ -73,7 +77,7 @@ test("cards in any order, repeated and outdated, leave the same list; none adds 
   const ends = new Set<string>();
   for (const order of orders(arrive)) {
     let now = list;
-    for (const one of [...order, order[0]!]) now = put(now, rules.hear(now, me, one));
+    for (const one of [...order, order[0]!]) now = rules.hear(now, me, new Map([[one.card.key, one]]));
     assert.deepEqual(
       [...now].map(([key, row]) => [key, row.answer, row.whose, row.gone, row.kept]),
       [...list].map(([key, row]) => [key, row.answer, row.whose, row.gone, row.kept]),
@@ -93,13 +97,18 @@ test("the word of another person's device or an unconfirmed row stops nothing of
     ThisDevice, ThisDevice, ThisDevice, ThisDevice,
   ];
   const me = meOf(self);
-  let list: List = new Map([[me.key, { ...rules.blank(me.key, cardOf(self, me.person)), self: true }]]);
-  list = put(list, rules.trust(list, me, mine.key!, await proven(mine, cardOf(mine, "p-1")), me.person, []));
-  list = put(list, rules.trust(list, me, bobs.key!, await proven(bobs, cardOf(bobs, "p-bob", { gone: [mine.key!, me.key] })), "p-bob", []));
-  assert.deepEqual([rules.standing(list, me, mine.key!), rules.stops(list, me, me.key, me.person).length], ["alive", 0]);
+  const found = new Map([
+    [mine.key!, await proven(mine, cardOf(mine, "p-1"))],
+    [bobs.key!, await proven(bobs, cardOf(bobs, "p-bob", { gone: [mine.key!, me.key] }))],
+    [eve.key!, await proven(eve, cardOf(eve, "p-eve", { gone: [bobs.key!] }))],
+  ]);
+  let list: List = rules.begin(me, { name: "Mac", form: "computer", called: "" });
+  list = accept(list, me, found, mine, me.person);
+  list = accept(list, me, found, bobs, "p-bob");
+  assert.deepEqual([rules.standing(list, me, mine.key!), rules.stops(list, me, me.key).length], ["alive", 0]);
   assert.equal(rules.trust(list, me, mine.key!, await proven(mine, cardOf(mine, me.person)), "p-bob", []), "taken");
 
-  list = put(list, rules.trust(list, me, eve.key!, await proven(eve, cardOf(eve, "p-eve", { gone: [bobs.key!] })), me.person, []));
+  list = accept(list, me, found, eve, me.person);
   assert.equal(rules.standing(list, me, bobs.key!), "alive");
   list = put(list, rules.claim(list, me, eve.key!, undefined, false));
   assert.equal(rules.standing(list, me, bobs.key!), "alive");
@@ -131,8 +140,8 @@ test("only operations that need a press write answer, whose, gone or kept; the v
   assert.deepEqual(Object.keys(devices.fields), ["line", "signature"]);
 });
 
-test("alone no word about others stands in a command, tool, field or refusal", () => {
-  const words = JSON.stringify(identityModule, (key, value) => (key === "replaces" || typeof value === "function" ? undefined : value));
+test("alone no word about others stands in a command, tool, field or refusal", { tags: ["identity.me", "identity.overview"] }, () => {
+  const words = JSON.stringify(identityModule, (key, value) => (key === "replaces" || key === "member" || typeof value === "function" ? undefined : value));
   assert.deepEqual(words.match(/成员|同事|队友|团队|名册|指派|协作|\b(member|colleague|teammate|team|roster|assign)\w*/gi), null);
 });
 
@@ -161,4 +170,86 @@ test("old by-lines keep every letter, never leak internal IDs, and no old label 
   for (const bad of ["alice@example.com", "Alice <alice@users.noreply.github.com>", "-a@users.noreply.github.com", "a--b@users.noreply.github.com", "", null]) {
     assert.equal(rules.loginFromEmail(bad), null);
   }
+});
+
+test("400 random lives of four devices: what was once removed comes back only by a hand here, whatever arrives and whoever is removed, unlinked, renewed or restored", { tags: ["identity.trust", "identity.agents", "identity.remove-device"] }, async () => {
+  const pick = random(24), some = <T>(all: readonly T[]) => all.filter(() => pick(4) === 0);
+  const others = await Promise.all(Array.from({ length: 4 }, host)), keys = others.map(one => one.key!);
+  const steps = { hidden: 0, lifted: 0, renewed: 0, restored: 0 };
+  for (let life = 0; life < 400; life++) {
+    let self = await host(), me = meOf(self), n = 1;
+    const found = new Map<string, rules.Proven>();
+    for (const one of others) found.set(one.key!, await proven(one, cardOf(one, me.person, { knows: keys, agents: [{ id: "agent", name: "Agent", answers: true }] })));
+    let list = rules.begin(me, { name: "Mac", form: "computer", called: "" });
+    const hold = async () => {
+      const card = rules.ownCard(list, me, found.get(me.key), list.get(me.key)!.card!.n ? list.get(me.key)!.card : null);
+      list = new Map(list).set(me.key, { ...list.get(me.key)!, card });
+      found.set(me.key, await proven(self, card));
+    };
+    const press = (row: Row | rules.No) => { if (typeof row !== "string") list = rules.hear(new Map(list).set(row.source, row), me, found, row.source === me.key ? [] : [row.source]); };
+    for (const key of keys) press(rules.trust(list, me, key, found.get(key), me.person, rules.stops(list, me, key)));
+    await hold();
+    let backup = list;
+    const shut = new Set<string>();
+    for (let step = 0; step < 12; step++) {
+      const at = pick(4), device = others[at]!, key = keys[at]!, act = pick(9);
+      if (act < 3) {
+        const gone = some(keys.filter(one => one !== key)), told = gone.filter(() => pick(2) === 0);
+        const next = await proven(device, cardOf(device, me.person, { n: ++n, gone, agents: [{ id: "agent", name: "Agent", answers: pick(3) > 0 }],
+          ...told.length > 0 && { heard: Object.fromEntries(told.map(one => [one, [keys[pick(4)]!]])) } }));
+        found.set(key, pick(3) ? next : rules.Proven.together([found.get(key)!, next])!);
+      } else if (act === 3) press(rules.remove(list, me, key, found.get(key)));
+      else if (act === 4) press(rules.claim(list, me, key, found.get(key), false));
+      else if (act === 5) {
+        const row = rules.trust(list, me, key, found.get(key), me.person, rules.stops(list, me, key));
+        if (typeof row !== "string" && shut.delete(key)) steps.lifted++;
+        press(row);
+      } else if (act === 6) {
+        press(rules.renew(list.get(me.key)!, me, "me", false));
+        const before = list, previous = me.key;
+        self = await host();
+        me = meOf(self);
+        list = rules.begin(me, { name: "Mac", form: "computer", called: "" }, before, previous);
+        backup = list;
+        steps.renewed++;
+      } else if (act === 7) backup = list;
+      else if (backup.get(me.key)?.card?.n) {
+        list = new Map(backup);
+        steps.restored++;
+      }
+      list = rules.hear(list, me, found);
+      await hold();
+      const { card } = list.get(me.key)!;
+      for (const one of keys) {
+        const is = rules.standing(list, me, one);
+        if (is === "stopped" || is === "gone") {
+          shut.add(one);
+          steps.hidden++;
+        } else assert.ok(is !== "alive" || !shut.has(one), `life ${life}, step ${step}: ${act}`);
+        assert.equal(card!.gone.includes(one), is === "stopped" || is === "gone" || rules.stops(list, me, one).length > 0);
+        assert.equal(card!.knows.includes(one), is === "alive");
+        if (rules.answers(list, me, "agent", one)) assert.ok(is === "alive" && found.get(one)!.versions.every(version => version.agents[0]!.answers));
+      }
+    }
+  }
+  assert.ok(Object.values(steps).every(count => count > 100), JSON.stringify(steps));
+});
+
+test("a list keeps room for the devices of this person however many strangers are called gone", { tags: ["identity.remove-device"] }, async () => {
+  const [self, pad, phone] = await Promise.all([host(), host(), host()]), me = meOf(self), found = new Map<string, rules.Proven>();
+  const add = async (device: ThisDevice, more: Partial<Card> = {}) => void found.set(device.key!, await proven(device, cardOf(device, me.person, more)));
+  await Promise.all([add(pad), add(phone), ...Array.from({ length: 600 }, async () => add(await host()))]);
+  const strangers = [...found.keys()].filter(key => key !== pad.key && key !== phone.key);
+  let list = rules.begin(me, { name: "Mac", form: "computer", called: "" });
+  for (const device of [pad, phone]) list = accept(list, me, found, device, me.person);
+  for (const gone of [strangers.slice(0, 400), strangers.slice(200), [phone.key!]]) {
+    await add(pad, { n: found.get(pad.key!)!.card.n + 1, gone });
+    list = rules.hear(list, me, found);
+  }
+  assert.equal(rules.standing(list, me, phone.key!), "stopped");
+  assert.ok(known.fields.heard.check(list.get(me.key)!.heard).ok);
+  const card = rules.ownCard(list, me);
+  assert.ok(card.gone.includes(phone.key!));
+  assert.ok(known.fields.card.check(card).ok);
+  assert.ok(devices.fields.line.check(JSON.stringify(card)).ok);
 });

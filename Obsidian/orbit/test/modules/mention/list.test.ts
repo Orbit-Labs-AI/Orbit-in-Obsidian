@@ -4,7 +4,8 @@ import { installObsidianStub } from "../../ui/rich-field/obsidian-stub.ts";
 import type { PickedItem, TriggerAsking } from "../../../src/contracts/editor.ts";
 import { choiceOf, recipients, TRIGGER } from "../../../src/contracts/mention.ts";
 import type { FileChange, FileInfo, Files } from "../../../src/kernel/index.ts";
-import { listOf, type AgentRow, type Row } from "../../../src/modules/mention/list.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { listOf, nameOf, type AgentRow, type Row } from "../../../src/modules/mention/list.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
 import { Notes } from "../../../src/modules/mention/notes.ts";
 import { goingOf } from "../../../src/modules/mention/strip.ts";
@@ -55,6 +56,36 @@ test("my agents stand first, then notes; a blank belongs to a name that goes on,
   assert.deepEqual(await find("harbour f"), ["Harbour fees"]);
   for (const query of ["harbour x", "AlphainO ", "AlphainO how many", "alphaino\u3000", "张三看一下"]) assert.deepEqual(await find(query), [], query);
   assert.ok((await find("智能体")).includes("AlphainO"));
+});
+
+test("the @ list and Send line distinguish names by owner or device, never by an internal ID", { tags: ["mention.choose", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    const echo = (person: string, owner: string, device: string, agent = "agent:echo"): AgentRow =>
+      ({ is: "agent", agent: { to: "agent", person, agent }, name: "Echo", can: true, owner, device });
+    const team = [echo("person:a", "Ada", "Studio"), echo("person:b", "Bea", "Tablet")];
+    const solo = [echo("person:a", "", "Studio"), echo("person:a", "", "Tablet", "agent:other")];
+    const rows = async (agents: readonly AgentRow[]): Promise<string[]> => {
+      const list = listOf({ host, notes: null, agents: () => agents, fileOf: path => ({ to: "file", path }), names: () => new Names([], false) });
+      const found = await list.find({ query: "ec", note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal });
+      return found.map(row => {
+        assert.ok(row.is === "agent");
+        const el = win.document.createElement("div");
+        list.show(row, el);
+        return el.textContent!;
+      });
+    };
+    assert.deepEqual(await rows(team), ["EchoAda · Agent", "EchoBea · Agent"]);
+    assert.deepEqual(await rows(solo), ["EchoStudio · Agent", "EchoTablet · Agent"]);
+    assert.deepEqual(nameOf(team, team[1]!.agent), ["Echo（Bea）", "Echo (Bea)"]);
+    assert.deepEqual(nameOf(solo, solo[0]!.agent), ["Echo（Studio）", "Echo (Studio)"]);
+    const shared = solo.map(row => ({ ...row, owner: "Ada" }));
+    assert.equal(nameOf(shared, shared[1]!.agent)[1], "Echo (Ada · Tablet)");
+    assert.deepEqual(nameOf([solo[0]!], solo[0]!.agent), ["Echo", "Echo"]);
+    assert.deepEqual(nameOf([], solo[0]!.agent), ["Agent", "Agent"]);
+    const hidden = [echo("person:a", "person:a", "device:abc"), echo("person:b", "person:b", "device:def")];
+    assert.doesNotMatch((await rows(hidden)).join(" ") + nameOf(hidden, hidden[0]!.agent).join(" "), /person:|agent:|device:/);
+  } finally { dispose(); }
 });
 
 test("an agent that can't work can be named and is never asked, and where there is none the list says so", { tags: ["mention.choose"] }, async () => {

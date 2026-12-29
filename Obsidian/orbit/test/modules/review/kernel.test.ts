@@ -6,6 +6,7 @@ import {
   type ReviewDecision, type ReviewKey,
 } from "../../../src/contracts/review.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
+import { startsWithOrbit } from "../../../src/contracts/config.ts";
 import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { countWaiting, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import {
@@ -172,6 +173,36 @@ test("agent submits, person sends back with reason, agent revises, person approv
   assert.equal(afterRestart.round, 3);
 });
 
+test("the line stands above a note as soon as Orbit has started, before anybody asks for a review", { tags: ["review.line"] }, async () => {
+  const world = new World(52), device = new Device(world, modules, "me"), orbit = await device.open();
+  orbit.me.items(startsWithOrbit, () => {});
+  await world.run();
+  assert.equal(orbit.part("review").state, "running");
+});
+
+test("whoever takes back his first answer or his request can give it again, for the same text, on every device", { tags: ["review.approve", "review.request", "review.what-changed", "review.two-devices"] }, async () => {
+  const { a, open, meet, world } = await desk(), path = "Notes/Spec.md", checked = async (one: typeof a) => (await one.call(checkReview, { path, withText: true })).out;
+  for (const [op, input, state] of [[approveReview, { path }, "approved"], [sendBackReview, { path, reason: "Name the source" }, "sent-back"], [submitReview, { path }, "waiting"]] as const) {
+    const first = await a.call(op as typeof approveReview, input);
+    await a.call(undo, { act: first.act! });
+    assert.equal((await checked(a)).exists, false, "nothing of it is left");
+    const again = await a.call(op as typeof approveReview, input);
+    assert.equal(again.out.state, state);
+    await a.call(undo, { act: again.act! });
+  }
+  const kept = await a.call(approveReview, { path });
+  assert.equal((await checked(a)).state, "approved", "what was taken back stays taken back, and what came after it counts");
+  assert.equal((await checked(a)).others.length, 0);
+  const b = await open();
+  b.vault.seed(path, "# Spec\nOriginal spec.\n", 1000);
+  await meet(b);
+  await world.run();
+  assert.deepEqual([(await checked(b)).review, (await checked(b)).state], [kept.out.review, "approved"]);
+  a.vault.edit(path, "# Spec\nAnother spec.\n");
+  await world.run();
+  assert.equal((await checked(a)).answeredText, "# Spec\nOriginal spec.\n", "its text is there to compare with");
+});
+
 test("final decisions require a person with a press; agents cannot approve, send back, reopen, undo or clear an approval", {
   tags: ["review.people-decide"],
 }, async () => {
@@ -194,7 +225,6 @@ test("final decisions require a person with a press; agents cannot approve, send
   assert.equal(resubmitted.state, "waiting");
   assert.equal(resubmitted.round, 2);
 
-  assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
   assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
   assert.equal(mayChangeReview("requests", { person: a.me.me, agent: { id: "alphaino" } }).yes, true);
 });

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createAdapter, isOrbitStatusSynced, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor } from "./app.ts";
+import { createAdapter, isOrbitStatusSynced, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor, scanSharedVault } from "./app.ts";
+import { buildDayOfWorkSteps, dayReadPaths, DEFAULT_ORDER_SEED, diffVaultFiles, makeDayActions } from "./day-of-work.ts";
 import { ANCHOR_P1, ANCHOR_P2, TARGET_NOTE } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
 import { DEV23_COMMIT, DEV23_PLUGINS, makeOrbitSeed, validateOrbitPackage } from "./seed.ts";
@@ -600,13 +602,27 @@ test("judgeAll aggregates multiple journeys from one pair booking", () => {
   assert.match(all.verdict.reason, /offline/);
 });
 
-test("seed.ts pins all ten dev.23 plugins directly against commit 2d147f669 (quality-18)", () => {
+const dev23Folders = {
+  "orbit-identity": "orbit-identity",
+  "orbit-board": "orbit-board",
+  "orbit-decisions": "orbit-decisions",
+  "orbit-comments": "orbit-comments",
+  "orbit-notify": "orbit-notify",
+  "orbit-sync": "orbit-sync",
+  "orbit-projects": "orbit-projects",
+  "orbit-tweet-card": "tweet-card",
+  "orbit-split-explorer": "split-explorer",
+  "orbit-diagrams": "diagrams",
+};
+
+test("seed.ts pins all ten dev.23 plugins from commit 2d147f669 (quality-18)", () => {
+  assert.equal(DEV23_COMMIT, "2d147f669");
+  assert.deepEqual(DEV23_PLUGINS, dev23Folders);
   const checkout = resolve(import.meta.dirname, "../../../../..");
+  if (!existsSync(join(checkout, ".git"))) return;
   const source = execFileSync("git", ["-C", checkout, "show", `${DEV23_COMMIT}:Obsidian/orbit-collab-core/plugins.mjs`], { encoding: "utf8" });
-  assert.equal(Object.keys(DEV23_PLUGINS).length, 10);
-  for (const [id, folder] of Object.entries(DEV23_PLUGINS)) {
-    assert.match(source, new RegExp(`"${id}":\\s*"${folder}"`));
-  }
+  const entries = source.matchAll(/^\s*"([^"]+)":\s*"([^"]+)"/gm);
+  assert.deepEqual(Object.fromEntries(Array.from(entries, ([, id, folder]) => [id, folder])), dev23Folders);
 });
 
 test("core-58 post-edit sync honesty: offline fails with core-58 and still reports words-kept separately", () => {
@@ -761,8 +777,8 @@ test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labe
   assert.equal(parseCommentAuthorLabel("", "maint"), "");
 });
 
-test("orbit adapter records unproven gaps for open Git carrier capabilities (quality-30)", async () => {
-  const adapter = createAdapter("orbit", {
+function orbitAdapter() {
+  return createAdapter("orbit", {
     login: "maint",
     home: "/nonexistent/home",
     vault: "/nonexistent/vault",
@@ -770,6 +786,25 @@ test("orbit adapter records unproven gaps for open Git carrier capabilities (qua
     logFile: "/nonexistent/log",
     log: () => {},
   });
+}
+
+test("orbit answers the question by id rather than posting a sibling in the thread", async () => {
+  const sent: unknown[] = [];
+  const adapter = Object.assign(orbitAdapter(), {
+    readOrbitComments: async () => ({
+      available: true, threadIds: ["thread:one"], comments: [{ id: "comment:question", parent: null }],
+    }),
+    orbitRequest: async (operation: string, input: unknown) => {
+      if (operation === "comment.reply") sent.push(input);
+      return { ok: true, value: {} };
+    },
+  });
+  await adapter.replyComment("Thursday");
+  assert.deepEqual(sent, [{ thread: "thread:one", after: "comment:question", text: "Thursday" }]);
+});
+
+test("orbit adapter records unproven gaps for open Git carrier capabilities (quality-30)", async () => {
+  const adapter = orbitAdapter();
   assert.equal(adapter.name, "orbit");
   await adapter.pauseSync();
   await adapter.resumeSync();
@@ -844,6 +879,25 @@ test("orbit: unreadable thread records do not prove that visible comments were l
   const verdict = judge(run.plan, [run.here, run.mini], run.pair);
   assert.equal(verdict.word, "unproven", verdict.reason);
   assert.match(verdict.reason, /comment/i);
+});
+
+test("same-sentence: a clash reports whose wording is held on which Mac without claiming convergence or hiding loss", () => {
+  const run = goodSameSentenceRun();
+  run.here.adapter = run.mini.adapter = "orbit";
+  run.mini.unproven = [{ capability: "conflict-ui", step: "look", reason: "no conflict reader" }];
+  const local = run.here.looks.edited!;
+  run.here.looks.after = makeLook({ note: local.note, noteShown: local.note, sync: synced() });
+  const held = run.mini.looks.after!;
+  held.sync = unsent({ state: "settled(held:clash)", conflicts: 1, dirty: true, ahead: 0 });
+  held.places = [];
+  held.conflictCards = [];
+  const check = () => judge(run.plan, [run.here, run.mini], run.pair);
+  const result = check();
+  assert.equal(result.word, "failed");
+  assert.match(result.reason, /bob.*mini.*held.*maint.*here/);
+  assert.equal(result.checks!.find(c => c.name === "words-kept")!.word, "unproven");
+  held.note = held.noteShown = BASE_NOTE;
+  assert.match(check().reason, /lost bob's wording/);
 });
 
 test("orbit: a missing conflict reader cannot prove loss of the alternative wording", () => {
@@ -992,13 +1046,142 @@ test("quality-38: validateOrbitPackage rejects missing or non-orbit packages and
   }
 });
 
-test("quality-38: run.ts --adapter orbit with missing --package exits 2 with unproven without booking", () => {
+test("quality-38: run.ts --adapter orbit reports a missing package as unproven without gate on PATH", () => {
   const runPath = resolve(import.meta.dirname, "run.ts");
   const res = spawnSync(process.execPath, [runPath, "--adapter", "orbit", "--package", "/nonexistent/orbit-pkg"], {
+    env: { ...process.env, PATH: "" },
     encoding: "utf8",
   });
   assert.equal(res.status, 2, res.stderr);
   const parsed = JSON.parse(res.stdout) as { verdict?: { word?: string; reason?: string } };
   assert.equal(parsed.verdict?.word, "unproven");
   assert.match(parsed.verdict?.reason ?? "", /missing/i);
+});
+
+test("day-of-work: orderSeed produces deterministic repeatable 20-change schedule covering all 8 kinds per side", () => {
+  const makeCounter = () => {
+    let i = 0;
+    return () => `t${++i}`;
+  };
+  const a = makeDayActions(DEFAULT_ORDER_SEED, makeCounter());
+  const b = makeDayActions(DEFAULT_ORDER_SEED, makeCounter());
+  const c = makeDayActions("different-seed-99", makeCounter());
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a.map(x => x.id), c.map(x => x.id));
+  assert.equal(a.length, 20);
+  for (const side of ["here", "mini"] as const) {
+    const mine = a.filter(x => x.side === side);
+    assert.equal(mine.length, 10);
+    const kinds = new Set(mine.map(x => x.kind));
+    for (const kind of ["edit-note", "new-note", "rename-note", "move-folder", "delete-note", "task", "comment", "decision"] as const) {
+      assert.equal(kinds.has(kind), true, `${side} missing kind ${kind}`);
+    }
+  }
+  const steps = buildDayOfWorkSteps({ journey: "day-of-work", words: {}, orderSeed: DEFAULT_ORDER_SEED, dayActions: a });
+  assert.equal(steps.here.filter(s => s.do === "quit").length, 1);
+  assert.equal(steps.here.filter(s => s.do === "reopen").length, 1);
+  assert.equal(steps.mini.filter(s => s.do === "quit").length, 1);
+  assert.equal(steps.mini.filter(s => s.do === "reopen").length, 1);
+});
+
+test("day-of-work: judge verifies vault-equal, all 20 changes, lid-closed precondition, and catches any missing change or file drift", () => {
+  let seq = 0;
+  const actions = makeDayActions(DEFAULT_ORDER_SEED, () => `k${++seq}`);
+  const plan: Plan = {
+    ...makePlan("day-of-work", { here: {}, mini: {} }),
+    orderSeed: DEFAULT_ORDER_SEED,
+    dayActions: actions,
+  };
+  const notes: Record<string, string> = {};
+  const vaultFiles: { path: string; sha256: string; size: number }[] = [];
+  const tasks: { id: string; text: string; author: string }[] = [];
+  const decisions: { id: string; text: string; author: string }[] = [];
+  const comments: Comment[] = [];
+  const addFile = (path: string, content: string) => {
+    notes[path] = content;
+    vaultFiles.push({ path, sha256: `sha-${path}-${content.length}`, size: content.length });
+  };
+  for (const action of actions) {
+    if (action.kind === "edit-note") {
+      notes[action.path!] = `${notes[action.path!] ?? ""}${action.words!}\n`;
+    } else if (action.kind === "new-note") {
+      addFile(action.path!, `# new\n${action.words!}\n`);
+    } else if (action.kind === "rename-note") {
+      addFile(action.to!, "# renamed\n");
+    } else if (action.kind === "move-folder") {
+      addFile(action.expectedFile!, "# moved\n");
+    } else if (action.kind === "task") {
+      tasks.push({ id: `task:${action.id}`, text: action.words!, author: plan.people[action.side] });
+    } else if (action.kind === "decision") {
+      decisions.push({ id: `decision:${action.id}`, text: action.words!, author: plan.people[action.side] });
+    } else if (action.kind === "comment") {
+      comments.push({ id: `c:${action.id}`, parent: null, author: plan.people[action.side], words: action.words! });
+    }
+  }
+  for (const path of Object.keys(notes)) {
+    if (!vaultFiles.some(f => f.path === path)) {
+      vaultFiles.push({ path, sha256: `sha-${path}-${notes[path]!.length}`, size: notes[path]!.length });
+    }
+  }
+  vaultFiles.sort((a, b) => (a.path < b.path ? -1 : 1));
+  const beforeLook = makeLook({ vaultFiles: [], notes: {}, tasks: [], decisions: [] });
+  const afterLook = () => makeLook({
+    vaultFiles: vaultFiles.map(f => ({ ...f })),
+    notes: { ...notes },
+    tasks: tasks.map(t => ({ ...t })),
+    decisions: decisions.map(d => ({ ...d })),
+    comments: comments.map(c => ({ ...c })),
+    shown: comments.map(c => c.words),
+  });
+  const makeDayReport = (side: Side): Report => makeReport(plan, side, {
+    before: beforeLook,
+    afterHereWake: beforeLook,
+    afterMiniWake: beforeLook,
+    after: afterLook(),
+  }, side === "here" ? { hereLidClosed: true } : { miniLidClosed: true });
+
+  const here = makeDayReport("here");
+  const mini = makeDayReport("mini");
+  const passed = judge(plan, [here, mini], makePair());
+  assert.equal(passed.word, "passed", passed.reason);
+
+  const missingLid = makeDayReport("mini");
+  delete missingLid.checks;
+  assert.equal(judge(plan, [here, missingLid], makePair()).word, "unproven");
+
+  const drifted = makeDayReport("mini");
+  drifted.looks.after!.vaultFiles![0]!.sha256 = "different-hash";
+  const driftVerdict = judge(plan, [here, drifted], makePair());
+  assert.equal(driftVerdict.word, "failed");
+  assert.match(driftVerdict.reason, /differs between here/);
+
+  const deletedStillThere = makeDayReport("mini");
+  const delAction = actions.find(a => a.kind === "delete-note")!;
+  deletedStillThere.looks.after!.vaultFiles!.push({ path: delAction.path!, sha256: "still", size: 5 });
+  here.looks.after!.vaultFiles!.push({ path: delAction.path!, sha256: "still", size: 5 });
+  const delVerdict = judge(plan, [here, deletedStillThere], makePair());
+  assert.equal(delVerdict.word, "failed");
+  assert.match(delVerdict.reason, /still had deleted note/);
+  assert.equal(diffVaultFiles(vaultFiles, vaultFiles), null);
+  assert.ok(dayReadPaths(actions).length >= 5);
+});
+
+test("day-of-work: scanSharedVault excludes local device folders and retains Orbit/log", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-scan-vault-"));
+  try {
+    await mkdir(join(dir, ".git"), { recursive: true });
+    await mkdir(join(dir, ".obsidian"), { recursive: true });
+    await mkdir(join(dir, "Orbit/log/dev1"), { recursive: true });
+    await mkdir(join(dir, "Orbit/private"), { recursive: true });
+    await mkdir(join(dir, "Notes"), { recursive: true });
+    await writeFile(join(dir, ".git/HEAD"), "ref: refs/heads/collab\n");
+    await writeFile(join(dir, ".obsidian/app.json"), "{\"userName\":\"maint\"}\n");
+    await writeFile(join(dir, "Orbit/private/secret.jsonl"), "secret\n");
+    await writeFile(join(dir, "Orbit/log/dev1/2026-12.jsonl"), "{\"ok\":true}\n");
+    await writeFile(join(dir, "Notes/a.md"), "hello\n");
+    const entries = await scanSharedVault(dir);
+    assert.deepEqual(entries.map(e => e.path), ["Notes/a.md", "Orbit/log/dev1/2026-12.jsonl"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

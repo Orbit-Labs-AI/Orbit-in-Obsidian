@@ -104,14 +104,21 @@ shellInstaller(() => {
     const open = vault("Open In Obsidian");
     const fake = path.join(root, "bin", process.platform === "darwin" ? "Obsidian" : "obsidian");
     mkdirSync(path.dirname(fake), { recursive: true });
-    symlinkSync("/bin/cat", fake);
-    const child = spawn(fake, ["-u"], { stdio: ["pipe", "pipe", "ignore"] });
+    symlinkSync(BASH, fake);
+    const child = spawn(fake, ["-c", "echo ready; read -r _"], { stdio: ["pipe", "pipe", "ignore"] });
     await once(child, "spawn");
     const closed = once(child, "close");
     try {
-      const ready = once(child.stdout, "data");
-      child.stdin.write("ready");
-      await ready;
+      let timer;
+      try {
+        await Promise.race([
+          once(child.stdout, "data"),
+          closed.then(([code, signal]) => { throw new Error(`stand-in exited early (${code ?? signal})`); }),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("stand-in did not become ready in time")), 5000); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
       const found = await run("pgrep", ["-P", String(process.pid), "-x", path.basename(fake)]);
       assert.ok(found.stdout.trim().split(/\s+/).includes(String(child.pid)), "the installer can find the running stand-in");
       const running = await install(["--offline", release, "--vault", open, "--yes"], { homeDir: home("home-open", { a: { path: open, open: true } }) });
@@ -120,7 +127,8 @@ shellInstaller(() => {
       assert.equal(existsSync(path.join(open, ".obsidian", "plugins")), false);
     } finally {
       child.stdin.end();
-      await closed;
+      const killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+      try { await closed; } finally { clearTimeout(killTimer); }
     }
   });
 

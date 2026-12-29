@@ -4,12 +4,15 @@ import type { TouchStep } from "../../e2e/touch.ts";
 const line = '.orbit-list-line[data-kind="row"]';
 const row = line + " .orbit-list-words";
 const menu = '.orbit-toolbar[aria-orientation="vertical"]';
+const today = '.orbit-page button[role="radio"]:has([data-words="Today"])';
 const list = '.orbit-page button[role="radio"]:has([data-words="List"])';
+const showDone = ".orbit-page-foot .orbit-button";
 
 export const board: TouchStep = ["a tap opens a task, a long press opens only its menu, and a swipe scrolls the list", async hand => {
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     for (let n = 1; n <= 28; n++) await orbit.me.call(orbit.named("task.create"), { title: "Check route " + n });
+    await orbit.me.call(orbit.named("task.create"), { title: "Finished route", status: "done" });
   });
   await hand.command("board.open");
   await hand.until("the board has a task", selector => document.querySelector(selector), row);
@@ -24,6 +27,10 @@ export const board: TouchStep = ["a tap opens a task, a long press opens only it
   const result = await hand.run(() => ({ selection: getSelection()?.toString(), opened: !!document.querySelector(".orbit-dialog") }));
   await hand.dismiss(menu);
   await hand.action(list, "switch to List", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
+  await hand.target("board show finished button on List", showDone);
+  await hand.action(today, "switch back to Today", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", today);
+  await hand.action(list, "switch to List again", selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", list);
+  await hand.target("board show finished button after Today to List", showDone);
   await hand.until("the list fills more than one screen", () => {
     const body = document.querySelector(".orbit-page-body")!;
     return body.scrollHeight > body.clientHeight;

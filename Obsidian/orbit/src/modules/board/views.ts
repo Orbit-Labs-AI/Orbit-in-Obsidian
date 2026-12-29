@@ -57,10 +57,10 @@ export function patchBetween(from: BoardView, to: BoardView): { readonly set?: B
   return { ...Object.keys(set).length && { set }, ...clear.length && { clear }, ...drop.length && { drop } }
 }
 
-const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "画布布局", en: "canvas layout" }, graph: { zh: "依赖图布局", en: "dependency graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" }, checkboxes: { zh: "笔记复选框", en: "note checkboxes" }, compact: { zh: "紧凑密度", en: "compact density" } }
-export const unsupportedIn = ({ layout, swimlane, checkboxes, density }: BoardView, guests: readonly { readonly layout: string }[] = []): readonly Name[] => [
+const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "画布布局", en: "canvas layout" }, graph: { zh: "依赖图布局", en: "dependency graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" }, checkboxes: { zh: "笔记复选框", en: "note checkboxes" } }
+export const unsupportedIn = ({ layout, swimlane, checkboxes }: BoardView, guests: readonly { readonly layout: string }[] = []): readonly Name[] => [
   ...layout && !(layout in layouts) && !guests.some(one => one.layout === layout) ? [MISSING[layout] ?? { zh: `布局“${layout}”`, en: `“${layout}” layout` }] : [],
-  ...swimlane ? [MISSING["swimlane"]!] : [], ...checkboxes && checkboxes !== "none" ? [MISSING["checkboxes"]!] : [], ...density === "compact" ? [MISSING["compact"]!] : [],
+  ...swimlane ? [MISSING["swimlane"]!] : [], ...checkboxes && checkboxes !== "none" ? [MISSING["checkboxes"]!] : [],
 ]
 
 const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device)(row.$.made.by.person, row.$.made)

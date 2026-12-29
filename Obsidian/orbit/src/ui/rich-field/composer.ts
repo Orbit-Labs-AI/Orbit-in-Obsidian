@@ -115,12 +115,13 @@ export class OrbitComposer extends Writer implements Composer {
   }
 
   #drawStrip(): void {
-    const { state } = this.field.view;
-    const text = this.field.text;
+    const { field } = this, { state } = field.view;
+    // This runs at every key, and joining the text costs more the longer it is: only a trigger that looks at it pays, once.
+    let whole: string | undefined;
     const lines = [...this.shared.triggers].flatMap(trigger => {
       if (!trigger.strip) return [];
       const own = (picks: readonly Picked[]): readonly Picked[] => picks.filter(pick => pick.trigger === trigger.id);
-      const now = { text, picks: own(picksOf(state)), lapsed: own(lapsedOf(state)) };
+      const now = { get text() { return whole ??= field.text; }, picks: own(picksOf(state)), lapsed: own(lapsedOf(state)) };
       const key = trigger.going ? trigger.going(now) : pickNames(now.picks);
       return key ? [{ trigger, now, key }] : [];
     });

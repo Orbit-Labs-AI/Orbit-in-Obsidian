@@ -58,6 +58,8 @@ export interface ExportRunDeps {
   readonly signal?: AbortSignal;
   readonly rememberDir?: (dir: string) => Promise<void>;
   readonly lastDir?: string;
+  /** The East Asian fonts of this device, which a Word file may name. */
+  readonly fonts?: ReadonlySet<string>;
 }
 
 const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readonly en: string }>> = {
@@ -234,7 +236,7 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc);
+    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts);
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);

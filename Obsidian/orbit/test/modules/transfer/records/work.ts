@@ -24,8 +24,9 @@ export async function setup(store: string, world = new World(), person = "keeper
       result = await recordMigrator(host, turn, reverse ? kinds.toReversed() : kinds)(request);
     } } } };
   }) }) }], person, { privacy: { tell: words => { notices.push(words.en); } } });
-  device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" }, environment: { role: "maintainer" } });
+  device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" } });
   const orbit = await device.open();
+  if (host.workspace === "team") orbit.setRole("maintainer");
   async function run() {
     await world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
     return result;

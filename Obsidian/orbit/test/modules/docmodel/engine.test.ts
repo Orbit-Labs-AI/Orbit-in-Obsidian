@@ -27,7 +27,7 @@ test("a person, a colleague and an agent write into one note at once on the real
     const d = dice(seed * 7919 + run), pages = new MemoryPages({ clock, restMs: 1 }), stop = new AbortController(), intents = new Map<string, Intent>(), ends = d.pick(["\n", "\r\n"])
     pages.seed(PATH, (d.chance(0.3) ? "\uFEFF" : "") + Array.from({ length: 8 }, (_, i) => "B" + i + ". Some words about it, state s0.").join("\n\n").replaceAll("\n", ends) + ends)
     const notes = new Notes({
-      pages: pages.service, signal: stop.signal, guards: () => [], exists: path => pages.files.has(path), disk: async () => { throw new Error("No key is used here.") }, keyOf: () => null, lost: "", soon: () => {}, mount: () => ({ draw() {}, end() {} }),
+      pages: pages.service, signal: stop.signal, guards: () => [], exists: path => pages.files.has(path), disk: async () => { throw new Error("No key is used here.") }, lost: "", soon: () => {}, mount: () => ({ draw() {}, end() {} }),
       intents: { get: key => intents.get(key), async set(key, intent) { await null; intents.set(key, intent) }, async drop(key) { intents.delete(key) } },
     })
     const open: MemoryPane[] = [], state = new Map<number, string>(), said: string[] = [], answers: string[] = []

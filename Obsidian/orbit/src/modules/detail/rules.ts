@@ -18,15 +18,20 @@ export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<st
   const fields = Object.entries(data.fields).filter(([name, field]) => holds(field, workspace) && !["rows", "advanced"].includes(field.in) && name in inputs).map(([name]) => name);
   return new Set([...fields, ...states ? [states.field] : []]);
 }
+export function takesNull(data: ItemData, name: string): boolean {
+  const input = data.creates?.by.input as { readonly fields?: Readonly<Record<string, Type<unknown>>> } | undefined;
+  return input?.fields?.[name]?.check(null).ok === true;
+}
 export function fitting(data: ItemData, workspace: Workspace, values: Values, restored = false): { readonly values: Values; readonly unfit: readonly string[] } {
   const takes = takenByNew(data, workspace), { states } = data.creates!;
   const fits = (name: string, value: unknown): boolean => {
     if (!takes.has(name)) return false;
+    if (value === null) return takesNull(data, name);
     if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
     const field = data.fields[name]!;
     return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
   };
-  const given = Object.entries(values).filter(([, value]) => value !== null && value !== undefined), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
+  const given = Object.entries(values).filter(([name, value]) => value !== undefined && (value !== null || takesNull(data, name))), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
   return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
 }
 
@@ -45,29 +50,38 @@ export function controlOf(type: Type<any>): Control {
   throw new TypeError("no control changes a value of this type");
 }
 
+/** The one sentence of facts: what the kind says, and each further fact as one more clause before the stop. */
+export function withClauses(words: Name, clauses: readonly Name[]): Name {
+  const one = (language: "zh" | "en", comma: string, stop: string) => [words[language].replace(/[。.]$/, ""), ...clauses.map(clause => clause[language])].join(comma) + stop;
+  return { zh: one("zh", "，", "。"), en: one("en", ", ", ".") };
+}
+const within: Name = { zh: "属于{where}", en: "in {where}" };
+
 export interface Arranged {
-  readonly sentence: Sentence;
+  readonly words: Name;
+  /** Those of a kind that stand open in the middle, in their order; the others are the words of the folded line. */
+  readonly centre: readonly string[];
+  readonly folded: readonly string[];
   readonly facts: readonly string[];
-  readonly main: readonly string[];
-  readonly beside: readonly string[];
   readonly advanced: readonly string[];
   readonly add: readonly string[];
 }
-export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace): Arranged {
-  const sentence = sentenceOf(data, values, workspace), said = new Set(placesOf(sentence.words.en));
-  const facts: string[] = [], advanced: string[] = [], add: string[] = [], main: string[] = [], beside: string[] = [];
+export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace, placed = false): Arranged {
+  const { words } = sentenceOf(data, values, workspace), said = new Set(placesOf(words.en)), clauses: Name[] = [];
+  const facts: string[] = [], advanced: string[] = [], add: string[] = [], centre: string[] = [], folded: string[] = [];
   for (const [name, field] of Object.entries(data.fields)) {
     if (!holds(field, workspace) || said.has(name) || ["title", "path", "text", "rows"].includes(field.in)) continue;
     if (field.in === "advanced") advanced.push(name);
+    else if (field.says && hasValue(values[name])) clauses.push({ zh: field.says.zh.replace("{value}", `{${name}}`), en: field.says.en.replace("{value}", `{${name}}`) });
     else if (hasValue(values[name]) || field.shown === "always" || (values[name] === null && !field.write && field.empty)) facts.push(name);
     else if (field.write && may(name)) add.push(name);
   }
   const inOrder = Object.entries(parts).filter(([, part]) => holds(part, workspace)).sort(([a, x], [b, y]) => x.order - y.order || (a < b ? -1 : 1));
   for (const [name, part] of inOrder) {
-    if (filled.has(name) || part.empty) (part.place === "main" ? main : beside).push(name);
+    if (filled.has(name) || part.empty) (part.place === "centre" ? centre : folded).push(name);
     else if (part.add && may(name)) add.push(name);
   }
-  return { sentence, facts, main, beside, advanced, add };
+  return { words: withClauses(words, placed ? [...clauses, within] : clauses), centre, folded, facts, advanced, add };
 }
 
 export function ticked(text: string, { line, words, checked }: { readonly line: number; readonly words: string; readonly checked: boolean }): string | null {

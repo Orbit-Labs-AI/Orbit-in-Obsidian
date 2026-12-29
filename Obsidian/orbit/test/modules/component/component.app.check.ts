@@ -125,7 +125,7 @@ await walk(session, hand, "component-frame", ready, [
       const wrong = view.querySelector(".orbit-block-wrong");
       const fixBtn = view.querySelector<HTMLButtonElement>(".orbit-block-wrong .orbit-block-fix");
       const skipped = view.querySelector(".orbit-disclosure");
-      const offModule = [...view.querySelectorAll(".orbit-empty-state")].find(el => /可选报告|Optional report/.test(el.textContent ?? ""));
+      const offModule = [...view.querySelectorAll("[data-orbit-off]")].find(el => /可选报告|Optional report/.test(el.textContent ?? ""));
       const cols = [...view.querySelectorAll<HTMLElement>('.callout[data-callout="multi-column"] > .callout-content > .callout')].map(el => el.getBoundingClientRect());
       const titleDisplay = view.querySelector('.callout[data-callout="multi-column"] > .callout-title')
         ? getComputedStyle(view.querySelector('.callout[data-callout="multi-column"] > .callout-title')!).display

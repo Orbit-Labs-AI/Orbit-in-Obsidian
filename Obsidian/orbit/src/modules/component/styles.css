@@ -1,8 +1,96 @@
 @layer orbit.parts {
   .orbit-block {
+    --orbit-kb: 0px;
     container-type: inline-size;
     margin-block: 0 1.25rem;
     overflow-wrap: anywhere;
+  }
+
+  .orbit-block[data-orbit-form],
+  .orbit-block[data-orbit-form] > .orbit-root,
+  .orbit-root[data-orbit-form] {
+    --orbit-text: max(16px, var(--font-text-size));
+    --orbit-target: max(44px, calc(var(--orbit-text) * 2));
+    --input-height: var(--orbit-target);
+  }
+
+  .orbit-block[data-orbit-form] > .orbit-root,
+  .orbit-root[data-orbit-form] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75em;
+    padding-block-end: var(--orbit-kb);
+  }
+
+  .orbit-block-says-slot {
+    flex: 1 1 14rem;
+    min-inline-size: 0;
+  }
+
+  .orbit-block-says {
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    color: var(--orbit-soft);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-action-row[data-orbit-button],
+  .orbit-action-row[data-orbit-form-submit] {
+    align-items: center;
+  }
+
+  .orbit-block[data-orbit-form] > .orbit-root > *,
+  .orbit-root[data-orbit-form] > *,
+  .orbit-block[data-orbit-form] .orbit-plain-field-input,
+  .orbit-root[data-orbit-form] .orbit-plain-field-input,
+  .orbit-block[data-orbit-form] .orbit-block-long-control,
+  .orbit-root[data-orbit-form] .orbit-block-long-control {
+    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
+  }
+
+  .orbit-action-row[data-orbit-form-submit][data-kb-open] {
+    position: sticky;
+    inset-block-end: max(var(--orbit-kb), env(safe-area-inset-bottom, 0px));
+    z-index: 2;
+    padding-block: 6px;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-action-row[data-orbit-off] {
+    align-items: baseline;
+    gap: 4px 10px;
+  }
+
+  .orbit-action-row[data-orbit-off] > .orbit-button[data-tone="quiet"] {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-block-long {
+    display: grid;
+    gap: 3px;
+    min-inline-size: 0;
+  }
+
+  .orbit-block-long-control {
+    min-block-size: var(--orbit-target);
+    border-block-end: 1px solid var(--orbit-edge);
+    font-size: var(--orbit-text);
+  }
+
+  .orbit-block-long-control:focus-within {
+    border-block-end-color: var(--orbit-here);
+    box-shadow: 0 1px 0 var(--orbit-here);
+  }
+
+  .orbit-block-long-control[data-locked] {
+    border-block-end-style: dashed;
+    border-block-end-color: var(--orbit-line);
+    box-shadow: none;
+  }
+
+  .orbit-block-long-control[data-wrong] {
+    border-block-end-color: var(--orbit-crit);
   }
 
   .orbit-block-title {

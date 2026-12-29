@@ -10,6 +10,7 @@ import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import {
   canReset,
   equalValue,
+  foreignEditWords,
   isChanged,
   lineOf,
   lockWords,
@@ -269,7 +270,7 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(standin.stats.activeSettingListeners, 0);
 });
 
-test("changed settings survive a simulated restart through persistent storage", async () => {
+test("changed settings survive a simulated restart through persistent storage", { tags: ["config.unified-settings"] }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-config-persist-"));
   const file = path.join(dir, "settings.json");
   try {
@@ -355,4 +356,68 @@ test("the line below the name of a page speaks only of what stands on it", () =>
   assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、示意图和导出。", en: "Comments, link cards, diagrams and export." });
   assert.equal(lineOf([{ zh: "评论", en: "comments" }, { zh: "Agent 做什么", en: "what agents do" }], []).zh, "评论和 Agent 做什么。");
   assert.deepEqual(lineOf(writing.what, ["card.show-in"]), { zh: "链接卡片。", en: "Link cards." });
+});
+
+test("lockWords formats the lock date in local time rather than UTC (ui-42)", () => {
+  const localMorning = new Date(2026, 11, 29, 0, 30, 0).getTime();
+  const words = lockWords({
+    value: true,
+    from: "team",
+    locked: true,
+    wrote: { act: "a1", at: localMorning, by: { kind: "person", id: "u1", name: "Ada" }, device: "d1" },
+  });
+  assert.ok(words);
+  assert.match(words[0], /12 月 29 日/);
+  assert.match(words[1], /29 Dec/);
+});
+
+test("foreignEditWords distinguishes changes by the same person elsewhere from another person (ui-44)", () => {
+  const setting = loadRegisterSettings().find(s => s.id === "ui.language")!;
+  const samePerson = foreignEditWords(setting, {
+    value: "en",
+    from: "person",
+    locked: false,
+    wrote: { act: "a2", at: Date.now(), by: { kind: "person", id: "me-1", name: "Lin" }, device: "other-mac" },
+  }, "⌘", "me-1");
+  assert.match(samePerson[0], /^你在别处刚改成了：/);
+  assert.match(samePerson[1], /^You just changed this elsewhere to: /);
+  assert.doesNotMatch(samePerson[0], /Lin/);
+  const otherPerson = foreignEditWords(setting, {
+    value: "en",
+    from: "team",
+    locked: false,
+    wrote: { act: "a3", at: Date.now(), by: { kind: "person", id: "other-2", name: "Ada" }, device: "other-mac" },
+  }, "⌘", "me-1");
+  assert.match(otherPerson[0], /^Ada刚改成了：/);
+  assert.match(otherPerson[1], /^Ada just changed this to: /);
+});
+
+test("connectSettingsTab refreshes open page list when a tells setting changes elsewhere and General falls back to ui.language (ui-44, #9020)", () => {
+  const lang = loadRegisterSettings().find(s => s.id === "ui.language")!;
+  const uiMod: ModuleState = { id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: [lang] };
+  const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [uiMod] });
+  let refreshes = 0;
+  let lastGroups: readonly TabGroup[] = [];
+  const fakeTab: SettingsTab = {
+    device: { form: "computer", carrier: null },
+    fill(groups) { lastGroups = groups; },
+    refresh() { refreshes += 1; },
+    settle() {},
+    close() {},
+    async open() {},
+  };
+  const host = fakeHost();
+  const stop = connectSettingsTab({ host, stay: stand.stay, tab: fakeTab });
+  try {
+    const pagesRow = lastGroups.find(g => g.id === "orbit.pages")?.rows as readonly TabPage[] | undefined;
+    const general = pagesRow?.find(p => p.id === "general");
+    assert.ok(general, "General page present");
+    assert.equal(general.value(), "与 Obsidian 相同");
+    const before = refreshes;
+    stand.setRemote("ui.language", "en", "person");
+    assert.ok(refreshes > before, "tab refreshed on remote tells change");
+    assert.equal(general.value(), "English");
+  } finally {
+    stop();
+  }
 });

@@ -8,7 +8,7 @@ import { Device, World } from "../../kit/world/world.ts";
 
 test("both editions' aliases register together; ordinary creation never needs an anchor", async () => {
   const world = new World();
-  const device = new Device(world, modules.filter(m => ["project", "task", "detail", "editor"].includes(m.of.id)), "ada");
+  const device = new Device(world, modules.filter(m => ["project", "task", "detail", "editor", "access"].includes(m.of.id)), "ada");
   const orbit = await device.open();
   const rows: string[][] = [];
   const stop = orbit.me.live(tasks, {}, live => { rows.push(live.map(task => task.status)); });

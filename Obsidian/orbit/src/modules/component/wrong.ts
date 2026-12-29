@@ -1,9 +1,8 @@
 import type { Finding, Here, Repair } from "../../contracts/component.ts";
-import { openSettings } from "../../contracts/config.ts";
 import { Refusal, switchModule, type Screen, type Stay } from "../../kernel/index.ts";
 import { say } from "../../shared/block/say.ts";
 import { words as bilingual } from "../../shared/block/words.ts";
-import { Disclosure, EmptyState, FailedState, h, LoadingState, Native, type Child, type From, type Life, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, Disclosure, EmptyState, FailedState, h, LoadingState, Native, sentence, type Child, type From, type Life, type Words } from "../../ui/index.ts";
 import type { OffKind } from "./world.ts";
 
 const pair = (zh: string, en: string): Words => [zh, en];
@@ -125,11 +124,7 @@ export function drawSkipped(
   const title: Words = skipped.length === 1
     ? pair(`已忽略第 ${skipped[0]!.line} 行`, `Line ${skipped[0]!.line} skipped`)
     : pair(`已忽略 ${skipped.length} 行`, `${skipped.length} lines skipped`);
-  return h(Disclosure, {
-    key: `skipped:${placeKey}:${skipped.map(s => `${s.line}:${s.code}`).join(",")}`,
-    title,
-    place: `component:skipped:${placeKey}`,
-  }, h(Native, {
+  const draw = () => h(Native, {
     key: `skipped-body:${skipped.map(s => `${s.line}:${s.code}`).join(",")}:${here.language}`,
     mount(root: HTMLElement, life: Life) {
       const doc = root.ownerDocument;
@@ -158,7 +153,11 @@ export function drawSkipped(
       }
       root.replaceChildren(box);
     },
-  }));
+  });
+  return h(Disclosure, {
+    key: `skipped:${placeKey}`, label: title, place: `component:skipped:${placeKey}`,
+    folds: [{ id: "skipped", says: title, draw }],
+  });
 }
 
 export function drawOffModule(off: OffKind, stay: Stay, screen: Screen): Child {
@@ -168,22 +167,27 @@ export function drawOffModule(off: OffKind, stay: Stay, screen: Screen): Child {
     `“${off.kind.words.en}” is switched off (module “${modName.en}” is off).`,
   );
   const canSwitch = stay.may(switchModule, { module: off.module.of.id, on: true, for: "device" }).yes;
-  const canOpenSettings = stay.may(openSettings, { setting: off.module.of.id }).yes;
-  const primary = canSwitch ? {
-    label: pair(`开启“${modName.zh}”`, `Switch on ${modName.en}`),
-    onPress: (from: From) => stay.call(switchModule, { module: off.module.of.id, on: true, for: "device" }, { press: screen.pressed(from.event) }),
-  } : undefined;
-  const exits = canOpenSettings ? [{
-    label: pair("打开设置", "Open settings"),
-    onPress: () => stay.call(openSettings, { setting: off.module.of.id }),
-  }] : undefined;
-  return h(EmptyState, {
-    kind: "off",
-    density: "inline",
-    reason,
-    ...(primary ? { primary } : {}),
-    ...(exits ? { exits } : {}),
-  });
+  return h(ActionRow, { key: `off:${off.module.of.id}`, label: reason }, [
+    sentence(reason, {}, "side"),
+    canSwitch ? h(Button, {
+      key: "switch",
+      tone: "quiet",
+      label: pair(`开启“${modName.zh}”`, `Switch on ${modName.en}`),
+      onPress: (from: From) => stay.call(switchModule, { module: off.module.of.id, on: true, for: "device" }, { press: screen.pressed(from.event) }),
+    }) : null,
+    h(Native, {
+      key: `off-mark:${off.module.of.id}`,
+      mount(root: HTMLElement, life: Life) {
+        root.hidden = true;
+        root.setAttribute("data-orbit-off-mark", "");
+        const row = root.closest(".orbit-action-row");
+        if (row) {
+          row.setAttribute("data-orbit-off", "");
+          life.own(() => { if (!row.querySelector("[data-orbit-off-mark]")) row.removeAttribute("data-orbit-off"); });
+        }
+      },
+    }),
+  ]);
 }
 
 export function drawFailed(error: unknown, here: Here, onRetry?: () => void): Child {

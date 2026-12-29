@@ -88,9 +88,10 @@ test("an operation gets exactly what it takes, from the lines and from what was 
     ["先填“标题”。", "“截止日期”要写某一天，例如 2026-12-29。", "估计：这里写 0 到 1000 的数。", "表单刚刚改过，请再看一眼。"]);
 });
 
-test("whoever gives a name or picks one that is an agent's is told that the agent may begin", opens, () => {
-  const agent = (source: string, typed: Record<string, string> = {}) => { const { act, ...rest } = see(source).bound!; return [act.agent, (fill(acts["task.create"]!, { act, ...rest }, typed, here()) as { agent?: true }).agent]; };
+test("only somebody else's agent, given or picked, is a reason to ask first", opens, () => {
+  const agent = (source: string, typed: Record<string, string> = {}, me = "shen") => { const { act, ...rest } = see(source, {}, here({ me })).bound!; return [act.agent, (fill(acts["task.create"]!, { act, ...rest }, typed, here({ me })) as { agent?: true }).agent]; };
   assert.deepEqual(agent("button: x\ndoes: task.create\ntitle: y\nassignee: me, AlphainO"), [true, true]);
+  assert.deepEqual(agent("button: x\ndoes: task.create\ntitle: y\nassignee: me, AlphainO", {}, "lin"), [undefined, undefined]);
   assert.deepEqual(agent("button: x\ndoes: task.create\ntitle: 和/或\nassignee: me"), [undefined, undefined]);
   assert.deepEqual(agent("form: x\ndoes: task.create\nask: title, assignees", { title: "y", assignees: "lin/alphaino" }), [undefined, true]);
 });

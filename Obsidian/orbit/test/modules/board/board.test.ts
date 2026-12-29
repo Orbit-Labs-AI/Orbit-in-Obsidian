@@ -85,9 +85,9 @@ test("a look that this version can't read whole keeps what it can read, and a la
   for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})
 })
 
-test("what judges stays with task: moveCard holds no Done, and no agent moves cards", () => {
+test("what judges stays with task: moveCard holds no Done and agents may move open cards only", () => {
   equal(finishTask.agent, "never")
-  equal(moveCard.agent, "never")
+  equal(moveCard.agent, "may")
   deepEqual(moveCard.writes, [])
   equal(moveCard.with.some(one => one.id === finishTask.id), false)
 })
@@ -185,7 +185,8 @@ test("what a new task has when it is begun in a group, a column or a band, and w
   const begun = (...places: [string, Value][]) => begunIn(places.map(([field, value]) => ({ field, value })), [ada, helper])
   deepEqual(begun(["status", "in-progress"], ["project", "project:guide"]), { status: "in-progress", project: "project:guide" })
   deepEqual([begun(["assignees", "ada/alphaino"]), begun(["parents", "task:book"], ["priority", "high"]), begun(["tags", "print"]), begun(["project", null])], [{ assignees: [helper] }, { parent: "task:book", priority: "high" }, { tags: ["print"] }, {}])
-  deepEqual([begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["acceptor", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null, null])
+  deepEqual([begun(["due", null]), begun(["when", "none"]), begun(["due", "2027-01-05"])], [{ due: null }, { due: null }, { due: "2027-01-05" }])
+  deepEqual([begun(["due", "bad"]), begun(["when", "overdue"]), begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["acceptor", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null, null, null, null])
   const takes = taskItem.creates!.by.input as { check(value: unknown): { readonly ok: boolean } }
   for (const places of [["status", "todo"], ["project", "project:guide"], ["priority", "low"], ["parents", "task:book"], ["assignees", "ada"], ["tags", "print"]] as [string, Value][]) ok(takes.check({ title: "One", ...begun(places) }).ok, places[0])
 })

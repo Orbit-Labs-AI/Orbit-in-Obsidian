@@ -1,14 +1,15 @@
 import {
   applyTeamLayout, deleteTeamLayout, deviceState, dialogOffers, dismissTeamLayout, layoutHost, layoutModule,
   openDeviceTabs, openOffers, publishTeamLayout, resetTextWidth, restorePreviousSidebars, saveDeviceState, saveTabHandoff,
-  setStartupViews, settingTextWidthDefault, startupConfig, statusTextWidth, tabHandoff, teamTemplate,
+  setStartupViews, settingTextWidthDefault, startupConfig, statusOffers, statusTextWidth, tabHandoff, teamTemplate,
   textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TeamOffer,
 } from "../../contracts/layout.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { implement, leaving, Refusal, updateSettings, ways, type Speaker, type Stay } from "../../kernel/index.ts";
-import { screens } from "../../ui/index.ts";
+import { implement, leaving, Refusal, updateSettings, views, ways, type Speaker, type Stay } from "../../kernel/index.ts";
+import { counted, fill, screens, type Words } from "../../ui/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
-import { drawLayoutOffers } from "./offers.ts";
+import { drawLayoutOffers, tabsName, waiting } from "./offers.ts";
+import { sideTabs } from "./panels.ts";
 import { createStatusBarHost } from "./status-bar.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
 import {
@@ -33,6 +34,7 @@ export default implement(layoutModule, (context, caller) => {
   const isShared = (path: string) => pagePrivacy(context.workspace, path) === "shared";
   let activeNoteWidth: number | null = null;
   let allWays: readonly DeclaredWay[] = [];
+  let ownTabs: readonly string[] = [];
   let publishSerial = 0;
   let textWidthShow: ((state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) | null = null;
 
@@ -40,21 +42,28 @@ export default implement(layoutModule, (context, caller) => {
     const rec = context.get(deviceState, context.device);
     return rec ? { ...EMPTY_DEVICE, ...rec, priorSidebars: rec.priorSidebars ?? null, activeTab: rec.activeTab ?? null, lastAppliedTabsAt: rec.lastAppliedTabsAt ?? null } : EMPTY_DEVICE;
   };
-  const writeDevice = async (patch: Record<string, unknown>, actor: Speaker = caller) => { await actor.call(saveDeviceState, patch as never); };
+  let person: Stay | undefined;
+  /** `caller` speaks for the start alone. What comes after it is an act of the person, for as long as the module stands. */
+  const mine = (): Speaker => ui ? person ??= ui.stay(context.signal) : caller;
+  const writeDevice = async (patch: Record<string, unknown>, actor: Speaker = mine()) => { await actor.call(saveDeviceState, patch as never); };
   const currentTextWidth = (): ResolvedTextWidth => resolveTextWidth(context, activeNoteWidth);
+
+  const inWords = ([zh, en]: Words) => context.say({ zh, en });
+  const widthWords = ({ pixels: n, source }: Pick<ResolvedTextWidth, "pixels" | "source">) =>
+    inWords(fill(source === "note" ? ["本篇 {n} 像素", "{n} px, this note"] : ["{n} 像素", "{n} px"], { n }));
 
   const syncTextWidthVisuals = (emit = false) => {
     const leafResult = host?.refreshLeafWidths?.();
     if (leafResult) activeNoteWidth = leafResult.activeNoteWidth;
     const resolved = currentTextWidth();
-    host?.applyDeviceWidth?.(isActiveDeviceWidth(resolved) ? resolved.pixels : null);
-    textWidthShow?.({ words: `${resolved.pixels} px` });
+    host?.applyDeviceWidth?.(isActiveDeviceWidth(resolved) ? scaleToPixels(resolved.fallbackValue) : null);
+    textWidthShow?.({ words: widthWords(resolved) });
     statusBar.refresh();
     if (emit) context.emit(textWidthChangedSignal, resolved);
     return resolved;
   };
 
-  const applyWidthScale = async (scale: number, scope: "device" | "person" | "team" = "device", actor: Speaker = caller) => {
+  const applyWidthScale = async (scale: number, scope: "device" | "person" | "team" = "device", actor: Speaker = mine()) => {
     await actor.call(updateSettings, { set: { [settingTextWidthDefault.id]: scaleToPixels(clampScale(scale)) }, for: scope });
     return syncTextWidthVisuals(true);
   };
@@ -63,13 +72,14 @@ export default implement(layoutModule, (context, caller) => {
     context, host, ui, customOrder: () => readDevice().statusBarOrder,
     sliderFor: id => id !== statusTextWidth.id ? undefined : {
       resolved: currentTextWidth(),
+      words: value => widthWords({ pixels: scaleToPixels(clampScale(value)), source: "device" }),
       onPreview: value => { host?.applyDeviceWidth?.(scaleToPixels(clampScale(value))); },
       onCommit: value => { void Promise.resolve(applyWidthScale(value, "device")).catch(err => ui?.host.report(err, ui.here)); },
-      onReset: () => { void Promise.resolve(caller.call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
+      onReset: () => { void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
     },
     onPress: id => {
       if (id !== statusTextWidth.id) return false;
-      void Promise.resolve(caller.call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here));
+      void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here));
       return true;
     },
   });
@@ -92,7 +102,7 @@ export default implement(layoutModule, (context, caller) => {
     return opened;
   };
 
-  const flushTabHandoff = async (actor: Speaker = caller) => {
+  const flushTabHandoff = async (actor: Speaker = mine()) => {
     if (!host?.getOpenMarkdownTabs || !actor.may(saveTabHandoff).yes) return;
     const raw = host.getOpenMarkdownTabs();
     const clean = sanitizeTabPaths(raw.paths, raw.active, path => !isShared(path), 40);
@@ -108,7 +118,7 @@ export default implement(layoutModule, (context, caller) => {
     void writeDevice({ openTabs: raw.paths.slice(0, 40), activeTab: raw.active }).catch(() => {});
   };
 
-  const applySidebarDefaults = async (force = false, actor: Speaker = caller) => {
+  const applySidebarDefaults = async (force = false, actor: Speaker = mine()) => {
     const dev = force ? { ...readDevice(), seededRightTabs: [], keptCoreTabs: [] } : readDevice();
     const registered = new Set(host?.registeredViews?.() ?? []);
     const orbitTabs = DEFAULT_RIGHT_TABS.filter(type => registered.size === 0 || registered.has(type));
@@ -127,17 +137,18 @@ export default implement(layoutModule, (context, caller) => {
     return { closedCoreTabs: closedCoreTabsCount, addedOrbitTabs };
   };
 
+  const stopViews = context.items(views, items => { ownTabs = sideTabs(items); });
   const stopWays = context.items(ways, items => { allWays = items; syncRibbon(); });
   const stopWidthSetting = context.settings([settingTextWidthDefault], () => { syncTextWidthVisuals(false); });
   const stopSideGuard = host?.guardSideLeaf?.((type, side, options) => refusesSideLeaf(type, side, options, readDevice().keptCoreTabs));
   const stopMenus = host?.bindContextMenus?.(
     (target, about) => collectMenuEntries({
-      ways: allWays, target, about, may: (op, input) => caller.may(op, input),
+      ways: allWays, target, about, may: (op, input) => mine().may(op, input),
       invoke: (way, input, event) => {
         void (async () => {
           try {
             const press = ui?.pressed(event);
-            await caller.call(way.data.invokes, input ?? {}, press ? { press } : undefined);
+            await mine().call(way.data.invokes, input ?? {}, press ? { press } : undefined);
           } catch (error) { ui?.host.report(error, ui.here); }
         })();
       },
@@ -163,7 +174,7 @@ export default implement(layoutModule, (context, caller) => {
   });
 
   context.hear(leaving, async (_value, actor) => { await flushTabHandoff(actor); });
-  context.defer(() => { stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); statusBar.dispose(); host?.clearWidths?.(); });
+  context.defer(() => { stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); statusBar.dispose(); host?.clearWidths?.(); });
 
   let bootDone = false;
   context.work.once("layout-boot", "now", async actor => {
@@ -221,7 +232,7 @@ export default implement(layoutModule, (context, caller) => {
             await host.changeWorkspaceLayout(applyTeamToLayout(currentLayout, chosen.sidebars, {
               ...(input.preserveOwnSizes !== undefined ? { preserveOwnSizes: input.preserveOwnSizes } : {}),
               ...(input.preserveKeptCoreTabs !== undefined ? { preserveKeptCoreTabs: input.preserveKeptCoreTabs } : {}),
-              keptCoreTabs: readDevice().keptCoreTabs,
+              keptCoreTabs: readDevice().keptCoreTabs, ownTabs,
             }));
           }
           const startupOpened = input.openTeamStartup && chosen.startupViews.length ? (await runStartupList(chosen.startupViews)).length : 0;
@@ -351,10 +362,18 @@ export default implement(layoutModule, (context, caller) => {
       },
     },
     gives: {
-      [dialogOffers.id]: drawLayoutOffers(context.device),
+      [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
+      [statusOffers.id]: (stay: Stay, show: (state: { readonly words: string }) => void) => {
+        const tell = () => {
+          const { offers, tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [...context.all(teamTemplate)], [...context.all(tabHandoff)]);
+          const words = offers.length ? counted(offers.length, "个窗口布局", "window layout", "window layouts") : tabs[0] && tabsName(tabs[0]);
+          show({ words: words ? inWords(words) : "" });
+        };
+        for (const kind of [deviceState, teamTemplate, tabHandoff]) stay.live(kind, {}, tell);
+      },
       [statusTextWidth.id]: (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => {
         textWidthShow = show;
-        show({ words: `${currentTextWidth().pixels} px` });
+        show({ words: widthWords(currentTextWidth()) });
         const cleanup = () => { if (textWidthShow === show) textWidthShow = null; };
         stay.leaving(cleanup);
         return cleanup;

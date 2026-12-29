@@ -1,0 +1,76 @@
+import type { Actor, Known, RecordRule } from "../../contracts/access.ts";
+import type { AnyCollection, Change, Each, Look, May, Solid } from "../../kernel/index.ts";
+
+type Values = Readonly<Record<string, unknown>>;
+
+function values(of: AnyCollection, set: Values, before?: Values): Values {
+  const result: Record<string, unknown> = Object.create(null);
+  const lists = new Map<string, Map<string, unknown>>();
+  const named = new Map<string, Map<string, unknown>>();
+  for (const [path, value] of Object.entries(set)) {
+    const order = path.startsWith("$order/");
+    const slash = path.indexOf("/");
+    const field = order ? path.slice(slash + 1) : slash < 0 ? path : path.slice(0, slash);
+    const type = of.fields[field];
+    if (!type) throw new Error("Unknown field");
+    if (type.merges === "each") {
+      const { keyOf, plain } = type as Each<unknown>;
+      let list = lists.get(field);
+      if (!list) {
+        const old = (before?.[field] ?? []) as readonly unknown[];
+        lists.set(field, list = new Map(old.map(item => [keyOf(item), item])));
+      }
+      if (!order) {
+        const member = path.slice(slash + 1);
+        if (value === null) list.delete(member);
+        else list.set(member, plain ? member : value);
+      }
+    } else if (type.merges === "names" || type.merges === "persons") {
+      let entries = named.get(field);
+      if (!entries) named.set(field, entries = new Map(Object.entries(before?.[field] ?? {})));
+      const member = path.slice(slash + 1);
+      if (value === null) entries.delete(member);
+      else entries.set(member, value);
+    } else result[field] = value ?? (type.maybe ? null : (type as Solid<unknown>).empty);
+  }
+  for (const [field, entries] of named) result[field] = Object.fromEntries(entries);
+  for (const [field, list] of lists) {
+    const order = set["$order/" + field] as readonly string[] | undefined;
+    const keys = order ? new Set([...order, ...list.keys()]) : list.keys();
+    result[field] = [...keys].filter(key => list.has(key)).map(key => list.get(key));
+  }
+  return result;
+}
+
+export function effects(look: Look, changes: readonly Change[], actor: Actor) {
+  const entering = new Map<string, Map<string, "new" | "restoring">>();
+  for (const change of changes) if (change.made || change.set.$gone === null) {
+    let keys = entering.get(change.in);
+    if (!keys) entering.set(change.in, keys = new Map());
+    keys.set(change.id, change.made ? "new" : "restoring");
+  }
+  const known = (of: AnyCollection, key: string, deleted = false): Known<AnyCollection> | null => {
+    const before = look.get(of, key) ?? (deleted ? look.deleted(of, key) : undefined);
+    return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
+  };
+  return ({ of, reads, may }: RecordRule, { id: key, made, set }: Change): May => {
+    const other = (collection: AnyCollection, id: string, include?: "restoring") => {
+      if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
+      const state = entering.get(collection.id)?.get(id);
+      return state === "new" ? state : known(collection, id, include === "restoring" && state === include);
+    };
+    const base = { key, other };
+    if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {
+      return { yes: false, code: "invalid", says: { en: "Restore or delete separately from an edit.", zh: "请将恢复或删除与编辑分开操作。" } };
+    }
+    if (made) return may({ ...base, is: "create", set: values(of, set) }, actor);
+    const current = known(of, key, true);
+    if (!current) throw new Error("Record unavailable");
+    if (Object.hasOwn(set, "$gone")) return may({ ...base, ...current, is: set.$gone ? "delete" : "restore" }, actor);
+    for (const [field, next] of Object.entries(values(of, set, current.before))) {
+      const allowed = may({ ...base, ...current, is: "change", field, old: current.before[field], new: next }, actor);
+      if (allowed?.yes !== true) return allowed;
+    }
+    return { yes: true };
+  };
+}

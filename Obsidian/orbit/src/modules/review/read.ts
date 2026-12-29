@@ -3,7 +3,7 @@ import { registeredFiles, type FileKey, type FileRegister } from "../../contract
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
 import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
-import { canonicalFileKey, inOrder, noteTitle } from "./state.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle } from "./state.ts";
 import { Versions } from "./versions.ts";
 
 export interface ReviewNow extends ReviewEvaluation {
@@ -59,16 +59,16 @@ export class Reviews {
   }
   #pathOf(look: Look, register: FileRegister | undefined, rows: readonly Review[]): string | null {
     const about = register?.about(canonicalFileKey(register, rows[0]!.file!, look), look);
-    return about?.is === "here" ? about.path : null;
+    return about?.is === "here" && notePrivacy(about.path, look, register) !== "unknown" ? about.path : null;
   }
 
   /** At once, with the versions that are known; `versions.read` or `all` gets the rest. */
   known(look: Look, register: FileRegister | undefined): readonly ReviewNow[] {
-    return this.#groups(look, register).map(rows => { const path = this.#pathOf(look, register, rows); return this.of(look, register, rows, path && this.versions.peek(path) || null); });
+    return this.#groups(look, register).map(rows => { const path = this.#pathOf(look, register, rows); return this.of(look, register, rows, path && this.versions.peek(path, look, register) || null); });
   }
   async all(look: Eye): Promise<readonly ReviewNow[]> {
     const register = await this.register();
-    await this.versions.read(this.#groups(look, register).flatMap(rows => this.#pathOf(look, register, rows) ?? []));
+    await this.versions.read(this.#groups(look, register).flatMap(rows => this.#pathOf(look, register, rows) ?? []), look, register);
     return this.known(look, register);
   }
 }

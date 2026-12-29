@@ -15,9 +15,9 @@ const loadFinds = () =>
 test("the settings register passes every rule with zero errors", () => {
   const result = checkSettings();
   assert.deepEqual(result.errors, []);
-  assert.equal(result.summary.settings, 78);
+  assert.equal(result.summary.settings, 77);
   assert.equal(result.summary.pages, 11);
-  assert.equal(result.summary.sentences, 384);
+  assert.equal(result.summary.sentences, 380);
 });
 
 test("a search word cannot name a team for someone working alone", () => {
@@ -121,4 +121,11 @@ test("ten planted faults in the settings register are each caught", () => {
     row.data = rest;
   });
   assert.ok(f11.some(e => e.includes('device:"computer"')), String(f11));
+
+  const f12 = mutateRegister(rows => {
+    const row = rows.find(r => r.data.id === "ui.language")!;
+    const { agent: _drop, ...rest } = row.data;
+    row.data = rest;
+  });
+  assert.ok(f12.some(e => e.includes("invalid agent")), String(f12));
 });

@@ -170,6 +170,19 @@ test("the last thing inside an item goes alone, an empty list goes with its last
   }
 })
 
+test("inserting and undoing the first row preserves the table separator and its alignment", { tags: ["docmodel.patch", "docmodel.insert"] }, () => {
+  for (const prefix of ["", "> "]) {
+    const head = `${prefix}| Name | Count |\n${prefix}| :--- | ---: |`, rest = "\n\nOutside.\n"
+    const tree = parse(head + rest), table = [...tree.blocks()].find(block => block.kind === "table")!, at = placeOf(tree, FILE, spotOf([table]))
+    const add = plan(tree, [{ do: "insert", at, where: "end", text: "| Knot | 7 |" }], place => proveInSource(tree, place))
+    assert.ok(!("refused" in add))
+    assert.equal(add.after.text, head + "\n" + prefix + "| Knot | 7 |" + rest)
+    const back = plan(add.after, add.back, place => proveInSource(add.after, place))
+    assert.ok(!("refused" in back))
+    assert.equal(back.after.text, tree.text)
+  }
+})
+
 test("tables: row insertion, whole-table words, cell edits by column name, column shift tracking, and duplicate column refusal", { tags: ["docmodel.patch"] }, async () => {
   const qt = parse("Before.\n\n> | Name | What | State |\n> | --- | --- | --- |\n> | Anna | a \\| b | open |\n\nAfter.\n")
   const tbl0 = [...qt.blocks()].find(({ kind }) => kind === "table")!, now0 = tableOf(qt, tbl0)!
@@ -405,6 +418,24 @@ test("read again, every block is the text that was given, in random notes", { ta
   }
   console.log("texts read again:", applied)
   assert.ok(applied > worlds * 10)
+})
+
+test("multi-edit patches removing or replacing frontmatter always produce an applicable way back", { tags: ["docmodel.patch"] }, () => {
+  const src = "---\ntitle: plan\nowner: Anna\n---\n\n- First item\n- Second item\n\nParagraph body.\n"
+  const tree = parse(src)
+  const [props, list, para] = tree.roots
+  const edits: Edit[] = [
+    { do: "remove", at: placeOf(tree, FILE, spotOf([props!])) },
+    { do: "replace", at: placeOf(tree, FILE, spotOf([list!.children[0]!])), text: "- Updated item" },
+    { do: "remove", at: placeOf(tree, FILE, spotOf([para!])) },
+  ]
+  const made = plan(tree, edits, place => proveInSource(tree, place))
+  assert.ok(!("refused" in made), "multi-edit removing frontmatter should plan cleanly")
+  assert.ok(!made.after.text.startsWith("\n"), "loose removal at offset 0 must not leave a leading blank line")
+  const back = plan(made.after, made.back, place => proveInSource(made.after, place))
+  assert.ok(!("refused" in back), "wayBack must apply cleanly to restore frontmatter")
+  assert.equal(back.after.roots[0]?.kind, "properties")
+  assert.deepEqual(words(back.after), words(tree))
 })
 
 test("whatever may be written into a note can be said as edits that lead to the same blocks", { tags: ["docmodel.managed-regions"] }, () => {

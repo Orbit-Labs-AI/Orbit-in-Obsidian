@@ -1,0 +1,46 @@
+{"old":"discuss/access.comment-moderation","to":"access.admin-threads"}
+{"old":"identity/access.admin-threads","to":"access.admin-threads"}
+{"old":"identity/access.admin-work","to":"access.admin-work"}
+{"old":"identity/access.ask","to":"access.ask"}
+{"old":"identity/access.card-publish","to":"access.card-publish"}
+{"old":"identity/access.change-rule","to":"access.change-rule"}
+{"old":"identity/access.check","to":"access.check"}
+{"old":"identity/access.commit-exceptions","to":"access.commit-exceptions"}
+{"old":"identity/access.commit-hold","to":"access.commit-hold"}
+{"old":"identity/access.conflict-right","to":"access.conflict-right"}
+{"old":"identity/access.crossings","to":"access.crossings"}
+{"old":"identity/access.enforce","to":"access.enforce","why":"Moves the Enforce edit rules setting onto the unified Permissions settings page."}
+{"old":"identity/access.explorer-changes","to":"access.explorer-changes"}
+{"old":"identity/access.explorer-hints","to":"access.explorer-hints","why":"Moves explorer folder owner tooltips and access checks into Permissions, consumed by Split View."}
+{"old":"identity/access.held-actions","to":"access.held-actions"}
+{"old":"identity/access.history","to":"access.history","why":"Makes edit session history available outside the team-only rules dialog and independently of Git; kept in access staging because history is already frozen in features.ts."}
+{"old":"identity/access.lifecycle-right","to":"access.lifecycle-right"}
+{"old":"identity/access.lock","to":"access.lock"}
+{"old":"identity/access.maintainers","to":"access.maintainers"}
+{"old":"identity/access.member-page-exemption","to":"access.member-page-exemption"}
+{"old":"identity/access.note-policy","to":"access.note-policy","why":"Uses one priority and edit-policy dialog across the editor, status bar, Mentions and task details."}
+{"old":"identity/access.policy-lines","to":"access.policy-lines"}
+{"old":"identity/access.policy-moves","to":"access.policy-moves"}
+{"old":"identity/access.previous-assignments","to":"access.previous-assignments"}
+{"old":"identity/access.read-recovery","to":"access.read-recovery"}
+{"old":"identity/access.rule-rename","to":"access.rule-rename"}
+{"old":"identity/access.rules","to":"access.rules"}
+{"old":"identity/access.rules-block","to":"access.rules-block"}
+{"old":"identity/access.source-policy","to":"access.note-policy","why":"Uses one priority and edit-policy dialog across the editor, status bar, Mentions and task details."}
+{"old":"identity/access.store-authority","to":"access.store-authority"}
+{"old":"identity/access.task-guards","to":"access.task-guards"}
+{"old":"identity/access.team-admin-tasks","to":"access.team-admin-tasks"}
+{"old":"identity/access.vote-block","to":"access.vote-block"}
+{"old":"kernel/access.bridge-policy","to":"access.change-rule"}
+{"old":"settings/config.identity-access-enforce","to":"access.enforce","why":"Moves the Enforce edit rules setting onto the unified Permissions settings page."}
+{"old":"split/access.split-folder-owners","to":"access.explorer-hints","why":"Moves explorer folder owner tooltips and access checks into Permissions, consumed by Split View."}
+{"old":"sync/access.ask-to-edit","to":"access.ask"}
+{"old":"sync/access.audit","to":"access.crossings"}
+{"old":"sync/access.commit-rules","to":"access.commit-hold"}
+{"old":"sync/access.discard-held","to":"access.held-actions"}
+{"old":"sync/access.wait-together","to":"access.wait-together"}
+{"old":"sync/conflict.rights","to":"access.conflict-right"}
+{"old":"work/access.admin-items","to":"access.admin-work"}
+{"old":"work/access.folder-rules","to":"access.task-guards"}
+{"old":"work/access.page-properties","to":"access.note-policy","why":"Uses one priority and edit-policy dialog across the editor, status bar, Mentions and task details."}
+{"old":"work/task.earlier-assignee","to":"access.previous-assignments"}

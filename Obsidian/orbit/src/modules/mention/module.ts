@@ -1,6 +1,6 @@
-import { canonical, isWhole, mentionModule, putAway, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import { canonical, isWhole, mentionModule, openMention, putAway, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
-import { implement, Refusal, type Gesture } from "../../kernel/index.ts";
+import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
 import { Asking, type Around } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
 
@@ -11,6 +11,7 @@ const noPanels: NotePanelsCode = { watch: () => () => undefined };
 
 export interface Front {
   readonly list: TriggerCode<any>;
+  openName(target: Of<typeof openMention.input>["target"]): Promise<boolean>;
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
   readonly line: Asker["line"];
@@ -32,8 +33,14 @@ export const createMentionModule = (around: Around, front?: Front) => implement(
   return {
     gives: { "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels },
     operations: {
+      async openMention({ target }) {
+        if (!await front?.openName(target)) throw new Refusal("missing", openMention.refuses.missing);
+      },
       putAwayRequest(tx, { request, at }) {
         if (!tx.get(putAway, request)) tx.create(putAway, { at }, { key: request });
+      },
+      showRequest(tx, { request }) {
+        tx.delete(putAway, request);
       },
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;

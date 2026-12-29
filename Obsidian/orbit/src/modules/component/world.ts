@@ -7,7 +7,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { filesChanged, type Context, type Item, type ModuleState, type Operation, type Stay, type Stop } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { find as findName } from "../../shared/block/words.ts";
-import { placeFor } from "../../shared/markdown/place.ts";
+import { find as findPlace, placeFor, type Place } from "../../shared/markdown/place.ts";
 import { tableOf } from "../../shared/markdown/table.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 
@@ -76,6 +76,12 @@ export function calledTable(tree: MarkdownTree, table: Block, columns: readonly 
   return zh
     ? `“${head.title}”下面的${which > 1 ? `第 ${which} 张` : ""}表`
     : `the ${which > 1 ? `table no. ${which}` : "table"} under “${head.title}”`;
+}
+
+/** The table that a target names, in the very text from which it was named. */
+export function tableAt(tree: MarkdownTree, at: string): Block | null {
+  const found = findPlace(tree, `file:here${at}` as Place, true), block = "at" in found ? found.at.blocks[0] : null;
+  return block?.kind === "row" ? tree.locate(block).parent : block;
 }
 
 export function tableTarget(

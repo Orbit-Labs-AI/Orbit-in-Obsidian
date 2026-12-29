@@ -14,6 +14,7 @@ test("surroundings tracks all fields through one source and emits only on real c
     signal: stop.signal,
   });
 
+  assert.equal(env.service.form, "computer");
   assert.equal(env.service.dark, false);
   assert.equal(env.service.language, "zh");
   assert.equal(env.update({ dark: false }), false);
@@ -28,9 +29,10 @@ test("surroundings tracks all fields through one source and emits only on real c
   assert.equal(env.service.carrier, "obsidian-sync");
   assert.equal(seen.length, 2);
 
-  env.update({ fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
+  env.update({ form: "tablet", fontSize: 18, reducedMotion: true, timeZone: "UTC", language: "en", online: false });
   assert.equal(seen.length, 3);
   assert.deepEqual(seen[2], {
+    form: "tablet",
     language: "en",
     dark: true,
     fontSize: 18,
@@ -90,6 +92,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   const borrowed = probeBorrowed(fakeApp, { desktop: true });
   const ctrl = createObsidianSurroundings({
     app: fakeApp as any,
+    form: "computer",
     clock: device.clock,
     borrowed,
     emit: (_sig, snap) => emitted.push(snap),
@@ -97,6 +100,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
     detectGit: () => true,
   });
 
+  assert.equal(ctrl.service.form, "computer");
   assert.equal(ctrl.service.carrier, "git");
   const plugin = fakeApp.internalPlugins.plugins.sync;
   plugin.enabled = true;
@@ -149,7 +153,7 @@ test("leaving starts the draft writers and pending file drain together, without 
   assert.equal(world.now - start, 210);
 });
 
-test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
+test("leaving gives listeners three seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(11);
   const device = new Device(world, []);
   const life = new AbortController();
@@ -174,7 +178,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   const t0 = world.now;
   const first = await world.finish(ctrl.trigger());
   assert.equal(first.timedOut, false);
-  assert.equal(first.until, new Date(t0 + 2000).toISOString());
+  assert.equal(first.until, new Date(t0 + 3000).toISOString());
   assert.equal(world.now - t0, 50);
   assert.equal(seen.length, 1);
   assert.equal(errors.length, 1);
@@ -186,7 +190,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   assert.equal(secondPromise, dedupPromise);
   const second = await world.finish(secondPromise);
   assert.equal(second.timedOut, true);
-  assert.equal(world.now - t1, 2000);
+  assert.equal(world.now - t1, 3000);
   assert.equal(seen.length, 2);
 
   life.abort();

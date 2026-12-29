@@ -154,6 +154,14 @@ test("thinking at Google needs room for an answer, and a limit without it is ref
   strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
 });
 
+test("the same catalogue omits computer-only Bedrock routes on a phone and tablet", { tags: ["model.choose"] }, () => {
+  const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "bedrock-converse-stream" })) }));
+  const listed = (form: Facts["form"]) => selection(facts({ form, catalogue: { ...catalogue, providers } })).models();
+  ok(listed("computer").length);
+  deepStrictEqual(listed("phone"), []);
+  deepStrictEqual(listed("tablet"), []);
+});
+
 test("a model without a known address releases nothing", { tags: ["model.disclosure"] }, () => {
   const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "somewhere-else" })) }));
   strictEqual(why({ catalogue: { ...catalogue, providers } }), "unsupported-provider");

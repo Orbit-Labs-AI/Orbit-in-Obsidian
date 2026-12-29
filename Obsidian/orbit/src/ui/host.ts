@@ -1,3 +1,4 @@
+import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
@@ -6,6 +7,9 @@ import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Language, Words } from "./words.ts";
 import type { Exit } from "./parts/alert-bar/alert-bar.ts";
+
+/** The name under which Obsidian's layout keeps a view that is declared with this ID. */
+export const viewType = (id: string) => `orbit-${id}`;
 
 export type Front = {
   readonly elements: readonly Element[];
@@ -18,12 +22,18 @@ export type Front = {
 };
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
+export type ModKey = "⌘" | "Ctrl";
+
+export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
+
 export interface Host {
   readonly language: ReadonlySignal<Language>;
+  readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**
    * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.
