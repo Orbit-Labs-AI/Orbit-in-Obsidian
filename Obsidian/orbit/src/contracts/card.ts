@@ -172,6 +172,7 @@ function lookOption<const Key extends string, const S extends Omit<CardOption<Ke
     ...spec, feature: "card.look", agent: "may", level: "advanced", at: "writing/card-look", type: one(options),
     replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: (old: Json) => known(old) ? old : undefined }],
   });
+}
 
 export const density = lookOption("density", { comfortable: { zh: "宽松", en: "Comfortable" }, compact: { zh: "紧凑", en: "Compact" } }, {
   id: "card.density", for: "person", order: 20, normal: "comfortable",
