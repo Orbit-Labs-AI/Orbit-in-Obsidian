@@ -4,7 +4,7 @@ import { cardModule, namedLinks, updateCard } from "../../../src/contracts/card.
 import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { change } from "../../../src/modules/card/change.ts";
-import { DELTA, desk, deskWithRuns } from "../docmodel/desk.ts";
+import { DELTA, desk, deskWithRuns, registered } from "../docmodel/desk.ts";
 
 const card = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
 const url = "https://example.org/read";
@@ -84,6 +84,30 @@ test("card.update keeps a web title, ignores examples and rejects unknown fields
   assert.equal((await call(5)).out.changed, false);
   await assert.rejects(one.world.finish(one.orbit.me.call(updateCard, { ...at, extra: true } as never)), { code: "invalid" });
   assert.equal(one.pages.files.get(DELTA), text);
+});
+
+test("a shared answer cannot use card.update to probe or edit a private note by path or key", { tags: ["card.agent", "card.respect-rules"] }, async t => {
+  const path = "Private/Diary.md";
+  const { one, bounded } = await deskWithRuns({ [path]: link }, [card]);
+  t.after(() => one.close());
+  const { file } = await registered(one, path);
+  const { speaker } = bounded("writer", () => true, { at: "comment:shared" });
+  for (const name of [path, file, "Absent.md"]) {
+    await assert.rejects(one.world.finish(speaker.call(updateCard, { path: name, line: 1, url, as: "link" })), {
+      code: "no-note", says: { en: "There is no such note.", zh: "没有这篇笔记。" },
+    });
+  }
+  assert.equal(one.pages.files.get(path), link);
+});
+
+test("a right withdrawn after the first decision stops the pending write", { tags: ["card.respect-rules"] }, async t => {
+  const { one, bounded } = await deskWithRuns({ [DELTA]: link }, [card]);
+  t.after(() => one.close());
+  let allowed = true;
+  const { speaker } = bounded("editor", ({ operation }) => operation !== updateCard || allowed);
+  one.pages.meanwhile = moment => { if (moment === "decided") allowed = false; };
+  await assert.rejects(one.world.finish(speaker.call(updateCard, { ...at, line: 1, as: "link" })), { code: "not-allowed" });
+  assert.equal(one.pages.files.get(DELTA), link);
 });
 
 test("two devices: a pull before saving cannot retarget a line-only switch to another address", { tags: ["card.agent", "card.respect-rules"] }, async t => {
