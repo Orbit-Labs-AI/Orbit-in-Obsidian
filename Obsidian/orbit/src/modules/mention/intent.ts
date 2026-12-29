@@ -125,7 +125,7 @@ function classifyTarget(target: unknown, actorId: string): "invalid" | "referenc
     return record.ownerId === actorId ? "own" : "confirm";
   }
   if (record.kind === "external-tool") {
-    return concrete(record.toolId) ? "confirm" : "invalid";
+    return concrete(record.toolId) ? "own" : "invalid";
   }
   return "invalid";
 }

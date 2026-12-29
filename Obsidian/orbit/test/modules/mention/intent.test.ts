@@ -137,7 +137,7 @@ test("explicit note ask proposes work on existing context at once, while pick/se
   }
 });
 
-test("one question covers all targets in a send, including own agent paired with remote agent or external tool", () => {
+test("one question covers remote targets, not a tool alongside my agent", () => {
   const mixedAgents: RichProposal = {
     ...ownProposal,
     requestId: "send:mixed-1",
@@ -162,8 +162,7 @@ test("one question covers all targets in a send, including own agent paired with
   };
   const gate2 = createMentionGate();
   const ask2 = gate2.propose(ownWithExternalTool);
-  assert.equal(ask2.decision, "ask");
-  assert.equal(ask2.confirm(ownWithExternalTool).decision, "request");
+  assert.equal(ask2.decision, "request");
 });
 
 test("non-local and unknown gesture names are ignored and never disrupt a live confirmation", () => {
@@ -216,7 +215,7 @@ test("duplicate callbacks, re-entrant handlers, and late answers after cancellat
   assert.equal(ownGate.propose(ownProposal).decision, "request");
   assert.equal(ownGate.propose(ownProposal).decision, "inert");
 
-  for (const proposal of [otherProposal, toolProposal]) {
+  for (const proposal of [otherProposal, { ...toolProposal, targets: [linAgent, publishTool] }]) {
     const gate = createMentionGate();
     const ask = gate.propose(proposal);
     assert.equal(ask.decision, "ask");
@@ -460,7 +459,7 @@ test("references, empty targets, unknown target kinds, and malformed or control-
   }
 });
 
-test("solo workspace starts own agent directly while requiring single confirmation for external tools", () => {
+test("naming a tool in solo authorizes one request at Send", { tags: ["agent.offer"] }, () => {
   const soloOwn: MentionProposal = {
     gesture: "send",
     requestId: "solo:1",
@@ -489,9 +488,7 @@ test("solo workspace starts own agent directly while requiring single confirmati
   };
   for (const proposal of [soloTool, soloOwnWithTool]) {
     const ask = createMentionGate().propose(proposal);
-    assert.equal(ask.decision, "ask");
-    assert.equal(ask.confirm(proposal).decision, "request");
-    assert.equal(ask.confirm(proposal).decision, "inert");
+    assert.equal(ask.decision, "request");
   }
 });
 
@@ -620,7 +617,7 @@ test("inert says why: nobody to ask, a proposal that can't be used, a question t
 });
 
 test("somebody else's agent needs the question also when it stands before my own", () => {
-  for (const targets of [[linAgent, ownAgent], [exaTool, ownAgent], [linAgent, { kind: "reference" }, ownAgent]] as MentionTarget[][]) assert.equal(createMentionGate().propose({ ...ownProposal, targets }).decision, "ask");
+  for (const targets of [[linAgent, ownAgent], [exaTool, linAgent], [linAgent, { kind: "reference" }, ownAgent]] as MentionTarget[][]) assert.equal(createMentionGate().propose({ ...ownProposal, targets }).decision, "ask");
 });
 
 test("a model that is chosen for the first time while the question is open makes a new question", () => {
