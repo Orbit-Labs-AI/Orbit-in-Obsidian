@@ -24,6 +24,8 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 
 ## What holds
 
+- A chat sends the confirmed question and the newest complete exchanges that fit together in 60,000 characters. Resuming a reply continues only the unfinished answer to that same question. The host fills picture names with the bytes of private files at the network boundary. It records the numbered sources and marks the ones the answer cited before placing it.
+
 - The centre of the page is the last question with its answer, as text on the ground. Its one act is to send, and the button ends what is at work while the field is empty.
 - Opening a chat asks no model, starts no worker and writes nothing. Which chat stands in a tab is remembered on the device, and neither its name nor its key goes into the layout of the vault.
 - What a new chat is about waits on this device until the question is sent. It makes way for the next thing only while no words and no files wait with it.

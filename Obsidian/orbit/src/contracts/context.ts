@@ -90,7 +90,7 @@ export type ContextPacket = Of<typeof contextPacket>;
 /** What gives this is asked at the beginning of each reading, the function about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
 export type Takes = () => (line: Discussion["lines"][number]) => boolean;
 /** Somebody who reads: what he may do, and at once what he sees at this moment. */
-export type Reader = Speaker & Pick<Look, "get">;
+export type Reader = Speaker & Pick<Look, "get"> & { readonly speaker?: Speaker };
 export const sourceStates = {
   same: { zh: "没有变化", en: "Unchanged" },
   changed: { zh: "读过之后改过", en: "Changed since it was read" },

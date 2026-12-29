@@ -139,12 +139,21 @@ export class Note {
     this.#cut = cut;
   }
 
-  add(packet: Packet, { address, why, seen, words }: Picked) {
+  add(packet: Packet, { address, why, seen, words }: Picked, focus?: Place) {
     const tree = this.#tree, revision = this.#version;
     const base = { address, why, seen, title: this.#title, private: this.#private, revision };
     if (address === this.#file) {
-      this.#whole = true;
       const changed = (!!seen && seen !== revision) || (!!words && !tree.text.includes(words));
+      if (focus && tree.text.length > packet.remaining) {
+        const found = find(tree, focus, false);
+        if (found.state === "same" || found.state === "changed") {
+          const { blocks } = found.at;
+          packet.add({ ...base, kind: "note", changed }, blocks.map(block => tree.source(block)));
+          this.#select(found.at, blocks[0], blocks.at(-1)!);
+          return;
+        }
+      }
+      this.#whole = true;
       packet.add({ ...base, kind: "note", changed }, tree.roots.map(b => tree.source(b)));
       for (const block of this.#cut) this.#omitCut(packet, block);
       return;
@@ -180,6 +189,11 @@ export class Note {
       const selected = spot.words && block !== text && block.includes(text) ? `Selected: ${text}\n\n${block}` : text;
       packet.add({ ...at, kind: "passage" }, [selected]);
     }
+    this.#select(spot, start, end);
+  }
+
+  #select(spot: Spot, start: Block, end: Block) {
+    const tree = this.#tree;
     for (const block of spot.blocks) {
       for (let current: Block | null = block; current; current = tree.locate(current).parent) this.#used.add(current);
     }

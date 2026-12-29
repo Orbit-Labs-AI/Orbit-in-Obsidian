@@ -26,7 +26,7 @@ export const refusals = {
   "not-trusted": { zh: "目前只能请求自己的 Agent", en: "Only your own agent can be asked for now" },
   "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
   unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
-  limit: { zh: "已有一个请求在处理，或额度已用完", en: "Another request is being worked on, or the limit is reached" },
+  limit: { zh: "等候的请求已满，或额度已用完", en: "The queue is full or the limit is reached" },
   over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" },
   reused: { zh: "这个请求已经交给 Agent，内容不能再改", en: "The agent already has this request; it can’t be changed" },
   "too-long": { zh: "内容太长，Agent 无法处理", en: "This is too long for the agent" },
@@ -46,6 +46,7 @@ export function whyNot(why: string, { dropped = [], says }: Pick<Stopped, "dropp
 }
 
 export const states = {
+  waiting: { zh: "排队中", en: "Waiting in line" },
   working: { zh: "处理中", en: "Working" },
   publishing: { zh: "正在写入回答", en: "Writing the answer" },
   answered: { zh: "已答复", en: "Answered" },
@@ -53,9 +54,10 @@ export const states = {
   stopped: { zh: "已停止", en: "Stopped" },
 } as const satisfies Record<string, Words>;
 export type State = keyof typeof states;
-export const isActive = (state: State): boolean => state === "working" || state === "publishing";
+export const isActive = (state: State): boolean => state === "waiting" || state === "working" || state === "publishing";
 
 export const reasons = {
+  unsent: { zh: "等待时 Orbit 已关闭，没有发送", en: "Orbit closed while this question was waiting. Nothing was sent." },
   expired: { zh: "请求在开始处理之前已经过期，没有发出任何内容", en: "The request expired before it started; nothing was sent" },
   interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答。请再问一次。", en: "Orbit or the agent closed while it was working; no answer was written. Ask again." },
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
@@ -156,7 +158,7 @@ export const moveRequest = operation({
   agent: "never",
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
-  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies }),
+  input: shape({ request: key("request"), run: key("run"), to: one(["working", "publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies }),
   writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread"] })],
   refuses: { over: refusals.over },
 });
@@ -245,7 +247,7 @@ export interface RequestSeen {
   readonly answer: Key | null;
   readonly unread: number;
 }
-export const brokeOff = (state: State): Why => state === "working" ? "interrupted" : "unclear";
+export const brokeOff = (state: State): Why => state === "waiting" ? "unsent" : state === "working" ? "interrupted" : "unclear";
 export function seen(row: RequestRow, session: string | null): RequestSeen {
   const lost = isActive(row.state) && row.session !== session;
   return {
@@ -259,7 +261,7 @@ export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestS
   const tell = (): void => { if (rows && session !== undefined) show(rows.map(row => seen(row, session!))); };
   const stops = [
     stay.items(desk, ([here]) => { session = here?.code?.session ?? null; tell(); }),
-    stay.live(requests, { where: row => row.request === on || row.on[0] === on }, found => { rows = found; tell(); }),
+    stay.live(requests, { where: row => row.request === on || row.on[0] === on || on.startsWith("comment:") && row.answer === on }, found => { rows = found; tell(); }),
   ];
   return () => { for (const stop of stops) stop(); };
 }

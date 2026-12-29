@@ -1,8 +1,8 @@
 import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
-import type { FieldBox } from "./box.ts";
 import { state, type Live } from "../../ui/index.ts";
+import type { FieldBox } from "./box.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
 import type { Places } from "./places/index.ts";

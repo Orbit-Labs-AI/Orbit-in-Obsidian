@@ -100,8 +100,8 @@ export class Session {
   async handle(message: Exclude<Command, { kind: "list" | "open" | "close" }>) {
     switch (message.kind) {
       case "submit": {
-        const { callId, revision, model, text, route, answerOnly } = message;
-        return this.submit({ callId, revision, model, text, ...(route !== undefined ? { route } : {}), ...(answerOnly === true ? { answerOnly } : {}) });
+        const { callId, revision, model, text, route, answerOnly, pictures } = message;
+        return this.submit({ callId, revision, model, text, ...(pictures && { pictures }), ...(route !== undefined ? { route } : {}), ...(answerOnly === true ? { answerOnly } : {}) });
       }
       case "cancel": {
         if (typeof message.callId !== "string" || !message.callId.trim()) return this.send({ kind: "refused", reason: "invalid" });
@@ -144,10 +144,14 @@ export class Session {
   }
 
   private async submit(call: Call) {
-    const { callId, revision, text, model, route: rawRoute, answerOnly } = call;
+    const { callId, revision, text, model, route: rawRoute, answerOnly, pictures } = call;
     if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
+    if (pictures && (!Array.isArray(pictures) || pictures.some(one => !one || typeof one.name !== "string" || !one.name || !/^image\/(png|jpeg|gif|webp)$/.test(one.mimeType)))) {
+      return this.send({ kind: "refused", reason: "invalid", callId });
+    }
+    const content = pictures?.length ? [{ type: "text" as const, text }, ...pictures.map(({ name, mimeType }) => ({ type: "image" as const, data: name, mimeType }))] : text;
     let validatedRoute: ReturnType<typeof validateSubmitRoute> | undefined;
     if (rawRoute !== undefined) {
       validatedRoute = validateSubmitRoute(model, text, rawRoute);
@@ -167,7 +171,7 @@ export class Session {
         const submission = await tx.submission(submissionId);
         if (submission?.entry === undefined) throw new Error("Missing input");
         const entry = await tx.entry(UserEntry, submission.entry);
-        return entry?.model?.[0]?.content === text ? submission : undefined;
+        return JSON.stringify(entry?.model?.[0]?.content) === JSON.stringify(content) ? submission : undefined;
       }, ctx);
       if (!original || saved.call?.revision !== revision || saved.call.model !== model || !sameModelRoute(saved.call.route, normalizedRoute)) {
         return this.send({ kind: "refused", reason: "conflict", callId });
@@ -190,7 +194,7 @@ export class Session {
     this.exchange.failureReason = undefined;
     this.exchange.call = route;
     const submissionId = await conversation.commit(async tx => {
-      const id = await conversation.admit(tx, { type: "input", content: text, requestId: callId, whenBusy: "reject" });
+      const id = await conversation.admit(tx, { type: "input", content, requestId: callId, whenBusy: "reject" });
       const record = await tx.doc(calls, callId, null);
       record.call = route;
       record.submissionId = id;

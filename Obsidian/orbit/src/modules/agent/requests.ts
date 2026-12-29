@@ -80,11 +80,11 @@ export class Runs {
   }
 
   /** `at`: where the answer will stand. Within a run that place is known already. */
-  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, at?: Key): Reader {
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, at?: Key | "own-chat"): Reader {
     const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
       agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
-    return { ...run, get: (of, key) => entry.get(run, of, key) };
+    return { ...run, speaker: run, get: (of, key) => entry.get(run, of, key) };
   }
 
   #only(): Item<DriverData, Driver> {
@@ -97,12 +97,12 @@ export class Runs {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
     if (!isActive(row.state) && to === "failed") return [];
-    if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
-    tx.change(requests, request, to === "publishing" ? { state: to, unread } : { state: to, why, answer });
-    return to === "publishing" ? [] : trim(tx);
+    if (to !== "failed" && row.state !== (to === "working" ? "waiting" : to === "publishing" ? "working" : "publishing")) throw cannot("over");
+    tx.change(requests, request, to === "working" || to === "publishing" ? { state: to, unread } : { state: to, why, answer });
+    return isActive(to) ? [] : trim(tx);
   }
 
-  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "working" | "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
@@ -115,16 +115,16 @@ export class Runs {
     const active = rows.filter(row => isActive(row.state));
     for (const run of this.#begun) if (!active.some(row => row.run === run)) this.#begun.delete(run);
     if (this.#live && !active.some(row => row.run === this.#live!.run)) this.#live.stop.abort();
-    for (const row of active) {
+    for (const row of active.toSorted((a, b) => a.$.made.n - b.$.made.n)) {
       const { request, run, session, state } = row;
-      if (!run || this.#begun.has(run)) continue;
+      if (!run || this.#begun.has(run) || session === this.session && this.#live) continue;
       this.#begun.add(run);
       const asked = this.#asked.get(run);
+      this.#asked.delete(run);
       if (session !== this.session) void this.#end({ request, run }, brokeOff(state));
-      else if (this.#live) void this.#end({ request, run }, "busy");
       else void this.#work(row, run, asked);
     }
-    for (const [run, { ask }] of this.#asked) if (rows.some(row => row.request === ask.request)) this.#asked.delete(run);
+    for (const [run, { ask }] of this.#asked) if (rows.some(row => row.request === ask.request && !isActive(row.state))) this.#asked.delete(run);
   }
 
   #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
@@ -158,6 +158,7 @@ export class Runs {
     live.stop.abort();
     await this.#end(live, live.why ?? "no-answer");
     this.#live = undefined;
+    if (!open.aborted) this.#follow([...this.#context.all(requests)]);
   }
 
   async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
@@ -165,6 +166,11 @@ export class Runs {
     try {
       const code = await this.#only().load();
       if (!ask || !terms || !same(terms, saved) || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
+      if (isPast(until, this.#context.now())) return this.#break(live, "expired");
+      const fresh = await this.terms({ ask: { ...ask }, until }, signal);
+      if (fresh.model !== terms.model || fresh.thinking !== terms.thinking || fresh.account !== terms.account || fresh.destination !== terms.destination || fresh.seal !== terms.seal) return this.#break(live, "changed");
+      if (signal.aborted) return;
+      await this.#move(live, "working");
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
       const at = placeOf(ask, this.#context), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => ({ yes: true }) }));

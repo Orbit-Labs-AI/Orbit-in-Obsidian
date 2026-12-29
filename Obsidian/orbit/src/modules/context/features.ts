@@ -5,7 +5,7 @@ export const features = [
     id: "context.budget",
     zh: "按字数限额优先裁剪上下文",
     en: "Bound context packet by one character limit",
-    what: "Counts the entire packet, citations and omissions included, and takes whole units nearest the chosen passage before more distant context.",
+    what: "Counts the entire packet, including sources displaced by the omission summary, and takes whole units nearest the chosen passage before more distant context.",
     platforms: "all",
   },
   {
