@@ -311,10 +311,10 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
       const chosenCount = info ? info.tasks.filter(t => !skippedTasks.value[t.line]).length : 0;
       const actionLabel: Words = mode === "insert"
         ? (taskOn && chosenCount > 0
-            ? fill(["插入模板并创建 {n} 个任务", "Insert template and {n} tasks"], { n: chosenCount })
+            ? fill(["插入模板并创建 {n} 个任务", chosenCount === 1 ? "Insert template and 1 task" : "Insert template and {n} tasks"], { n: chosenCount })
             : ["插入模板", "Insert template"])
         : (taskOn && chosenCount > 0
-            ? fill(["新建笔记并创建 {n} 个任务", "New note and {n} tasks"], { n: chosenCount })
+            ? fill(["新建笔记并创建 {n} 个任务", chosenCount === 1 ? "New note and 1 task" : "New note and {n} tasks"], { n: chosenCount })
             : ["新建笔记", "New note"]);
 
       return [
@@ -327,8 +327,8 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           name: row => row.name,
           facts: [
             { id: "about", name: ["用途", "About"], width: 180, draw: row => row.about ?? null },
-            { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处空", "{n} blanks"], { n: row.blanks }) : null },
-            { id: "tasks", name: ["任务", "Tasks"], width: 72, end: true, draw: row => row.tasks ? fill(["{n} 个任务", "{n} tasks"], { n: row.tasks }) : null },
+            { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处空", row.blanks === 1 ? "1 blank" : "{n} blanks"], { n: row.blanks }) : null },
+            { id: "tasks", name: ["任务", "Tasks"], width: 72, end: true, draw: row => row.tasks ? fill(["{n} 个任务", row.tasks === 1 ? "1 task" : "{n} tasks"], { n: row.tasks }) : null },
           ],
           empty: ["没有匹配的模板", "No matching templates"],
           onOpen: row => {
@@ -360,7 +360,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         ...(info && info.left.length
           ? [h(AlertBar, {
               tone: "warn",
-              text: fill(["有 {n} 处 Templater 内容不会运行，已留在笔记外。", "{n} Templater parts will not run and stay out of the note."], { n: info.left.length }),
+              text: fill(["有 {n} 处 Templater 内容不会运行，已留在笔记外。", info.left.length === 1 ? "1 Templater part will not run and stays out of the note." : "{n} Templater parts will not run and stay out of the note."], { n: info.left.length }),
             })]
           : []),
         info?.text ? sentence(["预览：{text}", "Preview: {text}"], { text: asWritten(info.text.slice(0, 400)) }, "side") : null,
