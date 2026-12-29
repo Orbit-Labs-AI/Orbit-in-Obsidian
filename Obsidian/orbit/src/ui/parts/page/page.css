@@ -3,8 +3,11 @@
     min-block-size: 0;
   }
 
+  /* One edge at the left and one at the right for the line above, the content and what stands below it. */
   .orbit-page {
-    --orbit-page-edge: 64px;
+    --orbit-page-edge: 32px;
+    --orbit-page-width: 960px;
+    --orbit-page-side: max(var(--orbit-page-edge), calc((100cqi - var(--orbit-page-width)) / 2));
     --orbit-page-bottom: var(--view-bottom-spacing, 0px);
     display: grid;
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -13,31 +16,35 @@
     padding-block-end: var(--orbit-page-bottom);
   }
 
+  .orbit-page[data-wide] {
+    --orbit-page-width: 100cqi;
+  }
+
   .orbit-page:has(> .orbit-alert-bar) {
     grid-template-rows: auto auto minmax(0, 1fr) auto;
   }
 
   .orbit-page > .orbit-alert-bar {
-    margin-inline: var(--orbit-page-edge);
+    margin-inline: var(--orbit-page-side);
   }
 
   .orbit-page-top {
-    display: grid;
-    grid-template: "head find tools" auto "says says says" auto "controls controls controls" auto "gathers gathers gathers" auto / minmax(0, 1fr) auto auto;
-    align-items: center;
-    row-gap: 6px;
-    padding: 24px var(--orbit-page-edge) 10px;
+    padding: 8px var(--orbit-page-side) 16px;
   }
 
-  .orbit-page-head {
-    grid-area: head;
+  .orbit-page-bar {
+    --orbit-target: var(--orbit-bar);
+    position: relative;
     display: flex;
-    align-items: baseline;
-    gap: 12px;
-    min-inline-size: 0;
+    align-items: center;
+    min-block-size: var(--orbit-control);
   }
 
   .orbit-page-title {
+    flex: 0 1 auto;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
     min-inline-size: 0;
     overflow: hidden;
     font-size: var(--orbit-title);
@@ -51,15 +58,14 @@
     overflow: visible;
   }
 
-  .orbit-page-title > button.orbit-button:only-child {
-    display: inline-flex;
+  .orbit-page-title > button.orbit-button {
+    flex: 0 1 auto;
     flex-direction: row-reverse;
-    align-items: center;
-    gap: 0.25em;
-    max-inline-size: calc(100% + 12px);
-    min-block-size: auto;
-    padding: 0 6px;
-    margin-inline: -6px;
+    gap: 4px;
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding: 0 10px;
+    margin-inline: -10px;
     color: inherit;
     font: inherit;
     line-height: inherit;
@@ -72,84 +78,206 @@
     white-space: nowrap;
   }
 
-  .orbit-page-title > button > svg {
+  .orbit-page-title > button > .orbit-icon {
     flex: none;
-    inline-size: 0.72em;
-    block-size: 0.72em;
-    color: var(--orbit-soft);
-  }
-
-  @media (hover: none) {
-    .orbit-page-title > button.orbit-button:only-child {
-      min-block-size: var(--orbit-target);
-    }
+    inline-size: 16px;
+    block-size: 16px;
   }
 
   .orbit-page-beside {
     flex: none;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: 400;
+  }
+
+  .orbit-page-top:not([data-fold="0"]) .orbit-page-beside {
+    display: none;
+  }
+
+  .orbit-page-second {
+    --orbit-target: var(--orbit-bar);
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    min-block-size: var(--orbit-bar);
+    margin-block-start: 8px;
+    margin-inline-end: -8px;
     white-space: nowrap;
   }
 
-  .orbit-page-beside,
-  .orbit-page-says {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+  .orbit-page-views {
+    flex: none;
   }
 
-  .orbit-page-tools {
-    grid-area: tools;
+  .orbit-page-views > .orbit-segmented {
+    flex-wrap: nowrap;
+  }
+
+  .orbit-page-counts {
+    flex: none;
     display: flex;
     align-items: center;
-    justify-content: end;
-    gap: 8px;
-    margin-inline-start: 16px;
+    gap: 4px;
+    max-inline-size: 100%;
+    margin-inline-start: auto;
   }
 
-  .orbit-page-tools > .orbit-button {
+  .orbit-page-counts .orbit-filter-chip {
+    margin-inline-start: 0;
+  }
+
+  .orbit-page-counts .orbit-filter-chip[data-tone="ink"]:not([data-on], [data-removable]) {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-page-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: auto;
+    padding-inline-start: 16px;
+    white-space: nowrap;
+  }
+
+  .orbit-page-actions :is(.orbit-button, .orbit-unfolding-action) {
     flex: none;
     white-space: nowrap;
   }
 
+  /* The first sign of a group hangs over its edge elsewhere; here each has the place of its own. */
+  .orbit-page-bar .orbit-page-actions .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
+  }
+
+  .orbit-page-actions > .orbit-button {
+    --orbit-target: var(--orbit-control);
+    margin-inline-start: 8px;
+  }
+
   .orbit-page-find {
-    grid-area: find;
     display: flex;
     align-items: center;
-    margin-inline-start: 16px;
+    inline-size: 208px;
+    margin-inline-end: 12px;
   }
 
   .orbit-page-field {
     flex: 1;
-    inline-size: 200px;
-    min-inline-size: 9em;
-  }
-
-  .orbit-page-seek[data-on] > .orbit-button {
-    background: var(--orbit-near);
-    box-shadow: inset 0 -2px var(--orbit-here);
-  }
-
-  .orbit-page-seek,
-  .orbit-page-close,
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding], [data-typing]) .orbit-page-field {
-    display: none;
-  }
-
-  /* While the steps are tried, a field that somebody types in stays on the page and takes no room. */
-  .orbit-page-top[data-typing]:is([data-fold="2"], [data-fold="3"]) .orbit-page-field {
-    position: absolute;
-    inline-size: 0;
     min-inline-size: 0;
   }
 
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding]) .orbit-page-seek,
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] .orbit-page-close {
+  /* The sign that empties the field comes and goes over it, so that nothing moves while one types. */
+  .orbit-page-field .orbit-plain-field-row {
+    position: relative;
+  }
+
+  .orbit-page-field .orbit-plain-field-input {
+    padding-inline-end: var(--orbit-target);
+    text-overflow: ellipsis;
+  }
+
+  .orbit-page-field .orbit-plain-field-clear {
+    position: absolute;
+    inset-inline-end: 0;
+  }
+
+  .orbit-page-tool {
+    position: relative;
+  }
+
+  /* How many wait stands behind the sign, and behind its word where that has room. */
+  .orbit-page-count {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 6px;
+    display: flex;
+    align-items: center;
+    color: var(--orbit-here);
+    font-size: var(--orbit-side);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+
+  /* With room for it the word of a tool stands beside its sign, else it unfolds when one points at it. */
+  .orbit-page-top[data-fold="0"] .orbit-page-tool > .orbit-unfolding-action {
+    padding-inline-end: 10px;
+    color: var(--orbit-here);
+  }
+
+  .orbit-page-top .orbit-page-tool[data-counted] > .orbit-unfolding-action {
+    padding-inline-end: calc(10px + var(--orbit-digits) * 1ch);
+  }
+
+  .orbit-page-top[data-fold="0"] .orbit-page-tool > .orbit-unfolding-action > .orbit-unfolding-action-words {
+    position: static;
+    padding: 0;
+    background: none;
+    translate: none;
+    clip-path: none;
+    transition: none;
+  }
+
+  .orbit-page-seek,
+  .orbit-page-find > .orbit-unfolding-action,
+  .orbit-page-more[data-folded],
+  .orbit-page-top:is([data-fold="0"], [data-fold="1"]) :is(.orbit-page-searched, .orbit-page-second[data-bare]),
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .orbit-page-find,
+  .orbit-page-top:is([data-fold="3"], [data-fold="4"], [data-fold="5"]) .orbit-page-tool,
+  .orbit-page-top[data-finding] .orbit-page-searched,
+  .orbit-page-top[data-finding] .orbit-page-second[data-bare],
+  .orbit-page-top:is([data-turn="1"], [data-turn="2"]) .orbit-page-views .orbit-icon,
+  .orbit-page-top:is([data-turn="2"], [data-turn="3"], [data-turn="4"]) .orbit-page-counts > .orbit-filter-chip:not([data-on], [data-removable]),
+  .orbit-page-top[data-turn="4"] .orbit-page-views,
+  .orbit-page-top[data-turn="4"] .orbit-page-second:not(:has(.orbit-filter-chip:is([data-on], [data-removable]), .orbit-page-searched)) {
+    display: none;
+  }
+
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-seek,
+  .orbit-page-top:is([data-fold="3"], [data-fold="4"], [data-fold="5"], [data-turn="4"]) .orbit-page-more[data-folded] {
     display: block;
   }
 
-  .orbit-page-close .orbit-button-words,
-  .orbit-page-seek .orbit-button-words,
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button[data-tone="quiet"]:has(> .orbit-icon) > .orbit-button-words,
-  .orbit-page-top[data-fold="3"] > .orbit-page-tools > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
+  /* In a line of its own what is chosen begins at the left, and long words are cut rather than wrapped. */
+  .orbit-page-top[data-turn="4"] .orbit-page-counts {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    margin-inline: -8px 0;
+  }
+
+  .orbit-page-top[data-turn="4"] .orbit-page-counts :is(.orbit-page-searched, .orbit-filter-chip) {
+    flex: 0 1 auto;
+    min-inline-size: 44px;
+  }
+
+  .orbit-page-top[data-turn="4"] .orbit-filter-chip-words {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .orbit-page-top[data-finding] .orbit-page-find {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    inline-size: auto;
+    margin: 0;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-page-top[data-finding] .orbit-page-find > .orbit-unfolding-action {
+    display: inline-flex;
+  }
+
+  .orbit-page-top[data-finding] :is(.orbit-page-title, .orbit-page-actions > :not(.orbit-page-find)) {
+    visibility: hidden;
+  }
+
+  /* A word that has no room is still there for whoever doesn't see it. */
+  .orbit-page-top[data-turn="3"] .orbit-page-views .orbit-segmented-words,
+  .orbit-page-top:is([data-fold="4"], [data-fold="5"]) .orbit-page-actions > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -158,110 +286,52 @@
     white-space: nowrap;
   }
 
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
-    gap: 2px;
-    margin-inline-start: 10px;
+  @media (hover: none) {
+    .orbit-page-title > button.orbit-button {
+      min-block-size: 44px;
+      padding-inline-end: 0;
+      margin-block: calc((1lh - 44px) / 2);
+      margin-inline-end: 0;
+    }
+
+    /* Painted 40 high, to be hit at 44. */
+    .orbit-page-actions > .orbit-button {
+      min-block-size: 44px;
+      min-inline-size: 44px;
+      border-block: 2px solid transparent;
+      background-clip: padding-box;
+    }
+
+    .orbit-page-actions {
+      gap: 0;
+      padding-inline-start: 0;
+    }
+
+    .orbit-page-top[data-fold="5"] .orbit-page-actions > .orbit-button {
+      margin-inline-start: 0;
+    }
+
+    .orbit-page-top[data-fold="5"] .orbit-page-title > button.orbit-button {
+      gap: 0;
+    }
+
+    .orbit-page-seek > .orbit-unfolding-action,
+    .orbit-page-top:not([data-fold="0"]) .orbit-page-tool > .orbit-unfolding-action {
+      padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-page-seek .orbit-unfolding-action-words,
+    .orbit-page-top:not([data-fold="0"]) .orbit-page-tool .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
-    margin-inline-start: 2px;
-  }
-
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button,
-  .orbit-page-find .orbit-button {
-    min-inline-size: var(--orbit-target);
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]):not(:first-child) {
-    margin-inline-start: 6px;
-  }
-
-  .orbit-page-top[data-below] {
-    grid-template: "head head" auto "find tools" auto "says says" auto "controls controls" auto "gathers gathers" auto / minmax(0, 1fr) auto;
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]) {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .orbit-page-top[data-below] > .orbit-page-find {
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]):not([data-finding]) > .orbit-page-find {
-    margin-inline-start: calc(10px - (var(--orbit-target) - 1em) / 2);
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
-    justify-content: start;
-  }
-
-  .orbit-page-top[data-below] > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
-    margin-inline-start: auto;
-  }
-
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-find {
-    grid-area: 1 / 1 / 2 / -1;
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-find {
-    grid-row: 2 / 3;
-  }
-
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-tools,
-  .orbit-page-top:not([data-below]):is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-head {
-    visibility: hidden;
-  }
-
-  .orbit-page-says {
-    grid-area: says;
-  }
-
-  .orbit-page-says > .orbit-action-row {
-    column-gap: 4px;
-  }
-
-  .orbit-page-controls {
-    grid-area: controls;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 20px;
-  }
-
-  .orbit-page-gathers {
-    grid-area: gathers;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 6px;
-  }
-
-  .orbit-page-gathered,
-  .orbit-page-top[data-gathered] > .orbit-page-gathers {
-    display: none;
-  }
-
-  .orbit-page-top[data-gathered] .orbit-page-gathered {
-    display: block;
-  }
-
-  .orbit-page-control {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 6px;
-    max-inline-size: 100%;
-  }
-
-  .orbit-page-control > .orbit-filter-chip {
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-control:has(> .orbit-filter-chip) {
-    margin-inline-start: -8px;
+  .orbit-page-news:not(:empty) {
+    margin-block-start: 8px;
   }
 
   .orbit-page-body {
@@ -269,37 +339,46 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: 24px 40px;
-    padding-inline: var(--orbit-page-edge);
+    padding-inline: var(--orbit-page-side);
     overflow: hidden auto;
     overscroll-behavior: contain;
   }
 
+  /* As wide as the line above, also where a scroll bar takes room beside it. */
+  .orbit-page-main {
+    inline-size: calc(100cqi - 2 * var(--orbit-page-side));
+  }
+
   .orbit-page[data-margin] > .orbit-page-body {
     grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
+    gap: 24px 40px;
+  }
+
+  .orbit-page[data-margin] > .orbit-page-body > .orbit-page-main {
+    inline-size: auto;
   }
 
   .orbit-page-foot {
-    padding-inline: var(--orbit-page-edge);
+    padding-inline: var(--orbit-page-side);
   }
 
   @container orbit (inline-size < 860px) {
-    .orbit-page {
-      --orbit-page-edge: 20px;
-    }
-
-    .orbit-page-top {
-      padding-block-start: 14px;
-    }
-
     .orbit-page[data-margin] > .orbit-page-body {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .orbit-page {
+      --orbit-page-edge: 24px;
     }
   }
 
   @container orbit (inline-size < 510px) {
     .orbit-page {
-      --orbit-page-edge: 14px;
+      --orbit-page-edge: 16px;
+    }
+
+    .orbit-page-top {
+      padding-block: 0 8px;
     }
   }
 }
