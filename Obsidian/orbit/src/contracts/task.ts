@@ -1,5 +1,5 @@
 import { fileRegister, type FileRegister } from "./document.ts";
-import { noteRegions } from "./docmodel.ts";
+import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, replacePage, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import {
@@ -640,7 +640,7 @@ export const taskItem = on.item({
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  needs: [detailModule], collections: [tasks], reads: [projects],
+  needs: [detailModule, docmodelModule], collections: [tasks], reads: [projects],
   operations: {
     archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
     listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, replacePage, restoreTask,
@@ -654,6 +654,7 @@ export const taskModule = contract({
   gives: [
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
     give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
   ],
   labels: {

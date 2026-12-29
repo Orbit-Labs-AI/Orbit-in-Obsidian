@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { createTask, tasks, type Task, type TaskKey } from "../../../src/contracts/task.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { firstPage, marked, pageChange, readable } from "../../../src/modules/task/readable.ts";
-import { taskModules, two } from "./fixture.ts";
+import { taskParts, two } from "./fixture.ts";
 import { desk } from "../docmodel/desk.ts";
 import { writePage, replacePage } from "../../../src/contracts/task-notes.ts";
 import { path } from "../../../src/modules/task/readable.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 
 test("the readable page waits for a quiet minute, follows the editor, and refuses stale confirmation", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async () => {
-  const one = await desk({}, true, taskModules);
+  const one = await desk({}, true, taskParts);
   const { orbit, world, pages } = one;
   const start = world.now;
   const first = orbit.me.call(createTask, { title: "First" });

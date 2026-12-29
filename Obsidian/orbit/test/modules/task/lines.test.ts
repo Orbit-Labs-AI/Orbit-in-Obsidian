@@ -6,13 +6,13 @@ import { finishSeen, finishTask, tasks, updateTask, promoteCheckbox } from "../.
 import { checkboxes, takeLine, readSource, updateCheckbox, writeLine } from "../../../src/contracts/task-notes.ts";
 import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
 import { desk } from "../docmodel/desk.ts";
-import { taskModules } from "./fixture.ts";
+import { taskParts } from "./fixture.ts";
 
 const path = "Write.md";
 const raw = "# Draft\r\n\r\n- [ ] Proofread\r\n\t- [ ] Shorten\r\n\r\nMine.\r\n";
 async function setup() {
   const bridge = createSignalBridge();
-  const one = await desk({ [path]: raw }, true, [...taskModules, bridge.module]);
+  const one = await desk({ [path]: raw }, true, [...taskParts, bridge.module]);
   const { orbit, pages, world } = one;
   await world.finish(orbit.part("host").start());
   const { file } = await one.finish(orbit.me.call(ensureFile, { path }));

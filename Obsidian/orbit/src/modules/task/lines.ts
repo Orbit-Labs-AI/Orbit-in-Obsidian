@@ -1,9 +1,9 @@
 import type { FileKey } from "../../contracts/document.ts";
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { pageChanged } from "../../contracts/services.ts";
-import { createTask, reopenTask, submitTask, tasks, updateTask, type Task, type TaskKey, type taskModule } from "../../contracts/task.ts";
+import { createTask, promoteCheckbox, reopenTask, submitTask, tasks, updateTask, type Task, type TaskKey, type taskModule } from "../../contracts/task.ts";
 import { reconcileNote, writeLine } from "../../contracts/task-notes.ts";
-import { digest, Refusal, type Eye, type Implementation, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type Eye, type Implementation, type Of, type Speaker } from "../../kernel/index.ts";
 import { apply } from "../../shared/markdown/text.ts";
 import { urgency } from "../../shared/task-signs.ts";
 import { boxes, change, different, plain, type Box } from "./checkbox.ts";
@@ -81,23 +81,24 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     context.work.after(0, "tick:" + file, async turn => { await turn.call(reconcileNote, { file }); }, caller);
   });
 
-  async function bind(row: Task, turn: Turn) {
+  async function bind(row: Task, input: Of<typeof promoteCheckbox.input>, turn: Turn) {
     const home = row.home!, expected = project(row, solo);
     if (!expected) throw different();
     await (await open()).write({
-      file: home.file, module: "task", key: turn.key, undo: "own step",
+      file: home.file, key: turn.key, undo: "own step",
       make({ text }) {
         if (text.includes(idOf(row.key))) throw different();
         const box = plain(text, home.at);
         if (part(box) !== home.words || need(turn, row.key).$.revision !== row.$.revision) throw different();
         return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
       },
-    }, turn);
+    }, { operation: promoteCheckbox, input, turn });
     forget(home.file);
   }
 
   return {
-    promoteCheckbox: { async run({ file, at, due, priority, assignees, subtasks }, turn) {
+    promoteCheckbox: { async run(input, turn) {
+      const { file, at, due, priority, assignees, subtasks } = input;
       const source = await (await open()).read({ file }, turn), box = plain(source.text, at);
       if (box.id || box.unclear.length || box.ticked || !box.title || part(box).length > 2_000) throw different();
       const parent = box.parent ?? work.noteTask(turn, file)?.key;
@@ -112,7 +113,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       }, { key: "promote:" + digest(JSON.stringify([work.register?.canonical(file) ?? file, at])) });
       const task = result.out.tasks[0]!, row = need(turn, task);
       if (result.again) return { task, line: "changed" };
-      try { await bind(row, turn); }
+      try { await bind(row, input, turn); }
       catch (error) {
         if (error instanceof Refusal && ["changed", "ambiguous", "no-note"].includes(error.code)) return { task, line: "changed" };
         throw error;
@@ -126,7 +127,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       const prior = before && project(before, solo);
       try {
         await (await open()).write({
-          file: row.home.file, module: "task", key: turn.key, undo: "none",
+          file: row.home.file, key: turn.key, undo: "none",
           make({ text }) {
             const box = find(text, task);
             if (typeof box === "string") throw new Refusal(box, { en: "The task ID is missing or repeated.", zh: "任务编号缺失或重复。" });
@@ -135,7 +136,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
             if (!prior || part(box) !== prior) throw different();
             return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
           },
-        }, turn);
+        }, { operation: writeLine, input: { task }, turn });
         if (pending.get(task) === before) pending.delete(task);
         return { line: "written" };
       } catch (error) {

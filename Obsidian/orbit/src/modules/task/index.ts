@@ -8,9 +8,9 @@ import { Work } from "./work.ts";
 import { writes } from "./write.ts";
 
 export default implement(taskModule, context => {
-  const work = new Work(context);
+  const work = new Work(context), notebook = notes(work);
   return {
-    gives: { "task.item": page(work), "task.readable": marked },
-    operations: { ...reads(work), ...writes(work), ...notes(work) },
+    gives: { "task.item": page(work), "task.notes": notebook.receive, "task.readable": marked },
+    operations: { ...reads(work), ...writes(work), ...notebook.operations },
   };
 });

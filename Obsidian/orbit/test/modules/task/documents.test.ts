@@ -9,7 +9,7 @@ import { Tasks } from "../../../src/modules/board/tasks.ts";
 import { Desk } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
-import { taskModules } from "./fixture.ts";
+import { taskParts } from "./fixture.ts";
 
 class Team extends Desk {
   override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Books" } }; }
@@ -17,7 +17,7 @@ class Team extends Desk {
 
 const path = "Team/Guide.md", other = "New/Manual.md";
 async function setup(body: string) {
-  const bridge = createSignalBridge(), world = new World(), one = new Team(world, undefined, true, [...taskModules, bridge.module]);
+  const bridge = createSignalBridge(), world = new World(), one = new Team(world, undefined, true, [...taskParts, bridge.module]);
   one.pages.files.set(path, body);
   await one.open();
   await world.finish(one.orbit.part("host").start());
@@ -48,7 +48,7 @@ test("a whole note keeps its properties and body, assigns only a line of names a
 test("a second device gets the same whole-note task and key, including after a restart", { tags: ["task.document-task", "task.documents-follow"] }, async () => {
   const { one, world, file, taskOf } = await setup("Instructions.\n");
   const task = await taskOf(), hub = new Hub(world);
-  const other = new Team(world, undefined, true, taskModules);
+  const other = new Team(world, undefined, true, taskParts);
   other.pages.files.set(path, one.pages.files.get(path)!);
   await other.open();
   for (const device of [one, other]) await world.finish(hub.meet(device, "sync"));

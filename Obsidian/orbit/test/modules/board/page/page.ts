@@ -2,7 +2,8 @@ import { boardModule, type BoardView } from "../../../../src/contracts/board.ts"
 import { detailModule } from "../../../../src/contracts/detail.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
-import { createTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
+import { createTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts";
+import { docmodelModule } from "../../../../src/contracts/docmodel.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import type { Host } from "../../../../src/ui/index.ts"
@@ -15,7 +16,7 @@ import type { Data, Raw } from "../world.ts"
 import { fill } from "./fill.ts"
 
 const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: docmodelModule, load: () => import("../../../../src/modules/docmodel/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") }, { of: boardModule, load: () => import("../../../../src/modules/board/index.ts") },
 ]
 function memory(): Disk {

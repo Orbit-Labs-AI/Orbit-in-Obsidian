@@ -1,9 +1,9 @@
-import { managedNotes, type ManagedNotes } from "../../contracts/docmodel.ts";
+import type { ManagedNotes, ManagedWork } from "../../contracts/docmodel.ts";
 import { registerChanged } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
 import { tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
-import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
-import { Refusal, type Item, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
+import { replacePage, writePage, type noteOperations } from "../../contracts/task-notes.ts";
+import { files, Refusal, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
 import { lines } from "./lines.ts";
 import { notebook } from "./notebook.ts";
 import { firstPage, pageChange, path, readable } from "./readable.ts";
@@ -11,31 +11,25 @@ import type { Work } from "./work.ts";
 
 type Actions = Pick<Implementation<typeof taskModule>["operations"], keyof typeof noteOperations | "promoteCheckbox">;
 type Turn = Speaker & Eye & { readonly key: string };
-const unavailable = { en: "Notes are not available yet.", zh: "暂时无法读写笔记。" };
 
-export function notes(work: Work): Actions {
+export function notes(work: Work) {
   const { context } = work;
-  let provider: Item<Record<never, never>, ManagedNotes> | undefined;
-  const listed = Promise.withResolvers<void>();
-  const open = async () => {
-    await listed.promise;
-    if (!provider) throw new Refusal("off", unavailable);
-    return provider.code ?? provider.load();
-  };
+  const first = Promise.withResolvers<ManagedNotes>();
+  let provider: ManagedNotes | undefined;
+  const open = async () => provider ?? first.promise;
   let hasTasks = false, generation = 0;
   const changed = () => {
     generation++;
-    if (!provider) return;
+    if (!provider || !context.has(files)) return;
     context.work.at(new Date(context.now() + 60_000).toISOString(), "readable", async caller => {
       await caller.call(writePage, {});
     });
   };
-  context.items(managedNotes, items => {
-    const prior = provider;
-    provider = items[0];
-    listed.resolve();
-    if (hasTasks && provider?.code !== prior?.code) changed();
-  });
+  function receive(next: ManagedNotes) {
+    provider = next;
+    first.resolve(next);
+    if (hasTasks) changed();
+  }
   context.live(tasks, {}, rows => {
     if (hasTasks || rows.length) changed();
     hasTasks = rows.length > 0;
@@ -53,7 +47,7 @@ export function notes(work: Work): Actions {
     stops = work.beside.flatMap(one => one.watchReadable?.(affected) ?? []);
     if (hasTasks) changed();
   };
-  async function publish(turn: Turn, review?: string) {
+  async function publish(turn: Turn, request: ManagedWork, review?: string) {
     const notes = await open();
     const compose = () => readable({
       rows: work.rows(turn), today: work.today, eye: turn, say: words => context.say(words),
@@ -73,24 +67,25 @@ export function notes(work: Work): Actions {
     check();
     try {
       await notes.write({
-        file: path, module: "task", key: turn.key || undefined, undo: review ? "own step" : "none",
+        file: path, key: turn.key, undo: review ? "own step" : "none",
         make({ text }) {
           check();
           const edit = pageChange(text, body, review);
           return text.slice(edit.from, edit.to) === edit.insert ? [] : [edit];
         },
-      }, turn);
+      }, request);
     } catch (error) {
       if (review || !(error instanceof Refusal && error.code === "no-note")) throw error;
       check();
-      await notes.create({ path, text: firstPage(body), module: "task", key: turn.key || undefined }, turn);
+      await notes.create({ path, text: firstPage(body), key: turn.key }, request);
     }
   }
   const { forget, ...checkboxes } = notebook(work, open);
-  return {
+  const operations: Actions = {
     ...lines(work, open, forget),
     ...checkboxes,
-    writePage: { run: (_, turn) => publish(turn) },
-    replacePage: { run: ({ review }, turn) => publish(turn, review) },
+    writePage: { run: (input, turn) => publish(turn, { operation: writePage, input, turn }) },
+    replacePage: { run: (input, turn) => publish(turn, { operation: replacePage, input, turn }, input.review) },
   };
+  return { receive, operations };
 }

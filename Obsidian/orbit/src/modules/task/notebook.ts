@@ -2,7 +2,7 @@ import { getBlocks, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { registeredFiles, registerChanged } from "../../contracts/document.ts";
 import { pageChanged } from "../../contracts/services.ts";
 import { createTask, tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
-import type { listCheckboxes } from "../../contracts/task-notes.ts";
+import { makeNoteTask, updateCheckbox, type listCheckboxes } from "../../contracts/task-notes.ts";
 import { filesChanged, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { readNote } from "./old/note.ts";
@@ -75,12 +75,12 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       };
       await turn.call(createTask, input, { dry: true });
       if (insert) await notes.write({
-        file, module: "task", key: turn.key, undo: "own step",
+        file, key: turn.key, undo: "own step",
         make({ text }) {
           if (text !== page.text) throw different();
           return [{ from: start, to: start, insert }];
         },
-      }, turn);
+      }, { operation: makeNoteTask, input: { file }, turn });
       const { out } = await turn.call(createTask, input, { key: "document-task:" + (work.register?.canonical(file) ?? file) });
       return { task: out.tasks[0]! };
     } },
@@ -118,11 +118,12 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       }
       return { rows: page, more: pos < files.length ? files[pos]!.file + "/" + offset : null };
     } },
-    updateCheckbox: { async run({ file, at, words, ticked }, turn) {
+    updateCheckbox: { async run(input, turn) {
+      const { file, at, words, ticked } = input;
       await (await open()).write({
-        file, module: "task", key: turn.key, undo: "own step",
+        file, key: turn.key, undo: "own step",
         make: ({ text }) => change(plain(text, at), ticked, words),
-      }, turn);
+      }, { operation: updateCheckbox, input, turn });
       forget(file);
     } },
   };
