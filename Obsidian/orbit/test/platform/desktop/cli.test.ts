@@ -9,7 +9,6 @@ import { handleCommand, runAgentBridge } from "../../../src/platform/desktop/cli
 import { World, Device } from "../../kit/world/world.ts";
 
 const ask = { operation: "task.create", input: { title: "只给窗口的内容" }, key: "one", dry: false, expect: ["earlier"] };
-const tags = ["host.cli-request", "host.unknown-outcome"];
 const done = { ok: true, result: { saved: true } } as const;
 
 async function fixture(t: TestContext) {
@@ -38,7 +37,7 @@ async function fixture(t: TestContext) {
   return { host, clock, vault, temp, other, world, asked, argv, input, runner, run, dispatch, close };
 }
 
-test("all former modes send only a private reference; a repeat never executes twice", { tags }, async t => {
+test("all former modes send only a private reference; a repeat never executes twice", { tags: ["host.cli-request", "host.unknown-outcome"] }, async t => {
   const f = await fixture(t);
   for (const mode of ["collab", "personal", "auto"]) {
     f.runner.send = async args => {
@@ -59,7 +58,7 @@ test("all former modes send only a private reference; a repeat never executes tw
   assert.deepEqual(await readdir(f.temp), []);
 });
 
-test("the registered and live vault must both match, and a cancelled or expired approval does not begin", { tags }, async t => {
+test("the registered and live vault must both match, and a cancelled or expired approval does not begin", { tags: ["host.cli-request", "host.unknown-outcome"] }, async t => {
   const f = await fixture(t);
   f.runner.vault = f.other;
   assert.equal((await f.run()).ok, false);
@@ -79,7 +78,7 @@ test("the registered and live vault must both match, and a cancelled or expired 
   assert.equal(f.asked.length, 0);
 });
 
-test("reject malformed, oversized and identity-bearing JSON before dispatch and never echo the input", { tags }, async t => {
+test("reject malformed, oversized and identity-bearing JSON before dispatch and never echo the input", { tags: ["host.cli-request", "host.unknown-outcome"] }, async t => {
   const f = await fixture(t);
   for (const invalid of ["null", "{not-json", Buffer.from([0xc3, 0x28]), " ".repeat(1_048_577), ...["by", "agent", "keyOwner", "press", "seal", "author", "plan"].map(name => JSON.stringify({ ...ask, [name]: "hidden" }))]) {
     await writeFile(f.input, invalid);
@@ -93,7 +92,7 @@ test("reject malformed, oversized and identity-bearing JSON before dispatch and 
   assert.equal((await f.run(["--input", f.input, "--input", f.input])).ok, false);
 });
 
-test("modified bytes, substituted files and a caller-selected destination cannot enter the host", { tags }, async t => {
+test("modified bytes, substituted files and a caller-selected destination cannot enter the host", { tags: ["host.cli-request", "host.unknown-outcome"] }, async t => {
   const f = await fixture(t);
   for (const kind of ["changed", "link", "output", "traversal"]) {
     f.runner.send = async args => {
@@ -118,7 +117,7 @@ test("modified bytes, substituted files and a caller-selected destination cannot
   assert.deepEqual(f.asked, []);
 });
 
-test("a timeout leaves a ticket for a late reply, never a second attempt, and a query never starts the call", { tags }, async t => {
+test("a timeout leaves a ticket for a late reply, never a second attempt, and a query never starts the call", { tags: ["host.cli-request", "host.unknown-outcome"] }, async t => {
   const f = await fixture(t);
   const start = Promise.withResolvers<void>(), finish = Promise.withResolvers<CommandReply>();
   let late: Promise<string> | undefined;
@@ -146,7 +145,7 @@ test("a timeout leaves a ticket for a late reply, never a second attempt, and a 
   assert.equal(f.asked.length, 1);
 });
 
-test("a refusal retains its structured reason, and a transport error cannot disclose the request", { tags }, async t => {
+test("a refusal retains its structured reason, and a transport error cannot disclose the request", { tags: ["host.cli-request", "host.unknown-outcome"] }, async t => {
   const f = await fixture(t);
   const reply = { ok: false, code: "not-allowed", error: "Not the owner", detail: { why: "not-owner" } } as const;
   f.host.take = async () => reply;
