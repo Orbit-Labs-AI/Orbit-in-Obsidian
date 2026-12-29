@@ -210,6 +210,19 @@ test("removal across mutually paired devices: immediate here, synced elsewhere, 
   await assert.rejects(yes(pad, phone), refused("look-again"));
   assert.equal(pad.identity.byline({ by: { person: phone.person }, device: phone.host.id }).you, true);
   assert.equal(pad.identity.author({ by: { person: phone.person }, device: phone.host.id }), pad.person);
+
+  const phoneWrote = { by: { person: phone.person }, device: phone.host.id };
+  assert.deepEqual(
+    [
+      mac.identity.author(phoneWrote),
+      mac.identity.who(phone.person, { device: phone.host.id }),
+      mac.identity.who(mac.person, { device: phone.host.id }),
+      mac.identity.who(phone.person, { device: mac.host.id }),
+    ],
+    [null, null, null, null],
+    "a device removed here writes no more, whoever asks",
+  );
+  assert.equal(mac.identity.byline(phoneWrote).you, true, "what it wrote keeps its byline");
 });
 
 test("verdict 1 #2 and verdict 2 #3: restored backup keeps own removals in next card, handles late own card, pauses remote answers until confirmed, and resists CLI undo", { tags: ["identity.remove-device", "identity.trust", "identity.agents"] }, async t => {
@@ -530,7 +543,7 @@ test("two people (ag-reach / team.md first part): each says yes once, owner's ru
 
   await mac.press(removeDevice, { key: bob.host.key! });
   assert.equal(await mayStart(mac, asked, rule), "gone");
-  assert.equal(mac.identity.author({ by: { person: bob.person }, device: bob.host.id }), bob.person);
+  assert.equal(mac.identity.author({ by: { person: bob.person }, device: bob.host.id }), null, "a device removed here writes no more");
 });
 
 test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevices", { tags: ["identity.devices"] }, async t => {
