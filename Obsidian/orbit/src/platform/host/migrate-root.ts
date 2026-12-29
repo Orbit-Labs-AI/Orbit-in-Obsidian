@@ -133,7 +133,7 @@ export function rootMigration(access: Access) {
     });
     if (unreadable.length) tell({
       en: `Orbit could not verify any records in ${legacyOrbitFolder}${unreadable[0]}. The file is unchanged. Restore a readable copy and reload Orbit to retry.`,
-      zh: `Orbit 无法核实 ${legacyOrbitFolder}${unreadable[0]} 中的记录。原文件未改动，请恢复可读取的副本后重新加载 Orbit 重试。`,
+      zh: `Orbit 无法核实 ${legacyOrbitFolder}${unreadable[0]} 中的记录。原文件未修改，请恢复可读取的副本后重新加载 Orbit 重试。`,
     });
     if (deferred) tell({
       en: `Private files remain in ${legacyPrivateFolder}. Check that Git and shared sync exclude both private folders, then reload Orbit on a computer to retry.`,

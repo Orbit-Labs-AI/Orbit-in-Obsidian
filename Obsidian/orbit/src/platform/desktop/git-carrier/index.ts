@@ -505,12 +505,12 @@ export class GitCarrier implements Carrier, Transport {
       });
     }
     if (exchange?.apart && exchange.pendingIncoming) return at("settled", {
-      zh: "有收到的修改尚待处理，本地分支还没跟上远端。丢弃修改前请先核对，以免撤销他人的工作",
-      en: "The local branch is behind because incoming changes are pending. Review before discarding changes to avoid undoing someone else’s work",
+      zh: "有收到的修改尚待处理，本地分支尚未跟上远端。丢弃修改前请先核对，以免撤销他人的工作。",
+      en: "The local branch is behind because incoming changes are pending. Check before discarding changes to avoid undoing someone else’s work.",
     });
     if (exchange?.apart && !ownCommits) return at("settled", {
-      zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
-      en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
+      zh: "本地分支有独立提交或暂存修改，尚未跟进远端。请先核对再丢弃修改。",
+      en: "The local branch has separate commits or staged edits and did not follow the server. Check before discarding changes.",
     });
     const held = [...this.held()], first = held[0];
     if (!first) return at("settled", null);
