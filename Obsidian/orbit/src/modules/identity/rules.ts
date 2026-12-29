@@ -612,6 +612,8 @@ export function rows(
       whose: row?.whose ?? null,
       stoppedBy,
       knowsMe: !isSelf && !!card?.knows.includes(me.key),
+      removedMe: !isSelf && !!row?.said.includes(me.key),
+      former: !isSelf && card?.person === me.person,
       elsewhere: isSelf ? [] : elsewhereFor(list, me, source, cards),
       lastSeen: seenAt?.(source) ?? null,
     };

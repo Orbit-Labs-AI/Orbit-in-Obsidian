@@ -129,6 +129,8 @@ export const deviceRow = shape({
   whose: orNull(person),
   stoppedBy: list(keyText, 100),
   knowsMe: flag(),
+  removedMe: flag(),
+  former: flag(),
   elsewhere: list(elsewhereEntry, 100),
   lastSeen: orNull(text(40)),
 });

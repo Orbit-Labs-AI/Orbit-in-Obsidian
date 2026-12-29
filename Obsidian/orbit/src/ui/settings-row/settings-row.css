@@ -193,24 +193,51 @@
   }
 
   .orbit-setting-item {
+    --orbit-setting-item-line: 36px;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 0 12px;
-    align-items: center;
-    min-block-size: 36px;
     padding: 4px 0;
+    border-radius: var(--orbit-round);
   }
 
   .orbit-setting-item-icon {
+    display: flex;
+    align-items: center;
+    block-size: var(--orbit-setting-item-line);
     color: var(--orbit-soft);
   }
 
+  .orbit-setting-item-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+    min-inline-size: 0;
+    min-block-size: var(--orbit-setting-item-line);
+  }
+
+  .orbit-setting-item-body:first-child {
+    grid-column: 1 / -1;
+  }
+
   .orbit-setting-item-main {
+    flex: 1 1 10em;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 10px;
     min-inline-size: 0;
+  }
+
+  .orbit-setting-item-note {
+    flex: 0 0 100%;
+    max-inline-size: 44em;
+    padding-block-end: 4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
   }
 
   .orbit-setting-item-beside[data-waits] {
@@ -255,7 +282,7 @@
     }
 
     .orbit-setting-item {
-      min-block-size: 44px;
+      --orbit-setting-item-line: 44px;
     }
   }
 }
