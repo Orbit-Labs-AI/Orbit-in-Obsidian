@@ -1,13 +1,12 @@
 @layer orbit.parts {
   .orbit-diff {
-    container: orbit-diff / inline-size;
     overflow-anchor: none;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
 
   .orbit-diff-head,
-  .orbit-diff-row {
+  .orbit-diff[data-split] .orbit-diff-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 1em;
@@ -69,9 +68,7 @@
 
   .orbit-diff-fold:hover { background: var(--orbit-near); }
 
-  @container orbit-diff (inline-size < 680px) {
-    .orbit-diff-row { display: block; }
-    .orbit-diff-row:not([data-changed]) .orbit-diff-line[data-side="after"] { display: none; }
-    .orbit-diff-line { grid-template-columns: 4em minmax(0, 1fr); }
-  }
+  .orbit-diff:not([data-split]) .orbit-diff-line { grid-template-columns: 4em minmax(0, 1fr); }
+  .orbit-diff[data-split][data-select-side="before"] .orbit-diff-line[data-side="after"],
+  .orbit-diff[data-split][data-select-side="after"] .orbit-diff-line[data-side="before"] { user-select: none; }
 }

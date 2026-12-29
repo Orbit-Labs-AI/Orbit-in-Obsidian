@@ -83,6 +83,10 @@ test("generated whole notes, edits and partial decisions keep every unchosen byt
       }
     }
     assert.equal(applyDecisions(before, after, decisions), expected);
+    const changed = line() + after + line();
+    const live = computeDiff(before, changed);
+    const retained = decisions.filter(({ passage }) => live.hunks.some(h => JSON.stringify(h.passage) === JSON.stringify(passage)));
+    assert.equal(applyDecisions(before, changed, decisions), applyDecisions(before, changed, retained));
     assert.equal(applyDecisions(before, after, []), before);
     assert.equal(applyDecisions(before, after, hunks.map(({ passage }) => ({ passage, choice: "after" }))), after);
   }

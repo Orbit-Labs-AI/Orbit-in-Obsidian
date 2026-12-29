@@ -53,7 +53,8 @@ export const Diff = component({
 }, ui => {
   const before = derived(() => ui.props.value.before), after = derived(() => ui.props.value.after);
   const diff = derived(() => computeDiff(before.value, after.value));
-  const open = state(new Set<string>());
+  const open = state(new Set<string>()), split = state(false), selecting = state<keyof Names | null>(null);
+  let watching = false;
   const rows = derived(() => rowsOf(diff.value, open.value));
   const view = long(ui, derived(() => rows.value.map(row => row.key)), { guess: state(28) });
   const local = state<readonly Answer[]>([]), reopened = state(false);
@@ -69,6 +70,10 @@ export const Diff = component({
     return { found, stale };
   });
   ui.drawn(() => {
+    if (!watching && view.body.current) {
+      watching = true;
+      ui.life.size(view.body.current, ({ width }) => { split.value = width >= 680; });
+    }
     view.settle();
     if (!replies.peek().stale) return;
     const kept = local.peek().filter(answer => diff.peek().current(answer.passage));
@@ -93,6 +98,7 @@ export const Diff = component({
       answer = { passage, reason };
     }
     if (ui.life.ended || !local.peek().includes(pending)) return;
+    if (!answer || "choice" in answer) reopened.value = false;
     local.value = local.peek().flatMap(item => item !== pending ? [item] : answer ? [answer] : []);
   }
 
@@ -105,7 +111,8 @@ export const Diff = component({
         label: fill(ui.words(choice === "before" ? "keep" : "take"), { version: names[choice] }),
         blocked, onPress: () => choose(passage, choice),
       });
-      return el("div", ui.at("hunk"),
+      if (!reply && !decide) return null;
+      return el("div", { ...ui.at("hunk"), key: passage },
         decide && button("before"), decide && button("after"),
         reply && "reason" in reply && el("span", { ...ui.at("refused"), role: "alert" }, reply.reason || ui.say("refused")),
         reply && "choice" in reply && el("span", { ...ui.at("chosen"), role: "status" },
@@ -115,7 +122,7 @@ export const Diff = component({
     const { from, to, above, below } = view.span.value;
     const label = (side: keyof Names, count: number) => el("span", ui.at("version", { side }),
       ui.say(names[side]), " ", side === "before" ? "−" : "+", count);
-    return el("section", { ...ui.at(), role: "region", "aria-labelledby": ui.id("heading") },
+    return el("section", { ...ui.at(undefined, { split: split.value, "select-side": selecting.value }), role: "region", "aria-labelledby": ui.id("heading") },
       el("span", { ...ui.at("heading"), id: ui.id("heading"), "data-unseen": "" }, ui.say("region")),
       identical ? el("p", ui.at("same"), ui.say("same")) : el("header", ui.at("head"), label("before", deletions), label("after", additions)),
       (stale || reopened.value) && !identical && el("p", { ...ui.at("reopened"), role: "status" }, ui.say("reopened")),
@@ -137,12 +144,12 @@ export const Diff = component({
           const left = display(beforeLines[a], afterLines[b]), right = display(afterLines[b], beforeLines[a]);
           const ranges = change && a >= 0 && b >= 0 && left.length + right.length < 4000 ? wordRanges(left, right) : { removed: [], added: [] };
           const line = (side: keyof Names, index: number, text: string, marks: readonly WordRange[]) => index < 0 ? null :
-            el("div", ui.at("line", { side }),
+            el("div", { ...ui.at("line", { side }), onPointerDown: () => { selecting.value = side; } },
               el("span", ui.at("no"), index + 1, " ", change ? side === "before" ? "−" : "+" : " "),
               el("span", ui.at("text"), marked(text, marks, ui.at("mark"))));
           return el("div", { ...ui.at("row", { changed: !!change }), ...identity },
             change && (decide || decided) && (a === change.a0 || b === change.b0) && actions(change.passage),
-            line("before", a, left, ranges.removed), line("after", b, right, ranges.added));
+            line("before", a, left, ranges.removed), (split.value || change) && line("after", b, right, ranges.added));
         }),
         el("div", { ...ui.at("space"), key: "below", ref: view.below, style: { blockSize: below + "px" } })));
   };
