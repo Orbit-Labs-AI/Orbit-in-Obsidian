@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
-import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { TASK } from "./bench.ts";
 import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
@@ -71,6 +71,40 @@ test("a deleted question or thread gives an answer no guessed destination, but k
     const sent = await desk.ask(via === "thread" ? thread : comment);
     const kept = desk.kept(sent);
     assert.deepEqual([desk.by(TEXT).length, kept?.text, kept?.to, (await desk.look(sent)).seen], [0, TEXT, null, null], via);
+    await desk.device.close();
+  }
+});
+
+test("a reply target deleted mid-answer or after Stop stays gone across restart, and can be used after restoration", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const whole of [false, true]) for (const stopped of [false, true]) {
+    const desk = await new Desk().open(), comment = await desk.question(), pause = Promise.withResolvers<void>();
+    const me = desk.orbit.me, thread = me.get(comments, comment)!.thread!;
+    desk.program.work = async handoff => {
+      const draft = desk.begin(handoff);
+      draft.say(TEXT);
+      await pause.promise;
+      return desk.end(draft);
+    };
+    const sent = await desk.ask(comment);
+    if (stopped) await desk.soon(desk.port().stop(sent.ask.request));
+    const revision = me.get(threads, thread)!.$.revision;
+    if (whole) await desk.soon(me.call(deleteThread, { thread }, { expect: revision }));
+    else await desk.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, revision] }));
+    pause.resolve();
+    await desk.pass();
+    assert.equal(desk.by(TEXT).length, 0);
+    if (!stopped) assert.equal(desk.kept(sent)?.why, "gone");
+    await desk.device.close();
+    await desk.open();
+    const view = await desk.look(sent);
+    assert.deepEqual([view.text, view.why, view.seen], [TEXT, "gone", null]);
+    const again = desk.orbit.me;
+    if (whole) await desk.soon(again.call(restoreThread, { thread }, { expect: again.get(threads, thread)!.$.revision }));
+    else await desk.soon(again.call(restoreComment, { comment }, { expect: desk.orbit.store.lookUp.deleted(comments, comment)!.$.revision }));
+    const restored = await desk.look(sent);
+    assert.ok(restored.seen);
+    await desk.place(sent, restored.seen);
+    assert.equal(desk.by(TEXT)[0]?.after, comment);
     await desk.device.close();
   }
 });

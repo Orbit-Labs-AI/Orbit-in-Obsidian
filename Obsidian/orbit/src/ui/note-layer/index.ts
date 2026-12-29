@@ -43,10 +43,10 @@ function pressed(pane: Pane, from: Text, to: Text): Edited[] | null {
 }
 
 /** What was changed in the first editor since then, first to last. What another editor of the note has handed on counts as it was typed there. null: that can't be told. */
-export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
+export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "doc" | "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
   const steps: Edited[][] = [];
   for (let at = pane ? lastEdit(pane) : null; at; at = at.before) {
-    if (at === mark) return steps.reverse().flat().map(({ changes, isExact, answers }) => ({ changes: changes!, isExact, answers }));
+    if (at === mark) return steps.reverse().flat().map(({ doc, changes, isExact, answers }) => ({ doc, changes: changes!, isExact, answers }));
     const { before, doc, isExact } = at;
     let keys: Edited[] | null = null;
     if (!isExact && before) for (const other of others) if ((keys = pressed(other, before.doc, doc))) break;
@@ -137,10 +137,11 @@ export function onNoteEditor(open: (pane: Pane) => void, close?: () => void): ()
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-const arrivals = ViewPlugin.define(view => {
-  for (const listener of [...listeners]) listener.open(view);
+export function noteEditorLife(pane: Pane) {
+  for (const listener of [...listeners]) listener.open(pane);
   return { destroy() { for (const listener of [...listeners]) listener.close?.(); } };
-});
+}
+const arrivals = ViewPlugin.define(noteEditorLife);
 
 /** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
 export const asOneStep = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>

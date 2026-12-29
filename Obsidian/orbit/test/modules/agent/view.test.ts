@@ -10,6 +10,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
 import { NOTE, NoteDesk } from "./note-desk.ts";
 
+const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
 const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
 const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
 
@@ -63,14 +64,44 @@ test("the line at a request says what became of the answer, apart from how the r
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
 });
 
-test("an unconfirmed answer can be read and copied, but no press can alter it", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
+for (const language of ["en", "zh"] as const) test(`the partial preview shows and writes the closing line; Copy preserves the model text (${language})`, { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), raw = "The fees:\n\n```js\nconst pay = ", preview = raw + "\n```";
+  desk.program.work = async handoff => { desk.begin(handoff).say(raw); return "cut"; };
+  const sent = await desk.askNote(), { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
+  (host.language as { value: string }).value = language;
+  let copied = "";
+  Object.defineProperty(win, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
+  const press = async (label: string) => {
+    const button = [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+    assert.ok(button, el.textContent!);
+    button.click();
+    await desk.pass();
+    flushFrames();
+  };
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.equal(el.querySelector(".orbit-agent-text")?.textContent, preview);
+    await press(language === "en" ? "Copy the answer" : "复制回答");
+    assert.equal(copied, raw);
+    await press(language === "en" ? "Insert partial answer below the paragraph" : "把未完成的回答插入段落下方");
+    assert.ok(desk.text.includes(preview));
+    await press(language === "en" ? "Undo the answer" : "撤销回答");
+    assert.ok(!desk.text.includes(raw));
+    assert.equal(errors.length, 0, String(errors[0]));
+  } finally { dispose(); }
+});
+
+test("the person reads the current note before confirming; copying never places the answer", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
   desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
   await desk.go();
   const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
   let copied = "";
   Object.defineProperty(win, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
-  const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
   try {
     await drawRequests(desk.answering, () => ({ host, fields }))({
       el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
@@ -80,12 +111,60 @@ test("an unconfirmed answer can be read and copied, but no press can alter it", 
     assert.ok(el.textContent?.includes(TEXT), el.textContent ?? "empty");
     assert.match(el.textContent!, /Check the original place/);
     const buttons = [...el.querySelectorAll("button")];
-    assert.deepEqual(buttons.map(button => button.textContent?.trim()), ["Copy the answer"]);
-    buttons[0]!.click();
+    assert.deepEqual(buttons.map(button => button.textContent?.trim()), ["Check the note", "Copy the answer"]);
+    buttons[1]!.click();
     await desk.pass();
     flushFrames();
     assert.equal(copied, TEXT);
+    Object.defineProperty(win, "navigator", { configurable: true, value: {} });
+    buttons[1]!.click();
+    await desk.pass();
+    flushFrames();
+    assert.match(el.textContent!, /copy it manually/);
     assert.equal(desk.became(sent)?.state, "writing");
+    buttons[0]!.click();
+    await desk.pass();
+    flushFrames();
+    assert.match(el.textContent!, /Nobody has paid yet/);
+    const confirm = [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === "It is there");
+    assert.ok(confirm);
+    confirm.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(desk.became(sent)?.state, "placed");
+    assert.equal(errors.length, 0, String(errors[0]));
+  } finally { dispose(); }
+});
+
+for (const busy of [true, false]) test(`a ${busy ? "temporary" : "permanent"} Undo refusal leaves the right action and one reason`, { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
+  const desk = await new NoteDesk().open(), sent = await desk.askNote();
+  await desk.go();
+  const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
+  const undo = () => [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === "Undo the answer");
+  const turn = desk.notes.turn.bind(desk.notes);
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.ok(undo());
+    if (busy) desk.notes.turn = async () => null;
+    else desk.notes.outside(NOTE, desk.text.replace(TEXT, "Someone else's text."));
+    const before = desk.text;
+    undo()!.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(desk.text, before);
+    assert.match(el.textContent!, busy ? /Try again\./ : /The note was not changed\./);
+    assert.equal(!!undo(), busy);
+    if (busy) {
+      desk.notes.turn = turn;
+      undo()!.click();
+      await desk.pass();
+      flushFrames();
+      assert.equal(desk.count(), 0);
+    }
     assert.equal(errors.length, 0, String(errors[0]));
   } finally { dispose(); }
 });
