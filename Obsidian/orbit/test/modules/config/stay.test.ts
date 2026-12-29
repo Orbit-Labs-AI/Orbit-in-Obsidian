@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
+import { contract, dialog, implement, offer, Orbit, switchModule, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
@@ -11,7 +11,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -122,12 +122,29 @@ test("the first page holds the settings that are marked for it, in their order, 
 });
 
 test("Features lists only modules with a reachable view, command, setting, or sign, never dialog-only or empty modules like Accounts", async () => {
-  const { rows } = await open("me", "solo");
-  const listed = rows("features");
+  const dialogOnly = contract({
+    id: "dialog-only",
+    name: { zh: "仅弹窗", en: "Dialog only" },
+    gives: [dialog({ id: "dialog-only.open", feature: "dialog-only.open", name: { zh: "弹窗", en: "Dialog" }, icon: "box", size: "small" })],
+  });
+  const emptyMod = contract({ id: "empty-mod", name: { zh: "空模块", en: "Empty module" } });
+  const extra: readonly Module[] = [
+    { of: dialogOnly, load: async () => ({ default: implement(dialogOnly, () => ({})) }) },
+    { of: emptyMod, load: async () => ({ default: implement(emptyMod, () => ({})) }) },
+  ];
+  const all = [...modules, ...teamModules, ...extra];
+  const world = new World(5), mac = new Device(world, all, "me");
+  let groups: readonly TabGroup[] = [];
+  const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; }, refresh() {}, settle() {}, close() {}, async open() {} };
+  let checkOrbit!: Orbit;
+  const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => checkOrbit.stay(checkOrbit.me, signal), pressed: () => checkOrbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
+  checkOrbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind: "solo", name: "" }, services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
+  checkOrbit.me.items(startsWithOrbit, () => {});
+  await world.finish(checkOrbit.still());
+  const listed = groups.flatMap(({ rows }) => rows).flatMap(row => row.id === "features" && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []);
   assert.equal(listed.includes("feature:auth"), false, "dialog-only Accounts must not be listed");
-  assert.equal(listed.includes("feature:calendar"), false, "empty Calendar module must not be listed");
-  assert.equal(listed.includes("feature:graph"), false, "empty Graph module must not be listed");
-  assert.equal(listed.includes("feature:metrics"), false, "empty Metrics module must not be listed");
+  assert.equal(listed.includes("feature:dialog-only"), false, "dialog-only module must not be listed");
+  assert.equal(listed.includes("feature:empty-mod"), false, "empty module must not be listed");
   assert.equal(listed.includes("feature:anchor"), false, "internal-only Anchor module must not be listed");
   assert.equal(listed.includes("feature:context"), false, "internal-only Context module must not be listed");
   for (const id of ["board", "inbox", "comment", "diagram", "task", "layout", "model", "alphaino", "obsidian-sync", "agent"]) {
