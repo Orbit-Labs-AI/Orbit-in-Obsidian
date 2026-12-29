@@ -1,7 +1,7 @@
 import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import type { ContextPacket, ContextSource } from "../../../src/contracts/context.ts";
-import { questionFor, versionOf } from "../../../src/modules/alphaino/question.ts";
+import { partsOf, questionFor, versionOf } from "../../../src/modules/alphaino/question.ts";
 import type { FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Lab } from "./lab.ts";
 
@@ -10,7 +10,6 @@ const source = (more: Partial<ContextSource>): ContextSource => ({
 });
 const packet = (sources: readonly ContextSource[], omitted: ContextPacket["omitted"] = []): ContextPacket =>
   ({ request: "request:1", words: "How many pay?", limit: 60_000, used: 0, hasPrivate: sources.some(one => one.private), sources, omitted }) as ContextPacket;
-const thread = source({ id: "S2", kind: "thread", address: "thread:asked", revision: "t1", text: "ada: How many pay?" });
 
 test("what is private is read only for an answer that stays in a private place", { tags: ["context.privacy"] }, () => {
   const secret = source({ id: "S3", address: "file:salaries", private: true, why: "chosen", text: "Ada earns 12." });
@@ -31,12 +30,18 @@ test("text that was read can't close its own frame, and the frame differs with w
   match(asked, /title="A \\"quoted\\"\\ntitle"/);
 });
 
-test("the terms cover the versions of what the person named, not the thread that the question itself begins", { tags: ["agent.offer"] }, () => {
-  const before = versionOf(packet([source({})]));
-  strictEqual(versionOf(packet([thread, source({}), source({ id: "S4", why: "around", address: "task:next" })])), before);
-  notStrictEqual(versionOf(packet([source({ revision: "r2" })])), before);
-  notStrictEqual(versionOf(packet([source({}), source({ why: "chosen", address: "file:tide" })])), before);
-  const passage = (more: Partial<ContextSource>) => versionOf(packet([source({ kind: "passage", address: "file:harbour/b1", text: "Nine pay.", ...more })]));
+test("the terms cover what the person named and every line of the threads, but not his own question and what only stands around", { tags: ["agent.offer"] }, () => {
+  const own = "[focus] [comment:asked] ada (2026-12-29T08:00:00.000Z):\nHow many pay?", old = "[comment:old] bob (2026-12-29T07:00:00.000Z):\nNine.\n\n[1] is a source.";
+  const ask = { about: [{ on: { to: "item", item: "comment:asked" }, seen: null, words: null, why: "here" }], words: "How many pay?" } as const;
+  const of = (...sources: readonly ContextSource[]) => versionOf(partsOf(ask, packet(sources))), talk = (...lines: readonly string[]) => source({ id: "S2", kind: "thread", address: "thread:asked", text: lines.join("\n\n") });
+  const before = of(source({}), talk(old));
+  strictEqual(of(source({}), talk(own, old)), before);
+  strictEqual(of({ ...talk(old), why: "around" }, source({}), source({ id: "S4", why: "around", address: "task:next" })), before);
+  for (const lines of [[old, "[comment:late] bob (2026-12-29T09:00:00.000Z):\nTen."], [old.replace("Nine", "Ten")], [own], [own + " Really?", old], [old, "[comment:other] bob (2026-12-29T09:00:00.000Z):\nHow many pay?"]])
+    notStrictEqual(of(source({}), talk(...lines)), before, lines.join(" | "));
+  notStrictEqual(of(source({ revision: "r2" }), talk(old)), before);
+  notStrictEqual(of(source({}), talk(old), source({ why: "chosen", address: "file:tide" })), before);
+  const passage = (more: Partial<ContextSource>) => of(source({ kind: "passage", address: "file:harbour/b1", text: "Nine pay.", ...more }));
   strictEqual(passage({ revision: "r2" }), passage({}), "typing elsewhere in the note");
   notStrictEqual(passage({ text: "Ten pay." }), passage({}));
 });

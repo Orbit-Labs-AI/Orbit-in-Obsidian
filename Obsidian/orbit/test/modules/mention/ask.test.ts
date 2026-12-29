@@ -25,6 +25,7 @@ class Device implements Around, Kept {
   who: string | null = me;
   offers = new Map<string, Partial<Offer>>();
   cannot = new Map<string, CannotAsk>();
+  says: { readonly zh: string; readonly en: string } | undefined;
   refuses = new Map<string, "plan-changed" | CannotAsk>();
   hidden = new Set<string>();
   passage: string | null = here.words;
@@ -50,7 +51,7 @@ class Device implements Around, Kept {
   me() { return this.who; }
   async offer({ ask }: NewRequest) {
     const cannot = this.cannot.get(ask.to.person);
-    if (cannot) return { cannot };
+    if (cannot) return { cannot, ...(this.says && { says: this.says }) };
     const seal = `seal-${++this.seals}`, offer = this.#offer(ask);
     this.read.set(seal, JSON.stringify([ask, offer]));
     return { offer, seal };
@@ -396,6 +397,8 @@ test("one agent that refuses or can't be asked any more doesn't hold back the ot
   const { asked, open } = done(await askNow(device, asking));
   assert.deepEqual([asked.length, open.map(({ ask, why }) => [ask.to.person, why]), device.requests.size, device.disk.size], [1, [["gh-bob", "off"]], 2, 1]);
   assert.deepEqual(await askNow(device, asking), { stopped: "off", to: asks(says())[0]!.to });
+  device.says = { zh: "没有密钥", en: "There is no key" };
+  assert.deepEqual(await askNow(device, asking), { stopped: "off", to: asks(says())[0]!.to, says: device.says });
 });
 
 test("when nobody can say what came of a request, it stays, the others are asked, and the error is handed on", async () => {

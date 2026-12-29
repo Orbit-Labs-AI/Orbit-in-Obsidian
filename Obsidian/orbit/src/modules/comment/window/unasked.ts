@@ -27,8 +27,8 @@ export function unaskedIn(stay: Stay, life: Life, asker: Live<Asker | null>, pre
     const from = asker.peek();
     if (!from) return;
     try {
-      const out = await work(from), why = !out ? null : "stopped" in out ? out.stopped === "sent" ? null : out.stopped : out.open[0]?.why;
-      tell(key, why ? whyNot(why) : null);
+      const out = await work(from), left = out && "open" in out ? out.open[0] : undefined;
+      tell(key, left ? whyNot(left.why, left) : out && "stopped" in out && out.stopped !== "sent" ? whyNot(out.stopped, out) : null);
     } catch (error) { tell(key, reasonOf(error)); }
   };
   return {

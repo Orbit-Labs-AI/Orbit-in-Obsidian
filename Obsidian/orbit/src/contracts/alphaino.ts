@@ -18,7 +18,7 @@ export const sendQuestion = operation({
   refuses: { over: refusals.over },
 });
 
-export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN } });
+export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });
 
 export const alphainoModule = contract({
   id: "alphaino",

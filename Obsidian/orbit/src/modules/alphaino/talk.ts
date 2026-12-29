@@ -23,7 +23,7 @@ export interface Talk {
   readonly ended: Promise<Ended>;
   readonly closed: Promise<void>;
   reply(message: WorkerStreamReply): void;
-  stop(): void;
+  stop(why?: Why): void;
 }
 
 function endOf(event: Extract<WorkerEvent, { kind: "settled" }>, isWhole: boolean): Ended {
@@ -87,11 +87,11 @@ export function talk(channel: WorkerChannel, { open, call, take, say }: Errand):
   return {
     begun: Promise.race([begun.promise, ended.promise]), ended: ended.promise, closed: listen(),
     reply: post,
-    stop() {
+    stop(why = "interrupted") {
       if (state !== "opening" && state !== "asked") return;
       post(state === "asked" ? { kind: "cancel", callId } : CLOSE);
       state = "ending";
-      ended.resolve({ why: "interrupted" });
+      ended.resolve({ why });
     },
   };
 }

@@ -24,8 +24,8 @@ function vaultOf(notes: MemoryPages): Files {
     write: async () => false, move: async () => false, trash: async () => {},
   };
 }
-const packetPart = (packet: () => ContextPacket): Module => {
-  const of = contract({ id: "standinpacket", points: [packer], gives: [give(packer, { id: "standinpacket.packet", feature: "context.pack", data: {} })] });
+export const packetPart = (packet: () => ContextPacket, points: readonly [typeof packer] | readonly [] = []): Module => {
+  const of = contract({ id: "standinpacket", points, gives: [give(packer, { id: "standinpacket.packet", feature: "context.pack", data: {} })] });
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { "standinpacket.packet": { pack: async () => packet() } } })) }) };
 };
 
@@ -55,7 +55,7 @@ export class Lab extends Bench {
     super({ programs: 0, more: [
       { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
-      packet ? packetPart(packet) : { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
+      packet ? packetPart(packet, [packer]) : { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
       doorPart(door, [modelDoor]), ...more,
     ] });
     this.door = door;

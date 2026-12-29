@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUILT_IN } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
@@ -79,14 +79,14 @@ test("Send with an agent that was picked writes the comment and asks once; about
   assert.deepEqual([bench.said().length, bench.program.runs.length], [1, 1]);
 });
 
-test("a reply on a task asks about the task too, so that its page finds the request", { tags: ["mention.ask"] }, async () => {
+test("a reply on a task asks about its thread and the task too, so that what is read is known before the reply stands there", { tags: ["mention.ask"] }, async () => {
   const bench = await new Window().open(), task = "task:labels" as Key;
   await bench.soon(startOn(bench.orbit.me, task, thread => { bench.thread = thread; }, bench.asks).send("Which first?", { key: "t", picks: [], lapsed: [], base: undefined, action: "send", question: "none" }));
   assert.equal(bench.program.runs.length, 0);
   assert.equal(bench.orbit.me.get(threads, bench.thread!)?.on, task);
   const sent = await bench.soon(replyIn(bench.orbit.me, bench.thread!, bench.asks).send("请@AlphainO 看一下", { key: "r", picks: [await bench.pick("@AlphainO", 1)], lapsed: [], base: undefined, action: "send", question: "none" }));
   assert.ok("done" in sent);
-  assert.deepEqual(bench.program.runs[0]!.ask.about.map(({ on }) => on), [{ to: "item", item: commentOf("r") }, { to: "item", item: task }]);
+  assert.deepEqual(bench.program.runs[0]!.ask.about.map(({ on }) => on), [{ to: "item", item: commentOf("r") }, { to: "item", item: bench.thread }, { to: "item", item: task }]);
 });
 
 test("a pasted name, an old form and a name that was taken out of the request ask nobody", { tags: ["mention.names", "mention.recipients"] }, async () => {
@@ -107,6 +107,13 @@ test("a picked name that fell into code or was lost stops the Send in words, bef
   const bench = await new Window().open(), text = "`@AlphainO` how many?", inCode = await bench.pick("@AlphainO", 1);
   assert.match(failed(await bench.write(text, [inCode])), /@AlphainO 不会收到请求/);
   assert.match(failed(await bench.write("How many?", [], "k2", [{ ...inCode, from: 0, to: 0 }])), /@AlphainO 不会收到请求/);
+  assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
+});
+
+test("why the agent can't work is said in the words of whoever refused, and nothing is written", { tags: ["mention.ask", "model.why-not"] }, async () => {
+  const bench = await new Window().open(), says = { zh: "还没有选择模型。", en: "No model has been chosen yet." };
+  bench.program.terms = async () => { throw cannot("unavailable", says); };
+  assert.equal(failed(await bench.write("@AlphainO How many?", [await bench.pick("@AlphainO")])), says.zh);
   assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
 });
 

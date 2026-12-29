@@ -54,7 +54,7 @@ export class StandInDoor implements ModelDoor {
     return answer;
   };
 }
-export const doorPart = (door: ModelDoor, points: readonly [typeof modelDoor] | readonly [] = []): Module => {
-  const of = contract({ id: "standindoor", points, gives: [give(modelDoor, { id: "standindoor.door", feature: "model.disclosure", data: {} })] });
-  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "standindoor.door": door } })) }) };
+export const doorPart = (door: ModelDoor, points: readonly [typeof modelDoor] | readonly [] = [], id = "standindoor"): Module => {
+  const of = contract({ id, points, gives: [give(modelDoor, { id: `${id}.door`, feature: "model.disclosure", data: {} })] });
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { [`${id}.door`]: door } }) as never) }) };
 };
