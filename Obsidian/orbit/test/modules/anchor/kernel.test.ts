@@ -2058,3 +2058,37 @@ test("anchor.get-passage returns a mixed batch of dated and undated migrated pas
     await h.close();
   }
 });
+
+test("agent moves an anchor without asking, person Undo restores the previous passage, and private or cross-note moves are refused", { tags: ["anchor.choose-again"] }, async () => {
+  const { ann, file, other, close } = await startPair();
+  try {
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const otherSince = ann.anchors.versionOf(OTHER_TEXT);
+    const spanOfWords = (words: string) => {
+      const from = INITIAL_TEXT.indexOf(words);
+      return { from, to: from + words.length };
+    };
+    const read1 = await ann.anchors.read(file, since, spanOfWords("40 crowns"));
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    const agent = ann.as({ person: "gh-ann", agent: { id: "alphaino" } });
+
+    const moved = await agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } });
+    assert.equal(ann.get(anchor)!.chosen?.words, "northern gate");
+    assert.ok(moved.act);
+
+    await ann.call(undo, { act: moved.act! }, { press: ann.orbit.press() });
+    assert.equal(ann.get(anchor)!.chosen, null);
+
+    await agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("pump team") } });
+    assert.equal(ann.get(anchor)!.chosen?.words, "pump team");
+    await agent(moveAnchor, { anchor });
+    assert.equal(ann.get(anchor)!.chosen, null);
+
+    await assert.rejects(
+      agent(moveAnchor, { anchor, to: { at: other, since: otherSince, span: { from: 0, to: 6 } } }),
+      refused("other-note"),
+    );
+  } finally {
+    await close();
+  }
+});

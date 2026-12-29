@@ -133,7 +133,6 @@ export const goes = [
   { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
   { kind: "confirm", id: "src/modules/detail/view.ts#PageView.destroying", zone: "work", instead: "Delete to trash at once with a quiet Toast naming subtasks and Undo." },
 
-  { kind: "operation", id: "anchor.move", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "auth.finish-removal", gate: "asks", zone: "talk", instead: "Change to agent may; cleanup after key is already gone." },
   { kind: "operation", id: "comment.delete", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; words stay in the log." },
   { kind: "operation", id: "comment.delete-thread", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; words stay in the log." },
