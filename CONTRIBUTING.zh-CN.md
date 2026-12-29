@@ -82,7 +82,7 @@ npm test
 | 你改动的 | 要更新的 |
 | --- | --- |
 | 人看到的或能做的 | [`docs/guide/pages.json`](docs/guide/pages.json) 为该功能写明的小节，中英文同时更新 |
-| 名称、设置、操作或拒绝理由 | 它的声明（`Obsidian/orbit/src/contracts/<module>.ts`），不手工改页面；用 `npm run docs` 更新生成页面 |
+| 名称、设置、操作或拒绝理由 | 它的声明（`Obsidian/orbit/src/contracts/<module>.ts`），不手工改页面；打包时用 `npm run docs:reference` 更新参考文档，再用 `npm run docs:reference -- --check` 核对 |
 | 模块怎样构建，或者它的边界 | 该模块的 README（`Obsidian/orbit/src/modules/<module>/README.md` 和 `README.zh-CN.md`） |
 
 十插件团队协作版（`orbit-collab`），在这些插件移出仓库前适用：

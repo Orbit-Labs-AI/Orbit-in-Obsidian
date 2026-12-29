@@ -467,6 +467,9 @@ describe("reference generator and stale/name checks", () => {
       const ui90Faults = await checkDeclaredNames(dir);
       assert.ok(ui90Faults.some(f => f.message.includes("config.list")), JSON.stringify(ui90Faults));
       assert.ok(ui90Faults.some(f => f.message.includes("config.explain")), JSON.stringify(ui90Faults));
+      const normal = await runDocsCheck(dir, { checkGit: false });
+      assert.ok(normal.faults.some(f => f.message.includes("config.list")));
+      assert.ok(normal.faults.some(f => f.message.includes("config.explain")));
       const fullStale = await checkReferenceStale(dir);
       assert.ok(fullStale.some(f => f.message.includes("config.list")));
 
@@ -483,7 +486,26 @@ describe("reference generator and stale/name checks", () => {
     }
   });
 
-  it("matches committed docs/reference on the repository checkout with zero faults", async () => {
+  it("checks declared names on every landing and stale reference pages only for release", async () => {
+    const dir = createFixtureRepo();
+    try {
+      await syncReference(dir);
+      unlinkSync(join(dir, "docs/reference/demo.md"));
+      const guide = join(dir, "docs/guide/demo.md");
+      writeFileSync(guide, readFileSync(guide, "utf8").replace("demo.run", "demo.ghost-op"));
+
+      const normal = await runDocsCheck(dir, { checkGit: false });
+      assert.ok(normal.faults.some(f => f.file === "docs/guide/demo.md" && f.message.includes("demo.ghost-op")));
+      assert.ok(!normal.faults.some(f => f.file.startsWith("docs/reference/")));
+      const release = await runDocsCheck(dir, { checkGit: false, release: true });
+      assert.ok(release.faults.some(f => f.file === "docs/reference/demo.md"));
+      assert.ok(release.faults.some(f => f.message.includes("demo.ghost-op")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("generates paired, well-formed repository pages and validates the declared names", async () => {
     const gen = await generateReference(repoRoot);
     const fileList = [...gen.files.keys()].sort();
     assert.ok(fileList.includes("docs/reference/README.md"));
@@ -502,7 +524,6 @@ describe("reference generator and stale/name checks", () => {
         else assert.equal(cols, expectedCols, `table column mismatch at ${file}:${idx + 1}`);
       }
     }
-    assert.deepEqual(await checkReferenceStale(repoRoot), []);
     const res = await runDocsCheck(repoRoot, { checkGit: false });
     assert.deepEqual(res.faults, []);
   });

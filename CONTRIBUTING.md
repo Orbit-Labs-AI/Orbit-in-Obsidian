@@ -82,7 +82,7 @@ For the unified plugin (`Obsidian/orbit/`):
 | You change | Update |
 | --- | --- |
 | What people see or do | The section that [`docs/guide/pages.json`](docs/guide/pages.json) names for the feature, in both languages |
-| A name, setting, operation or refusal | Its declaration (`Obsidian/orbit/src/contracts/<module>.ts`) and nothing by hand; `npm run docs` updates generated pages |
+| A name, setting, operation or refusal | Its declaration (`Obsidian/orbit/src/contracts/<module>.ts`) and nothing by hand; the package build refreshes the reference with `npm run docs:reference` and verifies it with `npm run docs:reference -- --check` |
 | How a module is built or its boundaries | The README of the module (`Obsidian/orbit/src/modules/<module>/README.md` and `README.zh-CN.md`) |
 
 For the ten plugins of the Team edition (`orbit-collab`), until those plugins are removed:
