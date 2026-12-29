@@ -10,7 +10,8 @@ export type Folding = { readonly folds: Live<Folds>; set(id: string, open: boole
 
 /** What a person has opened and collapsed in this place; List, Table and Columns of the same place share it. */
 export function folding(host: Host, place: string): Folding {
-  const key = `rows:${place}`, found = host.keep.read(key), folds = state<Folds>(new Map(isChoices(found) ? found : []));
+  const ephemeral = place === "" || place.startsWith("visit:");
+  const key = `rows:${place}`, found = ephemeral ? null : host.keep.read(key), folds = state<Folds>(new Map(isChoices(found) ? found : []));
   return {
     folds,
     set(id, open) {
@@ -18,7 +19,7 @@ export function folding(host: Host, place: string): Folding {
       next.delete(id);
       next.set(id, open);
       folds.value = next;
-      host.keep.write(key, [...next].slice(-MOST));
+      if (!ephemeral) host.keep.write(key, [...next].slice(-MOST));
     },
   };
 }

@@ -1,4 +1,4 @@
-{"old":"discuss/board.shared-activity","to":"ui.shared-tab"}
+{"old":"discuss/board.shared-activity","to":"ui.places"}
 {"old":"discuss/ui.comment-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}
 {"old":"discuss/ui.comment-safe-markdown","to":"ui.safe-markdown"}
 {"old":"discuss/ui.notify-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}
@@ -17,5 +17,5 @@
 {"old":"work/board.late-refusal","to":"ui.late-refusal","why":"Shared operation-refusal guarantee across all modules."}
 {"old":"work/board.move-window","to":"ui.move-window","why":"Shared view-host guarantee across all modules."}
 {"old":"work/board.render-guard","to":"ui.render-guard","why":"Shared UI component error-boundary guarantee across all modules."}
-{"old":"work/board.shared-tab","to":"ui.shared-tab"}
+{"old":"work/board.shared-tab","to":"ui.places"}
 {"old":"work/ui.projects-language","to":"ui.language","why":"Consolidates all modules onto one personal/device language setting (Auto / 简体中文 / English) and drops the three legacy duplicate dropdowns."}

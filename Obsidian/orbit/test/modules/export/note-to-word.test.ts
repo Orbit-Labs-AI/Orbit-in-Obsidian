@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ExportModule, type ExportRunOutput } from "../../../src/modules/export/index.ts";
+import type { ExportRunOutput } from "../../../src/modules/export/run.ts";
 import { fromNote, type NoteExportWays } from "../../../src/modules/export/note.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import type { Still, StillRun, StillText } from "../../../src/shared/still.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
-import { createMockWordAdapter, tinyPng } from "./helpers/word-host.ts";
+import { tinyPng, type createMockWordAdapter } from "./helpers/word-host.ts";
 import { collectText, validateDocxPackage, walkXml, type XmlNode } from "./word/ooxml-validator.ts";
 
 async function still(md: string, ways: NoteExportWays = {}) {
@@ -64,16 +64,14 @@ async function exportFiles(
   picked: readonly string[],
   options: { config?: Record<string, unknown>; word?: Parameters<typeof createMockWordAdapter>[0] } = {},
 ): Promise<Exported> {
-  const world = await createMockPdfWorld({ files, ...(options.config ? { vaultConfig: options.config } : {}) });
-  const word = createMockWordAdapter(options.word);
-  const module = new ExportModule(world.adapter, word.adapter);
+  const world = await createMockPdfWorld({ files, ...(options.word ? { word: options.word } : {}), ...(options.config ? { vaultConfig: options.config } : {}) });
+  const { exports: module, word } = world;
   try {
     const result = await module.run({ files: picked, format: "docx", title: "Whole", destination: "/out/whole.docx" });
     const checked = validateDocxPackage(word.written.get("/out/whole.docx")!);
     assert.deepEqual(checked.errors, []);
     return { ...result, parts: checked.parts, xml: checked.xml, text: collectText(checked.xml.get("word/document.xml")!) };
   } finally {
-    module.stop();
     world.dispose();
   }
 }

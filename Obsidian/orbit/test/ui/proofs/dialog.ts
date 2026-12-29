@@ -170,7 +170,7 @@ export const dialog: readonly Proof[] = [
   { name: "a dialog is moved and stretched by pointer and by keys, Escape takes a drag back, and it comes back where it was", async run({ screen }) {
     await screen.run(view);
     await openIt(screen);
-    const start = await screen.run(frame), head = { x: start[0] + 120, y: start[1] + 20 };
+    const start = await screen.run(frame), head = { x: start[0] + 120, y: start[1] + 8 };
     await screen.drag(head, { x: head.x + 90, y: head.y + 60 });
     assert.deepEqual((await screen.run(frame)).map((value, index) => value - start[index]!), [90, 60, 0, 0]);
     await screen.drag({ x: head.x + 90, y: head.y + 60 }, { x: head.x - 100, y: head.y }, { drop: false });
@@ -306,46 +306,35 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
   } })),
-  { name: "a long thread inside a mounted root scrolls its own stream while keeping actions and composer in view at each size", async run({ screen }) {
+  { name: "a long thread inside a mounted root shares the dialog scroll and keeps Reply in reach at each size", async run({ screen }) {
     const check = async (label: string) => {
-      const state = await screen.run(() => {
-        const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
-        const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body")!;
-        const inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
-        const actions = dialog.querySelector<HTMLElement>(".orbit-action-row")!;
-        const stream = dialog.querySelector<HTMLElement>(".orbit-thread-stream")!;
-        const foot = dialog.querySelector<HTMLElement>(".orbit-thread-foot")!;
-        const dr = dialog.getBoundingClientRect(), ar = actions.getBoundingClientRect(), fr = foot.getBoundingClientRect();
-        return {
-          streamScrollable: stream.scrollHeight > stream.clientHeight + 20,
-          bodyScrollable: body.scrollHeight > body.clientHeight + 2,
-          insideScrollable: inside.scrollHeight > inside.clientHeight + 2,
-          actionsInView: ar.top >= dr.top - 1 && ar.bottom <= dr.bottom + 1 && ar.top >= 0 && ar.bottom <= innerHeight,
-          footInView: fr.top >= dr.top - 1 && fr.bottom <= dr.bottom + 1 && fr.top >= 0 && fr.bottom <= innerHeight,
-          streamH: Math.round(stream.clientHeight),
-          streamScrollH: Math.round(stream.scrollHeight),
-          bodyH: Math.round(body.clientHeight),
-          bodyScrollH: Math.round(body.scrollHeight),
-        };
-      });
-      assert.equal(state.streamScrollable, true, `${label}: stream must scroll (${JSON.stringify(state)})`);
-      assert.equal(state.bodyScrollable, false, `${label}: dialog body must not scroll (${JSON.stringify(state)})`);
-      assert.equal(state.insideScrollable, false, `${label}: dialog inside must not scroll (${JSON.stringify(state)})`);
-      assert.equal(state.actionsInView, true, `${label}: actions must stay in view (${JSON.stringify(state)})`);
-      assert.equal(state.footInView, true, `${label}: composer must stay in view (${JSON.stringify(state)})`);
-      const pinned = await screen.run(() => {
+      const state = await screen.run(async () => {
         const stream = document.querySelector<HTMLElement>(".orbit-thread-stream")!;
-        const actions = document.querySelector<HTMLElement>(".orbit-action-row")!;
         const foot = document.querySelector<HTMLElement>(".orbit-thread-foot")!;
-        const beforeA = Math.round(actions.getBoundingClientRect().top), beforeF = Math.round(foot.getBoundingClientRect().bottom);
-        stream.scrollTop = 0;
+        const places: HTMLElement[] = [];
+        for (let p: HTMLElement | null = stream; p; p = p.parentElement) {
+          if (["auto", "scroll"].includes(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 2) places.push(p);
+        }
+        const page = places[0]!;
+        const pinned = () => {
+          const box = page.getBoundingClientRect(), reply = foot.getBoundingClientRect();
+          return reply.bottom <= box.bottom + 1 && reply.top >= box.top && foot.contains(document.elementFromPoint(reply.left + 5, reply.top + 5));
+        };
+        const opened = pinned();
+        const linked = stream.querySelector<HTMLElement>('[data-entry="c8"]')!;
+        const control = linked.querySelector("button")!;
+        const rect = control.getBoundingClientRect();
+        const clear = control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+          && linked.getBoundingClientRect().bottom <= foot.getBoundingClientRect().top + 1;
+        page.scrollTop = 0;
+        await new Promise(requestAnimationFrame);
+        const actions = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row")!.getBoundingClientRect();
         return {
-          scrolled: stream.scrollTop === 0,
-          aMoved: Math.abs(Math.round(actions.getBoundingClientRect().top) - beforeA),
-          fMoved: Math.abs(Math.round(foot.getBoundingClientRect().bottom) - beforeF),
+          ownScroll: places.includes(stream), count: places.length, opened, clear, pinned: pinned(),
+          actions: actions.top >= page.getBoundingClientRect().top - 1 && actions.bottom <= page.getBoundingClientRect().bottom + 1,
         };
       });
-      assert.deepEqual(pinned, { scrolled: true, aMoved: 0, fMoved: 0 }, `${label}: head and composer stay pinned`);
+      assert.deepEqual(state, { ownScroll: false, count: 1, opened: true, clear: true, pinned: true, actions: true }, label);
     };
     for (const [width, height, touch] of [[1100, 800, false], [360, 760, true], [360, 420, true]] as const) {
       await screen.size(width, height, touch);
@@ -357,9 +346,10 @@ export const dialog: readonly Proof[] = [
               id: `c${i}`,
               author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i % 2 === 0 ? "我" : "林澈" },
               at: new Date(Date.UTC(2026, 9, 10, 9, i)).toISOString(),
+              actions: [{ id: "edit", label: ["编辑", "Edit"] as const, icon: "pencil", onPress() {} }],
               body: {
                 key: `c${i}`,
-                draw: (el: HTMLElement) => { el.textContent = `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll inside their stream while head and composer remain pinned.`; },
+                draw: (el: HTMLElement) => { el.textContent = i === 8 ? "Linked comment" : `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll with their surroundings while Reply stays in view.`; },
               },
             }));
             orbit.openDialog(ground, life, {
@@ -374,7 +364,7 @@ export const dialog: readonly Proof[] = [
                 }, orbit.createElement(orbit.Button, { icon: "arrow-left", label: ["全部讨论", "All threads"], onPress: () => {} })),
                 orbit.createElement(orbit.Thread, {
                   label: ["讨论", "Discussion"],
-                  entries,
+                  entries, at: "c8",
                   composer: {
                     key: "reply",
                     mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
@@ -427,7 +417,7 @@ export const dialog: readonly Proof[] = [
               title: ["任务详情", "Task detail"],
               start: {},
               width: "medium",
-              draw: () => orbit.createElement(orbit.Disclosure, { title: ["讨论", "Discussion"], open: orbit.state(true) },
+              draw: () => orbit.createElement(orbit.Disclosure, { label: ["讨论", "Discussion"], place: "proof:talk", folds: [{ id: "talk", waits: true, says: ["讨论", "Discussion"], draw: () =>
                 orbit.createElement("div", { class: "orbit orbit-native" },
                   orbit.createElement("div", { class: "orbit orbit-root" },
                     orbit.createElement(orbit.Thread, {
@@ -445,8 +435,7 @@ export const dialog: readonly Proof[] = [
                       },
                     }),
                   ),
-                ),
-              ),
+                ) }] }),
             });
           },
         }), "padding:20px");
@@ -462,17 +451,17 @@ export const dialog: readonly Proof[] = [
           threadH: Math.round(tr.height),
           streamScrollable: stream.scrollHeight > stream.clientHeight + 4,
           drawn: stream.querySelectorAll("[data-entry]").length,
-          footPinned: fr.bottom <= tr.bottom + 2 && fr.top >= tr.top,
+          footPinned: fr.bottom <= thread.closest(".orbit-dialog")!.getBoundingClientRect().bottom + 2 && fr.top >= tr.top,
         };
       });
       if (count === 2) {
         assert.equal(info.streamScrollable, false, `short thread in Disclosure should not scroll: ${JSON.stringify(info)}`);
         assert.ok(info.threadH < 360, `short thread should shrink-wrap: ${JSON.stringify(info)}`);
       } else {
-        assert.equal(info.streamScrollable, true, `long thread in Disclosure must scroll: ${JSON.stringify(info)}`);
-        assert.ok(info.threadH <= Math.round(780 * 0.6) + 2, `long thread bounded to ~60% viewport: ${JSON.stringify(info)}`);
+        assert.equal(info.streamScrollable, false, `long thread in Disclosure must not scroll separately: ${JSON.stringify(info)}`);
+        assert.ok(info.threadH > 780, `long thread shares dialog scroll: ${JSON.stringify(info)}`);
         assert.ok(info.drawn < 40, `200-entry thread in Disclosure must virtualize: ${JSON.stringify(info)}`);
-        assert.equal(info.footPinned, true, `composer pinned inside bounded thread: ${JSON.stringify(info)}`);
+        assert.equal(info.footPinned, true, `composer pinned in the dialog: ${JSON.stringify(info)}`);
       }
       await screen.key("Escape");
       await screen.rest(50);
@@ -493,5 +482,121 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual(await other.run(frame), [0, 0, 500, 400]);
     await other.key("Escape");
     await other.rest(50);
+  } },
+  { name: "when the window changes size, an unmoved dialog stays in the middle and a moved one stays whole inside", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(view);
+    await openIt(screen);
+    const centerDelta = (box: readonly [number, number, number, number], width: number) => Math.abs(box[0] + box[2] / 2 - width / 2);
+    const inside = (box: readonly [number, number, number, number], width: number, height: number) =>
+      box[0] >= 8 && box[1] >= 8 && box[0] + box[2] <= width - 8 && box[1] + box[3] <= height - 8;
+    const at1100 = await screen.run(frame);
+    assert.ok(centerDelta(at1100, 1100) <= 2, `1100: ${JSON.stringify(at1100)}`);
+    await screen.size(1440, 900);
+    await screen.rest(60);
+    const at1440 = await screen.run(frame);
+    assert.ok(centerDelta(at1440, 1440) <= 2 && inside(at1440, 1440, 900), `1440: ${JSON.stringify(at1440)}`);
+    await screen.size(760, 500);
+    await screen.rest(60);
+    const at760 = await screen.run(frame);
+    assert.ok(centerDelta(at760, 760) <= 2 && inside(at760, 760, 500), `760: ${JSON.stringify(at760)}`);
+    await screen.size(360, 640, true);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(frame), [0, 0, 360, 640]);
+    await screen.size(1440, 900, false);
+    await screen.rest(60);
+    const back1440 = await screen.run(frame);
+    assert.ok(centerDelta(back1440, 1440) <= 2 && inside(back1440, 1440, 900), `back1440: ${JSON.stringify(back1440)}`);
+    const head = { x: back1440[0] + 120, y: back1440[1] + 8 };
+    await screen.drag(head, { x: head.x + 260, y: head.y + 220 });
+    await screen.rest(40);
+    const moved = await screen.run(frame);
+    assert.ok(moved[0] > back1440[0] + 200 && moved[1] > back1440[1] + 150, `moved: ${JSON.stringify(moved)}`);
+    await screen.size(760, 420);
+    await screen.rest(60);
+    const clamped = await screen.run(frame);
+    assert.ok(inside(clamped, 760, 420), `moved clamped at 760x420: ${JSON.stringify(clamped)}`);
+    assert.ok(clamped[0] + clamped[2] / 2 > 760 / 2 + 20, `moved stays off-center right when room allows: ${JSON.stringify(clamped)}`);
+    await screen.size(1440, 900);
+    await screen.rest(60);
+    const restored = await screen.run(frame);
+    assert.deepEqual(restored.slice(0, 2), moved.slice(0, 2), `moved keeps its place when window grows again`);
+    await screen.key("Escape");
+  } },
+  { name: "what Enter does first is what the eye sees: filled button without a field, named first focus visibly, and delayed keyboard open keeps its ring", async run({ screen }) {
+    const setup = () => {
+      const { createElement: e, Button, UnfoldingAction } = orbit;
+      const ran: string[] = [];
+      const openButtons = (ground: Parameters<typeof orbit.openDialog>[0], life: Parameters<typeof orbit.openDialog>[1]) => {
+        orbit.openDialog(ground, life, {
+          key: "ready:test", title: ["Orbit 可以用了", "Orbit is ready"], width: "small", start: {},
+          draw: form => e("div", { class: "orbit" },
+            e(UnfoldingAction, { icon: "check", label: ["打开看板", "Open the board"], words: "shown", onPress: () => { ran.push("board"); form.layer.close("done"); } }),
+            e(Button, { label: ["开始使用", "Start"], tone: "main", onPress: () => { ran.push("start"); form.layer.close("done"); } })),
+        });
+      };
+      const openNamed = (ground: Parameters<typeof orbit.openDialog>[0], life: Parameters<typeof orbit.openDialog>[1]) => {
+        orbit.openDialog(ground, life, {
+          key: "named:test", title: ["任务", "Task"], width: "small", start: {},
+          heading: () => e("div", { class: "orbit-text", tabIndex: 0, "data-first": "" }, "定稿第三章"),
+          draw: () => e(Button, { label: ["完成", "Done"], tone: "main", onPress: () => { ran.push("done"); } }),
+        });
+      };
+      Object.assign(window, { ran, openButtons, openNamed });
+      orbit.stand("ready-host", (ground, life) => [
+        e(Button, { label: ["触发", "Open"], onPress: () => { openButtons(ground, life); } }),
+        e(Button, { label: ["慢开", "Slow"], onPress: () => { setTimeout(() => openButtons(ground, life), 650); } }),
+        e(Button, { label: ["命名", "Named"], onPress: () => { openNamed(ground, life); } }),
+      ], "padding:20px");
+    };
+    const focusState = () => screen.run(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const hasRing = (el: Element | null) => {
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (el.classList.contains("orbit-text") && cs.boxShadow !== "none");
+      };
+      return {
+        text: active?.textContent ?? "",
+        ring: hasRing(active),
+        anyButtonRing: [...document.querySelectorAll(".orbit-dialog button")].some(hasRing),
+      };
+    });
+    const takeRan = () => screen.run(() => (window as unknown as { ran: string[] }).ran.splice(0));
+    await screen.run(setup);
+
+    await screen.run(() => { (window as unknown as { openButtons: (g: unknown, l: unknown) => void }).openButtons(orbit.grounds.get("ready-host")!, orbit.lives.get("ready-host")!); });
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: false, anyButtonRing: false }, "programmatic open focuses filled Start without a ring");
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([await takeRan(), await screen.run(there)], [["start"], false], "first Enter runs Start, never Open the board");
+
+    await screen.click(await screen.at("#ready-host button", 0));
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: false, anyButtonRing: false }, "pointer open focuses filled Start without a ring");
+    await screen.key("Shift");
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "first key lights Start immediately");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => { document.querySelectorAll<HTMLElement>("#ready-host button")[0]!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "keyboard open lights Start immediately");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => { document.querySelectorAll<HTMLElement>("#ready-host button")[1]!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(720);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "keyboard open delayed by 650 ms still lights Start");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.click(await screen.at("#ready-host button", 2));
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "定稿第三章", ring: true, anyButtonRing: false }, "maker-named non-field first focus stays visibly ringed even on pointer open");
+    await screen.key("Escape");
   } },
 ];

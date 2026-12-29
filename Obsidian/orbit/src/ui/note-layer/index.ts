@@ -5,9 +5,10 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
+import { caretLayer } from "./caret.ts";
 
 const KEPT = 10_000;
-const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
+const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror", "orbit.withdraw"];
 
 /**
  * One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts.
@@ -19,9 +20,10 @@ const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, answ
 const edited = StateField.define<Edited>({
   create: ({ doc }) => start(doc),
   update(last, tr) {
-    if (!tr.docChanged) return last;
+    const isExact = EXACT.some(event => tr.isUserEvent(event));
+    if (!tr.docChanged || (!isExact && tr.newDoc.eq(tr.startState.doc))) return last;
     const from = last.count < KEPT ? last : start(tr.startState.doc);
-    return { doc: tr.newDoc, changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
+    return { doc: tr.newDoc, changes: tr.changes, isExact, answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
   },
 });
 
@@ -43,10 +45,10 @@ function pressed(pane: Pane, from: Text, to: Text): Edited[] | null {
 }
 
 /** What was changed in the first editor since then, first to last. What another editor of the note has handed on counts as it was typed there. null: that can't be told. */
-export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
+export function editsSince([pane, ...others]: readonly Pane[], mark: Edited): readonly (Pick<Edited, "doc" | "isExact" | "answers"> & { readonly changes: ChangeSet })[] | null {
   const steps: Edited[][] = [];
   for (let at = pane ? lastEdit(pane) : null; at; at = at.before) {
-    if (at === mark) return steps.reverse().flat().map(({ changes, isExact, answers }) => ({ changes: changes!, isExact, answers }));
+    if (at === mark) return steps.reverse().flat().map(({ doc, changes, isExact, answers }) => ({ doc, changes: changes!, isExact, answers }));
     const { before, doc, isExact } = at;
     let keys: Edited[] | null = null;
     if (!isExact && before) for (const other of others) if ((keys = pressed(other, before.doc, doc))) break;
@@ -103,7 +105,7 @@ interface Drawn { readonly growing: readonly Growing[]; readonly marks: Decorati
  * Always the beginning of a line. In Obsidian 1.16.2 the editor reads a line together with a box that hangs at its end,
  * and the first letters typed there then take the line breaks behind it away. Only the last line of a note has no other place.
  */
-const seatOf = ({ doc }: EditorState, { from, to, where }: Growing) => {
+export const seatOf = ({ doc }: EditorState, { from, to, where }: Pick<Growing, "from" | "to" | "where">) => {
   if (where === "before") return { at: doc.lineAt(from).from, side: -1 };
   const line = doc.lineAt(to);
   return line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
@@ -130,16 +132,18 @@ export const growingIn = (pane: Pane): readonly Growing[] => stateOf(pane).field
 export const showGrowing = (pane: Pane, one: Growing) => pane.dispatch({ effects: show.of(one) });
 export const hideGrowing = (pane: Pane, key: string) => { if (growingIn(pane).some(one => one.key === key)) pane.dispatch({ effects: hide.of(key) }); };
 
-const listeners = new Set<(pane: Pane) => void>();
+const listeners = new Set<{ open(pane: Pane): void; close?: (() => void) | undefined }>();
 /** Tells of every editor that begins to show a note, also when it goes from one note to the next; the editor is only being built then. */
-export function onNoteEditor(tell: (pane: Pane) => void): () => void {
-  listeners.add(tell);
-  return () => { listeners.delete(tell); };
+export function onNoteEditor(open: (pane: Pane) => void, close?: () => void): () => void {
+  const listener = { open, close };
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
-const arrivals = ViewPlugin.define(view => {
-  for (const tell of [...listeners]) tell(view);
-  return {};
-});
+export function noteEditorLife(pane: Pane) {
+  for (const listener of [...listeners]) listener.open(pane);
+  return { destroy() { for (const listener of [...listeners]) listener.close?.(); } };
+}
+const arrivals = ViewPlugin.define(noteEditorLife);
 
 /** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
 export const asOneStep = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
@@ -149,4 +153,4 @@ export const asMirror = (changes: TransactionSpec["changes"], ends?: string): Tr
   ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited, answers, deletions, arrivals];
+export const noteLayer: Extension = [edited, answers, deletions, arrivals, caretLayer];
