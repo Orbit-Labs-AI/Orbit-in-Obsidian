@@ -144,6 +144,24 @@ test("the question shows what the sealed dry run says, and the request carries t
   assert.deepEqual([used, device.asked.length], [["seal-1"], 1]);
 });
 
+test("a successful request is not offered again while its receipt is still reaching the list; a refused sibling stays open", { tags: ["mention.unasked"] }, async () => {
+  for (const mixed of [false, true]) {
+    const device = new Device(), asking = new Asking(device, device), read = device.known.bind(device);
+    let caughtUp = false;
+    device.known = request => caughtUp ? read(request) : "never";
+    if (mixed) device.refuses.set(yining.agent.person, "unavailable");
+    const outcome = done(await send(device, says({ to: mixed ? [bob, yining] : [bob] }), asking));
+    assert.equal(outcome.asked.length, 1);
+    assert.deepEqual((await asking.unfinished()).map(row => row.open.map(ask => ask.to.person)), mixed ? [[yining.agent.person]] : []);
+    if (!mixed) assert.deepEqual(await asking.again("k1", NONE), { stopped: "sent" });
+    else assert.deepEqual(whys(await asking.again("k1", NONE)), ["unavailable"]);
+    assert.equal(device.writes.filter(step => step === "request").length, 1);
+    caughtUp = true;
+    assert.deepEqual((await asking.unfinished()).map(row => row.open.map(ask => ask.to.person)), mixed ? [[yining.agent.person]] : []);
+    assert.equal(device.disk.size, mixed ? 1 : 0);
+  }
+});
+
 test("a Send on other terms than those that were shown writes, stores and asks nothing; the next one goes out on the new ones", async () => {
   const device = new Device();
   device.line = "account-1";
