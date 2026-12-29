@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clipboard, net, processes, surroundings, type Clipboard, type Net, type Processes, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  localDoor, outside, plans, runSteps, toolModule, tools, type LocalDoor, type Outside,
+  clipboard, net, processes, secrets, surroundings,
+  type Clipboard, type Net, type Processes, type Secrets, type Surroundings,
+} from "../../../src/contracts/services.ts";
+import {
+  isSideEffectFreeRead, localDoor, outside, plans, runSteps, toolModule, tools, type LocalDoor, type Outside,
 } from "../../../src/contracts/tool.ts";
-import { copyLink as cardCopyLink } from "../../../src/contracts/card.ts";
-import { copyLink as forgeCopyLink } from "../../../src/contracts/forge.ts";
 import {
   agentEntry, collection, contract, flag, implement, offer, operation, shape, text, writes, type Context, type Json, type Module,
 } from "../../../src/kernel/index.ts";
@@ -46,6 +47,11 @@ const netRead = operation({
   input: shape({}), output: shape({ line: text(200) }),
   replaces: ["team/orbit-quay/operation/legacy.net-read"],
 });
+const netSecretRead = operation({
+  ...base("quay.net-secret-read", "Read with net and secrets"), does: "read", agent: "may", uses: [net, secrets],
+  input: shape({}), output: shape({ line: text(200) }),
+  replaces: ["team/orbit-quay/operation/legacy.net-secret-read"],
+});
 const neverRead = operation({
   ...base("quay.never-read", "Person-only read"), does: "read", agent: "never",
   input: shape({}), output: shape({ line: text(200) }),
@@ -80,9 +86,9 @@ const aliasB = operation({
 });
 
 const quayModule = contract({
-  id: "quay", name: words("Quay"), uses: [clipboard, processes, net],
+  id: "quay", name: words("Quay"), uses: [clipboard, processes, net, secrets],
   collections: [entries, deviceMarks],
-  operations: { readLog, readEnv, clipboardRead, processRead, netRead, neverRead, neverWrite, silentWrite, record, aliasA, aliasB },
+  operations: { readLog, readEnv, clipboardRead, processRead, netRead, netSecretRead, neverRead, neverWrite, silentWrite, record, aliasA, aliasB },
 });
 
 type DoorTake = Parameters<LocalDoor["listen"]>[1];
@@ -116,6 +122,10 @@ async function openQuay() {
     open: async () => { calls.net += 1; throw new Error("unexpected net open"); },
     streams: false, online: true,
   };
+  const secretsSvc: Secrets = {
+    get: async name => name === "gh" ? "tok-1" : undefined,
+    set: async () => {},
+  };
   const surroundingsSvc: Surroundings = {
     platform: "mac", system: "mac", form: "computer", macKeys: true,
     app: "1.15", language: "en" as const, dark: false, fontSize: 13, timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
@@ -137,6 +147,11 @@ async function openQuay() {
         clipboardRead: async ({ text: value }) => { calls.clipboardHandler += 1; await ctx.use(clipboard).write({ text: value }); return { ok: true }; },
         processRead: async () => { await ctx.use(processes).run({ program: "echo", args: ["hi"] }, ctx.signal); return { line: "ran" }; },
         netRead: async () => { await ctx.use(net).fetch({ url: "https://example.com", method: "GET", most: 100, why: "test" }, ctx.signal); return { line: "net" }; },
+        netSecretRead: async () => {
+          const token = await ctx.use(secrets).get("gh");
+          await ctx.use(net).fetch({ url: "https://api.example.com", method: "GET", most: 100, why: "test" }, ctx.signal);
+          return { line: `net-secret:${token ?? "none"}` };
+        },
         neverRead: () => { calls.neverRead += 1; return { line: "person-only" }; },
         neverWrite: (tx, { text: value }) => ({ id: tx.create(entries, { text: value }) }),
         silentWrite: (tx, { note }) => ({ id: tx.create(deviceMarks, { note }) }),
@@ -161,7 +176,7 @@ async function openQuay() {
       services: [
         ...(s.services ?? []),
         offer(clipboard, clipboardSvc), offer(processes, processesSvc), offer(net, netSvc),
-        offer(surroundings, surroundingsSvc), offer(localDoor, door),
+        offer(surroundings, surroundingsSvc), offer(secrets, secretsSvc), offer(localDoor, door),
       ],
     };
   };
@@ -199,16 +214,13 @@ async function openQuay() {
   return { world, device, context, hub, calls, clip, take, mcp, close: async () => { stop.abort(); await device.close(); } };
 }
 
-test("outside read never runs operations with side-effecting uses and leaves clipboard untouched", { tags: ["tool.programs"] }, async () => {
-  assert.equal(forgeCopyLink.does, "read");
-  assert.equal(forgeCopyLink.agent, "may");
-  assert.ok(forgeCopyLink.uses?.some(service => service.id === "clipboard"));
-  assert.equal(cardCopyLink.uses?.[0]?.id, "clipboard");
+test("outside read refuses clipboard and process side effects but answers net and secrets reads", { tags: ["tool.programs"] }, async () => {
   const desk = await openQuay();
   try {
     const viaMcp = await desk.mcp("read", { operation: "quay.clipboard-read", input: { text: "clobbered" } });
     assert.equal(viaMcp.ok, false, JSON.stringify(viaMcp));
     assert.match(viaMcp.error ?? "", /剪贴板|clipboard/i);
+    assert.doesNotMatch(viaMcp.error ?? "", /网络|network/i);
 
     const viaAlias = await desk.mcp("read", { operation: "legacy.clipboard-read", input: { text: "clobbered-by-alias" } });
     assert.equal(viaAlias.ok, false, JSON.stringify(viaAlias));
@@ -222,14 +234,24 @@ test("outside read never runs operations with side-effecting uses and leaves cli
 
     const viaProc = await desk.mcp("read", { operation: "legacy.process-read", input: {} });
     assert.equal(viaProc.ok, false, JSON.stringify(viaProc));
+    const viaProcTake = await desk.take("quay.process-read", {});
+    assert.equal(viaProcTake.ok, false, JSON.stringify(viaProcTake));
+
+    const netSecretViaRead = await desk.mcp("read", { operation: "quay.net-secret-read", input: {} });
+    assert.equal(netSecretViaRead.ok, true, JSON.stringify(netSecretViaRead));
+    assert.deepEqual(netSecretViaRead.result, { line: "net-secret:tok-1" });
+    const netSecretViaTake = await desk.take("legacy.net-secret-read", {});
+    assert.equal(netSecretViaTake.ok, true, JSON.stringify(netSecretViaTake));
+    assert.deepEqual(netSecretViaTake.result, { line: "net-secret:tok-1" });
     const viaNet = await desk.take("legacy.net-read", {});
-    assert.equal(viaNet.ok, false, JSON.stringify(viaNet));
+    assert.equal(viaNet.ok, true, JSON.stringify(viaNet));
+    assert.deepEqual(viaNet.result, { line: "net" });
 
     assert.equal(desk.clip.text, "original clipboard");
     assert.equal(desk.clip.writes, 0);
     assert.equal(desk.calls.clipboardHandler, 0);
     assert.equal(desk.calls.proc, 0);
-    assert.equal(desk.calls.net, 0);
+    assert.equal(desk.calls.net, 3);
 
     const pure = await desk.mcp("read", { operation: "legacy.read-log", input: { dock: "north" } });
     assert.equal(pure.ok, true, JSON.stringify(pure));
@@ -237,8 +259,20 @@ test("outside read never runs operations with side-effecting uses and leaves cli
     assert.equal(env.ok, true, JSON.stringify(env));
     assert.match(tools.read.what.en, /side effect|side-effect/i);
     assert.match(tools.read.what.zh, /副作用/);
+    assert.doesNotMatch(tools.read.what.en, /network/i);
+    assert.doesNotMatch(tools.read.what.zh, /网络/);
   } finally {
     await desk.close();
+  }
+});
+
+test("among agent-readable read operations in real contracts, outside read refuses only forge.copy-link and forge.auto-connect", { tags: ["tool.programs"] }, () => {
+  const readable = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does === "read" && op.agent !== "never");
+  assert.ok(readable.length > 200, `expected over 200 readable operations, got ${readable.length}`);
+  const refused = readable.filter(op => !isSideEffectFreeRead(op)).map(op => op.id).sort();
+  assert.deepEqual(refused, ["forge.auto-connect", "forge.copy-link"]);
+  for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info"]) {
+    assert.ok(readable.some(op => op.id === id && isSideEffectFreeRead(op)), `${id} must stay callable through outside read`);
   }
 });
 
