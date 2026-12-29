@@ -189,7 +189,7 @@ export class Note {
     for (const block of spot.blocks) {
       for (let current: Block | null = block; current; current = tree.locate(current).parent) this.#used.add(current);
     }
-    for (const h of headingsAbove(tree, this.#index, first)) this.#headings.add(h);
+    for (const h of headingsAbove(tree, this.#index, spot.blocks[0])) this.#headings.add(h);
     this.#picks.push({ from: tree.locate(start).from, to: tree.locate(end).to });
     this.#neighbours.push(nearby(tree, start, end));
   }

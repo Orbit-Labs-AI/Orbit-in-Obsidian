@@ -13,6 +13,7 @@ import { unlinkRecords, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, digestOf, sendings, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { verify } from "../../../src/modules/delivery/proof.ts";
+import { sendFrom } from "../../../src/modules/mention/box.ts";
 import { startOn } from "../../../src/modules/comment/window/sending.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { inlay, state } from "../../../src/ui/index.ts";
@@ -351,7 +352,7 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   assert.ok(row, "Alice is missing from Bob’s list");
   const name = list.text(row, query)!.trim(), words = name + " please check this table";
   const pick = { text: name, value: list.value!(row)!, id: "first", trigger: TRIGGER, from: 0, to: name.length };
-  const write = (terms = asker.terms(), key = "sending") => startOn(stay, note, () => {}, { asker, press: () => ({ terms, press: bob.orbit.press() }), fileOf: async () => note, now: () => bob.clock.now() })
+  const write = (terms = asker.terms(), key = "sending") => startOn(stay, note, () => {}, { fileOf: async () => note, bind: field => sendFrom(stay, field, { asker, signal: stay.signal, press: () => ({ terms, press: bob.orbit.press() }), fileOf: async () => note, now: () => bob.clock.now() }) })
     .send(words, { key, picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" });
   assert.ok("failed" in await write(), "nothing leaves before the terms were visible");
   const line = ui.win.document.createElement("div");

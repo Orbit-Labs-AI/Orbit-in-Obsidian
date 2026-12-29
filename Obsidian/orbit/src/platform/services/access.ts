@@ -35,32 +35,40 @@ export class DeviceAccess {
     }
   }
 
+  readonly #watches: (() => void)[] = [];
+
+  dispose() {
+    for (const stop of this.#watches.splice(0)) stop();
+    for (const key of this.#active.keys()) this.preference(key, false);
+    this.#programs.clear();
+  }
+
   attach(orbit: Orbit) {
+    this.dispose();
     const me = orbit.me;
-    me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" }, rows => {
+    this.#watches.push(me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" }, rows => {
       for (const key of [deviceAccess.card.web, deviceAccess.cite.web, "cite.zotero"]) {
         this.preference(key, rows.find(row => row.id === key.split(".")[0])?.values[key] === true);
       }
-    });
+    }));
     const usage = this.#usage;
     if (usage && orbit.parts().some(part => part.id === usage.module)) {
       const settings = orbit.part(usage.module).of.settings;
       const option = Array.isArray(settings) && settings.find((s: Setting) => s.id === usage.setting);
       if (option) {
         const refresh = () => this.preference(usage.setting, me.get(start, "here")?.told.includes(usage.setting) === true && me.setting(option) === true);
-        me.live(start, {}, refresh);
-        me.settings([option], refresh);
+        this.#watches.push(me.live(start, {}, refresh), me.settings([option], refresh));
       }
     }
     const agent = orbit.parts().find(part => part.id === "agent");
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
-    if (programs?.place === "device") me.live(programs, {}, rows => {
+    if (programs?.place === "device") this.#watches.push(me.live(programs, {}, rows => {
       const next = new Set<string>();
       for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
       for (const path of next) this.preference("program:" + path, true);
       this.#programs = next;
-    });
+    }));
   }
 
   #credential(who: ServiceCall, name: string, present: boolean, changed: boolean) {

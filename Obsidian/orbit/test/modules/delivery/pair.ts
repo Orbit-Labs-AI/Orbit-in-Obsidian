@@ -60,7 +60,7 @@ export class Mac {
     const sample: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "sample.driver": this.program } })) }) };
     const front: Screens | undefined = this.ui && {
       host: this.ui.host, here: this.ui.ground, note: state(null), lines: () => [],
-      notes: { picked: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
+      notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
       stay: signal => this.orbit.stay(this.orbit.me, signal), pressed: () => this.orbit.press(),
       open: async () => { throw new Error("unexpected window"); },
       again: () => { throw new Error("unexpected redraw request"); },

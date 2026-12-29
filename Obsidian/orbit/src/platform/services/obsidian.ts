@@ -243,7 +243,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const noteVersionsCtrl = createNoteVersions({
     app,
     desktop,
-    ...(defaultCwd !== undefined ? { root: defaultCwd } : {}),
+    ...(vault !== undefined ? { root: vault } : {}),
     versions: options.versions,
     now: () => time.now(),
     watchSync: listener => obsidianSyncCtrl.watch(report => { if (report.phase === "settled") listener(); }),
@@ -340,6 +340,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
+    access.dispose();
     linksCtrl.dispose();
     filesCtrl.dispose();
     surroundingsCtrl.dispose();

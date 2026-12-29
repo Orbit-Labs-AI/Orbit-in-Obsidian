@@ -151,7 +151,8 @@ export const mistral = chat("mistral", "Mistral AI", "https://api.mistral.ai/v1"
 
 export const routes: readonly ProviderRoute[] = [anthropic, google, openai, deepseek, moonshotai, minimax, xai, openrouter, groq, mistral];
 
-export const mostBytes = ({ inputLimits }: { readonly inputLimits?: { readonly maxRequestBytes?: number | undefined } | undefined }): number => inputLimits?.maxRequestBytes ?? 20_971_520;
+export const DEFAULT_MAX_REQUEST_BYTES = 20_971_520;
+export const mostBytes = ({ inputLimits }: { readonly inputLimits?: { readonly maxRequestBytes?: number | undefined } | undefined }): number => inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
 
 export interface Outgoing extends Asked { within(longest: number): string }
 

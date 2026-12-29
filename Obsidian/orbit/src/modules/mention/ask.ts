@@ -1,7 +1,6 @@
 import {
   asks, canonical, type Ask, type Asker, type Handle, type Offer, type Outcome, type RequestKey, type Requests, type Send, type Sending, type Stopped, type TermsShown, type Unasked, type Unfinished,
 } from "../../contracts/mention.ts";
-import { createMentionGate, type MentionGesture, type MentionTarget } from "./intent.ts";
 import { runsOf } from "./offers.ts";
 import { gone, sourceOf, standing, type Evidence, type Kept } from "./sendings.ts";
 
@@ -222,7 +221,6 @@ export class Asking implements Omit<Asker, "line" | "box"> {
       }
       const { person, agent } = ask.to, { device, pays, stays, starts, change } = offered.offer, tools = toolsOf(ask, around);
       can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, ...runsOf(offered.offer), tools });
-      targets.push({ kind: "agent", ownerId: person, agentId: agent }, ...tools.map(({ tool }) => ({ kind: "external-tool", toolId: tool }) as const));
     }
     if (stop && !can.length) return stop;
     return { shown: { requestId: key, content: can[0]!.words, asks: can, terms }, seals, skipped };

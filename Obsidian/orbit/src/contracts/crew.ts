@@ -202,6 +202,7 @@ type KeyOfPart = SwarmPartRow["part"];
 
 export const atOnce = setting({
   id: "agent.at-once",
+  agent: "asks",
   feature: "agent.limits",
   for: "device",
   level: "advanced",
@@ -223,6 +224,7 @@ export const atOnce = setting({
 
 export const maxMinutes = setting({
   id: "agent.minutes",
+  agent: "asks",
   feature: "agent.limits",
   for: "person",
   level: "advanced",
@@ -244,6 +246,7 @@ export const maxMinutes = setting({
 
 export const programPaths = setting({
   id: "agent.program-paths",
+  agent: "asks",
   feature: "agent.programs",
   for: "device",
   level: "advanced",
