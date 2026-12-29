@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -768,7 +769,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const result = checkSettings();
   if (result.errors.length) {
     console.error(`FAIL: ${result.errors.length} error(s):`);
