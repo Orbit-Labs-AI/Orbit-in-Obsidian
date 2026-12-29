@@ -55,6 +55,7 @@
 {"old":"kernel/inbox.bridge-read","to":"inbox.agent-list"}
 {"old":"kernel/runtime.inbox-stability","to":"inbox.stability"}
 {"old":"kernel/runtime.unreadable-row","to":"inbox.held-rows"}
+{"old":"team/orbit-notify/setting/actors","reader":"Obsidian/orbit/src/modules/inbox/old.ts#takeOverMarks","test":"Obsidian/orbit/test/modules/inbox/old.test.ts#the marks of dev.23 come over once: read, put away and put off, the old files stay, and what can't be read is named"}
 {"old":"work/board.include-all","to":"inbox.include-all"}
 {"old":"work/mention.dismiss","to":"inbox.mention-dismiss"}
 {"old":"work/mention.read-when-done","to":"inbox.mention-read-when-done"}

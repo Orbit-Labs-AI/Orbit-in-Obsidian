@@ -75,6 +75,18 @@ const injectVaultFiles = async (files: readonly (readonly [string, string])[]) =
   }, files);
 };
 const openAdvanced = () => hand.reach("open Advanced", () => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded=false]")].find(el => el.innerText.trim().startsWith("高级")));
+const openRemoved = async (words: string) => {
+  await hand.until("removed fold stands", (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('.orbit-page button[data-fold="removed"]')]
+      .some(el => el.getClientRects().length > 0 && el.innerText.trim().includes(label)), words);
+  if (await hand.run(() => document.querySelector('.orbit-page button[data-fold="removed"]')?.getAttribute("aria-expanded") !== "true")) {
+    await hand.reach("open removed devices", (label: string) =>
+      [...document.querySelectorAll<HTMLElement>('.orbit-page button[data-fold="removed"][aria-expanded="false"]')]
+        .find(el => el.getClientRects().length > 0 && el.innerText.trim().includes(label)), words);
+  }
+  await hand.until("removed fold open", () =>
+    document.querySelector('.orbit-page button[data-fold="removed"]')?.getAttribute("aria-expanded") === "true");
+};
 const clickSilentRemove = async (name: string) => {
   const pos = await hand.run(async (name: string) => {
     const rows = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")];
@@ -172,6 +184,7 @@ await walk(session, hand, "identity day", ready, [
     await clickSilentRemove("iPad");
     await hand.until("remove confirmation", () => document.body.innerText.includes("移除设备"));
     await hand.press("confirm remove", "移除设备");
+    await openRemoved("已移除");
     await hand.until("iPad gone and iPhone named", () => {
       const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
       return text.includes("已移除，不能恢复") && text.includes("iPhone");
@@ -186,6 +199,7 @@ await walk(session, hand, "identity day", ready, [
     await openIdentity();
     await pageHas("renamed device after restart", "工作室 Mac");
     await pageHas("renamed agent after restart", "港口 AlphainO");
+    await openRemoved("已移除");
     await hand.until("removed device after restart", () => {
       const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
       return text.includes("已移除") && text.includes("iPad");
@@ -214,11 +228,12 @@ await walk(session, hand, "identity day", ready, [
     await hand.run(() => (window as any).app.changeTheme("obsidian"));
     await openIdentity();
     await pageHas("English overview", "Identity and devices");
+    await openRemoved("Removed");
     const photo = await hand.run(() => {
       const el = document.querySelector<HTMLElement>(".orbit-page");
       return el ? { scroll: el.scrollWidth - el.clientWidth, text: el.innerText } : null;
     });
-    assert.ok(photo && photo.text.includes("Identity and devices") && photo.text.includes("工作室 Mac"), JSON.stringify(photo));
+    assert.ok(photo && photo.text.includes("Identity and devices") && photo.text.includes("工作室 Mac") && photo.text.includes("Removed for good") && photo.text.includes("iPad"), JSON.stringify(photo));
     await hand.picture("09-overview-en-dark-390");
   }],
 ]);

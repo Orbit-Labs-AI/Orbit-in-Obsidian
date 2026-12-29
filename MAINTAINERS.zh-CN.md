@@ -21,7 +21,7 @@
 | `zone: work` | 任务、项目、看板、日历、决策与流程 | `@yhyfhgs` |
 | `zone: talk` | 身份、权限、提及、评论、消息与通知 | `@yhyfhgs` |
 | `zone: ui` | 视图、设置、外观与共享控件 | `@yhyfhgs` |
-| `zone: agent` | AlphainO、模型接入、检索与记忆 | `@yhyfhgs` |
+| `zone: agent` | AlphainO、模型接入、搜索与记忆 | `@yhyfhgs` |
 | `zone: quality` | 测试、性能、遥测与回归 | `@yhyfhgs` |
 | `zone: docs` | 指南、架构、设计文档与功能注册表 | `@yhyfhgs` |
 | `zone: repo` | 仓库健康、贡献规则、CI 与发布 | `@yhyfhgs` |
@@ -30,7 +30,7 @@
 
 - 代码与拉取请求：在相关议题或拉取请求中提及 `@yhyfhgs`。
 - 私密联系（非安全问题）：通过已有私密渠道联系，或提交不含详情的[私密联系请求](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml)。
-- 安全漏洞：请按 [.github/SECURITY.md](.github/SECURITY.md) 私密报告，切勿在公开议题或拉取请求中披露细节。
+- 安全漏洞：请按 [.github/SECURITY.md](.github/SECURITY.md) 私密报告，不要在公开议题或拉取请求中披露细节。
 
 我们的目标是在 7 天内响应常规议题与拉取请求，并在 3 个工作日内确认收到安全报告。这些是小团队的响应目标，并非商业服务承诺。
 

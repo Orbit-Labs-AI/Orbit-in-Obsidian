@@ -2,9 +2,6 @@
 
 English | [简体中文](files.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Archive a note if you have finished with it but still want to read it. Delete it only if you no longer need the file.
 
 ## Archive or delete

@@ -17,24 +17,6 @@ Shows what has happened in the vault, one thing after the other, and marks what 
 | --- | --- | --- | --- | --- |
 | `activity.open` | Open Activity | — | `activity.open` | — |
 
-## Settings
-
-### Open new activity on start (`activity.open-on-start`)
-
-Opens Activity on this device after startup sync when there is something new since your last visit.
-
-| Property | Value |
-| --- | --- |
-| Normal | `false` |
-| Type and limits | `boolean` |
-| Who may set it | This device only |
-| Level | Advanced |
-
-| Value | Sentence |
-| --- | --- |
-| `true` | When this device starts with new activity, open Activity. |
-| `false` | When this device starts, don’t open Activity automatically. |
-
 ## Operations
 
 ### Import from an older store: Earlier task activity (`activity.import-task-changes`)

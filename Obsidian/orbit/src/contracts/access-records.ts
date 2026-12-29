@@ -1,4 +1,4 @@
-import { give, point, type AnyCollection, type FieldOf, type Given, type KeyOf, type LongText, type Look, type May, type Rec, type Stamp } from "../kernel/index.ts";
+import { give, point, type AnyCollection, type Change, type FieldOf, type Given, type KeyOf, type LongText, type Look, type May, type Rec, type Stamp } from "../kernel/index.ts";
 import type { Actor } from "./access.ts";
 
 type Written<T> = T extends LongText ? string : T;
@@ -16,6 +16,9 @@ export type RecordChange<C extends AnyCollection, R extends AnyCollection = neve
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
   readonly visible?: Look;
+  readonly after?: Readonly<Record<string, unknown>>;
+  readonly batch?: readonly Change[];
+  readonly peers?: readonly (Known<C> & { readonly key: KeyOf<C> })[];
   readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => Known<O> | "new" | null;
 } & (
   | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }

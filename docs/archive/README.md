@@ -1,37 +1,65 @@
 ---
 added: 2026-12-23
+updated: 2026-12-29
 ---
 
 # Archive
 
 English | [简体中文](README.zh-CN.md)
 
-Pages that no longer hold. Nobody corrects or translates them, and some of what they say was wrong before they were replaced. Read them to learn how something used to be, and use the page in the last column for what holds today. The [index](../README.md) lists all of those.
+Superseded documentation, kept unchanged for reference. Nothing here is corrected or translated, and some of what it says stopped being true before it was replaced. Active documentation for Orbit in Obsidian 0.1.0-dev.24 starts at [docs/README.md](../README.md) and the [documentation wiki](../wiki/README.md); user guides are under [docs/guide/](../guide/start.md), and generated module pages are under [docs/reference/](../reference/README.md).
+
+## Active replacements
+
+| Topic | Active page |
+| --- | --- |
+| Documentation wiki and role-based reading paths | [docs/wiki/README.md](../wiki/README.md) |
+| Commands, operations and refusal codes | [docs/wiki/api-operations-index.md](../wiki/api-operations-index.md) and [docs/reference/ops.md](../reference/ops.md) |
+| Guides by task | [docs/guide/start.md](../guide/start.md) and the [guide index](../README.md) |
+| Module reference | [docs/reference/README.md](../reference/README.md) |
+| Unified architecture | [docs/architecture.md](../architecture.md) |
+| Installation, updates and migration | [docs/install.md](../install.md) and [docs/update.md](../update.md) |
+| Releases and older builds | [docs/releases.md](../releases.md#older-builds) |
+
+## Legacy dev.23 multi-plugin archive
+
+The documentation of the dev.20 to dev.23 multi-plugin editions moved here on 2026-12-29 with Git history preserved by `git mv`:
+
+| Folder | What it holds | Files |
+| --- | --- | --- |
+| [agent-orbit-collab/](legacy-dev23/agent-orbit-collab/) | Agent contract, architecture, platform notes, UI kit, bridge reference and 16 contract pages of the ten-plugin suite | 40 |
+| [human-orbit-collab/](legacy-dev23/human-orbit-collab/) | Bilingual member guides of the ten-plugin suite: 13 pages in `en-US/orbit-collab/` and 13 in `zh-CN/orbit-collab/` | 26 |
+
+Links inside these two folders keep their pre-archive relative paths and are not maintained. The retired multi-plugin packages remain beside the unified plugin under `Obsidian/` (the 10 Team plugins, `orbit-personal`, `orbit-core`, `orbit-collab-core` and `orbit-testkit`); each package README carries an archived banner pointing to [Obsidian/orbit/README.md](../../Obsidian/orbit/README.md) and `docs/wiki/`. The active plugin is [`Obsidian/orbit/`](../../Obsidian/orbit/README.md).
+
+Screenshots, marks and architecture drawings of earlier previews lie in [pictures/](pictures/); no current page shows them. The current pictures are in [docs/assets/readme/](../assets/readme/README.md).
+
+## Earlier archived pages
 
 | Page | What it was | Counted until | Use instead |
 | --- | --- | --- | --- |
-| [features.md](features.md), [features.zh-CN.md](features.zh-CN.md) | The catalog of all features of both editions | 2026-12-23 | The [guides for members](../README.md#for-members), and for the Personal edition [its guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/README.md) |
-| [contract.md](contract.md) | The rules of the shared records, and how the plugins work together | 2026-12-23 | The [contract pages](../README.md#the-contract), the [bridge reference](../agent/orbit-collab/agent-bridge-reference.md) and the [UI kit](../agent/orbit-collab/ui-kit.md) |
-| [architecture-and-contracts.md](architecture-and-contracts.md) | How the Team edition is built, what it stores and how it protects the vault | 2026-12-23 | [Architecture](../agent/orbit-collab/architecture.md) and the [contract pages](../README.md#the-contract) |
-| [architecture-guide.md](architecture-guide.md), [architecture-guide.zh-CN.md](architecture-guide.zh-CN.md) | The same subject, told for members | 2026-12-23 | [Architecture](../agent/orbit-collab/architecture.md) |
-| [comments-core.md](comments-core.md) | The code for comments that both editions share | 2026-12-23 | The contract page on [comments](../agent/orbit-collab/contract/comments.md) |
-| [diagrams-development.md](diagrams-development.md) | How Diagrams works inside, and how a change was checked | 2026-12-23 | The contract page on [cards and diagrams](../agent/orbit-collab/contract/cards-and-diagrams.md), and the [platform notes](../agent/orbit-collab/platform-notes.md#diagrams) |
-| [guide-screenshots.md](guide-screenshots.md) | How the pictures for a members' guide are made | 2026-12-23 | [Testing](../../Obsidian/orbit-collab-core/docs/testing.md#guide-screenshots) |
-| [repository-history.md](repository-history.md) | The move from `Orbit-Labs-AI/Orbit-Tools` into this repository on 2026-12-04 | 2026-12-23 | [Older builds](../releases.md#older-builds) |
+| [features.md](features.md), [features.zh-CN.md](features.zh-CN.md) | The catalog of all features of both old editions | 2026-12-23 | [docs/reference/README.md](../reference/README.md) and [docs/wiki/README.md](../wiki/README.md) |
+| [contract.md](contract.md) | Rules of the shared records and how the old plugins worked together | 2026-12-23 | [docs/architecture.md](../architecture.md) and the [legacy dev.23 contract pages](legacy-dev23/agent-orbit-collab/contract/store.md) |
+| [architecture-and-contracts.md](architecture-and-contracts.md) | How the old Team edition was built, stored and protected | 2026-12-23 | [docs/architecture.md](../architecture.md) and [legacy architecture](legacy-dev23/agent-orbit-collab/architecture.md) |
+| [architecture-guide.md](architecture-guide.md), [architecture-guide.zh-CN.md](architecture-guide.zh-CN.md) | The same subject told for members | 2026-12-23 | [docs/architecture.md](../architecture.md) |
+| [comments-core.md](comments-core.md) | Comments code shared by the two old editions | 2026-12-23 | [legacy comment contract](legacy-dev23/agent-orbit-collab/contract/comments.md) |
+| [diagrams-development.md](diagrams-development.md) | How the old Diagrams plugin worked inside | 2026-12-23 | [cards and diagrams contract](legacy-dev23/agent-orbit-collab/contract/cards-and-diagrams.md) and [platform notes](legacy-dev23/agent-orbit-collab/platform-notes.md) |
+| [guide-screenshots.md](guide-screenshots.md) | How pictures for the old member guides were made | 2026-12-23 | [docs/contributing-checks.md](../contributing-checks.md) |
+| [repository-history.md](repository-history.md) | The move from `Orbit-Labs-AI/Orbit-Tools` into this repository on 2026-12-04 | Active history | [Older builds](../releases.md#older-builds) |
 
-## Pages that were deleted
+## Pages deleted on 2026-12-23
 
-On 2026-12-23 these pages were divided among others. Git keeps them. This command shows one of them; put another path in to read another page:
+Git keeps them. This command shows one; put another path in to read another page:
 
 ```sh
 git show b1bc87442:docs/human/en-US/orbit-collab/identity-and-sync.md
 ```
 
-| Deleted page | Where its subjects are now |
+| Deleted page | Where its subject is documented now |
 | --- | --- |
-| `identity-and-sync.md` in `docs/human/en-US/orbit-collab/` and `docs/human/zh-CN/orbit-collab/` | [Your name and your pages](../human/en-US/orbit-collab/pages.md), [Sync](../human/en-US/orbit-collab/sync.md), [For maintainers](../human/en-US/orbit-collab/maintainers.md) |
-| `collaboration-workflows.md` in the same folders | [Tasks and the Board](../human/en-US/orbit-collab/tasks.md), [Comments and edit history](../human/en-US/orbit-collab/comments.md), [Decisions and page reviews](../human/en-US/orbit-collab/decisions.md), [Notifications](../human/en-US/orbit-collab/notifications.md), [Team activity and statistics](../human/en-US/orbit-collab/activity.md), [Files and folders](../human/en-US/orbit-collab/files.md) |
-| `navigation-and-content.md` in the same folders | [Files and folders](../human/en-US/orbit-collab/files.md), [Cards and diagrams](../human/en-US/orbit-collab/cards-and-diagrams.md) |
-| `projects-and-github.md` in the same folders | [Projects and GitHub](../human/en-US/orbit-collab/projects.md) |
-| `docs/human/en-US/README.md`, `docs/human/zh-CN/README.md`, `docs/agent/README.md`, `docs/agent/orbit-collab/README.md` | [The index](../README.md) |
+| `identity-and-sync.md` (both languages) | [docs/wiki/README.md](../wiki/README.md) and [docs/guide/devices.md](../guide/devices.md) |
+| `collaboration-workflows.md` (both languages) | [docs/guide/start.md](../guide/start.md) and [docs/wiki/README.md](../wiki/README.md) |
+| `navigation-and-content.md` (both languages) | [docs/wiki/README.md](../wiki/README.md) |
+| `projects-and-github.md` (both languages) | [docs/guide/github.md](../guide/github.md) |
+| `docs/human/en-US/README.md`, `docs/human/zh-CN/README.md`, `docs/agent/README.md`, `docs/agent/orbit-collab/README.md` | [docs/README.md](../README.md) |
 | `docs/agent/orbit-collab/documentation-maintenance.md` | [CONTRIBUTING.md](../../CONTRIBUTING.md#language-and-documentation-policy) |

@@ -22,7 +22,7 @@ Keeps questions to decide with their options, outcome and reason, so that they c
 
 ### Default tie-breaker (`decision.tie-breaker`)
 
-Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice.
+Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice. A default that no longer names a confirmed member is not used, and the owner breaks ties.
 
 | Property | Value |
 | --- | --- |
@@ -987,7 +987,7 @@ Really changes the question, the options or how one answers. Everybody votes aga
 
 ### Set the default tie-breaker (`decision.set-tie-breaker`)
 
-Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice.
+Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice. A default that no longer names a confirmed member is not used, and the owner breaks ties.
 
 | Property | Value |
 | --- | --- |

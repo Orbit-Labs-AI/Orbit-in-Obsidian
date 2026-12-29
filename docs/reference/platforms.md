@@ -64,14 +64,14 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`split`](split.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
-| [`system`](system.md) | 30 | 11 | 19 | 0 |
+| [`system`](system.md) | 31 | 12 | 19 | 0 |
 | [`task`](task.md) | 52 | 51 | 1 | 0 |
 | [`telemetry`](telemetry.md) | 3 | 2 | 1 | 0 |
 | [`template`](template.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1063 | 878 | 185 | 0 |
+| [`ui`](ui.md) | 18 | 17 | 1 | 0 |
+| Total | 1065 | 880 | 185 | 0 |
 
 ## Differences by module
 
