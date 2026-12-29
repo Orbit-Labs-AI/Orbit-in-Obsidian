@@ -1,0 +1,70 @@
+{"old":"discuss/system.inbox-update-controls","to":"system.release-announcements"}
+{"old":"discuss/system.install-comments","why":"Individual sub-plugins no longer exist after consolidating into one Orbit in Obsidian plugin."}
+{"old":"discuss/system.trusted-release","to":"system.release-announcements"}
+{"old":"identity/system.guide-identity","to":"system.getting-started-guide","why":"Separate Team and Personal guides merge into one workspace-aware onboarding guide."}
+{"old":"kernel/sync.build-distribution","to":"system.verified-build-delivery","why":"Multi-plugin vault distribution simplifies to verifying one Orbit in Obsidian package and optional team plugins."}
+{"old":"kernel/system.bridge-diagnostics","to":"system.diagnostics-query"}
+{"old":"kernel/system.bridge-maintain","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"kernel/system.bridge-rebuild","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"kernel/system.bundle-js","to":"system.bundle-build","why":"Separate Team and Personal multi-plugin bundlers merge into one single-plugin build pipeline."}
+{"old":"kernel/system.bundle-proof","to":"system.bundle-build","why":"Separate Team and Personal multi-plugin bundlers merge into one single-plugin build pipeline."}
+{"old":"kernel/system.bundle-styles","to":"system.bundle-build","why":"Separate Team and Personal multi-plugin bundlers merge into one single-plugin build pipeline."}
+{"old":"kernel/system.card-errors","to":"system.card-diagnostics"}
+{"old":"kernel/system.cleanup-shared","to":"system.clean-shared"}
+{"old":"kernel/system.dev-install","to":"system.install-dev","why":"Per-plugin developer installers consolidate into one unified package installer."}
+{"old":"kernel/system.diagram-errors","to":"system.diagram-diagnostics"}
+{"old":"kernel/system.guide-steps","to":"system.getting-started-guide","why":"Separate Team and Personal guides merge into one workspace-aware onboarding guide."}
+{"old":"kernel/system.guide-tour","to":"system.interface-tour"}
+{"old":"kernel/system.health-indicator","to":"system.health-indicator","why":"Separate Identity status and Personal maintenance health lists merge into one diagnostics dialog."}
+{"old":"kernel/system.install-downgrade","to":"system.install-downgrade"}
+{"old":"kernel/system.install-dry-run","to":"system.install-dry-run"}
+{"old":"kernel/system.install-edition","to":"system.install-mixed-guard","why":"Edition selection is replaced by detecting legacy plugins for a controlled single-plugin takeover."}
+{"old":"kernel/system.install-integrity","to":"system.install-integrity"}
+{"old":"kernel/system.install-launcher","to":"system.install-launcher"}
+{"old":"kernel/system.install-offline","to":"system.install-offline"}
+{"old":"kernel/system.install-recovery","to":"system.install-recovery"}
+{"old":"kernel/system.install-version","to":"system.install-version"}
+{"old":"kernel/system.isolated-host-test","to":"system.test-runners"}
+{"old":"kernel/system.legacy-installer-hint","to":"system.install-legacy-single-archive"}
+{"old":"kernel/system.log-sink","to":"system.diagnostics-log","why":"Diagnostic logs stay on the device instead of being committed into the shared repository; summaries are shared only on request."}
+{"old":"kernel/system.network-selection","to":"system.install-network-opt-in","why":"Separate Personal --with-network binaries become explicit module activation inside one plugin."}
+{"old":"kernel/system.offline-runner","to":"system.test-runners"}
+{"old":"kernel/system.personal-guide","to":"system.getting-started-guide","why":"Separate Team and Personal guides merge into one workspace-aware onboarding guide."}
+{"old":"kernel/system.personal-install","to":"system.install-network-opt-in","why":"Separate Personal --with-network binaries become explicit module activation inside one plugin."}
+{"old":"kernel/system.personal-network-update","to":"system.install-network-opt-in","why":"Separate Personal --with-network binaries become explicit module activation inside one plugin."}
+{"old":"kernel/system.personal-output","to":"system.bundle-build","why":"Separate Team and Personal multi-plugin bundlers merge into one single-plugin build pipeline."}
+{"old":"kernel/system.plugin-wrapper","why":"Individual sub-plugins no longer exist after consolidating into one Orbit in Obsidian plugin."}
+{"old":"kernel/system.project-errors","to":"system.project-diagnostics"}
+{"old":"kernel/system.rebuild-local","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"kernel/system.recover-build","to":"system.build-rollback"}
+{"old":"kernel/system.release-actions","to":"system.release-announcements"}
+{"old":"kernel/system.release-assets","to":"system.release-packaging","why":"Multi-plugin ZIP packaging and two-edition policy rules simplify to one Orbit in Obsidian package."}
+{"old":"kernel/system.release-inbox","to":"system.release-announcements"}
+{"old":"kernel/system.release-policy","to":"system.release-packaging","why":"Multi-plugin ZIP packaging and two-edition policy rules simplify to one Orbit in Obsidian package."}
+{"old":"kernel/system.release-trust","to":"system.release-announcements"}
+{"old":"kernel/system.reload-retry","to":"system.deferred-reload"}
+{"old":"kernel/system.reload-when-idle","to":"system.deferred-reload"}
+{"old":"kernel/system.retired-snapshot","why":"Retired before Personal 0.0.12; Orbit builds directly from its unified source tree."}
+{"old":"kernel/system.suite-versions","to":"system.bundle-build","why":"Separate Team and Personal multi-plugin bundlers merge into one single-plugin build pipeline."}
+{"old":"kernel/system.sync-clean","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"kernel/system.uninstall-retain","to":"system.uninstall-retain"}
+{"old":"kernel/system.verified-activation","to":"system.verified-build-delivery","why":"Multi-plugin vault distribution simplifies to verifying one Orbit in Obsidian package and optional team plugins."}
+{"old":"settings/system.getting-started-guide","to":"system.getting-started-guide","why":"Separate Team and Personal guides merge into one workspace-aware onboarding guide."}
+{"old":"settings/system.interface-tour","to":"system.interface-tour"}
+{"old":"settings/system.maintenance-commands","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"settings/system.plugin-hot-reload-hints","to":"system.verified-build-delivery","why":"Multi-plugin vault distribution simplifies to verifying one Orbit in Obsidian package and optional team plugins."}
+{"old":"settings/system.release-update-hints","to":"system.release-announcements"}
+{"old":"store/system.clean-device","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"store/system.clean-shared","to":"system.clean-shared"}
+{"old":"store/system.clean-sync-files","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"store/system.clear-github-cache","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"store/system.log","to":"system.diagnostics-log","why":"Diagnostic logs stay on the device instead of being committed into the shared repository; summaries are shared only on request."}
+{"old":"store/system.problems","to":"system.health-indicator","why":"Separate Identity status and Personal maintenance health lists merge into one diagnostics dialog."}
+{"old":"store/system.read-log","to":"system.diagnostics-query"}
+{"old":"store/system.rebuild","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"sync/sync.build-rollback","to":"system.build-rollback"}
+{"old":"sync/sync.plugin-builds","to":"system.verified-build-delivery","why":"Multi-plugin vault distribution simplifies to verifying one Orbit in Obsidian package and optional team plugins."}
+{"old":"sync/system.sync-cleanup","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
+{"old":"sync/system.sync-diagnostics","to":"system.diagnostics-log","why":"Diagnostic logs stay on the device instead of being committed into the shared repository; summaries are shared only on request."}
+{"old":"work/board.diagnostics","to":"system.health-indicator","why":"Separate Identity status and Personal maintenance health lists merge into one diagnostics dialog."}
+{"old":"work/system.projects-diagnostics","to":"system.project-diagnostics"}

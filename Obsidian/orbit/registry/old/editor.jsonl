@@ -1,0 +1,6 @@
+{"old":"content/editor.composer","to":"editor.composer","why":"One box everywhere: the draft that only replies on GitHub kept well now protects comments, messages and descriptions too."}
+{"old":"content/editor.live-field","to":"editor.live-field"}
+{"old":"content/editor.live-field-fallback","to":"editor.live-field-fallback"}
+{"old":"content/editor.paste-in-field","to":"editor.paste-in-field"}
+{"old":"content/editor.submit-keys","to":"editor.submit-keys"}
+{"old":"sync/sync.open-note","to":"editor.join-changes","why":"Dev.23 already blends incoming and external edits into an open note without waiting for a typing pause, moving the cursor or inserting an undo step; Orbit extends the same join to every rich-text field and asks instead of overwriting when both sides touch the same words."}

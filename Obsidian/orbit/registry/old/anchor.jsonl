@@ -1,0 +1,16 @@
+{"old":"discuss/anchor.cached-locations","to":"anchor.restart"}
+{"old":"discuss/anchor.compare","to":"anchor.compare"}
+{"old":"discuss/anchor.confirm-move","to":"anchor.share-step","why":"One proven step in the record of the passage replaces hint files for each topic, person and device and their two confirmations."}
+{"old":"discuss/anchor.detached","to":"anchor.not-found"}
+{"old":"discuss/anchor.device-hints","to":"anchor.share-step","why":"One proven step in the record of the passage replaces hint files for each topic, person and device and their two confirmations."}
+{"old":"discuss/anchor.editor-choice","to":"anchor.choose-again","why":"The choice of the author and the hint of another editor become one choice with its author in the history; the retired button's operation leads here."}
+{"old":"discuss/anchor.history-work","to":"anchor.follow-versions","why":"One way through the versions for every source of history, started only for notes that somebody looks at."}
+{"old":"discuss/anchor.late-quote","to":"anchor.agent-read","why":"Pointing by a quote and its number is replaced by pointing by a place; docmodel.get lists every place where words occur, page by page, without a limit of 500."}
+{"old":"discuss/anchor.live-motion","to":"anchor.follow-typing"}
+{"old":"discuss/anchor.long-range","to":"anchor.long-range"}
+{"old":"discuss/anchor.personal-history-retry","to":"anchor.follow-versions","why":"One way through the versions for every source of history, started only for notes that somebody looks at."}
+{"old":"discuss/anchor.quote-context","to":"anchor.find","why":"Text score and block score were two searches that could disagree; docmodel finds places for all modules now, and a place alone under the same heading is no answer any more."}
+{"old":"discuss/anchor.reselect","to":"anchor.choose-again","why":"The choice of the author and the hint of another editor become one choice with its author in the history; the retired button's operation leads here."}
+{"old":"discuss/anchor.retired-reattach","to":"anchor.choose-again","why":"The choice of the author and the hint of another editor become one choice with its author in the history; the retired button's operation leads here."}
+{"old":"discuss/anchor.structure","to":"anchor.find","why":"Text score and block score were two searches that could disagree; docmodel finds places for all modules now, and a place alone under the same heading is no answer any more."}
+{"old":"discuss/anchor.version-follow","to":"anchor.follow-versions","why":"One way through the versions for every source of history, started only for notes that somebody looks at."}

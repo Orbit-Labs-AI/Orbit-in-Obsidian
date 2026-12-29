@@ -1,6 +1,9 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -103,6 +106,39 @@ describe('the GitHub stand-in, as the redrawn Orbit Projects reads it', () => {
       assert.deepEqual((await call(mock, '/repos/acme/widgets/git/matching-refs/heads/none')).body, []);
     } finally {
       await mock.close();
+    }
+  });
+});
+
+describe('ending the Obsidian of a device', () => {
+  it('a host whose launch was refused because the profile is in use leaves the processes of that profile alone', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'orbit-e2e-harness-')), userdata = path.join(folder, 'userdata');
+    const other = spawn(process.execPath, ['-e', 'console.log("up"); setInterval(() => {}, 1000)', '--', `--user-data-dir=${userdata}`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+      await once(other.stdout, 'data');
+      const host = new Host({ name: 'second', home: folder, userdata, vault: folder, port: 1, log: path.join(folder, 'log') });
+      await assert.rejects(host.launch(), /already running/);
+      assert.deepEqual(await host.quit(), { name: 'second', pid: 0, how: 'none', gone: true, portClosed: true });
+      assert.deepEqual([other.exitCode, other.signalCode], [null, null]);
+    } finally {
+      other.kill('SIGKILL');
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('a host whose launch was refused because the debugging port is in use leaves the foreign listener alone', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'orbit-e2e-harness-')), userdata = path.join(folder, 'userdata');
+    const server = net.createServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+      const host = new Host({ name: 'port-blocked', home: folder, userdata, vault: folder, port, log: path.join(folder, 'log') });
+      await assert.rejects(host.launch(), /already in use/);
+      assert.deepEqual(await host.quit(), { name: 'port-blocked', pid: 0, how: 'none', gone: true, portClosed: true });
+      assert.equal(server.listening, true);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      await rm(folder, { recursive: true, force: true });
     }
   });
 });
