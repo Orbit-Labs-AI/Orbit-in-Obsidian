@@ -12,7 +12,11 @@ export interface CommitInfo {
   at?: number;
 }
 
-interface Offer { remote: string; branch: string; expected: string; approve(commit: string): Promise<boolean> }
+interface Offer {
+  remote: string; branch: string; expected: string;
+  sign?: ((draft: string, env: NodeJS.ProcessEnv) => Promise<string | null>) | undefined;
+  approve(commit: string): Promise<boolean>;
+}
 
 export interface Transfer {
   progress?: (percent: number) => void;
@@ -230,10 +234,15 @@ export abstract class Recorder {
     const dir = await mkdtemp(join(this.#git.commonView, "outgoing-"));
     try {
       const env = { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(this.#objects) };
-      const candidate = await write(env);
-      if (!await offer.approve(candidate)) return null;
+      const draft = await write(env);
+      const candidate = offer.sign ? await offer.sign(draft, env) : draft;
+      if (!candidate || !await offer.approve(candidate)) return null;
       await this.#push(offer.remote, offer.branch, candidate, { ...signal && { signal }, expected: offer.expected }, env);
-      if (await write({}) !== candidate) throw new GitError("damaged");
+      if (await write({}) !== draft) throw new GitError("damaged");
+      if (candidate !== draft) {
+        const input = await this.#git.read(["cat-file", "commit", oid(candidate, this.objectFormat)], { env, signal });
+        if (await this.#git.text(["hash-object", "-w", "-t", "commit", "--stdin"], { input, signal }) !== candidate) throw new GitError("damaged");
+      }
       return candidate;
     } finally { await rm(dir, { recursive: true, force: true }); }
   }

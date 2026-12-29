@@ -7,6 +7,7 @@ import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objec
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
 import { converted, settings } from "./settings.ts";
+import { GitSigning } from "./signing.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
 export type { Worktree } from "./worktrees.ts";
@@ -81,6 +82,7 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
 export type GitRepository = Awaited<ReturnType<typeof openGit>>;
 
 class Repository extends Recorder {
+  readonly signing: GitSigning;
   readonly refFormat: "files" | "reftable";
   readonly #git: GitProcess;
   readonly #gitDir: string;
@@ -89,6 +91,7 @@ class Repository extends Recorder {
   constructor(git: GitProcess, format: "sha1" | "sha256", storage: "files" | "reftable", gitDir: string, commonDir: string, deviceDir?: string) {
     super(git, format, commonDir, deviceDir);
     this.#git = git;
+    this.signing = new GitSigning(git, format);
     this.refFormat = storage;
     this.#gitDir = gitDir;
     this.#commonDir = commonDir;

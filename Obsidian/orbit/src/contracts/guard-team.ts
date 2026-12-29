@@ -381,7 +381,40 @@ export interface GitTeamFileVerdict {
   readonly headBlob: string;
 }
 
+export interface SigningCommit {
+  readonly id: string;
+  readonly parents: readonly string[];
+  readonly email: string;
+  readonly at: string;
+}
+
+export interface SignerLedger {
+  readonly head: string;
+  readonly order: readonly SigningCommit[];
+  readonly signers: ReadonlyMap<string, string | null>;
+  readonly rosters: ReadonlyMap<string, string | null>;
+  verify(ids: readonly string[], keys: string): Promise<ReadonlyMap<string, { principal: string; fingerprint: string }>>;
+}
+
+export interface TrustedTeam {
+  readonly status: Omit<GitSignerStatus, "signing">;
+  readonly roster: GitMaintainerSnapshot;
+  readonly keys: string;
+  allows(id: string): boolean | null;
+}
+
+export interface TeamChecks {
+  inspect(ledger: SignerLedger): Promise<TrustedTeam>;
+  covers(path: string): boolean;
+  readonly revision: number;
+}
+
+export function gitLogin(mail: string): string {
+  return /^(?:[0-9]+\+)?([a-z0-9][a-z0-9-]{0,38})@users\.noreply\.github\.com$/i.exec(mail.trim())?.[1]?.toLowerCase() ?? "";
+}
+
 export interface GuardGit {
+  bind?(checks: TeamChecks, signal: AbortSignal): void;
   /**
    * Replays historical maintainer authority in Git (used once at switch for legacy sync.json and for verifying Git-tracked
    * .obsidian/*, .gitattributes and allowed_signers commits; never watches legacy sync.json or protection.json after switch).
@@ -541,6 +574,17 @@ export const updateProtectedPaths = operation({
     unverified: { zh: "此设备尚未验证维护者身份，无法修改保护规则。", en: "This device has not verified maintainer authority yet." },
   },
   says: (_, language) => language === "zh" ? "更新受保护路径规则" : "Update protected path rules",
+});
+
+export const rememberGit = operation({
+  id: "guard.remember-git", feature: "guard.maintainer-signatures", does: "write", silent: true, agent: "never",
+  name: { en: "Keep a local protection result", zh: "保存本机保护结果" },
+  what: { en: "Remember a verified key or a completed private move on this device.", zh: "在本机记录已验证的密钥或已完成的私有文件移动。" },
+  input: shape({ receipt: text(64) }),
+  writes: [
+    writes(signerPin, { create: true, delete: true, fields: ["root", "commit", "fingerprints", "how", "at"] }),
+    writes(privateMoves, { create: true, delete: true }),
+  ],
 });
 
 export const signerStatusOp = operation({
@@ -712,15 +756,13 @@ export const guardOldOperations = {
 /* ---- Staged additions that G3-G8 move into guardModule as each piece lands (G1+G2 are already wired in guard.ts) ---- */
 
 export const guardTeamToBuild = {
-  collections: [heldConfig, privateMoves],
+  collections: [heldConfig],
   settings: [autoSortPrivate],
-  signals: [signersChanged, heldConfigChanged],
+  signals: [heldConfigChanged],
   points: [],
   operations: {
     teamGuardStatus,
     updateProtectedPaths,
-    signerStatusOp,
-    pinSignersOp,
     sortPrivateNow,
     approvePluginBuild,
     runInstallPreflight,

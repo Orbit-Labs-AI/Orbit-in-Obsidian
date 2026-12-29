@@ -1,0 +1,253 @@
+import {
+  fallbackProtection, gitLogin, guardGit, isGitattributes, maintainerRoster, pinSignersOp, protectedRules, rememberGit, signerPin,
+  signersChanged, teamSigners, type GitMaintainerSnapshot, type GitSignerStatus, type PinMethod, type SignerCandidate, type SignerLedger, type TrustedTeam,
+} from "../../contracts/guard-team.ts";
+import { parseLegacyAllowedSigners, parseLegacySyncJson, type ParsedLegacySigner } from "./old-turn.ts";
+import { changesIn, replay, type MaintainerWrite } from "./replay.ts";
+import { Refusal, type Context, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { TEAM_ROSTER_KEY, resolveRoster } from "./authority.ts";
+import { GUARD_PROTECTED_KEY, GUARD_SIGNER_PIN_KEY } from "./old.ts";
+
+type Pin = GitSignerStatus["pinned"];
+interface Version {
+  readonly id: string;
+  readonly keys: readonly ParsedLegacySigner[];
+  readonly text: string;
+}
+
+export interface TrustInput {
+  readonly pin: Pin;
+  readonly keys: string;
+  readonly maintainers: readonly string[];
+  readonly genesis: string | null;
+  readonly verified: boolean;
+}
+
+const unknown: GitMaintainerSnapshot = { verified: null, genesis: null, maintainers: [], diverged: false, terms: [] };
+const fingerprints = (v: Version) => [...new Set(v.keys.map(key => key.fingerprint))].sort();
+const contains = (v: Version, pinned: readonly string[]) => pinned.every(key => v.keys.some(item => item.fingerprint === key));
+
+async function version(id: string, text: string | null): Promise<Version | null> {
+  if (text === null) return null;
+  const parsed = await parseLegacyAllowedSigners(text);
+  if (!parsed.ok || !parsed.value.length) return null;
+  return { id, text, keys: parsed.value };
+}
+
+export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Promise<TrustedTeam> {
+  const { head, order } = ledger, { pin } = input;
+  const records = new Map(order.map(c => [c.id, c]));
+  const parents = new Map(order.map(c => [c.id, c.parents]));
+  const graph = { order: order.map(c => c.id), parents };
+  const login = (id: string) => gitLogin(records.get(id)?.email ?? "");
+  const below = (id: string, parent: string) => {
+    const stack = [id], visited = new Set<string>();
+    while (stack.length) {
+      const at = stack.pop()!;
+      if (at === parent) return true;
+      if (visited.has(at)) continue;
+      visited.add(at);
+      stack.push(...parents.get(at) ?? []);
+    }
+    return false;
+  };
+  const roots = <T extends { id: string }>(versions: T[]) => versions.filter(item => !versions.some(previous => previous !== item && below(item.id, previous.id)));
+
+  const writes = new Map<string, MaintainerWrite>();
+  for (const [id, raw] of ledger.rosters) {
+    const value = raw && parseLegacySyncJson(raw);
+    writes.set(id, { names: value && value.ok ? value.value.maintainers : null, author: login(id), isMerge: (parents.get(id)?.length ?? 0) > 1, isSigned: false });
+  }
+  const possible = roots([...writes].filter(([, row]) => row.author && row.names?.includes(row.author)).map(([id]) => ({ id })));
+  const first = input.genesis ?? (possible.length === 1 ? possible[0]!.id : null);
+  const history = (valid: (id: string) => boolean) => first && writes.get(first)?.names?.length
+    ? replay(graph, first, id => {
+      const change = writes.get(id);
+      return change ? { ...change, isSigned: valid(id) } : null;
+    }) : null;
+  const provisional = history(() => true);
+  const entitled = (id: string) => (provisional?.entitled.get(id) ?? input.maintainers).includes(login(id));
+  const changes: Version[] = [];
+  for (const commit of order) {
+    const text = ledger.signers.get(commit.id);
+    if (text === undefined) continue;
+    const parsed = await version(commit.id, text);
+    if (parsed) changes.push(parsed);
+  }
+  const candidate = (v: Version): SignerCandidate => ({
+    commit: v.id, author: records.get(v.id)!.email.slice(0, 200), at: records.get(v.id)!.at, fingerprints: fingerprints(v),
+  });
+  const result = (state: GitSignerStatus["state"], pinned: Pin, keys: string, choices: Version[] = [], untrustedKeys: GitSignerStatus["untrustedKeys"] = []) => ({
+    state, pinned, required: state === "off" ? false : state === "pinned" ? true : null,
+    candidates: choices.slice(0, 50).map(candidate), untrustedKeys: untrustedKeys.slice(0, 50), keys,
+  });
+
+  const trust = async () => {
+    let base: Version | undefined, how: PinMethod = "first-use";
+    if (pin?.commit) {
+      base = changes.find(item => item.id === pin.commit);
+      if (!base || pin.root && !below(base.id, pin.root)) return result("missing", pin, "", roots(changes));
+      if (!contains(base, pin.fingerprints)) return result("unmatched", pin, "", roots(changes));
+      how = pin.how;
+    } else if (!ledger.signers.size) {
+      const stored = await version("", input.keys);
+      if (!stored) return result(pin || input.keys ? "missing" : "off", pin, "");
+      if (!input.verified || pin && !contains(stored, pin.fingerprints)) return result("unmatched", pin, "");
+      return result("pinned", { root: null, commit: null, fingerprints: fingerprints(stored), how: pin?.how ?? "activation" }, stored.text);
+    } else if (pin?.fingerprints.length) {
+      const listed = changes.filter(item => contains(item, pin.fingerprints)), proven: Version[] = [];
+      for (const item of listed) {
+        const proof = (await ledger.verify([item.id], item.text)).get(item.id);
+        if (proof && pin.fingerprints.includes(proof.fingerprint)) proven.push(item);
+      }
+      const selected = roots(proven.length ? proven : listed);
+      if (selected.length !== 1) return result(selected.length ? "ambiguous" : "unmatched", pin, "", selected.length ? selected : roots(changes));
+      base = selected[0]!;
+      how = "advance";
+    } else {
+      const selected = roots(changes.filter(item => entitled(item.id)));
+      if (selected.length !== 1 || !input.verified && !provisional || possible.length > 1 && !input.genesis) {
+        return result(selected.length > 1 || possible.length > 1 ? "ambiguous" : "untrusted", pin, "", selected.length ? selected : roots(changes));
+      }
+      base = selected[0]!;
+    }
+    let tip = base;
+    for (const next of changes) {
+      if (next === base || !below(next.id, tip.id) || !entitled(next.id)) continue;
+      if ((await ledger.verify([next.id], tip.text)).has(next.id)) {
+        tip = next;
+        how = "advanced";
+      }
+    }
+    const pinned = { root: pin?.root ?? base.id, commit: tip.id, fingerprints: fingerprints(tip), how };
+    const other = changes.filter(item => !below(tip.id, item.id));
+    const newer = [...ledger.signers.keys()].some(id => !below(tip.id, id));
+    const extra = other.flatMap(item => item.keys.filter(key => !tip.keys.some(k => k.fingerprint === key.fingerprint && k.principal === key.principal))
+      .map(({ principal, fingerprint }) => ({ principal, fingerprint, author: records.get(item.id)!.email.slice(0, 200) })));
+    return result(newer ? "untrusted" : "pinned", pinned, tip.text, other, extra);
+  };
+
+  const { keys, ...status } = await trust();
+  const signed = keys ? await ledger.verify([...writes.keys()], keys) : new Map();
+  const anchor = status.pinned?.root;
+  const final = history(id => status.required === false || !!anchor && below(anchor, id) && !ledger.signers.has(id) || signed.has(id));
+  const listed = final?.lists.get(head);
+  const roster: GitMaintainerSnapshot = listed?.length && first && final && status.required !== null
+    ? { verified: true, genesis: first, maintainers: listed, diverged: false, terms: changesIn(final.changes) }
+    : unknown;
+  return {
+    status, roster, keys,
+    allows(id) {
+      if (status.required === null || !records.has(id)) return null;
+      const members = final?.entitled.get(id) ?? (input.verified ? input.maintainers : undefined);
+      return members?.includes(login(id)) ?? null;
+    },
+  };
+}
+
+function pinFromStatus(status: GitSignerStatus, choice: Of<typeof pinSignersOp.input>, published: readonly string[]): Pin {
+  const { action, commit, fingerprint } = choice;
+  if (action === "clear") return null;
+  const refuse = (code: keyof typeof pinSignersOp.refuses): never => { throw new Refusal(code, pinSignersOp.refuses[code]); };
+  if (action === "pin") {
+    if (!fingerprint) return refuse("missing-target");
+    if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) return refuse("invalid-fingerprint");
+    if (!published.includes(fingerprint) && !status.candidates.some(c => c.fingerprints.includes(fingerprint))) return refuse("unknown-candidate");
+    return { root: null, commit: null, how: "advance", fingerprints: [fingerprint] };
+  }
+  if (!commit) return refuse("missing-target");
+  const candidate = status.candidates.find(c => c.commit === commit);
+  if (!candidate) return refuse("unknown-candidate");
+  return { root: commit, commit, fingerprints: candidate.fingerprints, how: "confirmed" };
+}
+
+export function createSignerPart(context: Context, caller: Speaker) {
+  const receipts = new Map<string, (tx: Tx) => void>();
+  const remember = async (apply: (tx: Tx) => void) => {
+    const receipt = crypto.randomUUID();
+    receipts.set(receipt, apply);
+    try { await context.own.call(rememberGit, { receipt }); }
+    finally { receipts.delete(receipt); }
+  };
+  const devicePin = () => context.get(signerPin, GUARD_SIGNER_PIN_KEY);
+  const activeKeys = () => [...context.all(teamSigners)].filter(row => row.active);
+  const input = (): TrustInput => {
+    const roster = resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY));
+    const pin = devicePin();
+    return {
+      pin: pin && (pin.commit || pin.fingerprints.length) ? pin : null,
+      keys: activeKeys().map(row => [row.principal, row.keyType, row.publicKey].join(" ") + "\n").join(""),
+      genesis: roster.genesis,
+      maintainers: Object.keys(roster.logins).filter(login => roster.maintainers.includes(roster.logins[login]!)),
+      verified: roster.verified === true && !roster.diverged,
+    };
+  };
+  let revision = 0;
+  const keep = async (pin: Pin, before: number) => {
+    const prior = devicePin();
+    if (!pin && !prior) return;
+    const values = pin ?? { root: null, commit: null, fingerprints: [], how: "confirmed" as const };
+    if (prior && prior.root === values.root && prior.commit === values.commit && prior.how === values.how
+      && prior.fingerprints.join() === values.fingerprints.join()) return;
+    await remember(tx => {
+      if (before !== revision) throw new Refusal("changed", pinSignersOp.refuses["unknown-candidate"]);
+      const fields = { ...values, at: tx.now };
+      if (prior) {
+        tx.expect(prior.$.revision);
+        tx.change(signerPin, GUARD_SIGNER_PIN_KEY, fields);
+      } else tx.create(signerPin, fields, { key: GUARD_SIGNER_PIN_KEY });
+    });
+    if (!context.signal.aborted) context.emit(signersChanged, null, caller);
+  };
+  if (context.workspace.kind === "team" && context.has(guardGit)) {
+    const service = context.use(guardGit);
+    if (service.bind) {
+      const refresh = () => {
+        revision++;
+        context.work.once("git-pins", "soon", async turn => {
+          const version = revision;
+          const { state, pinned } = await service.signerStatus(turn.signal);
+          if (pinned && state === "pinned" && version === revision && !turn.signal.aborted) await keep(pinned, version);
+        });
+      };
+      service.bind({
+        get revision() { return revision; },
+        inspect: ledger => inspectTeam(ledger, input()),
+        covers(path) {
+          const p = path.normalize("NFC").toLowerCase();
+          if (isGitattributes(p) || p.startsWith(".obsidian/") || p === "tools/obsidian/allowed_signers") return true;
+          const record = context.get(protectedRules, GUARD_PROTECTED_KEY);
+          const paths = record && !record.unproven ? record.paths : [...fallbackProtection.paths, ...record?.paths ?? []];
+          return paths.some(entry => {
+            const target = entry.normalize("NFC").toLowerCase();
+            return p === target || target.endsWith("/") && p.startsWith(target);
+          });
+        },
+      }, context.signal);
+      context.live(teamSigners, {}, refresh);
+      context.live(maintainerRoster, {}, refresh);
+      context.live(signerPin, {}, () => { revision++; });
+    }
+  }
+
+  return {
+    remember,
+    operations: {
+      rememberGit(tx: Tx, { receipt }: Of<typeof rememberGit.input>) {
+        const write = receipts.get(receipt);
+        if (!write) throw new Refusal("not-allowed", { en: "This protection result is no longer current.", zh: "此保护结果已过期。" });
+        write(tx);
+      },
+      signerStatusOp: (_: unknown, eye: { signal: AbortSignal }) => context.use(guardGit).signerStatus(eye.signal),
+      pinSignersOp: { async run(choice: Of<typeof pinSignersOp.input>, turn: Speaker) {
+        const before = revision, service = context.use(guardGit, turn);
+        const status = await service.signerStatus(turn.signal);
+        turn.signal.throwIfAborted();
+        const target = pinFromStatus(status, choice, activeKeys().map(k => k.fingerprint));
+        await keep(target, before);
+        const next = await service.signerStatus(turn.signal);
+        return { state: next.state, fingerprints: next.pinned?.fingerprints ?? [] };
+      } },
+    },
+  };
+}

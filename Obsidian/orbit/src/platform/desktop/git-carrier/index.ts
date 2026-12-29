@@ -4,6 +4,7 @@ import type { Guard } from "../../../contracts/guard.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
@@ -56,7 +57,10 @@ export class GitCarrier implements Carrier, Transport {
   #holds = 0;
   #round: Promise<void> = Promise.resolve();
 
+  readonly team: DesktopGuard;
+
   constructor(options: GitCarrierOptions) {
+    this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo);
     this.#is = options;
     this.#state = this.#says(new Trouble("off"));
   }
@@ -274,7 +278,7 @@ export class GitCarrier implements Carrier, Transport {
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
+        repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });

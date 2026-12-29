@@ -8,6 +8,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, guardOldOperations, guardReasons, handOverMaintainers, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamSigners, type GuardReason,
+  privateMoves, rememberGit, signersChanged, signerStatusOp, pinSignersOp,
 } from "./guard-team.ts";
 
 export { guardReasons, type GuardReason };
@@ -206,10 +207,11 @@ export const setupFolder = {
 export const guardModule = contract({
   id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  collections: [approvedBuilds, maintainerRoster, protectedRules, signerPin, teamSigners],
+  collections: [approvedBuilds, maintainerRoster, protectedRules, signerPin, teamSigners, privateMoves],
   operations: {
     decideDeletions,
     handOverMaintainers,
+    rememberGit, signerStatusOp, pinSignersOp,
     ...guardOldOperations,
     listKept,
     restoreKept,
@@ -218,7 +220,7 @@ export const guardModule = contract({
   },
   reads: [settings, deviceSettings, maintainerRoster, protectedRules],
   settings: [deletionLimit, privateFolder],
-  signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged],
+  signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged, signersChanged],
   points: [maintainers, transferGuard],
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },

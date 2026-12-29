@@ -9,6 +9,7 @@ export interface Settings {
   readonly remote: { readonly name: string; readonly branch: string; readonly fetch: string; readonly push: string } | null;
   readonly author: { readonly name: string; readonly email: string } | null;
   readonly signs: boolean;
+  readonly sshKey?: string;
   readonly crlf?: true;
   readonly excludes?: string;
   readonly ignoreCase?: true;
@@ -31,7 +32,7 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
 }
 
 export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal, watch?: Set<string>): Promise<Settings> {
-  const keys = /^(user\.(name|email)|core\.(hookspath|autocrlf|excludesfile|ignorecase)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
+  const keys = /^(user\.(name|email|signingkey)|gpg\.format|core\.(hookspath|autocrlf|excludesfile|ignorecase)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
   const [userSettings, local, head] = await Promise.all([
     config(git, keys, signal), config(git, keys, signal, gitDir),
     git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { signal, ok: [0, 1] }),
@@ -54,6 +55,7 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
     ...(yes(values.get("core.ignorecase")) && { ignoreCase: true }),
     ...(yes(values.get("core.autocrlf")) && { crlf: true }), ...(excludes && { excludes }),
     branch, hooks, signs: yes(values.get("commit.gpgsign")),
+    ...(values.get("gpg.format")?.toLowerCase() === "ssh" && values.get("user.signingkey") && { sshKey: values.get("user.signingkey")! }),
     author: user && email ? { name: user, email } : null,
     remote: name && fetch && target?.startsWith("refs/heads/")
       ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null,

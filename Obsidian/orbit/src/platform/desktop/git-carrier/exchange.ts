@@ -8,6 +8,7 @@ import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { differences, noteRenames, type Rename } from "./renames.ts";
 import { Trouble } from "./trouble.ts";
+import type { DesktopGuard } from "../guard-git.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
@@ -24,6 +25,8 @@ interface Parts {
   readonly ignoreCase: boolean | undefined;
   readonly folder: Folder;
   readonly copy: WorkingCopy;
+  readonly team: DesktopGuard;
+  readonly signing: Pick<Settings, "signs" | "sshKey">;
   readonly guard: Guard;
   readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
@@ -542,14 +545,29 @@ export class Exchange {
         else { pages.push({ path, bytes }); size += bytes?.length ?? 0; }
       }
       if (!pages.length) continue;
-      const names = pages.map(page => page.path);
+      const plan = await this.#is.team.prepare(repo, this.#is.signing, pages.map(page => page.path), signal);
+      const selected = plan.sign ? pages : pages.filter(({ path }) => {
+        if (!plan.required.has(path)) return true;
+        this.held.set(path, "unsigned");
+        return false;
+      });
+      if (!selected.length) continue;
+      const names = selected.map(page => page.path);
       await copy.verify(signal);
       if (!await this.#approved(names, signal)) continue;
       this.#authorized();
       const message = "docs(sync): " + (names.length === 1 ? "1 file" : names.length + " files");
       let commit;
       try {
-        commit = await repo.build(this.#tip, pages, { author, message, at: now() }, signal, {
+        commit = await repo.build(this.#tip, selected, { author, message, at: now() }, signal, {
+          sign: plan.sign && (async (draft, env) => {
+            const signed = await plan.sign!(draft, env);
+            if (!signed) {
+              for (const path of plan.required) this.held.set(path, "unsigned");
+              paths.splice(offset, 0, ...names.filter(name => !plan.required.has(name)));
+            }
+            return signed;
+          }),
           remote: remote.push, branch: remote.branch, expected: this.#tip, approve: async to => {
             await passed("built");
             if (!await this.#approved(names, signal)) return false;

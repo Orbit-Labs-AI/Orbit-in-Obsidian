@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { lab, openLocalGit } from "../../platform/desktop/git/lab.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
+import { inspectTeam, type TrustInput } from "../../../src/modules/guard/signers.ts";
+import { DesktopGuard, SigningDelay } from "../../../src/platform/desktop/guard-git.ts";
+import { GitError } from "../../../src/platform/desktop/git/index.ts";
+import { signerStatusOp, pinSignersOp, type SignerLedger } from "../../../src/contracts/guard-team.ts";
+
+const tags = ["guard.maintainer-signatures", "guard.maintainer-chain"];
+const signal = new AbortController().signal;
+const email = "101+alice@users.noreply.github.com";
+const signers = "Tools/obsidian/allowed_signers";
+
+test("a member can inspect signing status, but granting trust is a personal action", { tags }, () => {
+  const operations = Object.values(guardModule.operations).map(op => [op.id, op.agent]);
+  assert.deepEqual(operations.filter(([id]) => id === signerStatusOp.id || id === pinSignersOp.id).sort(),
+    [["guard.pin-signers", "never"], ["guard.signer-status", "may"]]);
+});
+
+test("Git reports one real SSH signature, not the unsigned parent, and binds the principal to the author", { tags }, async t => {
+  const { root, home, git, write, env, at } = await lab(t);
+  const key = join(home, "test-key");
+  await promisify(execFile)("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key], { env, timeout: 10_000 });
+  const line = email + " " + await readFile(key + ".pub", "utf8");
+  await git("config", "user.signingkey", key);
+  await git("config", "gpg.format", "ssh");
+  const author = "Alice <" + email + ">";
+  await write(signers, line);
+  await git("add", signers);
+  await git("commit", "--author", author, "-qm", "First keys");
+  const a = await git("rev-parse", "HEAD");
+  await write(".obsidian/app.json", "{}");
+  await git("add", ".obsidian/app.json");
+  await git("commit", "-S", "--author", author, "-qm", "Settings");
+  const b = await git("rev-parse", "HEAD");
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  assert.equal((await repo.settings()).sshKey, key);
+  const checked = await repo.signing.verify([a, b], line, signal);
+  assert.equal(checked.has(a), false);
+  assert.equal(checked.get(b)?.principal, email);
+  assert.match(checked.get(b)?.fingerprint ?? "", /^SHA256:/);
+  const mismatch = await repo.signing.verify([b], line.replace(email, "bob@users.noreply.github.com"), signal);
+  assert.equal(mismatch.has(b), false);
+  const guard = new DesktopGuard(root, { now: () => 1_800_000_000_000 }, () => repo);
+  guard.bind({ revision: 1, covers: path => path.startsWith(".obsidian/"), inspect: ledger => inspectTeam(ledger, people) }, signal);
+  const status = await guard.signerStatus(signal);
+  assert.equal(status.state, "pinned");
+  assert.equal(status.pinned?.commit, a);
+  assert.equal((await guard.verifyTeamFile(".obsidian/app.json", signal)).trusted, true);
+  const remote = join(home, "server.git");
+  await at(home, "init", "--bare", "-q", remote);
+  await git("push", "-q", remote, "HEAD:refs/heads/main");
+  const name = ".obsidian/app.json";
+  const plan = await guard.prepare(repo, await repo.settings(), [name], signal);
+  assert.ok(plan.sign);
+  const made = await repo.build(b, [{ path: name, bytes: Buffer.from('{"new":true}') }], {
+    author: { name: "Alice", email }, message: "Change a protected file",
+  }, signal, { remote, branch: "main", expected: b, sign: plan.sign, approve: async () => true });
+  assert.ok(made);
+  assert.ok((await repo.signing.verify([made], line, signal)).has(made));
+  assert.equal(await at(remote, "rev-parse", "main"), made);
+  assert.equal(await git("rev-parse", "HEAD"), b);
+});
+
+const people: TrustInput = { pin: null, keys: "", maintainers: ["alice"], genesis: null, verified: true };
+const first = "a".repeat(40), second = "b".repeat(40), last = "c".repeat(40);
+const key = (byte: number) => email + " ssh-ed25519 " + Buffer.concat([
+  Buffer.from([0, 0, 0, 11]), Buffer.from("ssh-ed25519"), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, byte),
+]).toString("base64") + "\n";
+const key1 = key(1), key2 = key(2);
+
+function history(steps: [string, string[], string][], signed: readonly string[] = []): SignerLedger {
+  return {
+    head: steps.at(-1)![0], order: steps.map(([id, parents]) => ({ id, parents, email, at: "2026-01-01T00:00:00.000Z" })),
+    rosters: new Map(), signers: new Map(steps.map(([id, , text]) => [id, text])),
+    async verify(ids, keys) {
+      return new Map(ids.filter(id => keys === key1 && signed.includes(id)).map(id => [id, { principal: email, fingerprint: "SHA256:test" }]));
+    },
+  };
+}
+
+test("unrelated roots wait for a choice; only a descendant signed with the pinned set advances it", { tags }, async () => {
+  const fork = history([[first, [], key1], [second, [], key2]]);
+  const uncertain = await inspectTeam(fork, people);
+  assert.equal(uncertain.status.state, "ambiguous");
+  assert.deepEqual(uncertain.status.candidates.map(c => c.commit), [first, second]);
+  const base = await inspectTeam(history([[first, [], key1]]), people);
+  const pinned = { ...people, pin: base.status.pinned };
+  assert.equal(pinned.pin?.how, "first-use");
+  const steps: [string, string[], string][] = [[first, [], key1], [second, [first], key2]];
+  const unsigned = await inspectTeam(history(steps), pinned);
+  assert.equal(unsigned.status.state, "untrusted");
+  assert.equal(unsigned.status.pinned?.commit, first);
+  assert.equal(unsigned.status.untrustedKeys.length, 1);
+  const good = await inspectTeam(history(steps, [second]), pinned);
+  assert.equal(good.status.pinned?.root, first);
+  assert.equal(good.status.pinned?.commit, second);
+  assert.equal(good.status.pinned?.how, "advanced");
+  assert.equal((await inspectTeam(fork, { ...people, pin: { ...pinned.pin!, commit: last } })).status.state, "missing");
+  assert.equal((await inspectTeam(fork, { ...people, pin: { ...pinned.pin!, commit: null, fingerprints: ["SHA256:other"] } })).status.state, "unmatched");
+});
+
+test("an unsigned join cannot add a key, a signed join can, and losing Git history cannot turn off a pin", { tags }, async () => {
+  const graph: [string, string[], string][] = [[first, [], key1], [second, [first], key2], [last, [first, second], key1 + key2]];
+  const pending = await inspectTeam(history(graph), people);
+  assert.equal(pending.status.required, null);
+  const joined = await inspectTeam(history(graph, [last]), people);
+  assert.equal(joined.status.pinned?.commit, last);
+  assert.equal(joined.status.pinned?.fingerprints.length, 2);
+  const current = { ...people, pin: joined.status.pinned };
+  const missing = await inspectTeam({ ...history(graph), signers: new Map() }, current);
+  assert.equal(missing.status.state, "missing");
+  assert.equal(missing.allows(first), null);
+});
+
+test("a slow key waits ten times its delay, bounded to one through five minutes; an unrelated Git error is never a key problem", { tags }, async () => {
+  for (const elapsed of [1, 12_000, 400_000]) {
+    let now = 100;
+    const delay = new SigningDelay(() => now);
+    assert.equal(await delay.attempt("key", async () => { now += elapsed; throw new GitError("timeout"); }), null);
+    const wait = Math.min(300_000, Math.max(60_000, elapsed * 10));
+    assert.equal(delay.state("key").retryAt, new Date(now + wait).toISOString());
+    assert.equal(await delay.attempt("key", async () => assert.fail("retried early")), null);
+    now += wait;
+    assert.equal(await delay.attempt("key", async () => first), first);
+    await assert.rejects(delay.attempt("key", async () => { throw new GitError("no-space"); }), { kind: "no-space" });
+    assert.equal(delay.state("key").unavailable, false);
+  }
+});

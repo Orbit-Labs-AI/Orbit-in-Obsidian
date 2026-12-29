@@ -57,7 +57,7 @@ export class WorkingCopy {
 
   async check(signal: AbortSignal, starting = false) {
     const repo = this.#repo;
-    const [{ branch, remote, author, signs, hooks, crlf, excludes, ignoreCase }, head, unresolved] = await Promise.all([
+    const [{ branch, remote, author, signs, sshKey, hooks, crlf, excludes, ignoreCase }, head, unresolved] = await Promise.all([
       repo.settings(signal, this.#watch), repo.head(signal), repo.unresolved(signal), this.#alone(),
     ]);
     if (unresolved) throw new Trouble("unfinished");
@@ -67,10 +67,10 @@ export class WorkingCopy {
     if (!head) throw new Trouble("no-branch");
     if (remote.fetch !== remote.push) throw new Trouble("addresses");
     if (!author) throw new Trouble("no-author");
-    if (signs) throw new Trouble("signs");
+    if (signs && !sshKey) throw new Trouble("signs");
     if (hooks.length) throw new Trouble("hooks");
     if (crlf) throw new Trouble("conversion");
-    const policy = key(excludes, ignoreCase, author);
+    const policy = key(excludes, ignoreCase, author, signs, sshKey);
     if (this.#policy && policy !== this.#policy) throw new Trouble("policy");
     this.#policy = policy;
     const refs = "refs/orbit/" + key(repo.folder, repo.common, branch, remote) + "/";
@@ -79,7 +79,7 @@ export class WorkingCopy {
     this.#branch = branch;
     this.#head = head;
     this.#mark = await this.#signature();
-    return { remote, author, excludes, ignoreCase };
+    return { remote, author, excludes, ignoreCase, signing: { signs, ...sshKey && { sshKey } } };
   }
 
   async bind(follow: boolean, signal: AbortSignal) {
