@@ -207,6 +207,7 @@ async function projectPair(t: TestContext, second = "gh-ada") {
 for (const kind of ["git", "sync"] as const) {
   test(`${kind}: offline project edits merge, stale updates fail and conflicting names survive on both devices`, { tags: ["project.fresh-table"] }, async t => {
     const { both, meet } = await projectPair(t), [laptop, phone] = both;
+    for (const at of both) at.orbit.setRole("maintainer");
     const { out: { project } } = await laptop.me(createProject, { name: "Guide", about: "The harbour", repositories: ["Orbit/Docs", "Orbit/Old"] });
     const row = (at: typeof laptop): Project => at.orbit.me.get(projects, project)!;
     await meet([0, 1], kind);
