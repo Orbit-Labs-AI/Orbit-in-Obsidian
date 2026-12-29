@@ -168,6 +168,10 @@ test("AU-13: every declared Setting.replaces key across modules transfers its le
           if (guide?.path !== sample.expected && guide?.path !== sample.raw) failures.push(label + ": localGuide=" + JSON.stringify(guide) + " expected " + JSON.stringify(sample.raw));
           continue;
         }
+        if (option.id === "guard.private-folder") {
+          if (k.orbit.me.explain(option).from !== "normal") failures.push(label + ": guard.private-folder must not be written from unverified protection.json on awake");
+          continue;
+        }
         const actual = k.orbit.me.explain(option).value;
         if (JSON.stringify(actual) !== JSON.stringify(sample.expected)) {
           failures.push(label + ": got " + JSON.stringify(actual) + " want " + JSON.stringify(sample.expected));
@@ -253,7 +257,8 @@ test("AU-13: full team awake migrates settings across modules in one pass, keeps
   assert.equal(val("git.runner"), "obsidian-git");
   assert.equal(val("config.keep-own-appearance"), true);
   assert.equal(val("access.enforce-rules"), true);
-  assert.equal(val("guard.private-folder"), "Private");
+  const privateFolderSetting = modules.flatMap(m => m.of.settings ?? []).find(s => s.id === "guard.private-folder")!;
+  assert.equal(me.explain(privateFolderSetting).from, "normal");
   assert.equal(val("identity.roster-note"), "Team/Roster.md");
   assert.deepEqual(val("document.watched-folders"), ["Docs"]);
   const excluded = val("document.excluded-folders") as readonly string[];

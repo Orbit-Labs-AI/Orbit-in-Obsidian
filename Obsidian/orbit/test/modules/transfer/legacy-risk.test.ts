@@ -175,8 +175,8 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
   }, "Private");
 
   const result = await runTransfer();
-  equal(result.out.whole, false);
-  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "stopped");
+  equal(result.out.whole, true);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
 
   const specFile = [...orbit.me.all(registeredFiles)].find(row => row.path === notePath);
   const cKey = `comment:${digest(commentId)}` as const;
