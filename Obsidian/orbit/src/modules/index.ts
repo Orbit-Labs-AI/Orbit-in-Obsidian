@@ -15,6 +15,7 @@ import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
+import { forgeModule } from "../contracts/forge.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
@@ -60,6 +61,7 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
+  { of: forgeModule, load: () => import("./forge/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },

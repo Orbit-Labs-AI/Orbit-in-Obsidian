@@ -37,7 +37,7 @@ async function controller(desktop: boolean, signal: AbortSignal, maxConcurrent: 
 const refused = async (work: Promise<unknown>) => {
   const error = await work.then(() => assert.fail("it was answered"), (reason: unknown) => reason);
   assert.ok(error instanceof Refusal, String(error));
-  return { code: error.code, sent: (error as { sent?: unknown }).sent, says: error.says };
+  return { code: error.code, detail: error.detail, sent: (error as { sent?: unknown }).sent, says: error.says };
 };
 const rest = async (from: AsyncIterable<Uint8Array>) => { let all = ""; for await (const piece of from) all += words(piece); return all; };
 const until = async (true_: () => boolean, what: string) => { for (let i = 0; !true_(); i++) { assert.ok(i < 400, what); await delay(5); } };
@@ -91,9 +91,10 @@ for (const desktop of [true, false]) {
       const url = await serve(t, (_, res) => { res.writeHead(status, { location: other }); res.end(); });
       const { made, open } = await service(desktop);
       for (const headers of [{ "x-api-key": "SECRET" }, { accept: "text/plain" }]) {
-        const { code, sent, says } = await refused(open(url, never, { method: "POST", body: "question", headers }));
+        const { code, sent, says, detail } = await refused(open(url, never, { method: "POST", body: "question", headers }));
         assert.deepEqual([code, sent], ["failed", undefined]);
         assert.match(says.en, /leads to another address/);
+        assert.deepEqual(detail, { redirect: true });
       }
       assert.equal(made.stats.active, 0);
     }
