@@ -58,7 +58,7 @@ export const beforeSharing = {
   en: `Anyone you share this vault or its history with can see what it contains, including any copies of ${privateFolder} or ${legacyPrivateFolder}. Check both before connecting a team.`,
   zh: `共享仓库或其历史后，对方能看到其中的内容，包括 ${privateFolder} 和 ${legacyPrivateFolder} 的任何副本。连接团队前请检查仓库及其历史。`,
 };
-const here = { en: "This vault is shared. Private work stays on this device only.", zh: "此仓库由团队共享。私密内容仅保存在这台设备上。" };
+const here = { en: "This vault is shared. Private work stays on this device only.", zh: "这个仓库由团队共享。私密内容仅保存在这台设备上。" };
 const excluded = { en: "Private files are not shared.", zh: "私密文件不会共享。" };
 const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standard plan does not carry files above 5 MB, so it may stay on this device.", zh: "此文件超过 5 MB。Obsidian Sync 标准版不同步超过 5 MB 的文件，因此它可能仅留在这台设备上。" };
 const damagedSays = { en: "A private file on this device is damaged and cannot be read.", zh: "这台设备上的一个私密文件已损坏，无法读取。" };
@@ -99,7 +99,7 @@ export class PrivateFolder {
         if (proof === "excluded") return disk;
         throw new Refusal("private", {
           en: `Orbit could not verify that ${privateFolder} and ${legacyPrivateFolder} are excluded from team Git and its history. Nothing private was written.`,
-          zh: `无法确认团队 Git 及其历史已排除 ${privateFolder}。未写入私密内容。`,
+          zh: `无法确认团队 Git 及其历史已排除 ${privateFolder} 和 ${legacyPrivateFolder}。未写入私密内容。`,
         });
       }
     }

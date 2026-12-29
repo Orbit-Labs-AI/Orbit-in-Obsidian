@@ -646,7 +646,8 @@ test("a different target is never replaced and the conflict names both folders",
 
 test("interrupted migration retries only an unpublished copy and never discards either original", { tags: ["store.locate-folder"] }, async t => {
   const { renderStoreReadme } = await import("../../../src/contracts/store-pages.ts");
-  const guide = renderStoreReadme("team");
+  const guide = renderStoreReadme("team").replace("所有共享与设备记录。", "所有协作与本机记录。")
+    .replace("根据事件记录生成的只读任务视图，修改请通过 Orbit 进行。", "根据事件日志生成的只读任务视图，改动请通过 Orbit 进行。");
   const { adapter, files, open } = await rootFixture(t, { "Orbit/README.md": guide });
   const rename = adapter.rename;
   adapter.rename = async () => { throw new Error("interrupted"); };

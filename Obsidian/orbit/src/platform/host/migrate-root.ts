@@ -53,7 +53,9 @@ async function identified(path: string, bytes: Uint8Array) {
     return !log.warning && log.acts.length > 0;
   }
   if (path === "README.md") {
-    const normalized = text.replaceAll("\r\n", "\n");
+    const normalized = text.replaceAll("\r\n", "\n")
+      .replace("所有协作与本机记录。", "所有共享与设备记录。")
+      .replace("根据事件日志生成的只读任务视图，改动请通过 Orbit 进行。", "根据事件记录生成的只读任务视图，修改请通过 Orbit 进行。");
     return normalized === renderStoreReadme("team") || normalized === renderStoreReadme("solo");
   }
   if (path === "Tasks.md") return !!generatedTasks(text);

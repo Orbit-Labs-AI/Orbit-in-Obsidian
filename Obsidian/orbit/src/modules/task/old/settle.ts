@@ -10,7 +10,7 @@ const says = {
   deleted: { zh: "这项任务已在任务记录中删除，笔记里仍有内容。任务仍为已删除，内容附在这里。", en: "This task was deleted in the task log, but a note still shows it. It stays deleted; its content stands here." },
   nothing: { zh: "这项任务已删除，但它的内容还没有到达这台设备。内容到达后，任务仍为已删除。", en: "This task was deleted, but its content hasn't reached this device. When it arrives, the task stays deleted." },
   link: { zh: "这项任务指向的另一项任务不在旧数据中，编号已保留。", en: "This task names another one that isn't in the old data. The ID is kept." },
-  unclear: { zh: "有几处内容可能是这项任务所指的，无法确定是哪一处，所以仍算作未完成。这些位置附在这里。", en: "Several places may be the one that this task names. It isn't clear which, so it counts as not done. The places stand here." },
+  unclear: { zh: "有几处内容可能是这项任务所指的，无法确定是哪一处，因此仍保留为未完成。这些位置附在这里。", en: "Several places could match what this task refers to. Because it is unclear which one applies, the task remains open. The candidate locations are listed below." },
   both: { zh: "这项任务指向的编号属于几项任务，已全部保留，请选择。", en: "The ID that this task names belongs to several tasks. All of them are kept; choose." },
   self: { zh: "这项任务把自己写成了父任务、前置或相关任务，这条关系已略去。", en: "This task named itself as its parent, prerequisite or related task, so that link was left out." },
   circle: { zh: "几项任务互为父任务，关系按原样保留，请选择谁在上面。", en: "These tasks stand below one another in a circle. The links are kept as they are; choose which one is on top." },

@@ -2,7 +2,7 @@ import { digest } from "../kernel/index.ts";
 
 export function renderStoreReadme(workspace: "solo" | "team"): string {
   const scopeZh = workspace === "team"
-    ? "这个文件夹保存 Orbit 在当前仓库中的所有协作与本机记录。"
+    ? "这个文件夹保存 Orbit 在当前仓库中的所有共享与设备记录。"
     : "这个文件夹保存 Orbit 在当前仓库中的所有记录。";
   const scopeEn = workspace === "team"
     ? "This folder holds all shared and local records that Orbit stores in this vault."
@@ -15,7 +15,7 @@ export function renderStoreReadme(workspace: "solo" | "team"): string {
     "",
     "- `log/`：按设备追加的不可变事件日志，请勿手动编辑或删除单个文件。",
     "- `private/`：仅对你可见的私密记录，请勿手动修改。",
-    "- `Tasks.md`：根据事件日志生成的只读任务视图，改动请通过 Orbit 进行。",
+    "- `Tasks.md`：根据事件记录生成的只读任务视图，修改请通过 Orbit 进行。",
     "",
     "---",
     "",

@@ -2,6 +2,7 @@ import { renderStoreReadme } from "../../contracts/store-pages.ts";
 import { readmePath } from "../../shared/orbit-root.ts";
 import type { StoreInspection, StoreReadmeResult } from "../../contracts/store.ts";
 
+
 export async function ensureReadmeFile(
   inspection: StoreInspection,
   workspace: "solo" | "team",

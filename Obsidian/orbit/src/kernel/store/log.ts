@@ -358,7 +358,7 @@ export class Log {
 
   travel(id: ActId): Awaited<ReturnType<Archive["travel"]>> {
     const here = [...this.files].filter(([, file]) => file.holds.has(id));
-    if (here.some(([name]) => this.#local.has(name) || !this.#carried(this.#writer(name)))) return { is: "only-here", says: { en: "Private on this device", zh: "仅保存在本机" } };
+    if (here.some(([name]) => this.#local.has(name) || !this.#carried(this.#writer(name)))) return { is: "only-here", says: { en: "Private on this device", zh: "仅保存在这台设备上" } };
     if (this.#host.carrier?.kind === "none") return { is: "only-here", says: { en: "No sync service is connected", zh: "尚未连接同步服务" } };
     if (here.some(([name, file]) => this.#arrived(name, file))) return { is: "elsewhere", says: { en: "Delivery confirmed", zh: "已确认送达" } };
     const held = this.held().find(item => here.some(([path]) => path === item.path));

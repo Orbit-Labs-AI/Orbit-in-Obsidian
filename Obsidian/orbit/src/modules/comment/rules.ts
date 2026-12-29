@@ -15,9 +15,9 @@ export function taskBarrier(workspace: TargetWorkspace, key: TaskKey, row: Task 
   if (workspace.kind === "team" || classifyTarget(workspace, undefined, key, () => row) !== "shared") {
     return workspace.kind === "team"
       ? { zh: "团队工作区暂时不能在任务中发表评论", en: "Task comments aren’t available in team workspaces yet" }
-      : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the discussion." };
+      : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the thread." };
   }
-  return row?.$.made.old ? { zh: "旧版任务只能查看已有讨论", en: "Discussions on tasks from earlier versions are read-only" } : null;
+  return row?.$.made.old ? { zh: "旧版任务只能查看已有讨论", en: "Threads on tasks from earlier versions are read-only" } : null;
 }
 
 export function isDurableKey(value: string): value is Key {
