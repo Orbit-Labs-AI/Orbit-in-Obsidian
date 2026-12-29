@@ -47,10 +47,10 @@ export const gitPlatforms = {
 export const gitBackup = setting({
   id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: computer,
   at: "sync/method", order: 30,
-  name: { en: "Back up with Git", zh: "用 Git 备份" },
+  name: { en: "Live backup with Git", zh: "使用 Git 实时备份" },
   what: {
-    en: "Saves changes to your Git repository without bringing changes back. Use Obsidian Sync to keep devices in step, or work on this computer alone.",
-    zh: "把修改保存到 Git 仓库，不取回别处的修改。你可以用 Obsidian Sync 同步设备，也可以只在这台电脑上工作。",
+    en: "Automatically backs up changes from this device to a Git repository without pulling remote changes. Available on computers only; suitable alongside Obsidian Sync or for keeping version history.",
+    zh: "将这台设备上的修改自动备份至 Git 仓库，不从远端拉取或覆盖本地文件。仅支持电脑端，适合与 Obsidian Sync 配合使用或保留完整版本历史。",
   },
   words: [{ en: "live backup GitHub history worktrees", zh: "实时备份 GitHub 历史 工作树" }],
   says: {
@@ -63,8 +63,8 @@ const advanced = { level: "advanced", at: "sync/git" } as const;
 export const askGitHubFirst = setting({
   ...advanced, id: "git.ask-github-first", agent: "asks", feature: "git.ask-github", type: flag(), normal: false, for: "team", order: 20,
   when: { ...gitSync, workspace: "team" },
-  name: { en: "Check GitHub before fetching", zh: "拉取前先问 GitHub" },
-  what: { en: "When GitHub is connected, ask if the branch changed to avoid an unnecessary fetch.", zh: "已连接 GitHub 时，先问分支有没有变化，省去不必要的拉取。" },
+  name: { en: "Check GitHub before fetching", zh: "拉取前先检查 GitHub" },
+  what: { en: "When connected to GitHub, checks whether the remote branch has new commits before fetching, reducing unnecessary transfers on large team repositories. Adds one GitHub API request per check.", zh: "已连接 GitHub 时，在执行 Git 拉取前先查询远端分支是否有新提交，以减少大型团队仓库的无效拉取与流量消耗。每次检查会增加一次 GitHub API 请求。" },
   says: {
     on: { en: "Before fetching, Orbit {asks GitHub about changes}.", zh: "拉取前，Orbit {先问 GitHub 有没有更新}。" },
     off: { en: "Orbit {fetches without asking GitHub first}.", zh: "Orbit {直接拉取，不先问 GitHub}。" },
@@ -81,15 +81,15 @@ export const gitTeamDestination = setting({
     some: { en: "The team backup repository fingerprint is {<text>}.", zh: "团队备份仓库的指纹是 {<text>}。" },
   },
   what: {
-    en: "Approving the repository in Git setup shares only its fingerprint; clearing it stops team backups.",
-    zh: "在 Git 设置中批准团队仓库后只会共享仓库指纹，清空指纹将暂停团队备份。",
+    en: "After approving a team backup repository in Git setup, only its fingerprint is shared here. Clearing the fingerprint pauses team backups until a maintainer approves a repository again.",
+    zh: "在 Git 设置中批准团队备份仓库后，此处只共享仓库指纹，不暴露密钥或私密路径。清空指纹将暂停团队备份，直至维护者重新批准。",
   },
 });
 
 export const gitBranch = setting({
   ...advanced, id: "git.branch", agent: "asks", feature: "git.fixed-branch", type: text(120), normal: "", for: "device", when: gitSync, order: 30,
   name: { en: "Synced Git branch", zh: "指定同步分支" },
-  what: { en: "Leave blank to pin the branch in use at first sync. Changing branches pauses sync.", zh: "留空则固定为首次同步时的分支。切到其他分支时暂停同步。" },
+  what: { en: "Automatically commits and syncs only while this branch is checked out; leave blank to pin the branch used on the first sync. Sync pauses automatically on other branches so temporary work is not committed by mistake.", zh: "仅在检出指定分支时自动提交并同步；留空则固定跟随首次同步时所在的分支。切换到其他分支时同步自动暂停，避免误提交临时分支上的内容。" },
   says: {
     none: { en: "This computer syncs {the branch in use at first sync}.", zh: "这台电脑同步{首次同步时的分支}。" },
     some: { en: "This computer syncs only {<text>}.", zh: "这台电脑只同步分支 {<text>}。" },
@@ -99,8 +99,8 @@ export const gitBranch = setting({
 
 export const gitInterval = setting({
   ...advanced, id: "git.check-interval", agent: "may", feature: "git.check-interval", type: whole(5, 120), normal: 10, for: "device", when: gitSync, order: 10,
-  name: { en: "Remote check interval", zh: "检查远程仓库的间隔" },
-  what: { en: "While you work, shorter intervals bring changes in sooner.", zh: "工作时，间隔越短，别处的修改到得越快。" },
+  name: { en: "Remote check interval", zh: "远程检查间隔" },
+  what: { en: "Sets how often this device checks the Git remote for updates, from 5 to 120 seconds. Shorter intervals deliver changes from other devices sooner at the cost of more frequent network requests.", zh: "设置这台设备检查 Git 远端更新的时间间隔，范围为 5 至 120 秒。间隔越短，其他设备的修改送达越快，但会增加网络请求频率。" },
   says: { some: { en: "While you work, this computer checks for updates every {<n> seconds}.", zh: "工作时，这台电脑每 {<n> 秒}检查一次更新。" } },
   replaces: [{ key: "team/orbit-sync/setting/fetchSeconds", read: (old: Json) =>
     typeof old === "number" && Number.isSafeInteger(old) ? Math.max(5, Math.min(old, 120)) : undefined }],
@@ -108,8 +108,8 @@ export const gitInterval = setting({
 
 export const gitProgram = setting({
   ...advanced, id: "git.program", agent: "asks", feature: "git.program", type: text(300), normal: "", for: "device", when: computer, order: 40, restarts: true,
-  name: { en: "Git program", zh: "Git 程序路径" },
-  what: { en: "Give a path only if Orbit cannot find Git or you want another version.", zh: "只在 Orbit 找不到 Git 或需要另一个版本时填写路径。" },
+  name: { en: "Git executable path", zh: "Git 程序路径" },
+  what: { en: "Full path to the Git executable on this device; leave blank to let Orbit detect Git automatically. Set this only if Git cannot be found or you need a specific version; takes effect after restarting.", zh: "指定这台设备上 Git 可执行文件的完整路径；留空时由 Orbit 自动检测系统中的 Git。仅在无法自动找到 Git 或需要使用特定版本时填写，修改后需重启生效。" },
   says: {
     none: { en: "This computer {finds Git automatically}.", zh: "这台电脑{自动查找 Git}。" },
     some: { en: "This computer uses Git at {<text>}.", zh: "这台电脑使用 {<text>} 这个 Git。" },
@@ -120,8 +120,8 @@ export const gitProgram = setting({
 const runners = { orbit: { en: "Orbit", zh: "Orbit" }, "obsidian-git": { en: "Obsidian Git", zh: "Obsidian Git" } };
 export const gitRunner = setting({
   ...advanced, id: "git.runner", agent: "asks", feature: "git.obsidian-git-handover", type: one(runners), normal: "orbit", for: "device", when: computer, order: 50,
-  name: { en: "Who runs Git", zh: "由谁运行 Git" },
-  what: { en: "Only one plugin can run Git automatically. Switching back restores the previous timers.", zh: "只有一个插件能自动运行 Git。交回原插件时恢复之前的定时设置。" },
+  name: { en: "Git sync runner", zh: "Git 同步执行方" },
+  what: { en: "Choose which plugin runs automatic Git sync on this device (Orbit or Obsidian Git). Only one runner can operate at a time to prevent lock conflicts; switching back restores the previous plugin's timers.", zh: "选择在这台设备上负责自动执行 Git 同步的插件（Orbit 或 Obsidian Git）。同一时间只能由一个插件执行自动同步，以避免锁冲突；切回原插件时会恢复其原有定时设置。" },
   says: {
     orbit: { en: "{Orbit} runs Git on this computer.", zh: "这台电脑由 {Orbit} 运行 Git。" },
     "obsidian-git": { en: "{Obsidian Git} runs Git on this computer.", zh: "这台电脑由 {Obsidian Git} 运行 Git。" },
