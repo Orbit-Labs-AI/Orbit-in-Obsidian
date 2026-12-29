@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listActivity, noteChanged } from "../../../../src/contracts/activity.ts";
+import { listActivity, noteChanged, takeOver } from "../../../../src/contracts/activity.ts";
 import type { OldDevice } from "../../../../src/contracts/old-records.ts";
 import { oldDevice } from "../../../../src/contracts/transfer.ts";
 import { offer } from "../../../../src/kernel/index.ts";
@@ -30,6 +30,11 @@ for (const [store, task, me] of [
   assert.ok((team ? report : report.private)?.remarks.some(r => r.path === broken));
   const expected = [["task.updated", team ? "chenmo" : "me", false]];
   assert.deepEqual(await history(), expected);
+  if (!team) {
+    const agent = device.orbit.as({ person: me, agent: { id: "helper" } }, "agent");
+    const visible = (await world.finish(agent.call(listActivity, { each: true, git: false }))).out.lines;
+    assert.ok(!visible.some(line => line.at === at && line.item === "task:" + task));
+  }
   await run();
   await device.close();
   await device.open();
@@ -39,8 +44,8 @@ for (const [store, task, me] of [
 
 test("only the recognized device reads the Personal log; bad lines stay reported and live edits survive", { tags: ["activity.personal-log"] }, async t => {
   const requests: string[] = [];
-  const historic = "Old.md", live = "Live.md";
-  const row = JSON.stringify({ id: "a".repeat(40), at: Date.parse(at), source: "local", changes: [["M", historic]] });
+  const path = "Old.md";
+  const row = JSON.stringify({ id: "a".repeat(40), at: Date.parse(at), source: "local", changes: [["M", path]] });
   let readable = true;
   const old: OldDevice = {
     edition: "personal", login: null, ids: [], activityDevice: deviceId, entries: () => ({}), list: async () => [],
@@ -52,9 +57,9 @@ test("only the recognized device reads the Personal log; bad lines stay reported
   };
   const { world, device, orbit } = await setup("personal-0.0.12", undefined, "me", false, ["activity"], [offer(oldDevice, old)]);
   t.after(() => device.close());
-  const now = new Date(world.now).toISOString();
-  await world.finish(orbit.me.call(noteChanged, { noted: now, changes: [{ is: "changed", from: "here", path: live, at: now }] }, { press: orbit.press() }));
-  const take = async () => (await world.finish(device.orbit.me.call(device.orbit.named("activity.take-over"), {}, { press: device.orbit.press() }))).out;
+  const now = new Date(Date.parse(at) + 60_000).toISOString();
+  await world.finish(orbit.me.call(noteChanged, { noted: now, changes: [{ is: "changed", from: "here", path, at: now }] }, { press: orbit.press() }));
+  const take = async () => (await world.finish(device.orbit.me.call(takeOver, {}, { press: device.orbit.press() }))).out;
   const first = await take();
   assert.deepEqual(requests, ["orbit-notify/activity/" + deviceId + "/log.jsonl"]);
   assert.equal(first.taken, 1);
@@ -65,10 +70,10 @@ test("only the recognized device reads the Personal log; bad lines stay reported
   assert.equal((await take()).taken, 0);
   const list = async (who = device.orbit.me) => (await world.finish(who.call(listActivity, { each: true, git: false }))).out.lines;
   const lines = await list();
-  assert.deepEqual(lines.filter(line => line.path === historic).map(line => [line.at, line.private, line.times]), [[at, true, 1]]);
-  assert.ok(lines.some(line => line.path === live && line.at === now));
+  assert.deepEqual(lines.filter(line => line.path === path && line.at === at).map(line => [line.at, line.private, line.times]), [[at, true, 1]]);
+  assert.ok(lines.some(line => line.path === path && line.at === now));
   const agent = device.orbit.as({ person: "me", agent: { id: "test" } }, "agent");
-  assert.ok(!(await list(agent)).some(line => line.path === historic));
+  assert.ok(!(await list(agent)).some(line => line.path === path && line.at === at));
   readable = false;
   assert.equal((await take()).left.length, 1);
   Object.assign(old, { activityDevice: null });

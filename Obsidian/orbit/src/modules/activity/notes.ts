@@ -14,6 +14,8 @@ type Hand = Pick<Change, "from" | "agent">;
 const PAUSE = 30_000, ALARM = "activity.notes";
 /** Each hand on each note stands for itself: the person’s, each agent’s, and what came from elsewhere. */
 const keyOf = ({ from, agent }: { readonly from: Change["from"]; readonly agent?: string | undefined }, path: string): string => `${from}${agent ? `/${encodeURIComponent(agent)}` : ""} ${path}`;
+/** A second slash separates a private import ID from a live hand; agent IDs are URI-encoded. */
+const imported = (key: string) => key.startsWith("here//") || key.startsWith("outside//");
 const pathOf = (key: string): string => key.slice(key.indexOf(" ") + 1), wayOf = (key: string): Way => key.slice(0, key.indexOf(" ")).split("/", 1)[0] as Way;
 const agentOf = (key: string): string | null => { const id = key.slice(0, key.indexOf(" ")).split("/", 2)[1]; return id ? decodeURIComponent(id) : null; };
 const startOf = (day: Day): string => new Date(`${day}T00:00:00`).toISOString();
@@ -118,6 +120,7 @@ export function noteDown(tx: Tx, { changes, noted, began }: Of<typeof noteChange
   const dayOf = (day: Day) => { let found = days.get(day); if (!found) { const row = tx.get(noteDays, `day:${day}`); days.set(day, found = { row, notes: new Map(), set: row?.date ? {} : { date: day as NonNullable<Row["date"]> } }); } return found; };
   const moved = new Map(changes.flatMap(one => one.was ? [[one.was, one.path] as const] : []));
   if (moved.size) for (const { date, notes: before } of kept) for (const [key, note] of Object.entries(before)) {
+    if (imported(key)) continue;
     const path = moved.get(pathOf(key));
     if (path === undefined) continue;
     const { notes } = dayOf(date!);
@@ -159,6 +162,7 @@ export function noteDown(tx: Tx, { changes, noted, began }: Of<typeof noteChange
 export function ofNotes(look: Pick<Look, "all">): { readonly made: ReadonlySet<string>; readonly came: ReadonlyMap<string, readonly Note[]> } {
   const made = new Set<string>(), came = new Map<string, Note[]>();
   for (const { notes } of look.all(noteDays)) for (const [key, note] of Object.entries(notes)) {
+    if (imported(key)) continue;
     const way = wayOf(key), path = pathOf(key);
     if (note.is === "created" && way === "here" && !agentOf(key)) made.add(path);
     if (way !== "here") came.set(path, [...came.get(path) ?? [], note]);
@@ -178,11 +182,11 @@ export function inDays(things: Things, look: Eye, { before, until, visit, most }
     for (const [key, { is, last: at, first: began, times = 1, arrived }] of Object.entries(notes)) {
       const path = pathOf(key), from = wayOf(key), agent = agentOf(key), line = `note/${date}/${digest(key)}`;
       if (!takes(from) || only !== null && path !== only || until && at < until || before && inOrder(before, { at, line }) >= 0) continue;
-      const scope = things.scope(path, look);
+      const scope = imported(key) ? "private" : things.scope(path, look);
       if (look.by.agent && scope !== "shared") continue;
       lines.push(noteLine(path, is, {
         line, at, from, by: elsewhere(from) ? null : { person: look.by.person, agent }, times, first: began ?? null, private: scope === "private",
-        concerns: agent !== null && made.has(path), fresh: Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
+        concerns: agent !== null && made.has(path), fresh: !imported(key) && Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
       }));
     }
   }

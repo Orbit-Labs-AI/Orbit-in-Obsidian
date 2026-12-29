@@ -13,7 +13,8 @@ import { projects } from "./project.ts";
 import { reviews } from "./review.ts";
 import { vaultHistory } from "./services.ts";
 import { tasks } from "./task.ts";
-import { runs } from "./transfer.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
+import { deviceTakers, oldDevice, runs, taken } from "./transfer.ts";
 
 export { happened, limits, origins } from "./happened.ts";
 export type { Ask, Found, Happened, HappenedSource, Origin } from "./happened.ts";
@@ -59,6 +60,21 @@ export const noteChanged = operation({
   }),
   writes: [writes(noteDays, { create: true, fields: ["date", "began", "noted", "notes"] })],
 });
+export const taskChanges = collection({
+  id: "activity.task-changes", feature: "activity.partial-history", name: { zh: "旧版任务动态", en: "Earlier task activity" },
+  key: { change: key("task-change") }, oldRights: {},
+  fields: { task: tasks.key.key, event: one(["task.created", "task.updated", "task.finished", "task.submitted", "task.deleted", "task.restored", "task.moved"]) },
+});
+export const taskChangeWriter = oldWriter(taskChanges, "activity.partial-history");
+
+export const takeOver = operation({
+  id: "activity.take-over", feature: "activity.personal-log", does: "write", silent: true, agent: "never", uses: [oldDevice],
+  name: { zh: "接管本机的笔记动态", en: "Import this device’s note activity" },
+  what: { zh: "读取本机个人版的修改日志，保留原日期和已有动态，不修改旧文件。", en: "Read this device’s Personal change log, keeping original dates, current activity and the source file." },
+  input: shape({}), output: taken, writes: noteChanged.writes,
+  says: (_, language) => language === "zh" ? "接管本机的笔记动态" : "Import this device’s note activity",
+});
+
 export const markSeen = operation({
   id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "may",
   name: { zh: "全部标为已看", en: "Mark everything as seen" },
@@ -142,13 +158,15 @@ export const activityModule = contract({
   id: "activity", name: { zh: "动态", en: "Activity" }, what: { zh: "按时间列出仓库里发生过的事，标出你上次查看之后的新变化。", en: "Shows what has happened in the vault, one thing after the other, and marks what is new since your last visit." },
   /** Notes change while nobody has opened Activity. */
   alarms: true, uses: [files, vaultHistory],
-  collections: [here, noteDays],
-  operations: { listActivity, markSeen, noteChanged, openActivity },
+  collections: [here, noteDays, taskChanges],
+  operations: { listActivity, markSeen, noteChanged, openActivity, takeOver, importTeam: taskChangeWriter.team, importSolo: taskChangeWriter.solo },
   settings: [openOnStart],
   /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
   reads: [comments, conflicts, decisions, moves, places, projects, registeredFiles, reviews, runs, tasks, threads],
   points: [happened],
   gives: [
+    give(oldKinds, { id: "activity.old", feature: "activity.partial-history", data: { feature: "activity.partial-history" } }),
+    give(deviceTakers, { id: takeOver.id, feature: "activity.personal-log", data: { name: takeOver.name, take: takeOver } }),
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),
     give(happened, { id: "activity.commits", feature: "activity.history-catchup", data: { name: { zh: "Git 历史", en: "The history of Git" } } }),
     way("link", openActivity, { id: "activity.link" }),
