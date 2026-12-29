@@ -1,6 +1,6 @@
 import {
   digest, either, flag, json, list, maybe, named, one, operation, point, same, shape, text, whole, writes,
-  type AnyCollection, type Feature, type Key, type KeyOf, type Look, type Of, type OldRecord, type Tx, type Words,
+  type AnyCollection, type Feature, type FieldOf, type Key, type KeyOf, type Look, type Of, type OldRecord, type Tx, type Words,
 } from "../kernel/index.ts";
 
 export interface OldFile { readonly path: string; readonly text: string; readonly event?: string }
@@ -142,6 +142,12 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
       const marks = record.marks && { ...record.marks };
       const result = tx.takeOver(of, key, marks ? { ...record, marks } : record, (field, next, previous, here, order, unresolved) => {
         if (previous && record.marks?.[field] === previous) return unresolved && next !== null && (order || !here || here.value === null);
+        if (of.id === "task.tasks" && field === "repeat" && row) {
+          const status = "status" in row ? row.status : undefined;
+          if (status === "canceled") return false;
+          const stamp = tx.wrote(of, key, field as FieldOf<C>), current = "repeat" in row ? row.repeat : undefined;
+          if (stamp && !stamp.old && !same(current ?? null, next)) return false;
+        }
         const rule = of.oldRights?.[field];
         if (!rule) return true;
         if (order) return false;

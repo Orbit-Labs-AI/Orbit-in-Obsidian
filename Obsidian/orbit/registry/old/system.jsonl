@@ -49,6 +49,10 @@
 {"old":"kernel/system.sync-clean","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
 {"old":"kernel/system.uninstall-retain","to":"system.uninstall-retain"}
 {"old":"kernel/system.verified-activation","to":"system.verified-build-delivery","why":"Multi-plugin vault distribution simplifies to verifying one Orbit in Obsidian package and optional team plugins."}
+{"old":"personal/orbit-personal/operation/diagnostics.flush","reader":"Obsidian/orbit/src/modules/system/log.ts#DeviceLog","test":"Obsidian/orbit/test/modules/system/health/log.test.ts#a failed save remains pending and flush retries","successor":"operation:system.flush"}
+{"old":"personal/orbit-personal/operation/diagnostics.recent","reader":"Obsidian/orbit/src/modules/system/log.ts#DeviceLog","test":"Obsidian/orbit/test/modules/system/health/log.test.ts#only approved diagnostic facts reach this device, queries and the report","successor":"operation:system.recent"}
+{"old":"personal/orbit-personal/operation/diagnostics.stats","reader":"Obsidian/orbit/src/modules/system/log.ts#DeviceLog","test":"Obsidian/orbit/test/modules/system/health/log.test.ts#one list retains the newest entries through a burst and device month rollover","successor":"operation:system.stats"}
+{"old":"personal/orbit-personal/setting/guide","reader":"Obsidian/orbit/src/contracts/system-guide.ts#guideProgress","test":"Obsidian/orbit/test/modules/system/guide/steps.test.ts#somebody who returns finds what he did before as done, and what he sees counts from where he stopped"}
 {"old":"settings/system.getting-started-guide","to":"system.getting-started-guide","why":"Separate Team and Personal guides merge into one workspace-aware onboarding guide."}
 {"old":"settings/system.interface-tour","to":"system.interface-tour"}
 {"old":"settings/system.maintenance-commands","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
@@ -66,5 +70,9 @@
 {"old":"sync/sync.plugin-builds","to":"system.verified-build-delivery","why":"Multi-plugin vault distribution simplifies to verifying one Orbit in Obsidian package and optional team plugins."}
 {"old":"sync/system.sync-cleanup","to":"system.clean-device-and-rebuild","why":"Separate Identity/Personal cache rebuild, Sync cleanup and GitHub cache clearing merge into one device maintenance dialog and operation."}
 {"old":"sync/system.sync-diagnostics","to":"system.diagnostics-log","why":"Diagnostic logs stay on the device instead of being committed into the shared repository; summaries are shared only on request."}
+{"old":"team/orbit-identity/operation/diagnostics.flush","reader":"Obsidian/orbit/src/modules/system/log.ts#DeviceLog","test":"Obsidian/orbit/test/modules/system/health/log.test.ts#a failed save remains pending and flush retries","successor":"operation:system.flush"}
+{"old":"team/orbit-identity/operation/diagnostics.recent","reader":"Obsidian/orbit/src/modules/system/log.ts#DeviceLog","test":"Obsidian/orbit/test/modules/system/health/log.test.ts#only approved diagnostic facts reach this device, queries and the report","successor":"operation:system.recent"}
+{"old":"team/orbit-identity/operation/diagnostics.stats","reader":"Obsidian/orbit/src/modules/system/log.ts#DeviceLog","test":"Obsidian/orbit/test/modules/system/health/log.test.ts#one list retains the newest entries through a burst and device month rollover","successor":"operation:system.stats"}
+{"old":"team/orbit-identity/record/Collaboration/log/diagnostics/<YYYY-MM>/<login>--<device>.json","why":"Retired by owner decision Q10 (2026-12-29 17:50, TeamHub bc4740f21): diagnostics stay off the shared team log.","source":"owner:bc4740f21#Q10"}
 {"old":"work/board.diagnostics","to":"system.health-indicator","why":"Separate Identity status and Personal maintenance health lists merge into one diagnostics dialog."}
 {"old":"work/system.projects-diagnostics","to":"system.project-diagnostics"}

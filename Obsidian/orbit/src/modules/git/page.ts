@@ -5,6 +5,7 @@ import {
   backUpNow,
   clearGitLock,
   confirmBackup,
+  gitBackup,
   listBackupHolds,
   listSavedStates,
   listWorktrees,
@@ -98,61 +99,70 @@ export const backupSummaryLines: Lines = (stay, show) => {
     stay.call(backupStatus, {}).then(({ out }) => {
       if (at !== seq || stay.signal.aborted) return;
       const lines: Line[] = [];
-      const openAct = { by: openBackups, input: {}, name: openBackups.name, icon: "git-branch" };
+      const openAct = { by: openBackups, input: {}, name: openBackups.name };
       if (!out.local) {
         lines.push({
-          kind: "says",
+          kind: "state",
           id: "git.summary.mobile",
-          says: out.receipt
-            ? {
-                zh: `上次由电脑确认的仓库备份时间：${out.receipt.at}${out.receipt.partial ? "（部分文件）" : ""}。这不保证这台设备的最新修改已备份。`,
-                en: `Last verified computer backup for this vault: ${out.receipt.at}${out.receipt.partial ? " (partial)" : ""}. This does not guarantee newer edits on this phone are backed up.`,
-              }
-            : {
-                zh: "手机和平板无法运行 Git。请在电脑上启用 Git 备份，此处会显示最近确认的回执时间。",
-                en: "Phones and tablets cannot run Git. Enable Git backup on a computer to see verified receipts here.",
-              },
-          places: {},
+          act: openAct,
+          ...out.receipt ? {
+            tone: "good",
+            name: { zh: `电脑于 ${out.receipt.at} 完成备份${out.receipt.partial ? "（部分文件）" : ""}`, en: `A computer backed up at ${out.receipt.at}${out.receipt.partial ? " (partial)" : ""}` },
+            says: { zh: "这不保证这台设备的最新修改已备份。", en: "This does not guarantee newer edits on this phone are backed up." },
+          } : {
+            tone: "off",
+            name: { zh: "尚无 Git 备份", en: "No Git backup yet" },
+            says: {
+              zh: "手机和平板无法运行 Git。请在电脑上启用 Git 备份，此处会显示最近确认的回执时间。",
+              en: "Phones and tablets cannot run Git. Enable Git backup on a computer to see verified receipts here.",
+            },
+          },
         });
-        lines.push({ kind: "act", id: "git.summary.open", act: openAct });
         show(lines);
         return;
       }
       const { phase, says, branch, waiting, held } = out.local;
       if (phase === "stopped" || phase === "failed" || phase === "paused") {
         lines.push({
-          kind: "todo",
+          kind: "state",
           id: "git.summary.stopped",
+          tone: "warn",
+          name: { zh: "Git 备份已暂停", en: "Git backup is paused" },
           says: says ?? { zh: "Git 备份需要核对后才能继续。", en: "Git backup needs checking before continuing." },
           act: openAct,
         });
       } else if (phase === "not-set-up") {
+        if (stay.workspace.kind === "solo" && !stay.setting(gitBackup)) return show([]);
         lines.push({
-          kind: "says",
+          kind: "state",
           id: "git.summary.off",
-          says: { zh: "当前未启用 Git 实时备份。启用后会在核对目标位置后开始备份。", en: "Git live backup is off. Enable it to check the destination before saving." },
-          places: {},
+          tone: "warn",
+          name: { zh: "Git 备份尚未开始", en: "Git backup hasn't begun" },
+          says: { zh: "核对备份位置后开始备份。", en: "It begins once you have checked where it saves." },
+          act: openAct,
         });
-        lines.push({ kind: "act", id: "git.summary.open", act: openAct });
       } else {
         const label = phaseText[phase] ?? ["已就绪", "Ready"];
+        const details = [
+          ...branch ? [[`分支 ${branch}`, `Branch ${branch}`]] : [],
+          ...waiting ? [[`待备份 ${waiting} 项`, `${waiting} waiting`]] : [],
+          ...held ? [[`未备份 ${held} 项`, `${held} held`]] : [],
+        ];
         lines.push({
-          kind: "says",
+          kind: "state",
           id: "git.summary.state",
-          says: {
-            zh: `Git 备份：${label[0]}${branch ? `（分支 ${branch}）` : ""}${waiting ? `，待备份 ${waiting} 项` : ""}${held ? `，未备份 ${held} 项` : ""}。`,
-            en: `Git backup: ${label[1]}${branch ? ` (${branch})` : ""}${waiting ? `, ${waiting} waiting` : ""}${held ? `, ${held} held` : ""}.`,
-          },
-          places: {},
+          tone: phase === "working" ? "busy" : held ? "warn" : "good",
+          name: { zh: `Git 备份：${label[0]}`, en: `Git backup: ${label[1]}` },
+          ...details.length && { says: { zh: details.map(([zh]) => zh).join("，") + "。", en: details.map(([, en]) => en).join(", ") + "." } },
+          act: { by: backUpNow, input: {}, name: backUpNow.name },
+          or: [openAct],
         });
-        lines.push({ kind: "act", id: "git.summary.now", act: { by: backUpNow, input: {}, name: backUpNow.name, icon: "upload" } });
-        lines.push({ kind: "act", id: "git.summary.open", act: openAct });
       }
       show(lines);
     }, why => {
       if (at !== seq || stay.signal.aborted) return;
       console.error(why);
-      show([{ kind: "says", id: "git.summary.unavailable", says: { zh: "无法读取 Git 备份状态。", en: "Git backup status is unavailable." }, places: {} }]);
+      show([{ kind: "state", id: "git.summary.unavailable", tone: "warn", name: { zh: "无法读取 Git 备份状态", en: "Git backup status is unavailable" } }]);
     });
   };
   stay.on(backupChanged, refresh);

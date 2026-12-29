@@ -1,4 +1,4 @@
-import { canRegisterPath, fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
+import { canExportSource, canIncludeExportTarget, exportPathPrivacy, fileRegister, type ExportPrivacy, type FileRegister } from "../../contracts/document.ts";
 import type { Context, Item, Speaker } from "../../kernel/index.ts";
 import { noNote } from "./markdown/bundle.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfRenderHost } from "../../platform/export-adapter.ts";
@@ -18,13 +18,18 @@ export function protectExports(context: Context, turn: Speaker, adapter: ExportH
   let current: Item<Record<string, never>, FileRegister> | undefined;
   const look = context.look(turn);
   context.defer(context.items(fileRegister, ([item]) => { current = item; }));
+  const scopeOf = (path: string): ExportPrivacy => exportPathPrivacy(context.workspace, path, current?.code, look);
   const shared = (path: string) => {
-    if (context.signal.aborted || turn.signal.aborted || !canRegisterPath(path)) return false;
-    if (current) return current.code?.privacy(path, look) === "shared";
-    return context.workspace.kind === "solo" && pagePrivacy(context.workspace, path) === "shared";
+    if (context.signal.aborted || turn.signal.aborted) return false;
+    return canExportSource(context.workspace, path, scopeOf(path), look.readPrivate());
   };
+  const sharedTarget = (path: string) => {
+    if (context.signal.aborted || turn.signal.aborted) return false;
+    return canIncludeExportTarget(path, scopeOf(path));
+  };
+  const privateNote = (path: string) => shared(path) && scopeOf(path) === "private";
   return {
-    ...adapter, shared,
+    ...adapter, shared, sharedTarget, privateNote,
     async readNoteMarkdown(note) {
       if (!shared(note.path)) noNote();
       const text = await adapter.readNoteMarkdown(note);
@@ -35,6 +40,7 @@ export function protectExports(context: Context, turn: Speaker, adapter: ExportH
 }
 
 export class ExportSources {
+  readonly #roots = new Map<string, boolean>();
   readonly #paths = new Set<string>();
   readonly #host: PdfRenderHost;
 
@@ -42,14 +48,37 @@ export class ExportSources {
     this.#host = host;
   }
 
+  canInclude(path: string): boolean {
+    const allowed = this.#host.sharedTarget ?? this.#host.shared;
+    return !allowed || allowed(path);
+  }
+
+  #rootAllowed(path: string, initialPrivate: boolean): boolean {
+    return initialPrivate ? !this.#host.shared || this.#host.shared(path) : this.canInclude(path);
+  }
+
+  includeRoot(path: string) {
+    const initialPrivate = this.#roots.get(path) ?? this.#host.privateNote?.(path) ?? false;
+    if (!this.#rootAllowed(path, initialPrivate)) noNote();
+    this.#roots.set(path, initialPrivate);
+  }
+
   include(path: string) {
-    if (this.#host.shared && !this.#host.shared(path)) noNote();
+    if (!this.canInclude(path)) noNote();
     this.#paths.add(path);
   }
 
   readonly check = () => {
-    for (const path of this.#paths) if (this.#host.shared && !this.#host.shared(path)) noNote();
+    for (const [path, initialPrivate] of this.#roots) if (!this.#rootAllowed(path, initialPrivate)) noNote();
+    for (const path of this.#paths) if (!this.canInclude(path)) noNote();
   };
+
+  async readRoot(note: ExportNoteRef) {
+    this.includeRoot(note.path);
+    const markdown = await this.#host.readNoteMarkdown(note);
+    this.includeRoot(note.path);
+    return markdown;
+  }
 
   async read(note: ExportNoteRef) {
     this.include(note.path);
@@ -81,14 +110,17 @@ function buildNoteWays(
 ): NoteExportWays {
   return {
     path: note.path,
+    privateTarget: (target, from) => {
+      const resolved = adapter.resolveLink(target, from);
+      return Boolean(resolved && !sources.canInclude(resolved));
+    },
     ...(options?.orbit ? { orbit: options.orbit } : {}),
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
     note: async (ref, from) => {
       const targetPath = adapter.resolveLink(ref.target, from);
-      if (!targetPath) return null;
-      sources.include(targetPath);
+      if (!targetPath || !sources.canInclude(targetPath)) return null;
       const targetNote = adapter.getNoteByPath(targetPath);
       if (!targetNote) return null;
       const md = await sources.read(targetNote);
@@ -100,7 +132,8 @@ function buildNoteWays(
     },
     picture: async (ref, from) => {
       if (/^[a-z][a-z0-9+.-]*:/i.test(ref.target)) return null;
-      const resolvedPath = adapter.resolveLink(ref.target, from) ?? ref.target;
+      const resolvedPath = adapter.resolveLink(ref.target, from);
+      if (!resolvedPath || !sources.canInclude(resolvedPath)) return null;
       sources.include(resolvedPath);
       const bytes = await wordAdapter.readBinaryAsset(resolvedPath);
       sources.include(resolvedPath);
@@ -221,7 +254,7 @@ export async function inspectNotesForWord(
   const omissionLists: (readonly ExportOmission[])[] = [];
 
   for (const file of files) {
-    const md = await sources.read(file);
+    const md = await sources.readRoot(file);
     const ways = buildNoteWays(file, adapter, wordAdapter, sources, options?.isLook ? later : undefined, options);
     const result = await fromNote(parse(md), ways);
     docs.push(result.doc);

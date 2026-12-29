@@ -83,7 +83,7 @@ export const uiLanguage = setting({
   id: "ui.language", feature: "ui.language", type: one(languages), normal: "obsidian",
   for: "person", level: "main", agent: "may", at: "general/basics", order: 10,
   name: { zh: "界面语言", en: "Interface language" },
-  what: { zh: "决定 Orbit 的按钮、菜单和提示用哪种语言。", en: "Sets the language of Orbit's buttons, menus and messages." },
+  what: { zh: "设置 Orbit 的按钮、菜单和提示所使用的语言。", en: "Sets the language of Orbit's buttons, menus and messages." },
   says: {
     obsidian: { zh: "Orbit 的界面使用{与 Obsidian 相同的语言}，笔记内容不会被翻译。", en: "Orbit speaks {the same language as Obsidian}; notes are never translated." },
     "zh-CN": { zh: "Orbit 的界面使用{简体中文}，笔记内容不会被翻译。", en: "Orbit speaks {Simplified Chinese}; notes are never translated." },

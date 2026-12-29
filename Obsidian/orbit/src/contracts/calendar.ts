@@ -139,12 +139,6 @@ export const remind = setting({
   words: [{ zh: "提醒 截止日期 到期 待办 闹钟", en: "reminders due date deadline overdue alerts" }, { zh: "任务快到期了没有提醒我", en: "no reminder for overdue tasks" }],
   replaces: [{ key: "team/orbit-identity/setting/remindersEnabled" }, { key: "personal/orbit-personal/setting/remindersEnabled" }],
 });
-export const reminderCount = setting({
-  id: "calendar.reminder-count", feature: "calendar.dialog", for: "person", level: "advanced", agent: "may", at: "notify/tuning", order: 30, normal: true,
-  type: flag(), name: { zh: "状态栏中的提醒数量", en: "Reminder count in the status bar" }, what: { zh: "在电脑的状态栏显示今天未读的提醒数量，点击即可打开收件箱。", en: "Shows the number of unread reminders in the desktop status bar, where you can select it to open the Inbox." },
-  says: { on: { zh: "在状态栏{显示提醒数量}。", en: "{Show the reminder count} in the status bar." }, off: { zh: "在状态栏{隐藏提醒数量}。", en: "{Hide the reminder count} in the status bar." } },
-  words: [{ zh: "提醒数量 状态栏 我的提醒", en: "number of reminders status bar my reminders" }],
-});
 
 const shown = { here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } } as const;
 export const openReminders = operation({
@@ -242,7 +236,7 @@ export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
   uses: [files, saveAs, surroundings], reads: [projects],
   operations: { announce, exportCalendar, listDated, listReminders, markRead, openCalendar, openReminders }, collections: [announced, readReminders], points: [dated],
-  alarms: true, signals: [reminded], settings: [holidays, reminderCount, remind],
+  alarms: true, signals: [reminded], settings: [holidays, remind],
   gives: [exportCommand, exportDialog, calendarLink, calendarMain, calendarCommand, myReminders, reminderStatus],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
