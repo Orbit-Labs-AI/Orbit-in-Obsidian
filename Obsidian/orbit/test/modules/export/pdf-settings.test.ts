@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ExportPdfModule } from "../../../src/modules/export/pdf/module.ts";
 import { DEFAULT_SETTINGS, settingsFrom } from "../../../src/modules/export/pdf/settings.ts";
+import { defaultPaperForLanguage } from "../../../src/modules/export/word/themes.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 
 const NOTES = {
@@ -72,12 +74,13 @@ describe("PDF export settings and legacy migration", () => {
     }
   });
 
-  it("imports Obsidian built-in pdfExportSettings when both own and legacy settings are missing", async () => {
-    const world = await createMockPdfWorld({
+  it("derives default paper size from Orbit language (A4 except en-US/en-CA) and ignores Obsidian OS-locale pageSize", async () => {
+    const zhWorld = await createMockPdfWorld({
       files: NOTES,
+      language: "zh",
       vaultConfig: {
         pdfExportSettings: {
-          pageSize: "Legal",
+          pageSize: "Letter",
           landscape: true,
           includeName: false,
           downscalePercent: 75,
@@ -86,13 +89,25 @@ describe("PDF export settings and legacy migration", () => {
       },
     });
     try {
-      await world.module.load();
+      await zhWorld.module.load();
       assert.deepEqual(
-        [world.module.settings.pageSize, world.module.settings.landscape, world.module.settings.includeTitle, world.module.settings.scale, world.module.settings.margin],
-        ["Legal", true, false, 75, "narrow"],
+        [zhWorld.module.settings.pageSize, zhWorld.module.settings.landscape, zhWorld.module.settings.includeTitle, zhWorld.module.settings.scale, zhWorld.module.settings.margin],
+        ["A4", true, false, 75, "narrow"],
       );
     } finally {
-      world.dispose();
+      zhWorld.dispose();
+    }
+    for (const [lang, expected] of [["zh", "A4"], ["zh-CN", "A4"], ["en", "A4"], ["en-GB", "A4"], ["en-US", "Letter"], ["en-CA", "Letter"]] as const) {
+      assert.equal(defaultPaperForLanguage(lang), expected, lang);
+      const world = await createMockPdfWorld({ files: NOTES, language: lang });
+      try {
+        const direct = new ExportPdfModule({ ...world.adapter, getLanguage: () => lang }, { read: () => null, write: async () => {} });
+        await direct.load();
+        assert.equal(direct.settings.pageSize, expected, lang);
+        direct.stop();
+      } finally {
+        world.dispose();
+      }
     }
   });
 });

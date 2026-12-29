@@ -221,7 +221,7 @@ export const listWorks = operation({
 });
 
 export const leaveSetting = setting({
-  id: "compose.leave", agent: "may", feature: "compose.take-out", for: "person", level: "advanced", at: "general/work", order: 40, normal: "link",
+  id: "compose.leave", feature: "compose.take-out", for: "person", agent: "may", level: "advanced", at: "general/work", order: 40, normal: "link",
   type: one(leaves),
   name: { zh: "取出内容后，原处留下", en: "After taking text out, leave" }, short: { zh: "原处留下", en: "Left in place" },
   what: { zh: "把内容变成新笔记或移走以后，原来的地方留下什么。", en: "What stays in the old place when text becomes a note of its own." },

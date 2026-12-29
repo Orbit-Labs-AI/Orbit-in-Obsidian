@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { readImageDimensions } from "../../../src/modules/export/image-size.ts";
-import { ExportRefusalError, inspectNotesForWord } from "../../../src/modules/export/run.ts";
+import { ExportRefusalError, inspectNotesForWord, runExportOperation } from "../../../src/modules/export/run.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 import { createMockWordAdapter, tinyPng } from "./helpers/word-host.ts";
 import { collectText, validateDocxPackage, walkXml, type XmlNode } from "./word/ooxml-validator.ts";
@@ -282,6 +282,28 @@ describe("exporting to Word, on a computer and on a phone", () => {
       assert.equal(inspected.omissions.length, 0);
     } finally {
       world.dispose();
+    }
+  });
+
+  it("uses Orbit's own language (not note prose or OS locale) for default Word paper size", async () => {
+    const englishNote = "# Harbour\n\nSmall sailboats pay forty kroner per night.\n";
+    for (const [lang, expectedWidth] of [["zh", "11906"], ["en", "11906"], ["en-US", "12240"], ["en-CA", "12240"]] as const) {
+      const world = await createMockPdfWorld({ files: { "Harbour.md": englishNote }, language: lang });
+      try {
+        await runExportOperation(
+          { files: ["Harbour.md"], format: "docx", destination: "/exports/Harbour.docx" },
+          { adapter: { ...world.adapter, getLanguage: () => lang }, wordAdapter: world.word.adapter, pdf: world.module },
+        );
+        const bytes = world.word.written.get("/exports/Harbour.docx");
+        assert.ok(bytes, lang);
+        const { errors, xml } = validateDocxPackage(bytes);
+        assert.deepEqual(errors, [], lang);
+        const widths: string[] = [];
+        walkXml(xml.get("word/document.xml")!, node => { if (node.tag === "w:pgSz" && node.attrs["w:w"]) widths.push(node.attrs["w:w"]); });
+        assert.equal(widths[0], expectedWidth, lang);
+      } finally {
+        world.dispose();
+      }
     }
   });
 });

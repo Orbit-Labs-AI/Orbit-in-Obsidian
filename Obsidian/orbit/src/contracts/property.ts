@@ -221,7 +221,7 @@ export const openTidy = operation({
 });
 
 export const auto = setting({
-  id: "property.auto-author", agent: "may", feature: "property.edit-credit", type: flag(), normal: true, for: "team", level: "advanced", at: "files/into-notes", order: 30, when: { workspace: "team" },
+  id: "property.auto-author", feature: "property.edit-credit", type: flag(), normal: true, for: "team", agent: "may", level: "advanced", at: "files/into-notes", order: 30, when: { workspace: "team" },
   name: { zh: "自动记录笔记作者", en: "Auto-record note authors" }, what: { zh: "撤销编辑时，这些信息也一起撤销。", en: "Undoing the edit takes this back too." },
   says: {
     on: { zh: "新建或修改笔记时，Orbit 在属性里{记下作者和日期}。", en: "When a note is created or edited, Orbit {records the author and the date} in its properties." },
@@ -230,10 +230,10 @@ export const auto = setting({
   words: [{ zh: "作者 署名 属性 自动写入 更新时间", en: "author attribution property metadata updated timestamp" }, { zh: "笔记顶部自动多出作者属性", en: "notes automatically get author properties" }],
   replaces: [{ key: "team/orbit-identity/setting/autoAttributeNewNotes", read: old => (typeof old === "boolean" ? old : undefined) }],
 });
-const scheme = { agent: "may", feature: "property.model", level: "advanced", at: "files/into-notes", order: 20 } as const;
+const scheme = { feature: "property.model", level: "advanced", at: "files/into-notes", order: 20 } as const;
 const words = [{ zh: "属性 元数据 日期 类型 不写属性 更新时间", en: "properties frontmatter metadata dates types updated" }, { zh: "不想让插件改我的笔记", en: "stop the plugin from writing into my notes" }];
 export const ownScheme = setting({
-  id: "property.own-scheme", ...scheme, name: { zh: "笔记的属性", en: "Properties of notes" }, for: "person", when: { workspace: "solo" }, words,
+  id: "property.own-scheme", ...scheme, name: { zh: "笔记的属性", en: "Properties of notes" }, for: "person", agent: "may", when: { workspace: "solo" }, words,
   type: one({ four: { zh: "日期、Agent 和类型", en: "dates, agents and kinds" }, none: { zh: "不写属性", en: "none" } }), normal: "four",
   what: { zh: "不写属性时，Orbit 的其他功能不受影响。", en: "Without them, everything else in Orbit works on." },
   says: {
@@ -242,7 +242,7 @@ export const ownScheme = setting({
   },
 });
 export const teamScheme = setting({
-  id: "property.team-scheme", ...scheme, name: { zh: "共享笔记的属性", en: "Properties of shared notes" }, for: "team", when: { workspace: "team" }, words,
+  id: "property.team-scheme", ...scheme, name: { zh: "共享笔记的属性", en: "Properties of shared notes" }, for: "team", agent: "may", when: { workspace: "team" }, words,
   type: one({ seven: { zh: "日期、人员、Agent 和类型", en: "dates, people, agents and kinds" }, four: { zh: "日期、Agent 和类型", en: "dates, agents and kinds" }, none: { zh: "不写属性", en: "none" } }), normal: "seven",
   what: { zh: "对整个团队生效；不写属性时，Orbit 的其他功能不受影响。", en: "Holds for the whole team. Without them, everything else in Orbit works on." },
   says: {

@@ -19,6 +19,7 @@ export const openRecords = [
   { id: "layout.startup", zone: "ui", why: "Views that open at the start; the operation asks first when an agent changes them." },
   { id: "layout.tab-handoff", zone: "ui", why: "Each entry names the person and the device whose open tabs it holds." },
   { id: "layout.team-template", zone: "ui", why: "A recommended layout, which each member applies himself; the operations ask first when an agent changes it." },
+  { id: "lifecycle.kept", zone: "core", why: "Only remembers that somebody kept a record without its note; the operation asks first when an agent decides." },
   { id: "lifecycle.moves", zone: "core", why: "Written once when a person has approved, and never changed." },
   { id: "lifecycle.outcomes", zone: "core", why: "The device that moves the file notes what became of it." },
   { id: "mention.links", zone: "talk", why: "Says which task takes care of a mention; the task has a rule of its own." },
