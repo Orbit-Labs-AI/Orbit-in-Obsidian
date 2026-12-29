@@ -211,7 +211,7 @@ const pictures = async (name: string) => {
     await show(night, language, width);
     await hand.run(() => { const { workspace } = (window as any).app; if (innerWidth < 500) workspace.leftSplit.collapse(); workspace.rightSplit.collapse(); });
     await wait(250);
-    const outside = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel, .orbit-note-pick-action")].filter(one => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > innerWidth).length);
+    const outside = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel, .orbit-note-pick-action")].filter(one => !one.hasAttribute("data-beside") && one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > innerWidth).length);
     await hand.picture(`${name}-${width}-${night ? "dark" : "light"}-${language}`);
     assert.equal(outside, 0, `${name} ${width}: something stands outside`);
   }

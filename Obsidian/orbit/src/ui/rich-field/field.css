@@ -301,12 +301,13 @@
     align-items: center;
     gap: 4px;
     margin-inline-start: 8px;
-    padding: 1px 10px;
+    padding: 1px 10px !important;
     min-height: 24px;
-    border: 1px solid var(--background-modifier-border-hover);
-    border-radius: var(--button-radius);
-    background: var(--interactive-normal);
+    border: 1px solid var(--background-modifier-border-hover) !important;
+    border-radius: var(--button-radius) !important;
+    background: var(--interactive-normal) !important;
     color: var(--text-normal) !important;
+    font-weight: 500;
     font-family: var(--font-interface);
     font-size: var(--font-ui-smaller);
     line-height: var(--line-height-normal);
@@ -314,9 +315,7 @@
     cursor: pointer;
   }
   .orbit-note-pick-action:hover {
-    border-color: var(--background-modifier-border-hover);
-    background: var(--background-modifier-hover);
-    color: var(--text-normal);
+    background: var(--interactive-hover) !important;
   }
   .orbit-note-pick-action:focus-visible {
     outline: 2px solid var(--background-modifier-border-focus);
