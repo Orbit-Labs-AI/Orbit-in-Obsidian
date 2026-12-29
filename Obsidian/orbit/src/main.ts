@@ -601,7 +601,7 @@ export default class OrbitPlugin extends Plugin {
           if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
           this.#diagramStop = diagrams.connect(running.orbit);
-          if (earlier && !await carrierRunning()) {
+          if (earlier && !(this.transferSupport.carrierRunning?.() ?? await carrierRunning())) {
             status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
             tell(
               { zh: "新版同步未运行。", en: "Orbit sync is not running." },
