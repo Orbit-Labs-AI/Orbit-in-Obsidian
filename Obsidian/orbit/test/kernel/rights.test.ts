@@ -20,7 +20,7 @@ test("only a person may reinstate a human acceptance after it was withdrawn", as
   assert.equal(d.task(id)?.accepted, null, "acceptance restored by " + d.head(id, "accepted")?.by?.agent?.id);
 });
 
-test("undoing an edit to all fields restores the task", async () => {
+test("undoing an edit to all fields restores the task", { tags: ["ops.undo"] }, async () => {
   const a = await open(1);
   const { out: { id } } = await a.create("original");
   const changed = await a.edit(id, { title: "updated", status: "doing" });
@@ -29,7 +29,7 @@ test("undoing an edit to all fields restores the task", async () => {
   assert.equal(a.task(id)?.status, "open");
 });
 
-test("undoing a creation after another person edits it must not orphan their work", async () => {
+test("undoing a creation after another person edits it must not orphan their work", { tags: ["ops.undo"] }, async () => {
   const a = await open(1), b = await open(2, { person: "bob" });
   const { out: { id }, act } = await a.create("original");
   await b.receive(a.files());
@@ -39,7 +39,7 @@ test("undoing a creation after another person edits it must not orphan their wor
   assert.equal(a.task(id)?.title, "Bob's text", "undo left task " + a.fate(id));
 });
 
-test("undo keeps both rival titles and names the field it could not take back", async () => {
+test("undo keeps both rival titles and names the field it could not take back", { tags: ["ops.undo"] }, async () => {
   const a = await open(2), b = await open(1);
   const { out: { id } } = await a.create("original");
   await b.receive(a.files());

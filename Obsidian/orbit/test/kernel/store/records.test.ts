@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collection, patch, type AnyCollection, type Revision } from "../../../src/kernel/store/record.ts";
 import { byPerson, each, flag, key, long, maybe, named, one, text } from "../../../src/kernel/store/schema.ts";
+import { Table } from "../../../src/kernel/store/table.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { writes, operation } from "../../../src/kernel/declare.ts";
 import { tasks } from "../../kit/world/contracts/tasks.ts";
@@ -81,6 +82,37 @@ test("two people who add a tag while apart have no conflict, and a third can go 
   assert.equal(a.store.lookUp.get(article, id)!.tags.at(-1), "green");
 });
 
+test("concurrent marks of one person use the later clock before n, even after a reload; a change that saw both wins", { tags: ["store.field-merge"] }, async () => {
+  const busy = await open(1), ahead = await open(2);
+  try {
+    await decide(busy, tx => tx.create(article, { title: "Harbour", stage: "draft" }, { key: id }));
+    await ahead.receive(busy.files());
+    await decide(busy, tx => tx.change(article, id, { title: "Harbour dues" }));
+    const earlier = await decide(busy, tx => tx.change(article, id, { choices: true }));
+    ahead.clock.advance(3_600_000);
+    const later = await decide(ahead, tx => tx.change(article, id, { choices: false }));
+    assert.ok(earlier!.n > later!.n && earlier!.at < later!.at);
+    await busy.receive(ahead.files());
+    await ahead.receive(busy.files());
+    const restored = new Table(article);
+    restored.overlay(busy.store.table(article).toText());
+    for (const table of [busy.store.table(article), ahead.store.table(article), restored]) {
+      assert.deepEqual(table.heads(id, "choices/ann").map(head => head.stamp.act), [later!.act, earlier!.act]);
+      assert.deepEqual(table.get(id)!.choices, { ann: false });
+    }
+    const third = await decide(busy, tx => tx.change(article, id, { choices: null }));
+    assert.ok(third!.at < later!.at);
+    await ahead.receive(busy.files());
+    for (const device of [busy, ahead]) {
+      assert.deepEqual(device.store.table(article).heads(id, "choices/ann").map(head => head.stamp.act), [third!.act]);
+      assert.deepEqual(device.store.lookUp.get(article, id)!.choices, {});
+    }
+  } finally {
+    await busy.close();
+    await ahead.close();
+  }
+});
+
 test("a patch names only touched entries; by-person writes cannot change somebody else's answer", async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   const input = patch(article, ["refs", "tags", "choices"]);
@@ -120,7 +152,7 @@ test("only the revision that includes all current heads may settle a conflict, e
   assert.equal(a.store.lookUp.get(article, id)!.$.open.length, 0);
 });
 
-test("trash lists the last whole record even while an edit waits for its parent", async () => {
+test("trash lists the last whole record even while an edit waits for its parent", { tags: ["store.deletion-receipts"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -155,7 +187,7 @@ test("a restore that also clears the parent writes nothing under the one-field d
   assert.equal(a.store.lookUp.deleted(tasks, child)?.parent, parent);
 });
 
-test("withdrawing a deletion does not withdraw another deletion or replace the original author", async () => {
+test("withdrawing a deletion does not withdraw another deletion or replace the original author", { tags: ["store.deletion-receipts"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -196,7 +228,7 @@ test("live updates name exactly the changed rows and long text stays out of the 
     [0, "article.write", { came: [], went: [id], changed: [] }]]);
 });
 
-test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", async () => {
+test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", { tags: ["store.record-flags"] }, async () => {
   const a = await open(69), b = await open(70);
   const name = { en: "Withdraw", zh: "撤销" };
   const withdraw = operation({ id: "article.withdraw", name, what: name, feature: "article.write", does: "write", agent: "may", input: text(50),
@@ -326,7 +358,7 @@ test("a proven old predecessor can replace its own fields but not an unrelated b
   assert.ok(b.store.lookUp.get(article, id)!.$.open.some(q => q.is === "deleted-unseen"));
 });
 
-test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts"] }, async () => {
+test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts", "store.device-caches"] }, async () => {
   const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
   for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key, body: "Draft " + key }, { key }), drafts);
