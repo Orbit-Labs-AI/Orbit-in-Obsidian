@@ -7,7 +7,6 @@ import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createTask } from "../../../src/contracts/task.ts";
-import { digest } from "../../../src/kernel/index.ts";
 
 interface Measurement {
   readonly scenario: string;
@@ -19,7 +18,7 @@ interface Measurement {
 }
 
 test("measures wall time and packet size across all six required real-kernel scenarios", { tags: ["context.pack", "context.budget", "context.freshness"] }, async t => {
-  const { world, device, orbit, vault, addNote, pack } = await openHarness();
+  const { world, device, orbit, edit, version, addNote, pack } = await openHarness();
   const results: Measurement[] = [];
   const runCase = async (scenario: string, words: string, about: readonly [Handle, ...Handle[]], limit: number) => {
     const ask = makeAsk(words, about);
@@ -54,7 +53,7 @@ test("measures wall time and packet size across all six required real-kernel sce
     const fBi = await addNote("Finance/Bilingual.md", bilingual);
     const tBi = parse(bilingual);
     const pBi = placeOf(tBi, fBi, spotOf([tBi.roots.find(b => tBi.source(b).includes("48,900"))!]));
-    const rBi = await runCase("bilingual-note", "@AlphainO 这个数字对吗？", [{ on: { to: "place", place: pBi }, seen: digest(bilingual), words: null, why: "here" }], 4_000);
+    const rBi = await runCase("bilingual-note", "@AlphainO 这个数字对吗？", [{ on: { to: "place", place: pBi }, seen: await version(fBi), words: null, why: "here" }], 4_000);
     assert.ok(rBi.sources.some(s => s.kind === "passage") && rBi.sources.some(s => s.kind === "headings"));
 
     const tableNote = [
@@ -70,7 +69,7 @@ test("measures wall time and packet size across all six required real-kernel sce
     const tTab = parse(tableNote);
     const cell = tTab.roots.find(b => b.kind === "table")!.children[2]!.children[3]!;
     const pTab = placeOf(tTab, fTab, spotOf([cell]));
-    const rTab = await runCase("table-cell", "@AlphainO is 9999 right?", [{ on: { to: "place", place: pTab }, seen: digest(tableNote), words: "9999", why: "here" }], 3_000);
+    const rTab = await runCase("table-cell", "@AlphainO is 9999 right?", [{ on: { to: "place", place: pTab }, seen: await version(fTab), words: "9999", why: "here" }], 3_000);
     assert.ok(rTab.sources.some(s => s.kind === "table" && s.text.includes("小计 Subtotal")));
 
     const sentence = "Distributed verification checkpoint text for benchmark measurement with 完整中文段落内容。";
@@ -85,15 +84,16 @@ test("measures wall time and packet size across all six required real-kernel sce
     const fBig = await addNote("Specs/500KB.md", bigNote);
     const tBig = parse(bigNote);
     const pBig = placeOf(tBig, fBig, spotOf([tBig.roots.find(b => tBig.source(b).includes("K-9042"))!]));
-    const rBig = await runCase("long-note-500kb", "@AlphainO check K-9042", [{ on: { to: "place", place: pBig }, seen: digest(bigNote), words: null, why: "here" }], 6_000);
+    const rBig = await runCase("long-note-500kb", "@AlphainO check K-9042", [{ on: { to: "place", place: pBig }, seen: null, words: null, why: "here" }], 6_000);
     assert.ok(rBig.sources.some(s => s.kind === "passage") && rBig.omitted.some(o => o.why === "too-long"));
 
     const v1 = "# Draft\n\nStable intro paragraph.\n\nPassage to be deleted from note.\n\nStable ending paragraph.";
     const fDel = await addNote("Docs/Deleted.md", v1);
     const tDel = parse(v1);
     const pDel = placeOf(tDel, fDel, spotOf([tDel.roots[2]!]));
-    vault.edit("Docs/Deleted.md", "# Draft\n\nStable intro paragraph.\n\nStable ending paragraph.");
-    const rDel = await runCase("deleted-passage", "@AlphainO check deleted line", [{ on: { to: "place", place: pDel }, seen: digest(v1), words: null, why: "here" }], 4_000);
+    const seen = await version(fDel);
+    edit("Docs/Deleted.md", "# Draft\n\nStable intro paragraph.\n\nStable ending paragraph.");
+    const rDel = await runCase("deleted-passage", "@AlphainO check deleted line", [{ on: { to: "place", place: pDel }, seen, words: null, why: "here" }], 4_000);
     assert.ok(rDel.omitted.some(o => o.address === pDel && o.why === "gone"));
 
     const c1 = await world.finish(orbit.me.call(createComment, { on: { item: fBi }, text: "Please double-check 48,900." }));
