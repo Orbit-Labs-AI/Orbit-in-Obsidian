@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assignTask, createTask, deleteTask, finishTask, getTask, listTasks, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { listWaiting } from "../../../src/contracts/inbox.ts";
+import { assignTask, createTask, deleteTask, finishTask, getTask, listTasks, nameOfAssignee, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Team, helper, only, people, taskModules, two } from "./fixture.ts";
@@ -177,4 +179,46 @@ test("an imported task without a known author or time never credits its importer
   const listed = await world.finish(orbit.me.call(listTasks, { filters: { created: [null] } }));
   assert.deepEqual(listed.out.tasks.map(one => one.key), [key]);
   await team.close();
+});
+
+test("quality-60: imported dev.23 team tasks keep roles, allow removing imported editors and assignees, and surface in waiting inbox", async t => {
+  const world = new World(209);
+  const withInbox = [...taskModules, ...modules.filter(m => m.of.id === "inbox")];
+  const team = new Team(world, withInbox, "gh-bob");
+  const orbit = await team.open();
+  t.after(() => team.close());
+  await world.finish(orbit.part("task").start());
+  await world.finish(orbit.part("inbox").start());
+  const key = "task:old-team-owned" as TaskKey;
+  const bobAssignee = { to: "person" as const, person: "gh-bob" };
+  const set = {
+    title: "Imported sprint work", status: "todo", priority: "high", rank: "m", archived: false,
+    askedBy: "gh-alice", editing: "participants", "editors/gh-carol": true,
+    [`assignees/${nameOfAssignee(bobAssignee)}`]: bobAssignee,
+  };
+  const sum = await orbit.store.hash(["old.md", "2026-09-01T10:00:00.000Z", { person: "gh-alice" }, null, set]);
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-alice" }, via: "window", op: "task.import",
+    do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "old.md", at: "2026-09-01T10:00:00.000Z", by: { person: "gh-alice" }, sum } }],
+  }));
+  const alice = orbit.as({ person: "gh-alice" }, "window"), bob = orbit.me, carol = orbit.as({ person: "gh-carol" }, "window"), dan = orbit.as({ person: "gh-dan" }, "window");
+  const shown = (await world.finish(alice.call(getTask, { task: key }))).out;
+  assert.equal(shown.people?.askedBy, "gh-alice");
+  assert.equal(shown.people?.acceptor, "gh-alice");
+  assert.deepEqual(shown.assignees.rows, [{ to: "person", person: "gh-bob" }]);
+  assert.deepEqual(orbit.me.get(tasks, key)?.editors, ["gh-carol"]);
+
+  const inbox = (await world.finish(bob.call(listWaiting, {}))).out;
+  assert.ok(inbox.entries.some(one => one.item === key && one.kind === "assigned"));
+
+  await assert.rejects(world.finish(dan.call(updateTask, { tasks: [key], set: { title: "Denied" } })), only("not-allowed"));
+  await world.finish(carol.call(updateTask, { tasks: [key], set: { title: "Carol edited" } }));
+  assert.equal(orbit.me.get(tasks, key)?.title, "Carol edited");
+
+  await world.finish(bob.call(updateTask, { tasks: [key], status: "in-progress" }));
+  assert.equal(orbit.me.get(tasks, key)?.status, "in-progress");
+  await world.finish(alice.call(setPermission, { tasks: [key], remove: ["gh-carol"] }));
+  assert.deepEqual(orbit.me.get(tasks, key)?.editors, []);
+  await world.finish(alice.call(assignTask, { tasks: [key], remove: [{ to: "person", person: "gh-bob" }] }));
+  assert.deepEqual(orbit.me.get(tasks, key)?.assignees, []);
 });

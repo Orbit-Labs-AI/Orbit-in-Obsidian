@@ -147,7 +147,7 @@ export interface Waiting { readonly entries: readonly Found[]; readonly next?: s
 export interface WaitingSource {
   read(look: Eye): Waiting | Promise<Waiting>;
   resolve?(look: Eye, wanted: readonly MarkTarget[]): readonly Markable[] | Promise<readonly Markable[]>;
-  opens?(one: Listed): Act;
+  opens?(one: Listed, beside?: boolean): Act;
   steps?(one: Listed, stay: Stay): readonly Step[];
   reply?(one: Listed, stay: Stay): Pick<ComposerOptions, "draft" | "send">;
   deadline?(one: Listed, stay: Stay): DeadlineChange | null;
