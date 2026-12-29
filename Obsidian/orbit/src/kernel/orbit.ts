@@ -642,7 +642,8 @@ export class Orbit {
       const observed = (key: string) => reads.has(key) || pending.has(key);
       let queued: Act | undefined;
       const refresh = (act?: Act, local = false, force = false) => {
-        if (!force && act && !act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) return;
+        if (!force && act && observed("*") && (owner.by.agent || owner.run?.shared || owner.by.person !== this.person) && this.store.privateEvent(act)) return;
+        if (!force && act && !observed("*") && !act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) return;
         if (local) queued = pendingReceipt(queued, act);
         this.work.frame(readers, () => {
           if (readers.size) run(queued ?? act, !!queued || local);
