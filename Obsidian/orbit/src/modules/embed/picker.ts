@@ -8,7 +8,7 @@ type InsertAtCursor = (path: string, item: Key, eye: Parameters<Draw>[1]) => Pro
 
 export function createPickerDialog(
   context: Context,
-  isPrivatePath: (path: string, eye: Look) => boolean,
+  isPrivatePath: (path: string, eye: Look) => Promise<boolean>,
   insertItemAtCursor: InsertAtCursor,
 ): Draw {
   let sources: readonly Item<SourceMeta, ItemSource>[] = [];
@@ -22,7 +22,6 @@ export function createPickerDialog(
 
     const query = state("");
     const options = state<readonly PickerOption[]>([]);
-    const scope = isPrivatePath(path, stay) ? "all" : "shared";
 
     mount(screen, stay, surface => {
       surface.title(["插入条目", "Insert an item"]);
@@ -30,6 +29,8 @@ export function createPickerDialog(
       surface.life.own(() => { cancelled = true; });
 
       void (async () => {
+        const scope = stay.readPrivate() && await isPrivatePath(path, stay) ? "all" : "shared";
+        if (cancelled || stay.signal.aborted) return;
         const seen = new Set<string>();
         const rows: PickerOption[] = [];
         for (const source of sources) {
@@ -59,6 +60,7 @@ export function createPickerDialog(
       return () => h(PickerList, {
         spec: {
           label: ["选择条目", "Choose an item"],
+          empty: ["没有可插入的条目", "No items to insert"],
           options: () => options.value,
           kind: "generic",
           workspace: context.workspace.kind === "solo" ? "personal" : "team",
@@ -71,7 +73,7 @@ export function createPickerDialog(
           onClose: reason => { if (reason !== "done") screen.close(); },
           onSelect: option => {
             void insertItemAtCursor(path, option.id as Key, stay).then(
-              () => { screen.close(); },
+              inserted => { if (inserted) screen.close(); },
               error => { ui.host.report(error, surface.ground); },
             );
           },

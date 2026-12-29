@@ -37,7 +37,7 @@ export default implement(embedModule, context => {
     gives: {
       "embed.notes": (notes: ManagedNotes) => { managed = notes; },
       "embed.marks": createEmbedMarks(context, known),
-      "embed.picker": createPickerDialog(context, reader.isPrivatePath, inserter.insertItemAtCursor),
+      "embed.picker": createPickerDialog(context, reader.isPrivatePathAsync, inserter.insertItemAtCursor),
       "embed.paper": (path: string, text: string) => reader.prepareForExport(path, text),
       "embed.rules": titles.lintRule,
       "embed.where": places.detailPart,

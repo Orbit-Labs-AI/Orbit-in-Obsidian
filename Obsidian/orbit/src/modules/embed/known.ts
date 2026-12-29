@@ -36,6 +36,7 @@ export function formatLine(line: Line | undefined, language: "zh" | "en"): strin
 export function sharedEye<T extends Look>(eye: T): T {
   return Object.create(eye, {
     readPrivate: { value: () => false },
+    nameOf: { value: (key: string) => eye.nameOf(key) },
     get: {
       value: (of: Parameters<Look["get"]>[0], key: Parameters<Look["get"]>[1]) => {
         const rec = eye.get(of, key);
@@ -58,6 +59,12 @@ export function sharedEye<T extends Look>(eye: T): T {
       value: (of: Parameters<Look["fate"]>[0], key: Parameters<Look["fate"]>[1]) => {
         if (eye.get(of, key)?.$.private || eye.deleted(of, key)?.$.private) return "unknown";
         return eye.fate(of, key);
+      },
+    },
+    wrote: {
+      value: (of: Parameters<Look["wrote"]>[0], key: Parameters<Look["wrote"]>[1], field: Parameters<Look["wrote"]>[2], member?: string) => {
+        if (eye.get(of, key)?.$.private || eye.deleted(of, key)?.$.private) return null;
+        return eye.wrote(of, key, field, member);
       },
     },
   }) as T;

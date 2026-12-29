@@ -14,10 +14,18 @@ const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
 
 export function createReader(context: Context, known: KnownItems, getManaged: () => ManagedNotes | undefined) {
   let register: FileRegister | undefined;
+  let loadRegister: (() => Promise<FileRegister>) | undefined;
   context.defer(context.items(fileRegister, items => {
     register = items[0]?.code;
-    if (!register && items[0]) void items[0].load().then(code => { register = code; });
+    loadRegister = items[0] ? () => items[0]!.load().then(code => { register = code; return code; }) : undefined;
+    if (!register && loadRegister) void loadRegister().catch(() => {});
   }));
+
+  const ensureRegister = async (): Promise<FileRegister | undefined> => {
+    if (register) return register;
+    if (!loadRegister) return undefined;
+    try { return await loadRegister(); } catch { return undefined; }
+  };
 
   const mayRead = (path: string, eye: Look): boolean => {
     const priv = register?.privacy(path, eye) ?? "unknown";
@@ -25,6 +33,11 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
   };
 
   const isPrivatePath = (path: string, eye: Look): boolean => register?.privacy(path, eye) === "private";
+
+  const isPrivatePathAsync = async (path: string, eye: Look): Promise<boolean> => {
+    const current = await ensureRegister();
+    return current?.privacy(path, eye) === "private";
+  };
 
   const resolvePath = (asked: string, eye: Look): string => {
     const store = context.has(files) ? context.use(files) : undefined;
@@ -125,7 +138,8 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
   const prepareForExport = async (path: string, text: string): Promise<string> => {
     if (!text.includes("obsidian://")) return text;
     const shared = sharedEye(context);
-    if (register && register.privacy(path, shared) === "private") return text;
+    const current = await ensureRegister();
+    if (current && current.privacy(path, shared) === "private") return text;
     const tree = parse(text);
     const links = findItemLinks(tree);
     if (!links.length) return text;
@@ -145,5 +159,5 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
     return apply(text, edits);
   };
 
-  return { list, get, onPaper, prepareForExport, resolvePath, readText, mayRead, isPrivatePath };
+  return { list, get, onPaper, prepareForExport, resolvePath, readText, mayRead, isPrivatePath, isPrivatePathAsync };
 }
