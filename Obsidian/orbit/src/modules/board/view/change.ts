@@ -174,6 +174,7 @@ export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAct
     ...unarchive ? [{ id: "unarchive", icon: "archive-restore", label: words.unarchive, onPress: run(unarchive) }] : [],
     ...states.length ? [{ id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }] : [],
     ...(["due", "priority", "assignees", "project"] as const).filter(field => (field !== "assignees" || board.people) && (field !== "project" || board.projects.peek().length) && board.mayField(item, field)).map((field): ToolbarAction => ({ id: field, icon: SIGNS[field], label: field === "assignees" && board.alone ? words.agent : words[field], onPress: at(edit(board, item, field)) })),
+    ...board.offeredFor(item),
     ...giveBack ? [{ id: "give-back", icon: giveBack.icon, label: pair(giveBack.name), onPress: run(giveBack, () => pair(giveBack.after)) }] : [],
     ...archive ? [{ id: "archive", icon: "archive", label: words.archive, onPress: archive.along?.items.length ? at(steps(board, item, "archive")) : run(archive) }] : [],
     ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(deleting(board, item, del)) }] : [],

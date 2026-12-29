@@ -1,0 +1,12 @@
+{"old":"discuss/calendar.agent-reminders","to":"calendar.acknowledge"}
+{"old":"discuss/calendar.choice-revisit","to":"calendar.choice-revisit"}
+{"old":"discuss/calendar.reminder-rules","to":"calendar.reminders","why":"Unifies Team and Personal reminder engines into one Calendar and reminders service."}
+{"old":"kernel/calendar.bridge-ack","to":"calendar.acknowledge"}
+{"old":"kernel/calendar.bridge-reminders","to":"calendar.reminders","why":"Unifies Team and Personal reminder engines into one Calendar and reminders service."}
+{"old":"work/calendar.acknowledge","to":"calendar.acknowledge"}
+{"old":"work/calendar.dialog","to":"calendar.dialog","why":"The Inbox shows them already; whoever wants the number and the dialog chooses them."}
+{"old":"work/calendar.due","to":"calendar.due"}
+{"old":"work/calendar.exact-moment","to":"calendar.exact-moment"}
+{"old":"work/calendar.open","to":"calendar.open"}
+{"old":"work/calendar.reminders","to":"calendar.reminders","why":"Unifies Team and Personal reminder engines into one Calendar and reminders service."}
+{"old":"work/calendar.returns","to":"calendar.returns"}
