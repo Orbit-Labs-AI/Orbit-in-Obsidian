@@ -18,7 +18,7 @@ const WORDS = {
   timeline: ["审阅时间线", "Review timeline"],
   empty: ["还没有记录", "No steps yet"],
   historySource: ["历史版本", "Note history"],
-  historyUnavailable: ["此设备上未能读取版本历史", "Version history is unavailable on this device"],
+  historyUnavailable: ["这台设备上未能读取版本历史", "Version history is unavailable on this device"],
   system: ["笔记", "Note"],
 } as const satisfies Record<string, Words>;
 
