@@ -19,7 +19,8 @@ const WORDS = {
   exportBtn: ["导出白板", "Export canvas"],
   cancel: ["取消", "Cancel"],
   done: ["已导出到 {path}", "Exported to {path}"],
-  leftOut: ["已跳过 {n} 条仅自己可见的内容。", "Skipped {n} private item(s)."],
+  leftOutOne: ["已跳过 1 条仅自己可见的内容。", "Skipped 1 private item."],
+  leftOut: ["已跳过 {n} 条仅自己可见的内容。", "Skipped {n} private items."],
   openCanvas: ["打开白板", "Open canvas"],
   capped: ["单次最多导出 200 项，其余条目已省略。", "At most 200 items can be exported at once; remaining items were omitted."],
   emptyChoice: ["请至少选择一项", "Choose at least one item"],
@@ -80,7 +81,7 @@ export const drawCanvasDialog: Draw = (screen, stay) => {
       if (finished) {
         return [
           sentence(fill(WORDS.done, { path: finished.path }), {}),
-          finished.left.length > 0 && sentence(fill(WORDS.leftOut, { n: finished.left.length }), {}, "side"),
+          finished.left.length > 0 && sentence(finished.left.length === 1 ? WORDS.leftOutOne : fill(WORDS.leftOut, { n: finished.left.length }), {}, "side"),
           h(ActionRow, { label: WORDS.exportBtn }, [
             h(Button, {
               key: "open",
