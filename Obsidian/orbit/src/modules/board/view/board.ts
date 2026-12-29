@@ -92,7 +92,7 @@ export class Board {
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    this.reads = readable(stay, taskRecords)
+    this.reads = key => readable(stay.fate(taskRecords, key as TaskKey))
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))

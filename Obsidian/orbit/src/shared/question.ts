@@ -1,7 +1,7 @@
-import type { Seen, Step, Told } from "../contracts/detail.ts";
-import type { AnyCollection, Key, Look } from "../kernel/index.ts";
+import type { ItemNow, Seen, Step, Told } from "../contracts/detail.ts";
 
 type Name = Step["name"];
+type Key = Seen["key"];
 type Revision = Seen["revision"];
 
 export interface Difference { readonly key: Key; readonly title: string; readonly is: "changed" | "came" | "went" | "follows" }
@@ -28,8 +28,8 @@ const filled = (words: Name, values: Readonly<Record<string, string | number | N
 };
 const joined = (all: readonly Name[], zh: string, en: string): Name => ({ zh: all.map(one => one.zh).join(zh), en: all.map(one => one.en).join(en) });
 
-/** Whether a record may still be named to whoever looks. What was deleted may: its last words can be read. */
-export const readable = (look: Pick<Look, "fate">, of: AnyCollection | undefined) => (key: Key): boolean => of !== undefined && ["here", "deleted"].includes(look.fate(of, key));
+/** Whether something may still be named to whoever looks. What was deleted may: its last words can be read. */
+export const readable = (fate: ItemNow["fate"]): boolean => fate !== "unknown" && fate !== "on-its-way";
 
 export const asking = (step: Step): Question => ({ step, differs: [], again: false, gone: false, hidden: false });
 export const looked = <Q extends Question>(question: Q): Q => question.gone ? question : { ...question, again: false };

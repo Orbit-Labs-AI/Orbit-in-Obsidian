@@ -259,6 +259,15 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await make({ title: "Sized", estimate: 90 }), [oneDay] = await make({ title: "Quick", estimate: 1 });
     await open(oneDay!);
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("1 working day") && !document.querySelector(".orbit-dialog")!.textContent!.includes("1 working days"));
+    await press("1 working day");
+    const beside = (words: string) => until((words: string) => document.querySelector(".orbit-plain-field-unit")?.textContent === words, words);
+    await beside("working day");
+    await screen.run(() => { document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input')!.select(); });
+    await screen.type("12");
+    await beside("working days");
+    await screen.key("Escape");
+    await screen.key("Escape");
+    await until(() => !document.querySelector(".orbit-popover"));
     await screen.key("Escape");
     await until(none);
 
