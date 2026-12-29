@@ -108,7 +108,6 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
     pressed: () => runningOrbit ? runningOrbit.press() : undefined,
     stay: signal => runningOrbit!.stay(runningOrbit!.me, signal),
     open: async () => {},
-    close: () => {},
   };
 
   const screenOffer = offer(screens, uiScreens);
