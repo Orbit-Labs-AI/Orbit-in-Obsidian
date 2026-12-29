@@ -1,8 +1,8 @@
-import { conclude, decisionFields, decisionLimits, decisions, sides, standing, updateDecision, wordingOf, type Decision, type DecisionKey, type Point } from "../../contracts/decision.ts";
+import { conclude, decisionFields, decisionLimits, decisionRefusals, decisions, sides, standing, updateDecision, wordingOf, type Decision, type DecisionKey, type Point } from "../../contracts/decision.ts";
 import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { digest, undo, type Context, type Draw, type Of } from "../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, h, mount, Native, PlainField, Segmented, sentence, state, toast, UnfoldingAction, type From, type Keep, type Life, type Option, type State, type Words } from "../../ui/index.ts";
+import { digest, undo, type ActId, type Context, type Day, type Draw, type Of } from "../../kernel/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, DateField, h, mount, Native, PlainField, Segmented, sentence, state, toast, UnfoldingAction, type From, type Keep, type Life, type Option, type State, type Words } from "../../ui/index.ts";
 import { pair, why } from "./list.ts";
 
 const own: Words = ["写下别的决定", "Something else"], add: Words = ["添加选项", "Add option"];
@@ -22,10 +22,19 @@ export const options = (context: Context): Draw => (screen, stay) => {
     const entries = new Map<string, State<string>>(), error = state<Words | null>(null);
     const nearby = surface.live<Decision>(decisions, { where: (row: Decision) => row.key === item || row.replaces.includes(item) });
     const current = () => nearby.value.find(one => one.key === item);
-    let shown = "";
+    const again = state(""), changed = state(false);
+    let shown = "", savedDay: string | null | undefined;
     life.effect(() => {
       const row = current(), wording = row && wordingOf(row);
-      if (wording !== shown || row && standing(row)) { choose.value = ""; shown = wording ?? ""; }
+      if (wording !== shown || row && standing(row)) {
+        changed.value = !!choose.peek() && !!row && !standing(row);
+        choose.value = "";
+        shown = wording ?? "";
+      }
+      if (row && (savedDay !== row.again || standing(row))) {
+        savedDay = row.again;
+        again.value = savedDay ?? "";
+      }
       for (const one of [...row?.options ?? [], ...row?.points ?? []]) {
         const value = entries.get(one.id);
         if (value) value.value = one.words; else entries.set(one.id, state(one.words));
@@ -39,14 +48,15 @@ export const options = (context: Context): Draw => (screen, stay) => {
       if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
       const outcome = standing(row), revision = row.$.revision, wording = wordingOf(row);
       const blocked = row.archived || !!outcome || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value");
+      const done = (act: ActId, text: Words) => toast(ground, { key: `${item}:done`, text, action: { label: ["撤销", "Undo"], onPress: async ({ event }) => {
+        const result = await send({ by: undo, input: { act } }, event);
+        if (result.out.kept.length) toast(ground, { text: ["有些改动无法撤销。", "Some changes could not be undone."] });
+      } } });
       const update = async (change: Changes, event?: Event) => {
         try {
           const { act } = await send({ by: updateDecision, input: { decision: item, ...change }, expect: [revision] }, event);
           error.value = null;
-          if (act && event) toast(ground, { key: item, text: ["已移除", "Removed"], action: { label: ["撤销", "Undo"], onPress: async ({ event }) => {
-            const result = await send({ by: undo, input: { act } }, event);
-            if (result.out.kept.length) toast(ground, { text: ["有些改动无法撤销。", "Some changes could not be undone."] });
-          } } });
+          if (act && event) done(act, ["已移除", "Removed"]);
         } catch (failure) { error.value = why(failure); throw failure; }
       };
       const input = (id: string, label: Words, change: (words: string) => Changes, drop?: Changes) => {
@@ -72,35 +82,46 @@ export const options = (context: Context): Draw => (screen, stay) => {
       ];
       const choice = choose.value, chosen = row.options.find(one => one.id === choice);
       const deciding = !blocked && !!choice && (choice === other || !!chosen);
-      const draft = digest(JSON.stringify([prefix, choice, wording]));
       return [
         error.value && h(AlertBar, { text: error.value, tone: "crit", onDismiss: () => { error.value = null; } }),
-        blocked ? row.options.map(one => sentence(["{name} {note}", "{name} {note}"], { name: asWritten((outcome?.options.includes(one.id) ? "✓ " : "") + one.words), note: asWritten(notes(one.id).join(" · ")) })) :
-          h(Segmented, { value: choose, onPick: () => { adding.value = editing.value = false; }, along: "column", label: pair(decisionFields.options), options: [
+        changed.value && !blocked && h(AlertBar, { text: pair(decisionRefusals.reworded), onDismiss: () => { changed.value = false; } }),
+        blocked ? row.options.map(one => [
+          sentence(["{name}", "{name}"], { name: asWritten((outcome?.options.includes(one.id) ? "✓ " : "") + one.words) }),
+          ...notes(one.id).map(note => sentence(["{note}", "{note}"], { note: asWritten(note) }, "side")),
+        ]) :
+          h(Segmented, { value: choose, onPick: () => { changed.value = adding.value = editing.value = false; }, along: "column", label: pair(decisionFields.options), options: [
             ...row.options.map(one => ({ id: one.id, label: asWritten(one.words), note: asWritten(notes(one.id).join(" · ")) })),
             { id: other, label: own },
           ] as Option[] }),
         deciding && choice === other && h(PlainField, { kind: "words", value: ownWords, label: own, keep: keep("own") }),
-        deciding && sentence(["理由", "Reason"], {}, "side"),
-        deciding && h(Native, { key: draft, mount: (element: HTMLElement, active: Life) => {
+        deciding && !row.again && h(DateField, { label: pair(decisionFields.again), value: again }),
+        deciding && sentence(pair(decisionFields.reason), {}, "side"),
+        deciding && h(Native, { key: JSON.stringify([choice, revision]), mount: (element: HTMLElement, active: Life) => {
           let event: Event | undefined;
           active.on(element, "click", e => { event = (e.target as Element).closest("button") ? e : undefined; }, { capture: true });
           active.on(element, "keydown", e => { event = (e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.isComposing ? e : undefined; }, { capture: true });
           const label = stay.say(decisionFields.reason), decide = stay.say(conclude.name);
-          context.use(fields)(active).composer(element, {
-            label, hint: label, shape: "short", draft: ["decision", draft], sendLabel: decide, sendEmpty: decide, onCancel: () => { choose.value = ""; },
-            send: async reason => {
-              const press = event;
-              event = undefined;
-              const words = ownWords.peek().trim();
-              if (choice === other && (!words || words.length > decisionLimits.option)) return { failed: stay.say({ zh: "请用 1 到 200 个字写下决定。", en: "Write your choice in 1 to 200 characters." }) };
-              try {
-                await send({ by: conclude, input: { decision: item, wording, ...chosen ? { outcome: [chosen.id] } : { words }, ...reason && { reason } }, expect: [revision] }, press);
-                choose.value = ownWords.value = "";
-                return { done: true };
-              } catch (failure) { return { failed: why(failure)[ground.host.language.peek() === "zh" ? 0 : 1] }; }
-            },
-          });
+          const begin = (base?: { text: string; revision: string }) => {
+            if (active.ended) return;
+            context.use(fields)(active).composer(element, {
+              label, hint: label, shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: decide, sendEmpty: decide, onCancel: () => { choose.value = ""; },
+              send: async reason => {
+                const press = event;
+                event = undefined;
+                const words = ownWords.peek().trim();
+                if (choice === other && (!words || words.length > decisionLimits.option)) return { failed: stay.say({ zh: "请用 1 到 200 个字写下决定。", en: "Write your choice in 1 to 200 characters." }) };
+                try {
+                  const { act } = await send({ by: conclude, input: { decision: item, wording, ...chosen ? { outcome: [chosen.id] } : { words }, reason, ...!row.again && again.peek() && { again: again.peek() as Day } }, expect: [revision] }, press);
+                  if (act) done(act, ["已决定", "Decided"]);
+                  choose.value = ownWords.value = "";
+                  return { done: true };
+                } catch (failure) { return { failed: why(failure)[ground.host.language.peek() === "zh" ? 0 : 1] }; }
+              },
+            });
+            active.frame(() => element.scrollIntoView({ block: "nearest" }));
+          };
+          if (!row.reason.length) begin();
+          else void stay.text(decisions, item, "reason").then(begin, failure => { if (!active.ended) error.value = why(failure); });
         } }),
         !row.archived && [
           h(ActionRow, { label: pair(decisionFields.options) },

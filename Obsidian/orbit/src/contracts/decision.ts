@@ -47,7 +47,7 @@ export type Decision = Rec<typeof decisions>;
 export const decisionFields = {
   question: { zh: "问题", en: "Question" }, options: { zh: "选项", en: "Options" }, points: { zh: "优缺点", en: "For and against" }, background: { zh: "背景", en: "Background" },
   closes: { zh: "截止时间", en: "Deadline" }, outcome: { zh: "结果", en: "Outcome" }, reason: { zh: "理由", en: "Reason" }, again: { zh: "复盘日期", en: "Day to look again" },
-  priority: { zh: "优先级", en: "Priority" }, related: { zh: "相关", en: "Related" }, follows: { zh: "由此引出", en: "Follows from" }, replaces: { zh: "取代", en: "Replaces" }, archived: { zh: "已归档", en: "Archived" },
+  priority: { zh: "优先级", en: "Priority" }, related: { zh: "相关", en: "Related" }, follows: { zh: "源自决策", en: "Follows from" }, replaces: { zh: "取代", en: "Replaces" }, archived: { zh: "已归档", en: "Archived" },
 } as const satisfies Record<string, Name>;
 
 type Wording = Pick<Decision, "question" | "options" | "same">;
@@ -123,8 +123,8 @@ export const updateDecision = operation({
   id: "decision.update", feature: "decision.edit", does: "write", agent: "may",
   name: { zh: "修改决策", en: "Change a decision" },
   what: {
-    zh: "修改问题、选项、优缺点、背景、理由、日期和关联；列表写加入和移除。作出决定后，只有本人能更正问题或选项。Agent 要先征得同意，重新打开后才能修改。",
-    en: "Changes question, options, points, background, reason, days and relations; of lists what is added and removed. Only the person can correct a question or its options after deciding. An agent must ask to reopen it before editing.",
+    zh: "修改问题、选项、优缺点、背景、理由、日期和关联；列表写加入和移除。作出决定后，只有本人能更正问题或选项。Agent 要请本人重新打开后才能修改。",
+    en: "Changes question, options, points, background, reason, days and relations; of lists what is added and removed. Only the person can correct a question or its options after deciding. An agent must ask the person to reopen it before editing.",
   },
   input: shape({
     decision: it,
@@ -163,9 +163,9 @@ export const conclude = operation({
 });
 
 export const reopenDecision = operation({
-  id: "decision.reopen", feature: "decision.outcome", does: "write", agent: "asks",
+  id: "decision.reopen", feature: "decision.outcome", does: "write", agent: "never",
   name: { zh: "重新决定", en: "Decide again" },
-  what: { zh: "撤回结果，问题重新待定，理由和历史保留。等它的任务又要等待。", en: "Takes the outcome back and leaves reason and history. Tasks that need it wait again." },
+  what: { zh: "只有本人能撤回结果。上次的理由可以修改或清空，历史保留。等它的任务重新等待。", en: "Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again." },
   input: shape({ decision: it }),
   output: written,
   writes: [writes(decisions, { fields: ["points"], only: { outcome: [null] } })],
@@ -278,6 +278,9 @@ export const decisionItem = on.item({
       name: decisionFields.related, place: "beside", order: 110, as: "rows",
       add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { related: { add: [one.key] } } }, [revision]) },
     }),
+    follows: on.part<"decision">({ name: decisionFields.follows, place: "beside", order: 115, as: "rows",
+      add: { name: { zh: "添加前一条决策", en: "Add an earlier decision" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { follows: { add: [one.key] } } }, [revision]) },
+    }),
     replaces: on.part<"decision">({ name: decisionFields.replaces, place: "beside", order: 120, as: "rows",
       add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, one) => act(updateDecision, { decision: key, set: { replaces: { add: [one.key] } } }, [revision]) },
     }),
@@ -295,7 +298,7 @@ export const openDecisions = operation({
   input: shape({}), output: shape({ shown: one(["here", "offered"]) }),
 });
 
-export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", type: "orbit-decisions" });
+export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, type: "orbit-decisions" });
 
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
@@ -310,11 +313,7 @@ export const decisionModule = contract({
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
   ],
-  labels: {
-    ...decisionFields, ...sides, due: { zh: "该再看一次", en: "Time to look again" }, own: { zh: "写下别的决定", en: "Something else" },
-    "chosen-of-old": { zh: "原来的决定“{words}”回答的是旧问题", en: "The earlier outcome, {words}, answered an older question" }, "still-holds": { zh: "仍然有效", en: "It still holds" },
-    replace: { zh: "用新决策取代", en: "Replace with a new decision" }, "replaced-by": { zh: "已被“{title}”取代", en: "Replaced by {title}" },
-  },
+  labels: { ...decisionFields, ...sides },
   skill: {
     zh: "用户在几个办法之间犹豫时，用 decision.create 写下问题、选项和各自的优缺点，再用 decision.update 补充。不要替他决定：decision.conclude 只接受人的按键。要回答“当初为什么这样定”，用 decision.list 和 decision.get。任务要等决定时，把决策加为任务的前置。",
     en: "When somebody hesitates between several ways, write the question, the options and what speaks for and against them with decision.create, and add to it with decision.update. Never decide for him: decision.conclude takes only a person's press. To answer why something was settled so, use decision.list and decision.get. When a task has to wait for a decision, add the decision to its prerequisites.",

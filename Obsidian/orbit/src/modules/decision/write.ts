@@ -12,10 +12,10 @@ const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refus
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
 
-type DecisionChange = { is: "create" | "delete" | "restore" } | { is: "change"; before: Decision; field: keyof typeof decisions.fields; new?: unknown };
+type DecisionChange = { is: "create" | "delete" | "restore" } | { is: "change"; before: Decision; field: keyof typeof decisions.fields };
 
 export function mayChangeDecision(change: DecisionChange, by: By): May {
-  if (!by.agent || change.is !== "change" || change.field === "archived" || change.field === "outcome" && change.new === null) return { yes: true };
+  if (!by.agent || change.is !== "change" || change.field === "archived") return { yes: true };
   if (change.field === "same" || change.field === "outcome" || change.before.outcome) return { yes: false, code: "decided", says: decisionRefusals.decided };
   return { yes: true };
 }

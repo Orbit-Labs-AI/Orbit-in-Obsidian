@@ -54,6 +54,11 @@ const into = async (selector: string) => {
   await hand.run(selector => document.querySelector(selector)?.scrollIntoView({ block: "center" }), selector);
   await hand.clickOn(selector);
 };
+const composer = area + " .orbit-composer :is([contenteditable=true], textarea)";
+const pick = async (n: number) => {
+  await hand.run((selector, n) => document.querySelectorAll<HTMLElement>(selector)[n]!.click(), choice, n);
+  await hand.until("the draft follows the choice", (selector, text) => document.querySelector<HTMLElement>(selector)?.innerText.trim() === text, composer, reason);
+};
 const read = async () => (await call("decision.list", {})).decisions[0];
 await walk(session, hand, "decision", ready, [["create by command, add alternatives, choose by keyboard, restart and look up the reason", async () => {
   if (language === "zh") { await hand.run(() => localStorage.setItem("language", "zh")); await session.relaunch(); await ready(); }
@@ -102,14 +107,44 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await hand.until("the choice stands", (selector, words) => document.querySelector<HTMLElement>(selector + '[aria-checked=true]')?.innerText.includes(words), choice, south);
   assert.equal((await read()).state, "open");
   await hand.until("the reason is named", name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("理由", "Reason"));
-  await into(".orbit-dialog .orbit-composer :is([contenteditable=true], textarea)");
+  await into(composer);
   await hand.type(reason);
+  const decision = row.key;
+  const extra = say("再生纸", "Recycled paper"), renamed = say("再生书纸", "Recycled book paper");
+  await call("decision.update", { decision, options: { add: [{ words: extra }] } });
+  await hand.until("a new option clears the choice", (s, c) => document.querySelectorAll(s).length === 4 && !document.querySelector(c), choice, composer);
+  await hand.picture("arrived");
+  await pick(1);
+  const id = (await call("decision.get", { decision })).options.find((one: { words: string }) => one.words === extra).id;
+  await call("decision.update", { decision, options: { words: [{ id, words: renamed }] } });
+  await hand.until("renaming an option clears the choice", s => !document.querySelector(s), composer);
+  await pick(0);
+  await hand.until("Decide is within reach without scrolling the reason", label => {
+    const button = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-composer button")].find(one => one.innerText.trim() === label);
+    if (!button) return false;
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2));
+  }, say("作出决定", "Decide"));
+  await pick(1);
+  await into(composer);
+  const dayField = area + " .orbit-date-field-trigger";
+  await into(dayField);
+  await hand.until("review day picker", () => !!document.querySelector("button[data-day][aria-current=date]"));
+  const day = await hand.run(() => {
+    const today = document.querySelector<HTMLElement>("button[data-day][aria-current=date]")!;
+    today.click();
+    return today.dataset["day"];
+  });
+  await hand.until("day selected", s => !document.querySelector(s + "[data-empty]"), dayField);
+  await into(composer);
   await matrix("choose");
   if (language === "zh") await hand.press("decide", "作出决定");
   else await hand.key("Enter", "Enter", 13, 4);
   await hand.until("the decision", () => !document.querySelector(".orbit-dialog .orbit-composer"));
   assert.equal((await call("task.get", { task })).facts.ready, true);
   assert.deepEqual((await read()).outcome, [south]);
+  assert.equal((await call("decision.get", { decision })).again, day);
+  await hand.until("saved reason heading", name => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].some(el => el.innerText === name), say("理由", "Reason"));
   await hand.picture("decided");
   assert.equal(await hand.run(selector => !!document.querySelector(selector), field), false, "the add field must not reopen after confirmation");
   assert.ok(await hand.run(name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("后续任务", "Dependent tasks")));
@@ -119,6 +154,21 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await into(".orbit-page .orbit-list-line[data-kind=row]");
   await hand.until("found again", reason => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(reason), reason);
   await hand.picture("restart");
+  await hand.press("reopen", say("重新决定", "Decide again"));
+  await hand.until("options after reopening", s => !!document.querySelector(s), choice);
+  await pick(0);
+  await into(composer);
+  await hand.picture("reconsider");
+  await hand.key("a", "KeyA", 65, 4);
+  await hand.key("Backspace", "Backspace", 8);
+  await hand.until("the previous reason is gone", (s, text) => !document.querySelector<HTMLElement>(s)?.innerText.includes(text), composer, reason);
+  await hand.press("decide without a reason", say("作出决定", "Decide"));
+  await hand.until("the changed decision", s => !document.querySelector(s), composer);
+  const result = await call("decision.get", { decision });
+  assert.equal(result.reason, "");
+  assert.equal(result.again, day);
+  assert.deepEqual((await read()).outcome, [north]);
+  await hand.picture("changed-mind");
   assert.equal(focused, true);
   assert.deepEqual(wider, []);
 }]]);

@@ -60,7 +60,7 @@ export function page(context: Context): ItemCode {
         const words = archived ? decisionFields.archived : decisionStates[state], mark = state === "open" ? "todo" : "done";
         const values = { question, priority: priority === "none" ? null : priority, closes: closes && localDay(closes), again, options: row.options, reason: row.reason.length, background: row.background.length };
         const read = async (name: "reason" | "background") => row[name].length ? (gone ? context : stay).text(decisions, key, name) : { text: "", revision };
-        const [reason, background] = await Promise.all([read("reason"), read("background")]);
+        const [reason, background] = await Promise.all([state === "open" && !gone && !archived ? { text: "", revision } : read("reason"), read("background")]);
         if (at !== generation || stay.signal.aborted || stay.fate(decisions, key) !== fate) return;
         const base = { item: seen(row), texts: { reason, background }, path: [], values, state: { words, mark } } as const;
         const actions = steps(row, gone, stay);
@@ -94,7 +94,7 @@ export function page(context: Context): ItemCode {
         key: task.key, title: task.title, item: seen(task), mark: task.status,
         ...!row.archived && { remove: { name: remove, act: act(updateTask, { tasks: [task.key], set: { prerequisites: { remove: [row.key] } } }, [task.$.revision]) } },
       }))),
-      ...Object.fromEntries((["related", "replaces"] as const).map(field => [field, rows((row, stay) => row[field].map(key => ({
+      ...Object.fromEntries((["related", "follows", "replaces"] as const).map(field => [field, rows((row, stay) => row[field].map(key => ({
         key, title: stay.nameOf(key),
         ...!row.archived && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
       })))])),
@@ -105,7 +105,7 @@ export function page(context: Context): ItemCode {
       const work = [...stay.all(tasks)].filter(one => !one.archived && !one.$.private);
       const others = [...stay.all(decisions)].filter(one => one.key !== item && !one.archived && !one.$.private);
       const choices = name === "waiting" ? work.filter(one => !closed(one) && !one.prerequisites.includes(row.key)) :
-        name === "replaces" ? others.filter(one => !row.replaces.includes(one.key)) : [...work, ...others].filter(one => !row.related.includes(one.key));
+        name === "replaces" || name === "follows" ? others.filter(one => !row[name].includes(one.key)) : [...work, ...others].filter(one => !row.related.includes(one.key));
       return choices.map(one => ({ value: seen(one), title: seen(one).title }));
     },
     version(item, path, value, stay) {

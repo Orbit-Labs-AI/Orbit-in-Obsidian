@@ -382,7 +382,10 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part, title = pair(data.name);
-    if (data.as === "text") return page.data.fields[name]?.shown === "set" && !page.text(name)?.text ? undefined : this.written(name, "long");
+    if (data.as === "text") {
+      if (page.data.fields[name]?.shown !== "set") return this.written(name, "long");
+      return page.text(name)?.text ? [sentence(title, {}, "side"), this.written(name, "long")] : undefined;
+    }
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });

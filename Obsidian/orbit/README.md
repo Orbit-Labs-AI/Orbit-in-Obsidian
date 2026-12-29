@@ -9,9 +9,11 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 ## Decisions in a solo workspace
 
-Use **New decision** to record the question. The dialog stays open. Add options and the points for and against each, choose one or **Something else**, and confirm with **Decide**. Choosing alone saves no answer. **Decide again** keeps the reason and puts dependent tasks back on hold. A new decision can replace an earlier one. Use **Open decisions** to search the list or restore an item from its archive or trash.
+Use **New decision** to record the question. The dialog stays open. Add options and the points for and against each, then choose one or **Something else**. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only **Decide** saves the answer.
 
-Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
+**Decide again** puts dependent tasks back on hold. The previous reason appears in the field when you choose. Edit it or clear it to save the new answer without a reason. A decision can follow or replace an earlier one. Use **Open decisions** to search the list or restore an item from its archive or trash.
+
+Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
 ## Build and test
 

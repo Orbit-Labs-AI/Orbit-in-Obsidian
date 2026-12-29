@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { archiveDecision, conclude, createDecision, decisions, deleteDecision, getDecision, listDecisions, reopenDecision, restoreDecision, updateDecision, type DecisionKey } from "../../../src/contracts/decision.ts";
-import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
+import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -172,6 +172,8 @@ test("an agent cannot change a decision or use it to settle another question", {
   const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
   const other = (await a.call(createDecision, { question: "When?" })).out.decisions[0]!;
   await a.call(conclude, { decision: other, wording: (await a.get(other)).wording, words: "May", reason: "Before summer" });
+  assert.equal(agent.may(reopenDecision, { decision: other }).yes, false);
+  await assert.rejects(world.finish(agent.call(reopenDecision, { decision: other }, { expect: a.me.get(decisions, other)!.$.revision })), only("person-only"));
   const ask = (set: { reason: string } | { replaces: { add: DecisionKey[] } } | { background: string }) =>
     world.finish(agent.call(updateDecision, { decision: other, set }, { expect: a.me.get(decisions, other)!.$.revision }));
   await assert.rejects(ask({ replaces: { add: [decision] } }), only("decided|ask-first"));
@@ -207,6 +209,26 @@ test("reopening offers the last reason but deciding without one clears it", { ta
   assert.equal(reason, "Sooner");
   await a.call(conclude, { decision, wording, outcome: [options[1]!.id] });
   assert.equal((await a.get(decision)).reason, "");
+});
+
+test("the decision page shows which decisions it follows and can remove a link", { tags: ["decision.edit"] }, async () => {
+  const { a, decision, world } = await desk();
+  const previous = (await a.call(createDecision, { question: "Which paper?" })).out.decisions[0]!;
+  await a.call(updateDecision, { decision, set: { follows: { add: [previous] } } });
+  let code: ItemCode | undefined;
+  a.me.items(items, all => { code = all.find(one => one.id === "decision.item")?.code; });
+  await world.run();
+  assert.ok(code?.parts?.["follows"]?.rows);
+  let rows: readonly Row[] = [];
+  const stop = code.parts["follows"].rows(decision, a.me, shown => { rows = shown; });
+  await world.run();
+  assert.deepEqual(rows.map(row => row.title), ["Which paper?"]);
+  const { by, input, expect } = rows[0]!.remove!.act;
+  await a.call(by, input, { expect });
+  await world.run();
+  assert.equal(rows.length, 0);
+  assert.deepEqual((await a.get(decision)).follows, []);
+  stop();
 });
 
 test("the dialog refreshes the consequences of Delete and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
