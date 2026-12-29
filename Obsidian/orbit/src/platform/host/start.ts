@@ -37,7 +37,7 @@ interface Options {
   restart(): void;
 }
 
-async function location(app: App, tell: Tell, desktop?: boolean) {
+async function location(app: App, tell: Tell, signal: AbortSignal, desktop?: boolean) {
   const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
   const { adapter } = app.vault;
   const info = app as App & { appId?: string; isMobile?: boolean };
@@ -51,7 +51,7 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   }
   const { computer } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
-  return { folder, files: computer(folder, skip), mobile: false };
+  return { folder, files: computer(folder, skip, { signal }), mobile: false };
 }
 
 async function askMove(offer: { from: string; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
@@ -92,7 +92,7 @@ export interface Running {
 
 async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
-  const place = await location(app, tell, options.desktop);
+  const place = await location(app, tell, signal, options.desktop);
   const memory = await owner(place, signal, tell);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined;
