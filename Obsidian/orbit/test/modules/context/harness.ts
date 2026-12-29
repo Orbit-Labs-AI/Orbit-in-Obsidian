@@ -2,7 +2,7 @@ import { anchorModule, anchors, type Anchors } from "../../../src/contracts/anch
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import {
   contextModule, contextPacket, packer, privacy, type Packer,
-  type Ask, type PrivacyClassifier, type Visibility,
+  type Ask, type PrivacyClassifier,
 } from "../../../src/contracts/context.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
@@ -25,7 +25,7 @@ export async function openHarness(options: {
   readonly workspace?: "solo" | "team";
   /** In a team: it is known that the notes are shared. Otherwise none gets a key. */
   readonly shared?: boolean | "without classifier";
-  readonly classify?: (target: Key, path?: string) => Visibility;
+  readonly classify?: PrivacyClassifier["classify"];
   readonly guard?: Guard;
   readonly extra?: Module[];
 } = {}) {

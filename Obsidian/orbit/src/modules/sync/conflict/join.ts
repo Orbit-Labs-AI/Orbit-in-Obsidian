@@ -1,12 +1,12 @@
 import {
-  conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
-  type JoinConflicts, type Landing,
+  checksum, conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
+  type JoinConflicts, type JoinTurn, type Landing,
 } from "../../../contracts/conflict.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { files as vaultFiles, Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
-import { checksum, sources } from "./sources.ts";
+import { sources } from "./sources.ts";
 import { taskPage, taskVersions } from "./tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
@@ -45,6 +45,7 @@ export type JoiningFiles = Pick<ConflictFiles, "preserve" | "inspect" | "replace
 export type CompareHooks = {
   current?: (created?: FileKey) => boolean;
   keepTarget?: boolean;
+  carrier?: JoinTurn;
   apply?: (bytes: Uint8Array | null) => Promise<boolean>;
   rollback?: (bytes: Uint8Array) => Promise<void>;
 };
@@ -99,7 +100,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     async function complete(side: ConflictVersion, text: string | null, copyNeeded: boolean): Promise<ConflictIssue["first"]> {
       if (!side.bytes) return { by: side.by, sum: null, words: null, copy: null };
       if (!stable()) throw changed();
-      const copy = side.copy ?? (copyNeeded ? await files.preserve(path, side, signal) : null);
+      const copy = side.copy ?? (copyNeeded ? await files.preserve(path, side, signal, hooks?.carrier?.copy) : null);
       if (copy) {
         const permittedCopy = permitted([copy.path], signal);
         if (!permittedCopy || copy.path === path || copy.sum !== side.sum) throw changed();
@@ -135,7 +136,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
         second: await complete(b, second, copy),
       };
     }
-    const targetBytes = joined && !hooks?.keepTarget ? bytes : null;
+    const targetBytes = hooks?.carrier || joined && !hooks?.keepTarget ? bytes : null;
     let wrote = false;
     if (hooks?.apply) {
       if (!await hooks.apply(targetBytes)) return hold;
@@ -162,7 +163,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
           }
         }
       }
-      const group = [generation, path.normalize("NFC"), common, a.sum, b.sum];
+      const group = [path.normalize("NFC"), common, a.sum, b.sum];
       const records: Key<"conflict">[] = [];
       const save = async (issue: ConflictIssue, at: unknown) => {
         const conflict: Key<"conflict"> = `conflict:${await checksum(encoder.encode(JSON.stringify([...group, at])))}`;
@@ -184,13 +185,17 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
   }
 
   sources(context, files, () => register, permitted, one);
-  return (batch, signal) => {
+  return (batch, signal, turn) => {
     const pending = batch.map(snapshot);
     return context.work.run({ keys: ["conflict-join"], signal }, async caller => {
       const done: Landing[] = [];
       for (const entry of pending) {
         if (done.length) await context.work.breathe(caller);
-        try { done.push(await one(entry, caller)); }
+        try {
+          done.push(await one(entry, caller, turn && {
+            current: turn.current, carrier: turn, apply: next => turn.land(entry.path, next),
+          }));
+        }
         catch {
           caller.signal.throwIfAborted();
           done.push({ path: entry.path, hold: "clash" });

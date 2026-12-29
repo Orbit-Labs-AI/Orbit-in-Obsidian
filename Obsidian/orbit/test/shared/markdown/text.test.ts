@@ -22,6 +22,17 @@ test("offsets of the text and of the file: byte order mark, CR LF, a lone CR, ch
   assert.equal(file.raw.slice(raw(2), raw(5)), "🚀乙")
 })
 
+test("inserted newlines after a lone CR do not consume it or each other", () => {
+  const raw = "A\rB\n", file = new FileText(raw)
+  for (const insert of ["\n", "\n\n", "\nnew\n"]) {
+    const changes = [{ from: 2, to: 2, insert }]
+    const next = new FileText(file.with(changes))
+    assert.equal(next.text, apply(file.text, changes))
+    assert.equal(next.raw.slice(0, Number(next.toRaw(2))), "A\r")
+    assert.equal(next.with(file.inverse(changes), "original"), raw)
+  }
+})
+
 test("a change leaves every other byte of the file as it was", () => {
   for (let run = 0; run < 3000; run++) {
     const d = dice(run), ends = d.pick([["\n"], ["\r\n"], ["\n", "\r\n", "\r"]]), raw = (d.chance(0.3) ? "\uFEFF" : "") + Array.from({ length: 1 + d.below(9) }, () => d.pick(["", "word", "甲乙", "🚀 go"]) + d.pick(ends)).join("")

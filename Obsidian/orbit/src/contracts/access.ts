@@ -1,7 +1,8 @@
 import {
   collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import type { AnyCollection, By, KeyOf, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import { recordRule, recordRules, type Known } from "./access-records.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { known } from "./identity.ts";
@@ -24,35 +25,9 @@ export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: 
   return { solo, maintains: solo || local && here.role() === "maintainer" };
 }
 
-type Written<T> = T extends LongText ? string : T;
-export interface Known<C extends AnyCollection> {
-  readonly before: Rec<C>;
-  readonly wrote: (field: FieldOf<C>, member?: string) => Stamp | null;
-}
+export { recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
+
 declare const readsOf: unique symbol;
-
-export type RecordChange<C extends AnyCollection, R extends AnyCollection = never> = {
-  readonly [readsOf]?: (of: R) => void;
-  readonly key: KeyOf<C>;
-  readonly visible?: Look;
-  readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => Known<O> | "new" | null;
-} & (
-  | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }
-  | Known<C> & { readonly is: "delete" | "restore" }
-  | Known<C> & { [F in FieldOf<C>]: { readonly is: "change"; readonly field: F; readonly old: Rec<C>[F]; readonly new: Written<Rec<C>[F]> } }[FieldOf<C>]
-);
-
-export type MayChange<C extends AnyCollection, R extends AnyCollection = never> = (change: RecordChange<C, R>, by: Actor) => May;
-export interface RecordRule<C extends AnyCollection = any, R extends AnyCollection = any> { readonly of: C; readonly reads: readonly R[]; readonly may: MayChange<C, R> }
-
-type DeclaredRule = Omit<RecordRule, "may"> & { readonly may: RecordRule["may"] | "owner" };
-export const recordRules = point<DeclaredRule, RecordRule["may"]>({ id: "access.record-rules", feature: "access.check", name: { zh: "谁可以修改记录", en: "Who may change a record" } });
-
-export function recordRule<C extends AnyCollection, R extends AnyCollection = never>(of: C, may: MayChange<C, NoInfer<R>>, reads?: readonly R[]): Given<never>;
-export function recordRule<C extends AnyCollection, R extends AnyCollection = never>(of: C, may: "owner", reads?: readonly R[]): Given<MayChange<C, R>>;
-export function recordRule<C extends AnyCollection, R extends AnyCollection>(of: C, may: MayChange<C, R> | "owner", reads: readonly R[] = []): Given {
-  return give(recordRules, { id: of.id, feature: of.feature, data: { of, reads, may } });
-}
 
 /* ---- Who may see a record ---- */
 

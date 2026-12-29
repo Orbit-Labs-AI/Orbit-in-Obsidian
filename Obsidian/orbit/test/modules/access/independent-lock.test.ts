@@ -19,7 +19,7 @@ const files = { [doc]: "Draft", [leaf]: "bytes", [free]: "Start" };
 const acts = ["archive", "delete", "restore"] as const;
 function witness(): Module {
   const of = contract({ id: "roster", points: [maintainers], gives: [give(maintainers, { id: "roster.proof", feature: maintainers.feature, data: {} })] });
-  const proof: Maintainers = { maintains: who => who === "ana", maintained: stamp => stamp.by?.person === "ana", people: () => ["ana"], watch: () => () => {} };
+  const proof: Maintainers = { administrator: () => "ana", maintains: who => who === "ana", maintained: stamp => stamp.by?.person === "ana", people: () => ["ana"], watch: () => () => {} };
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { "roster.proof": proof } })) }) };
 }
 async function pair(t: TestContext) {
