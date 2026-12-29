@@ -29,7 +29,7 @@ Run **Show who can edit this note** (or open **Who can edit** from the note menu
 
 ## When you may not edit
 
-Choose **Who can edit** on any note or folder to inspect accumulated **People in charge**, **Responsibility**, **Selected editors**, where the rule is inherited from, and whether the team is in reminder-only mode or enforces edit rules.
+Choose **Who can edit** on any note or folder to inspect accumulated **People in charge**, **Responsibility**, **Selected editors**, where the rule is inherited from, and whether the team is in reminder-only mode or enforces edit rules. From a file or folder menu (or under **More rules**), a person can also choose **Lock** (or run **Lock this note**) so nobody can change or delete it until **Unlock**, or **Keep agents out** so only people may edit; agents cannot lift either, and a note keeps its lock across moves and renames.
 
 Hovering a folder in the file list shows its inherited owners and duty on desktop, and folder actions check edit rules before running. On a restricted or locked note, an alert bar at the top names who is in charge and tells reminders apart from enforcement. When rules are enforced or a note is locked, Orbit locks the editor, properties and inline title (you can still read, select and copy text) and hides link-card resize handles, refusing card edits with the names of who may edit.
 
