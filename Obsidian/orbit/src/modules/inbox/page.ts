@@ -31,7 +31,8 @@ export const page = (context: Context): Draw => (screen, stay) => {
     surface.title(words.title);
     const of = state("waiting"), search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
     const send = sends(stay, screen.pressed), sources = surface.items<Item<Record<never, never>, WaitingSource>>(waiting);
-    const result = surface.answer<Answer>(listWaiting, () => { turn.value; return { of: of.value as "waiting" | "away", limit: limit.value, ...search.value.trim() && { search: search.value.trim() } }; });
+    const asked = () => ({ of: of.value as "waiting" | "away", ...search.value.trim() && { search: search.value.trim() } });
+    const result = surface.answer<Answer>(listWaiting, () => { turn.value; return { ...asked(), limit: limit.value }; });
     const sourceOf = (one: Listed) => sources.peek().find(source => source.id === one.source)?.code;
     life.effect(() => { of.value; search.value; limit.value = limits.page; });
 
@@ -39,9 +40,11 @@ export const page = (context: Context): Draw => (screen, stay) => {
       problem.value = null;
       try { await work(); return true; } catch (error) { if (!stay.signal.aborted) problem.value = why(error); return false; }
     };
-    const set = (which: readonly Listed[], change: Of<typeof updateEntries.input>["set"]) => guarded(async () => {
+    const mark = async (which: readonly Listed[], change: Of<typeof updateEntries.input>["set"]) => {
       for (let at = 0; at < which.length; at += limits.atOnce) await stay.call(updateEntries, { entries: which.slice(at, at + limits.atOnce).map(({ entry, round }) => ({ entry, round })), set: change });
-    });
+    };
+    const set = (which: readonly Listed[], change: Of<typeof updateEntries.input>["set"]) => guarded(() => mark(which, change));
+    const readAll = () => guarded(async () => { await mark((await stay.call(listWaiting, { ...asked(), limit: limits.most })).out.entries.filter(one => !one.read), { read: true }); });
     const open = async (one: Listed) => {
       const act = sourceOf(one)?.opens?.(one);
       if (await guarded(() => act ? stay.call(act.by, act.input) : stay.call(openItem, { item: one.item })) && !one.read) await set([one], { read: true });
@@ -113,11 +116,11 @@ export const page = (context: Context): Draw => (screen, stay) => {
     };
 
     return () => {
-      const answer = result.value.value, failed = result.error.value, one = replying.value, unreadRows = answer?.entries.filter(row => !row.read) ?? [];
+      const answer = result.value.value, failed = result.error.value, one = replying.value;
       const some = !!answer && (answer.counts.waiting + answer.counts.away > 0 || search.value !== "");
       return h(Page, {
         title: words.title,
-        tools: some && of.value === "waiting" && unreadRows.length > 0 && h(Button, { label: words.all, icon: "check-check", onPress: () => set(unreadRows, { read: true }) }),
+        tools: some && of.value === "waiting" && answer.counts.unread > 0 && h(Button, { label: words.all, icon: "check-check", onPress: readAll }),
         controls: some ? [h(Segmented, { label: words.which, options: options.value, value: of }), h(PlainField, { label: words.search, placeholder: words.search, value: search, place: "cell", icon: "search", kind: "words" })] : [],
         foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },

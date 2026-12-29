@@ -60,6 +60,8 @@ export function poll(row: Decision, look: Evidence, now: number) {
 }
 
 export type Poll = ReturnType<typeof poll>;
+/** What was decided. An answer that the ballots gave stands in no field, so a team asks the count. */
+export const settled = (row: Decision, look: Evidence, now: number, team: boolean) => team ? poll(row, look, now).outcome : standing(row);
 
 export function showPoll(row: Decision, current: Poll, me: string, active: boolean): Of<typeof pollShown> {
   const { state, owner, tieBreaker, quorum, outcome, count: { tally, needsRevote, extensions, result }, now } = current;

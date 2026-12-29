@@ -26,7 +26,7 @@ export class Entries {
 
   constructor(context: Context) {
     this.#context = context;
-    context.signal.addEventListener("abort", () => { this.#known.resolve(); }, { once: true });
+    context.defer(() => { this.#known.resolve(); });
     context.items(waiting, async (sources, caller) => {
       const ids = (all: readonly Source[]) => all.map(one => one.id).join(), before = this.#sources;
       this.#sources = sources;

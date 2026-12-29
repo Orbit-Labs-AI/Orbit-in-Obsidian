@@ -25,8 +25,6 @@ export const freeze = <T>(value: T): T => {
   return value;
 };
 const equal = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
-const earlier = (a: Stamp, b: Stamp) => created(a, b) < 0 ? a : b;
-const later = (a: Stamp, b: Stamp) => created(a, b) > 0 ? a : b;
 const members = (type?: Type<any>) => type?.merges && type.merges !== "words";
 const long = (head?: Head) => ({ long: true, length: head?.length ?? 0 });
 
@@ -39,7 +37,8 @@ export class Table {
   readonly #order: Order;
   readonly #fields: Map<string, Type<any>>;
   #ordered: string[] | undefined;
-  #last: Stamp | undefined;
+  #last: (Stamp & { read: number }) | undefined;
+  #shared: Stamp | undefined | null;
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   constructor(of: AnyCollection, order = new Order()) {
@@ -49,6 +48,8 @@ export class Table {
     this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
+  #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
+  #later = (a: Stamp, b: Stamp) => this.#order.compare(a, b) > 0 ? a : b;
   name = (id: string) => this.#order.name(id);
   key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
   source(id: string, snapshot?: Snapshot): Table {
@@ -71,9 +72,21 @@ export class Table {
     return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
       ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
   }
-  get last(): Stamp | undefined {
-    if (!this.#last) for (const row of this.rows.values()) if (!this.#last || created(this.#last, row.last) < 0) this.#last = this.#shown(row, row.last);
-    return this.#last;
+  #track(stamp: Stamp): void {
+    this.#last = { ...stamp, read: (this.#last?.read ?? 0) + 1 };
+    if (this.#shared !== null) this.#trackShared(stamp);
+  }
+  #trackShared(stamp: Stamp): void {
+    if (!this.#order.personal.has(stamp.act) && (!this.#shared || created(this.#shared, stamp) < 0)) this.#shared = stamp;
+  }
+  get last(): Stamp | undefined { return this.newest(); }
+  newest(scope?: "shared"): Stamp | undefined {
+    if (!scope) return this.#last;
+    if (this.#shared === null) {
+      this.#shared = undefined;
+      for (const row of this.rows.values()) this.#trackShared(this.#shown(row, row.last));
+    }
+    return this.#shared;
   }
   accepts(path: string, value: unknown): boolean {
     if (path === GONE) return value === true || value === null;
@@ -90,7 +103,7 @@ export class Table {
     const chosen = this.#order.stamp(stamp);
     let row = this.rows.get(id);
     if (!row) this.rows.set(id, row = { id, heads: new Map(), tips: [], last: chosen });
-    if (made) row.made = row.made ? earlier(row.made, chosen) : chosen;
+    if (made) row.made = row.made ? this.#earlier(row.made, chosen) : chosen;
     if (made || twin || !row.made) this.#ordered = undefined;
     this.dirty.add(id);
     row.shown = row.deleted = undefined;
@@ -100,7 +113,7 @@ export class Table {
       const type = this.#fields.get(first(path));
       if (type?.merges === "each" && value !== null && path.includes("/")) {
         const seen = row.first?.get(path);
-        (row.first ??= new Map()).set(path, seen ? earlier(seen, chosen) : chosen);
+        (row.first ??= new Map()).set(path, seen ? this.#earlier(seen, chosen) : chosen);
       }
       if (twin) continue;
       const removed: readonly string[] = change.over && Object.hasOwn(change.over, path) ? change.over[path]!.map(this.name) : NONE;
@@ -119,12 +132,10 @@ export class Table {
       row.tips.push(chosen);
     }
     if (twin) {
-      row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(later, chosen);
-      this.#last = undefined;
-    } else {
-      row.last = later(row.last, chosen);
-      if (this.#last ? created(this.#last, chosen) < 0 : this.rows.size === 1) this.#last = this.#shown(row, chosen);
-    }
+      if (this.#shared && this.name(this.#shared.act) === this.name(chosen.act)) this.#shared = null;
+      row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(this.#later, chosen);
+    } else row.last = this.#later(row.last, chosen);
+    this.#track(this.#shown(row, chosen));
   }
 
   replay(acts: Iterable<Act>): void {
@@ -165,7 +176,7 @@ export class Table {
     const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
-      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || created(b.stamp, a.stamp);
+      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || this.#order.compare(b.stamp, a.stamp);
   }
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
@@ -245,24 +256,24 @@ export class Table {
         const order = this.heads(id, ORDER + field).find(h => !h.unreadable)?.value as string[] | undefined;
         const at = new Map(order?.map((key, i) => [key, i]));
         const earliest = (key: string) => row.first!.get(field + "/" + key)!;
-        held.sort(([a], [b]) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity) || created(earliest(a), earliest(b)) || (a < b ? -1 : 1));
+        held.sort(([a], [b]) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity) || this.#order.compare(earliest(a), earliest(b)) || (a < b ? -1 : 1));
         found[field] = held.map(([, value]) => value);
       } else found[field] = Object.fromEntries(held);
     }
-    const about = { of: this.of.id, revision: this.revision(id), made: this.#shown(row, row.made ?? row.last, true), last: this.#shown(row, row.last), private: false, open };
+    const about = { of: this.of.id, revision: this.revision(id), made: this.#shown(row, row.made ?? row.last, true), last: this.#shown(row, row.last), private: this.#order.privateIds.has(id), open };
     return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {
-    return this.#ordered ??= [...this.rows.values()].sort((a, b) => created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id);
+    return this.#ordered ??= [...this.rows.values()].sort((a, b) => Number(this.#order.privateIds.has(a.id)) - Number(this.#order.privateIds.has(b.id)) || created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id);
   }
   *deletedOf(): Iterable<Rec<any>> {
     for (const id of this.#ids()) {
       const found = this.deleted(id); if (found) yield found;
     }
   }
-  *all(): Iterable<Rec<any>> {
+  *all(scope?: "shared"): Iterable<Rec<any>> {
     for (const id of this.#ids()) {
-      const found = this.get(id); if (found) yield found;
+      const found = this.get(id); if (found && !(scope && found.$.private)) yield found;
     }
   }
   rivals(id: string): Rival[] {
@@ -289,7 +300,11 @@ export class Table {
     });
     if (answers) for (const [key, answer] of answers) this.answers.set(key, answer);
     if (delta) for (const [id] of rows) this.dirty.add(id);
-    this.#ordered = this.#last = undefined;
+    for (const [id] of rows) {
+      const row = this.rows.get(id)!;
+      this.#track(this.#shown(row, row.last));
+    }
+    this.#ordered = undefined;
   }
   static from(of: AnyCollection, text: string, order?: Order): Table {
     const table = new Table(of, order);

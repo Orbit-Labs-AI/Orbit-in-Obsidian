@@ -4,7 +4,7 @@ import { questionWords } from "../../../shared/question.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { AlertBar, asWritten, Button, component, fill, FootLine, h, list, LoadingState, popover, s, sentence, state, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
 import { pair, type Board } from "./board.ts"
-import { dayWords } from "./rows.ts"
+import { dayWords } from "./words.ts"
 
 export const words = {
   title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"], restoreAll: ["全部恢复（{n} 项）", "Restore all {n}"], cancel: ["取消", "Cancel"],

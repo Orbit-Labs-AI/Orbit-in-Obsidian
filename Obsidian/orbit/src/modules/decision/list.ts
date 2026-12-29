@@ -24,13 +24,13 @@ export const listView: Draw = (screen, stay) => {
     surface.title(title);
     const tick = state(0);
     stay.on(turned, () => { tick.value++; });
-    const search = state(""), tab = state("current"), after = state(""), failure = state<Words | null>(null);
+    const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
     const create = async ({ event }: From) => {
       try { await send({ by: openNew, input: { by: createDecision.id } }, event); }
       catch (error) { failure.value = why(error); }
     };
-    surface.life.effect(() => { search.value; tab.value; after.value = ""; });
+    surface.life.effect(() => { screen.keep?.({ search: search.value, tab: tab.value }); after.value = ""; });
     const result = surface.answer<Of<typeof listDecisions.output>>(listDecisions, () => {
       tick.value;
       return { search: search.value, archiveOnly: tab.value === "archive", trash: tab.value === "trash", ...after.value && { after: after.value } };

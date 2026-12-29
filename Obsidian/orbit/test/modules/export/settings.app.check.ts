@@ -16,11 +16,7 @@ const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".set
 const found = (words: string) => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " ").includes(words);
 const close = () => hand.run(() => { (window as any).app.setting.close(); });
 const values = () => hand.run(() => { const { replaceBuiltin, customCss, pageSize } = (window as any).app.plugins.plugins.orbit.exportPdf.settings; return [replaceBuiltin, customCss, pageSize]; });
-const start = async (language: "en" | "zh") => {
-  await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
-  await hand.press("the first page", language === "zh" ? "开始使用" : "Start");
-  await hand.until("the first page is gone", () => !document.querySelector(".orbit-dialog"));
-};
+const choose = (words: string) => hand.reach("the choice " + words, (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer [role=radio], .orbit-layer [role=option], .orbit-layer [role=menuitem], .orbit-layer button")].find(one => one.innerText.split("\n")[0]!.trim() === words), words);
 const open = (page?: string) => hand.run(async page => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), page ? { page } : {}); }, page ?? null);
 const search = async (words: string) => {
   await hand.run(() => { const field = document.querySelector<HTMLInputElement>(".orbit-setting-find input")!; field.focus(); field.select(); });
@@ -52,7 +48,7 @@ const builtin = async (orbit: boolean) => {
 
 await walk(session, hand, "export-settings", ready, [
   ["what orbit-pdf had stored is taken over", async () => {
-    await start("en");
+    await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
     assert.deepEqual(await values(), [false, oldCss, "A5"]);
   }],
   ["Orbit has one entry under Community plugins", async () => {
@@ -81,7 +77,7 @@ await walk(session, hand, "export-settings", ready, [
     await open("writing");
     await hand.until("the sentence stands", said, "“Export to PDF” opens Obsidian's own export.");
     await hand.press("the word", "Obsidian's own export");
-    await hand.press("the other choice", "Orbit's export");
+    await choose("Orbit's export");
     await hand.until("the sentence follows", said, "“Export to PDF” opens Orbit's export.");
     await hand.picture("6-page-on-en");
     await close();
@@ -119,7 +115,7 @@ await walk(session, hand, "export-settings", ready, [
   ["switched back in the results, Obsidian has its own export again", async () => {
     await search("替换自带 PDF 导出");
     await hand.press("the word", "Orbit 的导出");
-    await hand.press("the other choice", "Obsidian 自带的导出");
+    await choose("Obsidian 自带的导出");
     await hand.until("the export has it", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.replaceBuiltin === false);
     await close();
     const entries = await menu();

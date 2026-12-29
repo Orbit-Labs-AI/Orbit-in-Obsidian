@@ -140,6 +140,15 @@ test("the first condition that does not hold here is said, and none where all ho
   strictEqual(orbit.unmet({ module: { id: "place" } }), "module");
 });
 
+test("what needs somebody else is there for a person alone only while the module is on that brings him somebody", async () => {
+  const { orbit, turn } = await placed(), alone = { alone: { id: "place" } };
+  strictEqual(orbit.unmet(alone), undefined);
+  await turn(false);
+  strictEqual(orbit.unmet(alone), "alone");
+  const team = new World(9), mac = new Device(team, []), ours = await team.finish(Orbit.open(mac.host(), [], { ...mac.setup(), workspace: { kind: "team", name: "Crew" } }));
+  strictEqual(ours.unmet(alone), undefined);
+});
+
 test("contributions and signals end with their part, and a dead part cannot act", { tags: ["runtime.service-registry"] }, async () => {
   const bell = signal<number>("bell"), seen: string[][] = [], heard: number[] = [];
   let late: (() => void) | undefined;

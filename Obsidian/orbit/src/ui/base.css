@@ -57,9 +57,13 @@
     appearance: none;
   }
 
-  .orbit-root,
+  .orbit-root:not(.orbit-layer *),
   .orbit-layer {
     --orbit-ground: var(--background-primary);
+  }
+
+  .orbit-root,
+  .orbit-layer {
     --orbit-near: color-mix(in srgb, var(--text-normal) 4.5%, var(--orbit-ground));
     --orbit-line: var(--background-modifier-border);
     --orbit-pen: color-mix(in oklab, var(--orbit-here) 72%, var(--orbit-ground));
@@ -105,10 +109,15 @@
     --orbit-ground: var(--modal-background);
   }
 
-  .orbit:focus-visible {
+  .orbit:focus-visible,
+  .orbit[data-show-focus]:focus {
     outline: 2px solid var(--orbit-focus);
     outline-offset: 1px;
     border-radius: var(--radius-s);
+  }
+
+  .orbit[data-quiet-focus]:focus-visible {
+    outline: none;
   }
 
   .orbit[data-unseen] {
@@ -133,19 +142,6 @@
     block-size: 100%;
     min-block-size: 0;
     container: orbit / inline-size;
-  }
-
-  .orbit-root:has(> .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .orbit-root:has(> .orbit-thread) > :not(.orbit-thread) {
-    flex: none;
-  }
-
-  .orbit-root:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
-    align-self: flex-start;
   }
 
   .orbit-icon {
