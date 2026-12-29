@@ -131,7 +131,8 @@ if (scenario === "solo-private") {
       const rows = (await orbit.me.call(orbit.named("split.list-history"), {})).out.entries;
       return { again, scope: panes.find((r: any) => r.pane.id === "upper").activeScope, names: rows.map((r: any) => r.summary) };
     });
-    assert.deepEqual(kept, { again: { taken: [], left: [] }, scope: "Notes", names: ["Before review"] });
+    assert.equal(state.result.taken, 3);
+    assert.deepEqual(kept, { again: state.result, scope: "Notes", names: ["Before review"] });
     await settle();
     await hand.picture("restored");
     await hand.run(() => {

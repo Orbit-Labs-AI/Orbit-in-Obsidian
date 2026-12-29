@@ -2,6 +2,7 @@ import {
   collection, flag, key, list, maybe, one, operation, orNull, service, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Of } from "../kernel/index.ts";
+import { taken } from "./transfer.ts";
 
 export const vaultPath = text(1_000, { zh: "仓库内的相对路径，空白表示仓库根目录", en: "Path inside the vault; empty means its top" });
 export const fileSection = one({ human: { zh: "人工分区", en: "Human section" }, agent: { zh: "Agent 分区", en: "Agent section" } }, { zh: "目标分区", en: "Target file section" });
@@ -263,9 +264,6 @@ export const takeOver = operation({
     en: "Reads the folders of the panes, scopes, heights, named snapshots, history and an interrupted move that the old Split View left on this device. It deletes nothing and may run again.",
   },
   input: shape({}),
-  output: shape({
-    taken: list(one(["panes", "state", "snapshots", "history", "interrupted"]), 5),
-    left: list(shape({ what: text(200), why: text(400) }), 100),
-  }),
+  output: taken,
   says: (_, language) => language === "zh" ? "接管旧版的分栏状态" : "Take over what the old Split View kept",
 });

@@ -79,13 +79,13 @@ function interrupted(data: PreviousSplit, read: (s: string) => unknown) {
 }
 
 async function plan(source: PreviousSplit, top: string[]) {
-  const left: { what: string; why: string }[] = [];
-  const skipped = (what: string, why: string) => { if (left.length < 100) left.push({ what: what.slice(0, 200), why }); };
+  const left: Result["left"][number][] = [];
+  const skipped = (what: string, en: string, zh: string) => { if (left.length < 500) left.push({ what, why: { en, zh } }); };
   const parse = (text: string, what: string): unknown => {
     try { return JSON.parse(text.replace(/^\uFEFF/, "")); }
     catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
-      skipped(what, "Incomplete or unreadable entry");
+      skipped(what, "Incomplete or unreadable entry", "记录不完整或无法读取");
       return null;
     }
   };
@@ -94,7 +94,7 @@ async function plan(source: PreviousSplit, top: string[]) {
   const sections = source.sections.map(v => decode(v, "sections")).find(v => row(v) && v.v === 1);
   const state = layout(sections, decode(source.scope, "scope"), top);
   const move = interrupted(source, s => parse(s, "pending move"));
-  if (source.pending && !move) skipped("pending move", "No valid plan for this device");
+  if (source.pending && !move) skipped("pending move", "No valid plan for this device", "没有属于这台设备的有效移动计划");
   const entries = new Map<string, Row & { at: number }>();
   const remember = (input: unknown) => {
     if (!row(input) || input.v !== 1 || typeof input.id !== "string" || !input.id || typeof input.time !== "string"
@@ -104,7 +104,7 @@ async function plan(source: PreviousSplit, top: string[]) {
     entries.set(input.id, { ...input, at });
   };
   for await (const file of source.history) {
-    for (const line of file.text.split(/\r?\n/)) if (line.trim()) remember(parse(line, file.path));
+    for (const line of file.text.split(/\r?\n/)) if (line.trim()) remember(parse(line, "history"));
   }
   const own = decode(source.own, "local history");
   if (Array.isArray(own)) for (const entry of own) remember(entry);
@@ -119,7 +119,7 @@ async function plan(source: PreviousSplit, top: string[]) {
     }
     if (!row(data) || typeof entry.name !== "string" || !entry.name.trim() || !Array.isArray(data.device) ||
         !data.device.every(v => typeof v === "string") || !(data.vault === null || typeof data.vault === "string") || !row(data.properties)) {
-      if (!entry.auto) skipped(id, "Invalid snapshot");
+      if (!entry.auto) skipped("snapshot", "Invalid snapshot", "快照格式有误");
       continue;
     }
     const vaultPlaces: Record<string, PlaceEntry> = Object.create(null);
@@ -128,9 +128,9 @@ async function plan(source: PreviousSplit, top: string[]) {
       if (section && path(name)) vaultPlaces[name] = { section };
     }
     const vault = takeoverLegacyRules(data.vault ?? ""), device = takeoverLegacyRules(data.device.join("\n"));
-    if (vault.skippedRegex.length || device.skippedRegex.length) skipped(id, "Regular expressions cannot be restored as globs");
+    if (vault.skippedRegex.length || device.skippedRegex.length) skipped("snapshot", "Regular expressions cannot be restored as globs", "正则表达式不能恢复为通配符");
     if (vault.patterns.length > 500 || device.patterns.length > 500 || Object.keys(vaultPlaces).length > 10_000) {
-      skipped(id, "Snapshot exceeds the current limits");
+      skipped("snapshot", "Snapshot exceeds the current limits", "快照超过当前的容量限制");
       continue;
     }
     saved.push({ key: `split-snapshot:${digest(id)}`, value: {
@@ -138,7 +138,10 @@ async function plan(source: PreviousSplit, top: string[]) {
       devicePatterns: device.patterns, devicePlaces: {},
     } });
   }
-  return { state, pins, history: history.slice(-100), saved: saved.slice(-50), move, left };
+  const retained = history.slice(-100), recent = saved.slice(-50);
+  const taken = retained.length + recent.length + Number(!!move) + Number(Object.keys(pins).length > 0)
+    + Number(Object.values(state).some(map => Object.keys(map).length > 0));
+  return { state, pins, history: retained, saved: recent, move, result: { taken, left } };
 }
 
 export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
@@ -146,20 +149,19 @@ export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
   let draft: Awaited<ReturnType<typeof plan>> | undefined, running: Promise<Result> | undefined;
   let expected: Part | undefined;
   const run = async (caller: Speaker): Promise<Result> => {
-    if (engine.context.get(deviceState, device)?.takenOver || !host?.readPrevious) return { taken: [], left: [] };
-    const data = draft = await plan(await host.readPrevious(), engine.topFolders());
-    const taken: Result["taken"][number][] = [];
+    const done = engine.context.get(deviceState, device)?.takenOver;
+    if (done) return done;
+    if (!host?.readPrevious || !engine.files) throw new Refusal("missing", { zh: "无法读取旧版分栏记录。", en: "Previous Split View records are unavailable." });
+    const data = draft = await plan(await host.readPrevious(engine.files), engine.topFolders());
     const keep = (part: Part) => {
       expected = part;
       return caller.call(keepPrevious, { part });
     };
-    if (Object.keys(data.pins).length) { await keep("folders"); taken.push("panes"); }
-    if (data.saved.length) { await keep("snapshots"); taken.push("snapshots"); }
-    if (data.move) { await keep("moves"); taken.push("interrupted"); }
-    if (data.history.length) taken.push("history");
-    if (Object.values(data.state).some(map => Object.keys(map).length)) taken.push("state");
+    if (Object.keys(data.pins).length) await keep("folders");
+    if (data.saved.length) await keep("snapshots");
+    if (data.move) await keep("moves");
     await keep("state");
-    return { taken, left: data.left };
+    return data.result;
   };
   return {
     takeOver: {
@@ -182,7 +184,7 @@ export function previousSplit(engine: SplitEngine, host?: SplitHostAdapter) {
         const current = engine.ensureDeviceState(tx);
         tx.change(deviceState, device, {
           scope: { ...state.scope, ...current.scope }, weights: { ...state.weights, ...current.weights },
-          collapsed: { ...state.collapsed, ...current.collapsed }, oldHistory: history, takenOver: true,
+          collapsed: { ...state.collapsed, ...current.collapsed }, oldHistory: history, takenOver: draft.result,
         });
       }
       return {};

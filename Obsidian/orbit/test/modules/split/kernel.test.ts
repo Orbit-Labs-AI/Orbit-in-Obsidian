@@ -6,6 +6,7 @@ import {
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
 } from "../../../src/contracts/split.ts";
+import { deviceTakers, type DeviceTaker } from "../../../src/contracts/transfer.ts";
 import { files, offer, Orbit, undo, updateSettings, ways as waysPoint } from "../../../src/kernel/index.ts";
 import { ask, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -13,6 +14,35 @@ import { Device, World } from "../../kit/world/world.ts";
 
 import { splitMod, openSplit, memoryFiles, makeHost } from "./kit.ts";
 import { sharedKey } from "../../../src/modules/split/share.ts";
+
+test("the transfer contribution reads once, returns the same counts and never quotes old words in warnings", { tags: ["split.section-history"] }, async () => {
+  let reads = 0;
+  const { world, orbit } = await openSplit({ host: {
+    topFolders: () => ["Notes"],
+    async readPrevious() {
+      reads++;
+      return {
+        settings: JSON.stringify({ switcher: "Notes" }), device: null, scope: null, sections: [], own: [], pending: null,
+        history: (async function* () { yield { path: "old", text: '{"name":"Private/never-read"' }; })(),
+      };
+    },
+  } });
+  let taker: DeviceTaker | undefined;
+  const stop = orbit.me.items(deviceTakers, items => { taker = items.find(item => item.id === "split.take-over")?.data; });
+  await world.finish(orbit.still());
+  assert.ok(taker);
+  assert.equal(reads, 0);
+  const run = () => world.finish(orbit.me.call(taker!.take, {}, { press: orbit.press() }));
+  const result = (await run()).out;
+  assert.equal(result.taken, 1);
+  assert.equal(result.left.length, 1);
+  assert.ok(result.left[0]!.why.en && result.left[0]!.why.zh);
+  assert.doesNotMatch(JSON.stringify(result), /Private|never-read/);
+  assert.deepEqual((await run()).out, result);
+  assert.equal(reads, 1);
+  stop();
+  await world.finish(orbit.close());
+});
 
 test("status, path inspection and signals agree on the current sections", { tags: ["split.api", "split.inspect-path"] }, async () => {
   const { world, orbit } = await openSplit();

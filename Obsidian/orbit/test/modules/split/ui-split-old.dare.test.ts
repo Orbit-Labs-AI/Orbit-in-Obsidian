@@ -74,6 +74,7 @@ function legacy(t: TestContext) {
   } as unknown as App;
   const host = createObsidianSplitHost(app, { desktop: false });
   const open = async () => {
+    for (const [path, text] of disk) if (!path.endsWith(".md")) notes.seed(path, text);
     const orbit = await world.finish(Orbit.open(dev.host(), modules, {
       ...dev.setup(), services: [offer(files, notes.provider), offer(splitHost, { ...host, topFolders: () => ["Desk", "Port", "记录"] })],
     }));

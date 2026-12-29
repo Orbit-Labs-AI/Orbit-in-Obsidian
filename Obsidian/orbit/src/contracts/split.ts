@@ -1,8 +1,9 @@
 import {
-  collection, command, contract, dialog, digest, each, event, flag, key, list, maybe, named, number, one,
+  collection, command, contract, dialog, digest, each, event, flag, give, key, list, maybe, named, number, one,
   operation, orNull, property, service, setting, settingsPart, shape, signal, text, updateSettings, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Of, Operation, Words } from "../kernel/index.ts";
+import type { Files, Json, Key, Of, Operation, Words } from "../kernel/index.ts";
+import { deviceTakers, taken } from "./transfer.ts";
 import {
   continueMove, copyFiles, fileSection as sectionType, keepMove, movedLinks, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
 } from "./split-moves.ts";
@@ -111,7 +112,7 @@ export interface PreviousSplit {
   readonly pending: string | null;
 }
 export interface SplitHostAdapter {
-  readPrevious?(): Promise<PreviousSplit>;
+  readPrevious?(files: Pick<Files, "read">): Promise<PreviousSplit>;
   readonly dots?: ((show: (path: string) => boolean, report: (error: unknown) => void) => { ready: Promise<void>; stop(): Promise<void> }) | undefined;
   explorer?(mount: (lists: NativeLists) => () => void, unavailable: (filesOff?: boolean) => void): () => void;
   readonly configDir: string;
@@ -168,7 +169,7 @@ export const deviceState = collection({
     legacySource: maybe(text(100)),
     legacyLines: maybe(list(globRuleShape, 10_000)),
     teamMigrated: maybe(flag()),
-    takenOver: maybe(flag()),
+    takenOver: maybe(taken),
     oldHistory: maybe(list(shape({ id: text(120), at: number(0, 9_999_999_999_999), summary: nameShape }), 100)),
     pending: maybe(shape({ snapshot: key("split-snapshot"), token: key("restore") })),
   },
@@ -1048,6 +1049,7 @@ export const splitModule = contract({
     dialogPaneManager,
     legacyTab("agent"), legacyTab("middle"),
     splitStatusPart,
+    give(deviceTakers, { id: takeOver.id, feature: takeOver.feature, data: { name: takeOver.name, take: takeOver } }),
     command(togglePane, {
       id: "split.toggle-agent", name: { zh: "收起或展开 Agent 栏", en: "Collapse or expand the Agent pane" },
       input: { pane: "agent" }, replaces: replaces("toggle-section-agent"),

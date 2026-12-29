@@ -8,7 +8,7 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     configDir: app.vault.configDir || ".obsidian",
     storeRoot: "Orbit",
     desktop: options.desktop,
-    readPrevious: () => readPrevious(app),
+    readPrevious: files => readPrevious(app, files),
     ...explorerHooks(app, options.desktop),
     topFolders: () => app.vault.getRoot().children.filter(f => f instanceof TFolder).map(f => f.path).sort(),
     async showExplorer() {
