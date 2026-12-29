@@ -9,11 +9,11 @@
 {"old":"content/diagram.folders","to":"diagram.folders","why":"Unifies Team's root, depth and agent options with Personal's title and store options in one orbit-folders block."}
 {"old":"content/diagram.full-view","to":"diagram.full-view"}
 {"old":"content/diagram.heatmap","to":"diagram.heatmap","why":"Accepts both Team's mermaid block starting with heatmap and Personal's heatmap fence while documenting one syntax."}
-{"old":"content/diagram.language","to":"diagram.language"}
+{"old":"content/diagram.language","why":"All modules share Orbit's single language setting."}
 {"old":"content/diagram.lazy","to":"diagram.lazy"}
 {"old":"content/diagram.mermaid-114","why":"Orbit requires Obsidian 1.15 or later (decision OC-17), removing the 1.14 fallback and its setting."}
 {"old":"content/diagram.no-trace","to":"diagram.no-trace"}
-{"old":"content/diagram.old-crop","to":"diagram.old-crop"}
+{"old":"content/diagram.old-crop","why":"Already removed in dev.20; legacy setting keys remain safely ignored."}
 {"old":"content/diagram.pele","to":"diagram.pele"}
 {"old":"content/diagram.redraw","to":"diagram.settings","why":"Folds Diagrams settings into the unified Settings page, hides the legacy fit toggle on Pele and drops the duplicate language setting."}
 {"old":"content/diagram.team-settings","to":"diagram.team-settings","why":"Covered by config.team-policy in features.ts; kept here until config absorbs this key."}

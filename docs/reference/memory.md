@@ -11,6 +11,14 @@ Keeps what is worth knowing about people, projects, times and more, each with it
 | Availability | Can be switched off |
 | Platforms | 15 all |
 
+## Commands
+
+| ID | Name | Shortcut | Operation | When |
+| --- | --- | --- | --- | --- |
+| `memory.create` | New memory | — | `detail.open-new` | — |
+| `memory.open` | Open Memory | — | `memory.open` | — |
+| `memory.open-new` | Remember this | — | `memory.open-new` | A note is open |
+
 ## Settings
 
 ### Let fitting memories go along (`memory.along`)
@@ -279,7 +287,7 @@ No output.
 | Code | Meaning |
 | --- | --- |
 | `more` | Something more was made from it meanwhile. Look at it again before you forget it |
-| `not-author` | Only its author, a person it is about or a maintainer may remove this memory. Only its author may take it back. |
+| `not-author` | Only the author can forget, merge or take back a shared memory. |
 | `not-several` | Choose two or more, all of them private or all of them shared |
 | `too-many` | Too many memories depend on this one. Forget some of the summaries first. |
 
@@ -406,6 +414,7 @@ Finds memories by words, by what they are about and by day, each with its source
 | `about` | `string (<= 120)` | No | What it is about: person:ID for a member, person:me for the owner; project:ID; people/NAME for somebody without an account; time/2026-12, time/2026-W52 or time/2026-12-29 for a stretch of time; anything else is a dimension of one's own, such as Suppliers or Suppliers/North Press |
 | `on` | `date` | No | The day for which it is asked; without it today |
 | `only` | `enum: holds \| ended \| coming \| look \| agents \| all` | No | Without it: what holds on that day |
+| `scope` | `enum: mine \| shared` | No | — |
 | `limit` | `integer (1..200)` | No | How many at most, 50 unless said otherwise |
 | `after` | `string (<= 400)` | No | more of the answer before |
 
@@ -531,6 +540,7 @@ Makes one of several and keeps the first: what they are about, their sources and
 | `details-changed` | The details have changed since they were read. Read them again |
 | `empty` | Write down what should be remembered |
 | `forgotten` | The person took this back or let it be forgotten |
+| `not-author` | Only the author can forget, merge or take back a shared memory. |
 | `not-several` | Choose two or more, all of them private or all of them shared |
 | `secret` | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
 | `too-much` | Together they have more subjects, sources or details than one memory can hold. Merge fewer, or read them with memory.get and write shorter details |
@@ -547,6 +557,79 @@ Makes one of several and keeps the first: what they are about, their sources and
       "memory:t4w8zc2n6h"
     ],
     "text": "Lin reviews on Mondays and answers by phone."
+  }
+}
+```
+
+### Open Memory (`memory.open`)
+
+Opens the page Memory, at a person, a project, a stretch of time or a dimension of one's own if wanted.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `memory.browse` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `about` | `string (<= 120)` | No | What it is about: person:ID for a member, person:me for the owner; project:ID; people/NAME for somebody without an account; time/2026-12, time/2026-W52 or time/2026-12-29 for a stretch of time; anything else is a dimension of one's own, such as Suppliers or Suppliers/North Press |
+| `only` | `enum: ended \| look \| agents` | No | What has ended, what has a changed source, or what agents have remembered |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "about": "project:p4h8rs2k"
+  }
+}
+```
+
+### Remember this (`memory.open-new`)
+
+Opens an empty memory with the selected words and their source filled in. Nothing is written before the person has read it and pressed the button.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `memory.write` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | No | Which note; what is selected in it is taken |
+| `item` | `string (<= 400)` | No | Or which comment, task, decision, message or answer |
+| `about` | `array<string (<= 120)> (<= 8)` | No | What it is about |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `nothing` | There are no words here to remember |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Projects/Delta.md"
   }
 }
 ```
@@ -760,7 +843,7 @@ Writes an entry that only the person can read and then takes the shared one away
 
 | Code | Meaning |
 | --- | --- |
-| `not-author` | Only its author, a person it is about or a maintainer may remove this memory. Only its author may take it back. |
+| `not-author` | Only the author can forget, merge or take back a shared memory. |
 | `not-moved` | The other copy isn't written yet, so this one stays |
 | `own-act` | Sharing is up to the person himself |
 | `two-versions` | There are two versions of this memory. Choose one first |
