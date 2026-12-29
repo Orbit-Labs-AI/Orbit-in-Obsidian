@@ -20,7 +20,7 @@
 - `watchedFolders`（`document.watched-folders`）与 `excludedFolders`（`document.excluded-folders`）：位于“文件”页的高级目录范围设置；无效目录值会在保存时拒绝，绝不阻塞工作区运行。
 - `updateRegister`（`document.update-register`）：按日志分别批量记录改名、文件夹移动、删除、恢复与重复编号合并。
 - `registeredFiles`（`document.files`，`shownAs: "path"`）：记录集合，使 `nameOf(fileKey)` 自动返回当前路径。
-- `registerChanged`（`document.changed`）：路径或编号映射变化时发出的信号。
+- `registerChanged`（`document.changed`）：路径或编号映射变化时发出的信号。稍后启动的模块可以在登记表上调用 `startupMoves(eye)`，查看已经确认且调用者仍可见的共享文件移动记录。
 
 ## 新建笔记
 

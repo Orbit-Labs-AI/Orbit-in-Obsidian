@@ -20,6 +20,12 @@ Press the name of the project in one of its tasks, or **Open project** beside it
 - To see all open tasks of the project, press **All on the board**. With more than seven, the button says how many there are.
 - The line at the bottom says what else belongs to it: its notes, the latest first, and the decisions that its tasks wait for or relate to. Its notes are those in its folders and those you have added yourself with **Add details**.
 
+## Give it folders
+
+Use **Add details** to choose **Folders**. Removing a folder from a project leaves the folder and its notes in place. In a team only maintainers can change this list. A project can have up to 50 folders.
+
+A new task in a note takes the project of the deepest folder that contains it, unless you chose a project or a parent task. Moving the note later does not move that task. If you rename a folder while Orbit is closed, its project follows only when the registered notes show the same move.
+
 ## End a project
 
 When the project is over, choose **Archive** among all its actions. It leaves the choices, and its tasks stay as they are. **Take out of the archive** brings it back.

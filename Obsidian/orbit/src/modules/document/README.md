@@ -20,7 +20,7 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - `watchedFolders` (`document.watched-folders`) and `excludedFolders` (`document.excluded-folders`): advanced folder scope settings under Files; unusable values are refused at write time and never block the workspace.
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
-- `registerChanged` (`document.changed`): signal emitted when mappings change.
+- `registerChanged` (`document.changed`): signal emitted when mappings change. A module that starts later can call `startupMoves(eye)` on the register to see the confirmed moves of shared files still visible to that caller.
 
 ## New note
 

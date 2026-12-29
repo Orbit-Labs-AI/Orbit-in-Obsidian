@@ -1788,7 +1788,7 @@
             "project.of-file",
             "project.safe-folders"
           ],
-          "says": "Which project a note belongs to when folders lie in one another."
+          "says": "The deepest folder determines the project of a new task in a note. Removing a folder keeps the notes."
         },
         {
           "id": "see",
