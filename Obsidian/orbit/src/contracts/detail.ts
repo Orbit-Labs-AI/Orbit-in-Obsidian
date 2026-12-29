@@ -51,6 +51,8 @@ export interface FieldData {
   readonly for?: Workspace;
   readonly empty?: Name;
   readonly unit?: { readonly one: Name; readonly many: Name };
+  /** A fact with it stands in the sentence once it is set, as one more clause around its {value}. One without it is folded away with the others. */
+  readonly says?: Name;
   readonly fits?: (value: never, workspace: Workspace) => boolean;
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
@@ -61,11 +63,16 @@ export interface Sentence { readonly has?: readonly string[]; readonly for?: Wor
 
 export interface PartData {
   readonly name: Name;
-  readonly place: "main" | "beside";
+  /** What the item is about stands open in the middle, below its sentence. Everything else is a word in the one folded line. */
+  readonly place: "centre" | "folded";
   readonly order: number;
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
+  /** The word of rows in the folded line, with their number as {n}: "3 subtasks". Without it stand the name and the number. */
+  readonly says?: { readonly one: Name; readonly many: Name };
+  /** It stands open while one of its rows can still be ticked, until the person has folded it. */
+  readonly waits?: true;
   readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
@@ -79,6 +86,8 @@ export interface ItemData {
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
   readonly addLabel?: Name;
+  /** Its centre needs the width, such as two versions side by side. */
+  readonly wide?: true;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;

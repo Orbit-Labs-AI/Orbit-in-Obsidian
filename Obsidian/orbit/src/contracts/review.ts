@@ -244,6 +244,7 @@ export const reviewCreated = event({ id: "review.created", feature: "review.requ
 
 const on = itemKind("review");
 export const reviewItem = on.item({
+  wide: true,
   name: { zh: "审阅", en: "Review" }, icon: "file-check",
   fields: {
     title: on.field(text(limits.title), { name: reviewFields.title, in: "title" }),
@@ -253,8 +254,8 @@ export const reviewItem = on.item({
   },
   sentences: [{ words: { zh: "{state}。", en: "{state}." } }],
   parts: {
-    actions: on.part({ name: { zh: "处理与对比", en: "Actions and changes" }, place: "main", order: 100, as: "own" }),
-    history: on.part({ name: { zh: "历史", en: "History" }, place: "main", order: 200, as: "rows", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    actions: on.part({ name: { zh: "处理与对比", en: "Actions and changes" }, place: "centre", order: 100, as: "own" }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 200, as: "rows", empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 

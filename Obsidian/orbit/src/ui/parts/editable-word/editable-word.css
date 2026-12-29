@@ -4,7 +4,7 @@
     margin-inline: 0;
     padding: var(--orbit-below) 3px;
     border-radius: var(--radius-s);
-    background: linear-gradient(var(--orbit-pen), var(--orbit-pen)) 0 calc(100% - var(--orbit-below) + 3px) / 100% 2px no-repeat;
+    background: linear-gradient(var(--orbit-pen), var(--orbit-pen)) 0 calc(100% - var(--orbit-below) + 3px) / 100% 1px no-repeat;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
     overflow-wrap: anywhere;

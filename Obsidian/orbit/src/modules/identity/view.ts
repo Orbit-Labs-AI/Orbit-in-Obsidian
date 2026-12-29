@@ -106,11 +106,8 @@ const IdentityPage = component(
     const remotePlaces = state<readonly Place[]>([]);
     const error = state<unknown>(null);
     const oldMe = state<"mine" | "open" | null>(null);
-    const localOpen = state(true);
-    const remoteOpen = state(true);
-    const devicesOpen = state(true);
-    const removedOpen = state(true);
 
+    const fold = (id: string, says: Words, draw: () => Child) => h(Disclosure, { key: id, label: says, place: `identity.${id}`, folds: [{ id, says, waits: true, draw }] });
     let refreshSerial = 0;
     const refresh = async () => {
       const at = ++refreshSerial;
@@ -316,9 +313,7 @@ const IdentityPage = component(
       }
 
       children.push(
-        h(
-          Disclosure,
-          { title: W.localAgentsHead, open: localOpen },
+        fold("agents", W.localAgentsHead, () =>
           info.agents.map(agent => {
             const paused = info.stoppedBy.length > 0 || info.restoredConflict;
             const beside: Words = paused ? W.agentPaused : agent.answers ? W.agentOn : W.agentOff;
@@ -348,9 +343,7 @@ const IdentityPage = component(
 
       if (asking) {
         children.push(
-          h(
-            Disclosure,
-            { title: W.remoteAgentsHead, open: remoteOpen },
+          fold("elsewhere", W.remoteAgentsHead, () =>
             remotePlaces.value.length > 0
               ? remotePlaces.value.map(p =>
                   h(SettingItemRow, {
@@ -491,7 +484,7 @@ const IdentityPage = component(
         );
       }
 
-      children.push(h(Disclosure, { title: W.myDevices, open: devicesOpen }, deviceItems));
+      children.push(fold("devices", W.myDevices, () => deviceItems));
 
       if (halfPaired && info.code) {
         children.push(
@@ -530,7 +523,7 @@ const IdentityPage = component(
           }
         }
         removedItems.push(h(SettingIntro, { text: W.elsewhereVaultNote }));
-        children.push(h(Disclosure, { title: W.removedDevices, open: removedOpen }, removedItems));
+        children.push(fold("removed", W.removedDevices, () => removedItems));
       }
 
       children.push(
