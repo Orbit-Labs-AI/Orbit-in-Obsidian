@@ -1,14 +1,15 @@
-import { agentModule, cannot, createRequest, permission, requests, type Permit, type Terms, requestsOn, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
+import { agentModule, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeRequest, stopRequest, type Permit, type RequestsShown, type Terms } from "../../contracts/agent.ts";
+import { limits } from "../../contracts/alphaino.ts";
 import { answers as kept } from "../../contracts/answer.ts";
 import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import type { NewRequest } from "../../contracts/mention.ts";
+import { isWhole, type NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
 import { implement, Refusal, type Eye, type Item, type Key, type Of, type Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { acp } from "./acp.ts";
-import { admit, checked, itemsOf, trim } from "./admission.ts";
+import { admit, checked, isPast, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { drawPrograms } from "./programs-view.ts";
 import { drawSwarm } from "./swarm-view.ts";
@@ -108,6 +109,38 @@ export default implement(agentModule, async context => {
       },
       createRequest: accept(false),
       receiveRequest: accept(true),
+      resumeRequest: {
+        async look({ request: id, ask: given }: Of<typeof resumeRequest.input>, eye: Eye) {
+          if (eye.by.agent || eye.by.person !== context.me) throw cannot("not-trusted");
+          const row = eye.get(requests, id);
+          if (!row) throw cannot("over");
+          if (row.from) throw cannot("not-trusted");
+          if (!isResumable(row, runs.session, context.now())) throw cannot("over");
+          const ask = given ?? runs.savedAsk(id);
+          if (!ask) throw cannot("unavailable");
+          if (!isWhole(ask) || ask.request !== id || ask.digest !== row.digest) throw cannot("over");
+          if (ask.asker !== context.me || ask.to.person !== context.me) throw cannot("not-trusted");
+          if (!runs.hasAgent(ask.to.agent)) throw cannot("no-home");
+          let active = 0;
+          for (const one of eye.all(requests)) if (one.session === runs.session && isActive(one.state) && ++active > limits.waiting) throw cannot("limit");
+          const request: NewRequest = { ask, until: row.until };
+          const terms = await runs.terms(request, eye.signal);
+          return { terms, request };
+        },
+        do(tx: Tx, { request: id }: Of<typeof resumeRequest.input>, { terms, request }: { terms: Terms; request: NewRequest }) {
+          if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+          const row = tx.get(requests, id);
+          if (!row || row.from || !isResumable(row, runs.session, Date.parse(tx.now))) throw cannot("over");
+          if (isPast(row.until, Date.parse(tx.now))) throw cannot("over");
+          if (!runs.hasAgent(request.ask.to.agent)) throw cannot("no-home");
+          let active = 0;
+          for (const one of tx.all(requests)) if (one.session === runs.session && isActive(one.state) && ++active > limits.waiting) throw cannot("limit");
+          const attempt = (row.attempt ?? 1) + 1;
+          const run = runs.takeResume(tx, request, terms, attempt);
+          tx.change(requests, id, { state: "waiting", why: null, terms, session: runs.session, run, attempt, hadStep: false });
+          return { request: id, attempt, run };
+        },
+      },
       stopRequest(tx, { request }) {
         if (tx.by.person !== context.me) throw new Refusal("not-trusted", stopRequest.refuses["not-trusted"]);
         const row = tx.get(requests, request);
@@ -115,12 +148,15 @@ export default implement(agentModule, async context => {
         else if (row.state === "waiting" || row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
         else return;
+        runs.forgetAsk(request);
         const retired = trim(tx);
+        for (const gone of retired) runs.forgetAsk(gone);
         runs.swarm.ended(tx, request, retired);
         answers.forget(retired);
       },
       moveRequest(tx, input) {
         const retired = runs.move(tx, input);
+        for (const gone of retired) runs.forgetAsk(gone);
         if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
         answers.forget(retired);
       },

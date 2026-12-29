@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal, tryAgain,
   type AgentChangeRequest, type AskBackInput, type Driver, type DriverData, type Handoff, type Permit, type RecordedRun, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
@@ -12,16 +12,18 @@ import { AskBackManager } from "./ask-back.ts";
 import { ProposalManager } from "./proposals.ts";
 import { Swarm } from "./swarm.ts";
 
-const PREVIEWS = 128, LAST_WRITE = 60_000, AGAIN = 5_000;
+const PREVIEWS = 128, FAILED_ASKS = 64, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
+const AUTO_RETRY_WHYS: ReadonlySet<Why> = new Set(["interrupted", "stream-cut", "unavailable"]);
+const RESUMABLE_FAIL_WHYS: ReadonlySet<Why> = new Set(["interrupted", "unsent", "stream-cut", "time", "unavailable"]);
 const ANY_END_IS_HEARD = Promise.resolve();
 export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
   signal.aborted ? Promise.resolve() : new Promise(resolve => { AbortSignal.any(done ? [signal, done] : [signal]).onabort = () => resolve(); });
 
 type Write = Parameters<Handoff["publish"]>[0];
 /** `planned`: when the terms were shown that the press agreed to. */
-interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms; readonly permit?: Permit | undefined }
+interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms; readonly permit?: Permit | undefined; readonly attempt?: number | undefined }
 interface Run {
   readonly ownerAsked: boolean;
   readonly request: RequestKey;
@@ -49,6 +51,7 @@ export class Runs {
   readonly #context: Context;
   readonly #previews = new Map<string, { readonly run: RunKey; readonly terms: Terms }>();
   readonly #asked = new Map<RunKey, Asked>();
+  readonly #failedAsks = new Map<RequestKey, Ask>();
   readonly #begun = new Set<string>();
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
@@ -69,7 +72,7 @@ export class Runs {
   }
 
   async open(): Promise<void> {
-    this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
+    this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#failedAsks.clear(); this.#begun.clear(); });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
       this.#drivers = all;
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
@@ -82,8 +85,30 @@ export class Runs {
 
   /** Everything the run does goes through this caller, so what the kernel learns of the reading holds for the writing. Only an issued handoff has one. */
   outerOf(handoff: Handoff): Speaker | undefined { return this.#outer.get(handoff); }
+  savedAsk(request: RequestKey): Ask | undefined { return this.#failedAsks.get(request); }
+  forgetAsk(request: RequestKey): void { this.#failedAsks.delete(request); }
+  #rememberFailedAsk(ask: Ask): void {
+    if (this.#failedAsks.size >= FAILED_ASKS && !this.#failedAsks.has(ask.request)) {
+      this.#failedAsks.delete(this.#failedAsks.keys().next().value!);
+    }
+    this.#failedAsks.set(ask.request, ask);
+  }
 
-  #runOf({ ask, until }: NewRequest, planned: number): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, planned, this.session]))}`; }
+  #runOf({ ask, until }: NewRequest, planned: number, attempt = 1): RunKey {
+    const parts = attempt > 1 ? [ask.request, ask.digest, until, attempt, planned, this.session] : [ask.request, ask.digest, until, planned, this.session];
+    return `run:${digest(JSON.stringify(parts))}`;
+  }
+
+  takeResume(tx: Tx, request: NewRequest, terms: Terms, attempt: number): RunKey {
+    const planned = Date.parse(tx.now), run = this.#runOf(request, planned, attempt);
+    tx.onSaved(() => {
+      if (!this.#context.signal.aborted) {
+        this.#failedAsks.delete(request.ask.request);
+        this.#asked.set(run, { ask: request.ask, planned, terms, attempt });
+      }
+    });
+    return run;
+  }
 
   take(tx: Tx, request: NewRequest, terms: Terms, permit?: Permit): RunKey {
     const planned = Date.parse(tx.now), run = this.#runOf(request, planned);
@@ -131,9 +156,14 @@ export class Runs {
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer, unread, cost, hadStep }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+  move(tx: Tx, { request, run, to, why, answer, unread, cost, hadStep, session, nextRun, terms, attempt }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
+    if (to === "waiting") {
+      if (row.state !== "working" || !session || !nextRun || !terms || !attempt || row.hadStep) throw cannot("over");
+      tx.change(requests, request, { state: "waiting", why: null, session, run: nextRun, terms, attempt, hadStep: false, unread: 0 });
+      return [];
+    }
     if (!isActive(row.state) && to === "failed") return [];
     const markStep = to === "working" && row.state === "working" && hadStep === true;
     if (to !== "failed" && !markStep && row.state !== (to === "working" ? "waiting" : to === "publishing" ? "working" : "publishing")) throw cannot("over");
@@ -207,6 +237,52 @@ export class Runs {
   #report(error: unknown): void { this.#context.work.once("failed", "now", () => { throw error; }); }
   #pause(ms: number, key: string): Promise<void> { return new Promise(done => this.#context.work.after(ms, key, () => done())); }
 
+  async #tryAutoRetry(live: Run, until: string, asked: Asked | undefined, why: Why): Promise<boolean> {
+    if (!this.#context.setting(tryAgain) || !AUTO_RETRY_WHYS.has(why)) return false;
+    if (live.hadStep || live.written || !asked || asked.permit || (asked.attempt ?? 1) >= 2) return false;
+    if (this.#context.signal.aborted || live.stop.signal.aborted) return false;
+    const { ask } = asked;
+    if (!isWhole(ask) || ask.asker !== this.#context.me || ask.to.person !== this.#context.me) return false;
+    if (isPast(until, this.#context.now()) || !this.hasAgent(ask.to.agent)) return false;
+    const current = this.#context.get(requests, live.request);
+    if (!current || current.state !== "working" || current.run !== live.run || current.hadStep || (current.attempt ?? 1) >= 2) return false;
+    let fresh: Terms;
+    try {
+      fresh = await this.terms({ ask, until }, this.#context.signal);
+    } catch {
+      return false;
+    }
+    if (this.#context.signal.aborted || !this.#context.setting(tryAgain)) return false;
+    const latest = this.#context.get(requests, live.request);
+    if (!latest || latest.state !== "working" || latest.run !== live.run || latest.hadStep || (latest.attempt ?? 1) >= 2) return false;
+    const attempt = (latest.attempt ?? 1) + 1;
+    const planned = this.#context.now();
+    const nextRun = this.#runOf({ ask, until }, planned, attempt);
+    this.#asked.set(nextRun, { ask, planned, terms: fresh, attempt });
+    const mark = `${live.run}/waiting`;
+    this.#moving.add(mark);
+    try {
+      for (;;) try {
+        await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
+          await caller.call(moveRequest, {
+            request: live.request, run: live.run, to: "waiting", why: null, answer: null, unread: 0,
+            session: this.session, nextRun, terms: fresh, attempt, hadStep: false,
+          });
+        });
+        return true;
+      } catch (error) {
+        if (error instanceof Refusal && error.code === "stale") continue;
+        this.#asked.delete(nextRun);
+        return false;
+      }
+    } catch {
+      this.#asked.delete(nextRun);
+      return false;
+    } finally {
+      this.#moving.delete(mark);
+    }
+  }
+
   async #end(run: Pick<Run, "request" | "run">, why: Why): Promise<void> {
     for (let tries = 0; !this.#context.signal.aborted; tries++) try { await this.#move(run, "failed", why); break; } catch (error) {
       if (this.#context.signal.aborted) return;
@@ -233,17 +309,24 @@ export class Runs {
       finally { settled.abort(); }
     }
     this.#clear();
+    const finalWhy = live.why ?? "no-answer";
+    const retried = await this.#tryAutoRetry(live, until, asked, finalWhy);
     live.stop.abort();
-    await this.#end(live, live.why ?? "no-answer");
+    if (!retried) {
+      await this.#end(live, finalWhy);
+      if (!open.aborted && asked && !asked.permit && RESUMABLE_FAIL_WHYS.has(finalWhy) && this.#context.get(requests, request)?.state === "failed") {
+        this.#rememberFailedAsk(asked.ask);
+      }
+    }
     this.#journal?.({ ...record, ended: this.#context.now() });
     this.#live = undefined;
     if (!open.aborted) this.#follow([...this.#context.all(requests)]);
   }
 
-  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms, permit }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
+  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms, permit, attempt = 1 }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
     const { request, run } = live;
     try {
-      if (!ask || !terms || !same(terms, saved) || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
+      if (!ask || !terms || !same(terms, saved) || !isWhole(ask) || this.#runOf({ ask, until }, planned, attempt) !== run) throw cannot("unavailable");
       const item = this.#only(ask.to.agent), code = await item.load();
       if (isPast(until, this.#context.now())) return this.#break(live, "expired");
       const fresh = await this.terms({ ask: { ...ask }, until }, signal, permit);

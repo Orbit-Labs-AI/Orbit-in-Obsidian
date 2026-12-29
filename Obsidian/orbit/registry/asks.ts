@@ -77,6 +77,7 @@ export const stays = [
   { kind: "operation", id: "agent.move-request", gate: "never", zone: "agent", rule: "internal", why: "Only the running request may record its own progress on this device." },
   { kind: "operation", id: "agent.place-answer", gate: "never", zone: "agent", rule: "private-to-shared", why: "Places a kept answer that drew on private records or targets a changed passage only after the person decides." },
   { kind: "operation", id: "agent.record-proposal", gate: "never", zone: "agent", rule: "internal", why: "Only Orbit may record a proposed change when an active run cannot apply it directly." },
+  { kind: "operation", id: "agent.resume-request", gate: "never", zone: "agent", rule: "rights", why: "Resuming an interrupted request may cost another model call and requires the owner's explicit confirmation." },
   { kind: "operation", id: "agent.scan-programs", gate: "never", zone: "agent", rule: "rights", why: "Starts installed programs to ask their version, and no process may start on a computer without a real press." },
   { kind: "operation", id: "agent.settle-request", gate: "never", zone: "agent", rule: "internal", why: "Only the answer writer may mark a request answered after it verifies the write." },
   { kind: "operation", id: "alphaino.undo-run", gate: "asks", zone: "agent", rule: "rights", why: "Taking back or restoring all changes of an answer can affect work done by another run." },

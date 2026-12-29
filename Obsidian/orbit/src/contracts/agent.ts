@@ -1,5 +1,5 @@
 import {
-  agentEntry, collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
+  agentEntry, collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, settingsPart, shape, signal, text, writes,
   whole, type AnyOperation, type By, type Draw, type Gesture, type Json, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
@@ -121,11 +121,35 @@ export const requests = collection({
     answer: maybe(item),
     unread: maybe(replies),
     cost: maybe(costRecord),
+    attempt: maybe(whole(0, 1_000)),
     hadStep: maybe(flag()),
   },
 });
 export type RequestRow = Rec<typeof requests>;
 export type RunKey = Key<"run">;
+
+export const tryAgain = setting({
+  id: "agent.try-again",
+  feature: "agent.go-on",
+  for: "person",
+  level: "advanced",
+  agent: "asks",
+  at: "agents/runs",
+  order: 30,
+  type: flag(),
+  normal: false,
+  name: { zh: "中断后自动再试", en: "Try again after an interruption" },
+  short: { zh: "中断后自动再试", en: "Try again after a break" },
+  what: { zh: "可能多用一次模型请求，所以默认不重试。", en: "It may cost a second request to the model, so it is off at first." },
+  says: {
+    on: { zh: "请求中断后，Orbit {自动再试一次}。", en: "When a request breaks off, Orbit {tries once more by itself}." },
+    off: { zh: "请求中断后，Orbit {等我重新开始}。", en: "When a request breaks off, Orbit {waits until I start it again}." },
+  },
+  words: [
+    { zh: "重试 中断 恢复 继续", en: "retry interrupted resume" },
+    { zh: "请求中断了没有继续", en: "request broke off" },
+  ],
+});
 
 export const createRequest = operation({
   id: "agent.create-request",
@@ -178,6 +202,21 @@ export const stopRequest = operation({
   refuses: { "not-trusted": { zh: "只有这台设备的本人可以停止请求", en: "Only the person of this device can stop a request" }, late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
 });
 
+export const resumeRequest = operation({
+  id: "agent.resume-request",
+  feature: "agent.go-on",
+  does: "write",
+  agent: "never",
+  name: { zh: "继续已中断的请求", en: "Resume an interrupted request" },
+  what: { zh: "在中断后由本人亲自点击继续这个请求，重新检查权限与额度后再开始下一次尝试。", en: "Starts a new attempt for an interrupted request only after the owner clicks Resume and current rights and allowance still hold." },
+  input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }), ask: maybe(asked) }),
+  output: shape({ request: key("request"), attempt: whole(1, 1_000), run: key("run") }),
+  writes: [writes(requests, { fields: ["state", "why", "terms", "session", "run", "attempt", "hadStep"] })],
+  refuses: refusals,
+  says: (_, language) => language === "zh" ? "继续已中断的请求" : "Resume an interrupted request",
+  example: { input: { request: "request:k7m2q9xd4p" } },
+});
+
 export const moveRequest = operation({
   id: "agent.move-request",
   feature: "agent.progress",
@@ -186,8 +225,21 @@ export const moveRequest = operation({
   agent: "never",
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
-  input: shape({ request: key("request"), run: key("run"), to: one(["working", "publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies, cost: maybe(costRecord), hadStep: maybe(flag()) }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost", "hadStep"] })],
+  input: shape({
+    request: key("request"),
+    run: key("run"),
+    to: one(["waiting", "working", "publishing", "answered", "failed"]),
+    why: orNull(one(reasons)),
+    answer: orNull(item),
+    unread: replies,
+    cost: maybe(costRecord),
+    hadStep: maybe(flag()),
+    session: maybe(text(80)),
+    nextRun: maybe(key("run")),
+    terms: maybe(terms),
+    attempt: maybe(whole(0, 1_000)),
+  }),
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost", "hadStep", "session", "run", "attempt"] })],
   refuses: { over: refusals.over },
 });
 
@@ -527,9 +579,9 @@ export const agentModule = contract({
   collections: [answers, askBacks, proposals, swarmParts, programs, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  settings: [atOnce, dailyRemote, maxMinutes, programPaths],
+  settings: [atOnce, dailyRemote, maxMinutes, tryAgain, programPaths],
   operations: {
-    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, recordProposal, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
+    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },
   signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],
@@ -562,12 +614,25 @@ export interface RequestSeen {
   readonly model: string | null;
   readonly answer: Key | null;
   readonly unread: number;
+  readonly attempt: number;
+  readonly resumable: boolean;
 }
 export const brokeOff = (state: State): Why => state === "waiting" ? "unsent" : state === "working" ? "interrupted" : "unclear";
+const RESUMABLE_WHYS: ReadonlySet<Why> = new Set(["interrupted", "unsent", "stream-cut", "time", "unavailable"]);
+export function isResumable(row: RequestRow, session: string | null, now?: number): boolean {
+  if (row.from) return false;
+  if (now !== undefined && Date.parse(row.until) <= now) return false;
+  const lost = isActive(row.state) && row.session !== session;
+  const state = lost ? "failed" : row.state;
+  const why = lost ? brokeOff(row.state) : row.why ?? null;
+  return state === "failed" && why !== null && RESUMABLE_WHYS.has(why);
+}
 export function seen(row: RequestRow, session: string | null): RequestSeen {
   const lost = isActive(row.state) && row.session !== session;
   return {
     request: row.request, agent: row.agent ?? BUILT_IN, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
+    attempt: row.attempt ?? 1,
+    resumable: isResumable(row, session),
     state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
   };
 }
