@@ -299,3 +299,19 @@ test("an agent prepares points, a deadline is local, and the list finds a due de
   assert.deepEqual((await a.call(listDecisions, { due: true, about: task })).out.decisions.map(row => row.key), [decision]);
   await assert.rejects(a.call(updateDecision, { decision, closes: "2027-02-29" }), only("invalid"));
 });
+
+test("an agent can archive, delete, and restore decisions directly with Undo while conclude and reopen stay person-only", { tags: ["decision.archive", "decision.delete"] }, async () => {
+  const { a, world, decision } = await desk();
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
+  const { act: archAct } = await world.finish(agent.call(archiveDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal((await a.get(decision)).archived, true);
+  await world.finish(agent.call(undo, { act: archAct! }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal((await a.get(decision)).archived, false);
+  await world.finish(agent.call(archiveDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  await world.finish(agent.call(restoreDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal((await a.get(decision)).archived, false);
+  await world.finish(agent.call(deleteDecision, { decisions: [decision] }, { expect: a.me.get(decisions, decision)!.$.revision }));
+  assert.equal(a.me.get(decisions, decision), undefined);
+  await world.finish(agent.call(restoreDecision, { decisions: [decision] }, { expect: a.orbit.store.table(decisions).revision(decision) }));
+  assert.equal((await a.get(decision)).archived, false);
+});

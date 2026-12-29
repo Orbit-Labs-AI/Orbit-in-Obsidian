@@ -377,6 +377,26 @@ test("undoing keep cannot turn a stale deletion into one covering a concurrent e
   assert.equal(me.get(notes, id)!.title, "Bob's edit");
 });
 
+test("a team writer cannot hide an available solo writer or stand in for a personal or unavailable one", async () => {
+  const fields = { title: text(40), accepted: maybe(flag()), voted: maybe(flag()) };
+  const rows = collection({ id: "job.rows", feature: "job.add", key: { id: text(40) }, fields });
+  const base = { feature: "job.add", name: words("job"), what: words("job"), says: () => "job", does: "write", input: shape(fields) } as const;
+  const create = operation({ ...base, id: "job.create", agent: "may", writes: [writes(rows, { create: true })] });
+  const team = operation({ ...base, id: "job.team", agent: "may", when: { workspace: "team" }, writes: [writes(rows, { fields: ["title", "accepted", "voted"] })] });
+  const title = operation({ ...base, id: "job.title", agent: "may", writes: [writes(rows, { fields: ["title"] })] });
+  const accept = operation({ ...base, id: "job.accept", agent: "never", writes: [writes(rows, { fields: ["accepted"] })] });
+  const of = contract({ id: "job", collections: [rows], operations: { create, team, title, accept } });
+  const { world, orbit } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    create(tx, input) { tx.create(rows, input); },
+    team() {}, title() {}, accept() {},
+  } })) }) }]);
+  const agent = orbit.as(helper, "agent");
+  await world.finish(agent.call(create, { title: "Mine" }));
+  await assert.rejects(world.finish(agent.call(create, { title: "Final", accepted: true })), { code: /^(?:person-only|off)$/ });
+  await assert.rejects(world.finish(agent.call(create, { title: "Vote", voted: true })), { code: "off" });
+  assert.deepEqual([...orbit.me.all(rows)].map(row => row.title), ["Mine"]);
+});
+
 test("a new record may start with defaults that need approval to restore, but never a personal value", async () => {
   const rows = collection({ id: "job.rows", feature: "job.add", key: { id: text(40) }, fields: { archived: flag() } });
   const base = { feature: "job.add", name: words("job"), what: words("job"), says: () => "job", does: "write", input: shape({ archived: flag() }) } as const;
