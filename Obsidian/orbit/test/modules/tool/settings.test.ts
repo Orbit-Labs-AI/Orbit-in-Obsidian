@@ -63,7 +63,7 @@ async function openSettingsDesk(options: StandInOptions = {}) {
     pressed: () => orbit.press(),
     here: dom.ground,
     note: { value: null, peek: () => null } as never,
-    notes: { picked: () => null, text: async () => null, show: async () => {} },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
     open: async (what, input) => { opened.push({ what, input }); },
     again: () => {},
     lines: () => [],
