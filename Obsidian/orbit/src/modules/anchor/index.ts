@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
@@ -9,7 +10,7 @@ import { implement, Refusal, type Context, type Eye, type Look, type Moment, typ
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
-import { createNoteManager, watchLatest, type NoteState } from "./notes.ts";
+import { createNoteManager, type NoteState } from "./notes.ts";
 import {
   choicesOf, fileOfPlace, nameOf, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
   readEvidence, spotSpan, stand, stepOf, textAtSpot, toStanding, toStoredStep, trail, validEvidence,
@@ -29,7 +30,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
   return implement(anchorModule, (context: Context) => {
     const notes = createNoteManager(context);
     let historyProvider: VersionsNeed | undefined;
-    const historyWatch = watchLatest(context, versionHistory, code => { historyProvider = code; });
+    const historyWatch = watchPoint(context, versionHistory, code => { historyProvider = code; });
     const getHistory = (): VersionsNeed | undefined => options.history?.() ?? historyProvider;
 
     const MAX_MINTED_READS = 512;

@@ -13,7 +13,7 @@ export {
   parseMoment,
   startOfDay,
 } from "./time.ts";
-export type { DayParts, LocalParts, LocalTime, Moment } from "./time.ts";
+export type { DayParts, LocalParts, Moment } from "./time.ts";
 
 export {
   CN_HOLIDAY_2025,
