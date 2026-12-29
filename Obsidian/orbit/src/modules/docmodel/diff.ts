@@ -1,15 +1,7 @@
-import type { Change } from "../../shared/markdown/tree.ts"
+import { minimalChange, type Change } from "../../shared/markdown/tree.ts"
 import { FileText } from "../../shared/markdown/text.ts"
 
-export function minimalChange(before: string, after: string): Change {
-  let head = 0, tail = 0
-  while (head < before.length && head < after.length && before.charCodeAt(head) === after.charCodeAt(head)) head++
-  while (tail < before.length - head && tail < after.length - head && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail++
-  const low = (code: number) => (code & 0xfc00) === 0xdc00
-  if (head && low(before.charCodeAt(head))) head--
-  if (tail && low(before.charCodeAt(before.length - tail))) tail--
-  return { from: head, to: before.length - tail, insert: after.slice(head, after.length - tail) }
-}
+export { minimalChange }
 
 function splitLines(text: string): { readonly lines: string[]; readonly offsets: number[] } {
   const lines: string[] = [], offsets: number[] = []
