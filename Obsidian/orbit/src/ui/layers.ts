@@ -2,12 +2,13 @@ import { signal } from "@preact/signals";
 import { createElement, render, type ComponentChildren } from "preact";
 import { Standing, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
+import { standsAs, type Steps } from "./frame.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
 import { place, px, type Align, type Box, type Side } from "./place.ts";
 
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
-export type Reason = "done" | "closed" | "escape" | "outside" | "anchor" | "replaced" | "owner" | "window";
+export type Reason = "done" | "closed" | "escape" | "back" | "outside" | "anchor" | "replaced" | "owner" | "window";
 
 export type Spot = { readonly x: number; readonly y: number };
 
@@ -23,8 +24,8 @@ export type LayerOptions = {
   /** Where the focus goes when what had it is gone. */
   readonly back?: () => HTMLElement | null;
   readonly onClose?: (reason: Reason) => void;
-  /** Asked before a person closes it: true keeps it open, and `go` closes it later. What ends with its owner or its window isn't asked. */
-  readonly holds?: ((go: () => void) => boolean) | undefined;
+  /** A press outside applies the ticks, Escape and Cancel do not, and a refusal keeps the slip open with its reason until `go`. */
+  readonly holds?: ((go: () => void, reason: "closed" | "escape" | "back" | "outside", event?: PointerEvent) => boolean) | undefined;
   /** The dialog to which this one belongs: a press in one is no press outside the other, and Tab goes through both. */
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
@@ -41,7 +42,7 @@ const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || 
 
 const modalities = new WeakMap<Host, WeakMap<Win, { byKey: boolean }>>();
 /** Tracks whether the most recent user act in this window was by keyboard or pointer, ending its listeners with the window. */
-export function watchInput(host: Host, win: Win): { byKey: boolean } {
+export function watchInput(host: Host, win: Win, typed?: () => void): { byKey: boolean } {
   let perHost = modalities.get(host);
   if (!perHost) modalities.set(host, perHost = new WeakMap());
   let entry = perHost.get(win);
@@ -51,7 +52,10 @@ export function watchInput(host: Host, win: Win): { byKey: boolean } {
   const life = host.life.child();
   life.own(() => { perHost!.delete(win); });
   life.on(win, "keydown", event => {
-    if (!MODIFIERS.has((event as KeyboardEvent).key)) entry!.byKey = true;
+    if (!MODIFIERS.has((event as KeyboardEvent).key)) {
+      entry!.byKey = true;
+      if (!composing(event as KeyboardEvent)) typed?.();
+    }
   }, { capture: true, passive: true });
   life.on(win, "pointerdown", () => { entry!.byKey = false; }, { capture: true, passive: true });
   life.on(win, "pagehide", () => { life.end(); });
@@ -145,7 +149,7 @@ function mobileToolbarTop(win: Win, baseBottom: number, vBottom: number, winH: n
   return Math.min(baseBottom, Math.min(vBottom, winH - keyboard) - height);
 }
 
-function keyboardPx(win: Win): number {
+export function keyboardPx(win: Win): number {
   return insetPx(win, "--keyboard-height", "marginBottom", false);
 }
 
@@ -334,6 +338,7 @@ class Stack {
   readonly win: Win;
   readonly #life: Life;
   #keys: { alone: boolean; end: End } | null = null;
+  #back: End | null = null;
   #lift: HTMLElement | null = null;
   #held = 0;
   #room: Box;
@@ -379,6 +384,17 @@ class Stack {
     } else if (!needsLift && this.#lift) {
       this.#lift.remove();
       this.#lift = null;
+    }
+    const takesBack = this.#top("hint", "message");
+    if (takesBack && !this.#back) {
+      this.#back = this.host.back(this.win, () => {
+        const top = this.#top("hint", "message");
+        if (top?.step) top.step();
+        else top?.close("back");
+      });
+    } else if (!takesBack && this.#back) {
+      this.#back();
+      this.#back = null;
     }
     if (!this.layers.length && !this.claims.length) {
       this.#keys?.end();
@@ -539,14 +555,17 @@ class Stack {
   }
 
   #press(event: PointerEvent) {
+    if (event.button === 3) return;
     const target = event.target as Element, top = this.#top();
-    if (top && !this.host.above(target, top.element)) this.#outside(target);
+    if (top && !this.host.above(target, top.element)) this.#outside(target, event);
   }
 
-  #outside(target: Element) {
+  #outside(target: Element, event?: PointerEvent) {
     for (const layer of [...this.layers].reverse()) {
       if (layer.holds(target) || layer.kind === "dialog") return;
-      if (layer.kind !== "message") layer.close("outside");
+      if (layer.kind === "message") continue;
+      layer.close("outside", event);
+      if (layer.open) return;
     }
   }
 
@@ -565,7 +584,9 @@ function stackOf(host: Host, win: Win) {
   return stack;
 }
 
-export class Layer {
+export class Layer implements Steps {
+  step: Steps["step"] = null;
+  get hands() { return this.#stack.host.hands; }
   readonly kind: Kind;
   /** Whether it was there before its partner. */
   readonly first: boolean;
@@ -629,6 +650,13 @@ export class Layer {
       });
       const Content = () => options.draw(this);
       render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, createElement(Content, null))), this.element);
+      this.life.effect(() => {
+        this.element.lang = stack.host.language.value === "zh" ? "zh-CN" : "en";
+        this.element.dataset.stands = standsAs({
+          kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside),
+          works: this.kind === "menu" || !!this.element.querySelector(TABBABLE),
+        });
+      });
     });
     if (!this.open || !this.anchor) return;
     const sizes = this.life.sizes(() => this.lay());
@@ -680,9 +708,10 @@ export class Layer {
     this.#waits ??= this.life.frame(() => { this.#waits = null; this.#lay(); });
   }
 
-  close(reason: Reason = "done") {
+  close(reason: Reason = "done", event?: PointerEvent) {
     const stack = this.#stack, { layers } = stack;
-    if (!this.open || ["closed", "escape", "outside"].includes(reason) && this.#options.holds?.(() => { this.close(reason); })) return;
+    if (!this.open) return;
+    if ((reason === "closed" || reason === "escape" || reason === "back" || reason === "outside") && this.#options.holds?.(() => { this.close(reason); }, reason, event)) return;
     for (const inner of [...layers].reverse()) if (inner !== this && inner.anchor && this.element.contains(inner.anchor)) inner.close(reason === "window" ? "window" : "owner");
     const view = this.element.ownerDocument, active = view.activeElement;
     const hadFocus = !active || active === view.body || this.element.contains(active);
@@ -810,7 +839,7 @@ function firstIn(scopes: readonly (Element | null | undefined)[], pick: (scope: 
 /** Places initial dialog focus by one rule: named first target, else explicit fallback target, else first field, else filled main button, else first tabbable control. */
 export function focusDialog(layer: Layer, scopes: readonly (Element | null | undefined)[], options?: { readonly target?: HTMLElement | null | undefined; readonly skipOnTouch?: boolean | undefined }): void {
   const win = layer.element.ownerDocument.defaultView as Win | null;
-  const touch = Boolean(win?.matchMedia("(hover: none)").matches);
+  const touch = layer.hands.peek().keyboard === "screen";
   const chosen = firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
     ?? (options?.target && canFocus(options.target) ? options.target : null)
     ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))

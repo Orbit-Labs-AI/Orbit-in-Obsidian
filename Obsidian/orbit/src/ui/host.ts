@@ -1,6 +1,8 @@
+import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
+import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
@@ -25,13 +27,14 @@ export type ModKey = "⌘" | "Ctrl";
 
 export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
 
-export interface Host {
+export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly language: ReadonlySignal<Language>;
   readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**
    * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.
