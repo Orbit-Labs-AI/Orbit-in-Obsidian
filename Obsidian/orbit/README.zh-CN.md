@@ -9,6 +9,8 @@
 
 `orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
 
+[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
+
 [Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示本机状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
@@ -23,7 +25,17 @@
 
 在个人工作区里，笔记只要位于任意层级名为 `Private`、`私有` 或 `私人` 的文件夹内，针对它新建的讨论、回复以及解决和重新打开讨论的操作就只写入私密记录。草稿保存在这台设备上。如果 Orbit 无法确认谁能看到笔记，就不会发送评论。
 
-移动笔记不会公开私密讨论，也不能收回已经共享的内容。与笔记当前共享范围不同的旧讨论只能阅读。要按笔记现在的共享范围发表评论，请在笔记上新建讨论。
+在团队工作区中，Orbit 还会检查团队设置的私有文件夹。私密讨论只保存在这台设备上。
+
+移动笔记不会公开私密讨论，也不能收回已经共享的内容。笔记转为私密或被删除后，原来有权限的人仍可删除或恢复早先共享的评论和讨论。这些操作只记录原来的编号，不会写入私密路径、标题或正文。旧讨论不能再回复或解决。笔记转为共享后，原来的私密讨论只能阅读。要按笔记现在的共享范围发表评论，请新建讨论。
+
+## 尚未发送的文字
+
+在评论、回复、标题或描述中输入的内容，每次改动都会立即保存到这台设备，不必先发送或保存。Obsidian 被结束或其网页视图崩溃后，文字会回到原来的输入框。输入法尚未完成的词，会以当时显示的字母恢复。Orbit 不会自动发送任何内容。
+
+设备无法保存这些文字时，输入框会说明。你再次输入、离开输入框或应用转入后台时，Orbit 都会重试。如果两次改动只相隔几毫秒，而应用恰好在这一刻结束，后一次改动可能丢失。
+
+草稿会一直保留，直到你发送或丢弃。输入框关闭后，草稿在你使用 Orbit 满 90 天且期间未作修改时删除。设备时钟出错不会缩短这段时间。
 
 ## 个人工作区的决策
 
@@ -76,9 +88,19 @@ npm run test:apps
 
 最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
 
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
+
 失败的检查在最后单独重试一次。重试通过记为 `moody`，不影响通过（退出码 0）。两次失败记为 `failed`（退出码 1）。检查缺失、中断或没有输出时，除非另有检查失败两次，否则整轮记为 `broken`（退出码 2）。新增检查时，请打印结果，失败时以非零状态退出。若有多个部分，用数组字面量声明，例如 `export const appParts = ["desk", "phone"]`，从 `process.argv[2]` 读取本次运行的名称。截图存到 `process.env.ORBIT_APP_PICTURES` 指定的目录。
 
+`node Obsidian/orbit/test/modules/ui/look.app.check.ts` 在 Obsidian 中走一遍 Orbit 的外观与自己的主题之间的选择；加上 `appParts` 中的一个名称，只运行那一部分。`npm run check:look` 说明安装包里的外观是否就是映射生成的那一个；修改方法见[模块说明](src/modules/ui/README.zh-CN.md)。
+
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
+
+## 任务评论
+
+在个人工作区打开已保存的任务，在**评论**下方写下内容，点击**评论**就能发起讨论。要请 AlphainO 回答，请先在 `@` 列表中选中它再发送。它的回复会出现在同一段讨论里。点击“全部讨论”可查看其他讨论或发起新讨论。未发送的草稿保存在当前设备上。已删除的任务和从旧版导入的任务只能查看已有讨论。团队工作区暂不支持发表任务评论。
+
+[评论模块](src/contracts/comment.ts)通过[条目弹窗](src/modules/detail/README.zh-CN.md)的扩展点提供 `comments`。要直接打开某条回复，调用 `detail.open`，将任务编号传给 `item`，将 `comments/comment:…` 传给 `at`。其他任务的评论不会在这里打开。
 
 ## 代码放在哪里
 
@@ -98,10 +120,11 @@ npm run test:apps
 
 - 契约： 新建 `src/contracts/<id>.ts`，放置仅含数据的模块声明和服务令牌。
 - 模块： 新建 `src/modules/<id>/`，在对应的 `test/modules/<id>/` 中添加 `*.test.ts` 文件。在 `src/modules/index.ts` 中为该模块登记一项 `{ of, load }`。使用 ES 模块，显式写出导入路径的 `.ts` 后缀，只用 Node 可直接剥离类型的语法。
-- 界面： 在模块的契约中声明视图、弹窗、命令、功能区图标、菜单项和代码块。[界面外壳](src/ui/shell/shell.ts)负责把它们放进 Obsidian，并随模块一起移除。操作通过 [`ui.host`](src/ui/host.ts) 的 `context.use(screens).open(view, input)` 打开已声明的视图或弹窗；该服务还提供当前打开的笔记，以及自行打开弹窗时所需的窗口。只有当操作此时此地能由这个人用这份输入执行时，才会提供对应的功能区图标、命令或菜单项；按下时会再问一次，如果答案变了，会说明原因。缺少输入时，会打开以该操作为 `main` 的弹窗，前提是弹窗接受已有的输入。视图必须有输入而保存的输入已不适用时，不会调用该视图：界面会说明找不到之前的内容，如果模块恰好有一个只读操作的功能区图标，就以它作为返回的入口。不属于当前工作区的内容从不提及名称：沿着 `when`、`when.module` 和 `needs`，由 [`belongs`](src/ui/belongs.ts) 给出唯一的答案。这类代码块保持纯文本，命令、图标和菜单项不注册，已保存的视图只显示 Orbit 的标志和一句中性的话，在内核得知工作区之前也是如此；视图的输入仍保留在布局中。菜单打开期间被撤下的菜单项会被拒绝，且不提及名称。带有 `needs: "note"` 的命令只在打开笔记时提供；它始终留在 Obsidian 的快捷键列表中，没有打开笔记时按下快捷键会说明缺少什么。`hotkey` 是命令最初的快捷键，除非用户已把这组按键分配给其他命令。组件和 `screens` 只从 [`src/ui/index.ts`](src/ui/index.ts) 导入。标为 `at: "file"` 或 `at: "editor"` 的菜单项出现在 Obsidian 的菜单中，并收到 `{ path }`。需要就地说明的拒绝请用 `await` 接住，其余拒绝由界面外壳用短提示说明。[样例](test/ui/shell/sample.ts)包含以上每一种用法。
+- 界面： 在模块的契约中声明视图、弹窗、命令、功能区图标、菜单项和代码块。[界面外壳](src/ui/shell/shell.ts)负责把它们放进 Obsidian，并随模块一起移除。操作通过 [`ui.host`](src/ui/host.ts) 的 `context.use(screens).open(view, input)` 打开已声明的视图或弹窗；该服务还提供当前打开的笔记，以及自行打开弹窗时所需的窗口。只有当操作此时此地能由这个人用这份输入执行时，才会提供对应的功能区图标、命令或菜单项；按下时会再问一次，如果答案变了，会说明原因。缺少输入时，会打开以该操作为 `main` 的弹窗，前提是弹窗接受已有的输入。视图必须有输入而保存的输入已不适用时，不会调用该视图：界面会说明找不到之前的内容，如果模块恰好有一个只读操作的功能区图标，就以它作为返回的入口。不属于当前工作区的内容从不提及名称：沿着 `when`、`when.module` 和 `needs`，由 [`belongs`](src/ui/belongs.ts) 给出唯一的答案。这类代码块保持纯文本，命令、图标和菜单项不注册，已保存的视图只显示 Orbit 的标志和一句中性的话，在内核得知工作区之前也是如此；视图的输入仍保留在布局中。菜单打开期间被撤下的菜单项会被拒绝，且不提及名称。带有 `needs: "note"` 的命令只在打开笔记时提供；它始终留在 Obsidian 的快捷键列表中，没有打开笔记时按下快捷键会说明缺少什么。`hotkey` 是命令最初的快捷键，除非其他命令已经在用，包括默认占用的快捷键。注册命令前，检查笔记权限的规则会收到当前笔记的路径。组件和 `screens` 只从 [`src/ui/index.ts`](src/ui/index.ts) 导入。标为 `at: "file"` 或 `at: "editor"` 的菜单项出现在 Obsidian 的菜单中，并收到 `{ path }`。需要就地说明的拒绝请用 `await` 接住，其余拒绝由界面外壳用短提示说明。[样例](test/ui/shell/sample.ts)包含以上每一种用法。
+- 链接： 为只读操作声明 `way("link", openBoard, { id: "board.link" })`。[界面外壳](src/ui/shell/links.ts) 通过 `linkAddress(boardLink, input, context.workspace.name)` 生成 `obsidian://orbit?open=board`，并附上输入和仓库名。`readLink(boardLink, address)` 检查后返回输入，不符合时返回 `null`。`view` 参数最多容纳 8,000 个字符的 JSON。在 `replaces` 中保留 `obsidian://orbit-board` 等旧地址，用 `readOld` 转换旧参数。
 - 位置： 声明里带 `rank` 的视图就是一个位置，数字小的在前；`place: "side"` 的排在这一行的末尾，在笔记旁边打开。[这一行](src/ui/parts/places/places.ts)、状态栏菜单、命令和恢复的标签页对“它在不在”只问同一个问题，所以条件只需声明一次：在模块或视图上写 `when: { alone: { id: "…" } }`，表示独自工作的人只有在那个模块开启时才有它。标为 `at: "places"` 的菜单项排在各个位置下面。有筛选或布局的页面在出现时和每次改动后调用 `screen.keep(look)`，并从 `screen.look` 开始。样子属于那个标签页：两个标签页从不共用，复制出来的有自己的一份，“返回”会恢复它。Obsidian 的布局里只有一个键，样子本身留在这台设备上，保留最近用过的 200 份。页面调用 `keep` 之前，这一行会在新标签页里打开下一个位置，不动原来的页面。弹窗、代码块和设置没有 `look` 和 `keep`。
 - 设置： 在模块的契约中声明设置，为每个值写一句话（`says`），并注明位置（`at`）。文字来自[设置登记表](scripts/settings/register.jsonl)，问题、以前的设置和命令登记在同一目录，都由 `npm run check:settings` 检查。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
-- 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
+- 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。[构建脚本](scripts/build.ts)在工作线程打包时将 `@earendil-works/pi-ai` 的环境辅助模块及三家模型 SDK 传输层替换为精简浏览器垫片，确保工作线程绝不导入 `node:*`、不读取 `process.env`、不绕过宿主重试且不打包未使用的 SDK 接口，一旦锁定版本、导出项或导入方发生变化即中止构建。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，打入包的依赖有变化时运行 `npm run notices`，并一同提交根目录的包清单、锁文件与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 
 ## 在笔记中选取名字

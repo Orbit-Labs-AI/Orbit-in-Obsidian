@@ -11,27 +11,29 @@ export interface Seen { readonly register: FileRegister | undefined; readonly fi
 export function refuse(code: keyof typeof reviewRefusals): never { throw new Refusal(code, reviewRefusals[code]); }
 export const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
 export const noteTitle = (path: string | null, fallback: string): string => path ? (path.split("/").at(-1) ?? path).replace(/\.md$/i, "") || path : fallback;
-export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey): FileKey => register ? register.canonical(key) : key;
+export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye: Look): FileKey => register ? register.canonical(key, eye) : key;
 
 /** The record that every device finds first, then those that another device made of the same note before both had met. */
 export function inOrder(rows: readonly Review[], file: FileKey): readonly Review[] {
   const first = reviewKeyOf(file);
   return rows.toSorted((a, b) => a.review === first ? -1 : b.review === first ? 1 : a.review < b.review ? -1 : 1);
 }
-export function reviewsOf(look: Pick<Look, "all">, register: FileRegister | undefined, file: FileKey): readonly Review[] {
-  const canonical = canonicalFileKey(register, file);
-  return inOrder([...look.all(reviews)].filter(row => row.file && canonicalFileKey(register, row.file) === canonical), canonical);
+export function reviewsOf(look: Look, register: FileRegister | undefined, file: FileKey): readonly Review[] {
+  const canonical = canonicalFileKey(register, file, look);
+  return inOrder([...look.all(reviews)].filter(row => row.file && canonicalFileKey(register, row.file, look) === canonical), canonical);
 }
 
-export function resolveTarget(input: TargetInput, look: Pick<Look, "get" | "all">, register: FileRegister | undefined, vault: Files | undefined): Target {
+export function resolveTarget(input: TargetInput, look: Look, register: FileRegister | undefined, vault: Files | undefined): Target {
   if (!input.review && !input.file && !input.path) refuse("no-target");
   const direct = input.review ? look.get(reviews, input.review) : undefined;
   let path = input.path ? cleanPath(input.path) : null;
-  const named = direct?.file ?? input.file ?? (path ? register?.keyOf(path) : undefined), file = named ? canonicalFileKey(register, named) : null;
+  if (path && look.by.agent && (!register || register.privacy(path, look) === "unknown")) path = null;
+  const named = direct?.file ?? input.file ?? (path ? register?.keyOf(path, look) : undefined), file = named ? canonicalFileKey(register, named, look) : null;
 
   let fileState: ReviewFileState = "unknown";
   if (file && register) {
-    const about = register.about(file);
+    const about = register.about(file, look);
+    if (look.by.agent && about.is === "unknown") return { review: null, file: null, rows: [], path: null, fileState: "unknown" };
     fileState = about.is;
     if (about.is === "here") path = about.path;
     else if (about.is !== "unknown") path = about.path ?? path;
@@ -59,7 +61,7 @@ export async function prepare(input: TargetInput, eye: Eye, register: FileRegist
 
 /** The note's lasting key, made with the first step, and its records as they are in this act. */
 export function filed(tx: Tx, { register, file, review, note }: Seen): { readonly file: FileKey; readonly rows: readonly Review[] } {
-  const known = canonicalFileKey(register, file ?? tx.do(ensureFile, { path: note.path }).file), rows = reviewsOf(tx, register, known);
+  const known = canonicalFileKey(register, file ?? tx.do(ensureFile, { path: note.path }).file, tx.visible), rows = reviewsOf(tx.visible, register, known);
   const direct = review && !rows.some(row => row.review === review) ? tx.get(reviews, review) : undefined;
   return { file: known, rows: direct ? [direct, ...rows] : rows };
 }

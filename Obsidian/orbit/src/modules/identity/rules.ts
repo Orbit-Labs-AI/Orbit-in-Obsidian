@@ -1,4 +1,5 @@
-import { card as cardType } from "../../contracts/identity.ts";
+import { card as cardType, GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
+export { personOfLogin };
 import type {
   AgentId,
   AskCheck,
@@ -661,13 +662,10 @@ export function rows(
 
 export const ME: PersonId = "me";
 export const UNKNOWN: PersonId = "unknown";
-export const personOfLogin = (login: string): PersonId => `gh-${login.trim().replace(/^@/, "").toLowerCase()}`;
 export const agentOfHarness = (harness: string): AgentId => `old:${harness}`;
 export const harnessOf = (agent: AgentId) => (agent.startsWith("old:") ? agent.slice(4) : null);
 export const sameReceiver = (a: AgentId, b: AgentId) =>
   a === b || (harnessOf(a) !== null && harnessOf(a)?.toLowerCase() === harnessOf(b)?.toLowerCase());
-
-const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 
 export function loginFromEmail(email: unknown): string | null {
   if (typeof email !== "string") return null;
