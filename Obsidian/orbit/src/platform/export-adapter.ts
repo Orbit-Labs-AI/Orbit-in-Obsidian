@@ -18,6 +18,7 @@ import {
   type Plugin,
 } from "obsidian";
 
+import { resolveLinkPath } from "./services/links.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
 
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
@@ -173,8 +174,8 @@ export interface PdfRenderHost {
 
 export interface ExportHostAdapter extends PdfRenderHost {
   availability(): ExportAvailability;
-  /** The language of Orbit. */
-  getLanguage(): string;
+  readonly paperLocale: () => string;
+
   /** What this plugin's file and that of the old plugin still say; the newer one counts. */
   readOldChoices(): Promise<Record<string, unknown>>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
@@ -266,7 +267,7 @@ class LifetimeBridge implements ExportRenderLifetime {
   }
 }
 
-export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdapter, "getLanguage"> {
+export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => string): ExportHostAdapter {
   const app = plugin.app;
   const vault = app.vault as unknown as App["vault"] & VaultInternals;
   const appInternals = app as unknown as AppInternals;
@@ -317,6 +318,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     isMacOS: Boolean(Platform.isMacOS),
     availability,
     desktop: loadDesktop,
+    paperLocale,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {
@@ -465,8 +467,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     },
 
     resolveLink(linkpath, sourcePath) {
-      const target = app.metadataCache.getFirstLinkpathDest(linkpath, sourcePath);
-      return target ? target.path : null;
+      return resolveLinkPath(linkpath, sourcePath, app);
     },
 
     getPropertyType(key, value) {

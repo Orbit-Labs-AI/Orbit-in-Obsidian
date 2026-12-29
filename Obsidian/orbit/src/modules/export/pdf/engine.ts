@@ -8,6 +8,7 @@ import type {
   PdfSettings,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { noteLanguage } from "../note.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
@@ -188,7 +189,7 @@ export class PrintDocument {
       if (baseEl && typeof location !== "undefined") baseEl.href = location.href;
       doc.title = this.title;
       if (typeof document !== "undefined") {
-        doc.documentElement.lang = document.documentElement.lang || "";
+
         doc.documentElement.className = document.documentElement.className;
         for (const attr of Array.from(document.body.attributes)) {
           if (attr.name !== "class" && attr.name !== "style") sa(doc.body, attr.name, attr.value);
@@ -230,6 +231,8 @@ export class PrintDocument {
           await this.renderFile(this.files[i]!, i);
         }
       }
+      const first = this.docs[0];
+      if (first) doc.documentElement.lang = first.el.lang;
       await this.settle();
       if (this.dead()) return;
       this.copyStyles(Boolean(settings.usePrintStyles));
@@ -326,9 +329,11 @@ export class PrintDocument {
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
     const holder = this.doc!.createElement("div");
     holder.innerHTML = page.html;
+    entry.el.lang = noteLanguage(holder.textContent ?? "", page.frontmatter?.["language"] ?? page.frontmatter?.["lang"]);
     while (holder.firstChild) {
       entry.sz.appendChild(holder.firstChild);
     }
+
     this.wrapRenderedChildren(entry.sz, prev);
     this.docs.push(entry);
   }
@@ -339,6 +344,7 @@ export class PrintDocument {
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
+    entry.el.lang = noteLanguage(md, fm?.["language"] ?? fm?.["lang"]);
     await this.host.renderMarkdown(md, entry.sz, file.path, this.lifetime);
     if (this.dead()) return;
     this.wrapRenderedChildren(entry.sz, prev);
@@ -552,7 +558,7 @@ export class PrintDocument {
 
     if (this.pageS) {
       this.pageS.textContent = buildPageRuleCss(
-        settings,
+        { ...settings, pageBackground: settings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
         geom,
         this.title,
         this.host,

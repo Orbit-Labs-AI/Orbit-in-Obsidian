@@ -3,6 +3,7 @@ import { StateEffect } from "@codemirror/state"
 import { docmodelModule, getBlocks, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswers } from "../../../src/contracts/docmodel.ts"
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts"
+import { pageChanged, type PageChange } from "../../../src/contracts/services.ts"
 import { agentEntry, contract, files, filesChanged, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
 import type { AgentEntry, Call, Context, FileChange, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
 import { createSignalBridge } from "../../../src/platform/services/index.ts"
@@ -30,6 +31,7 @@ export class Desk extends Device {
     this.#bridge = bridge
   }
   /** As the host tells it after every save. */
+  pageChanged(change: PageChange) { this.#bridge.emit(pageChanged, change) }
   async fileChanged(path: string) { await this.#tell({ files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] }) }
   /** Somebody moves a note, and the host tells it. */
   async move(from: string, to: string) {
@@ -71,8 +73,8 @@ export async function desk(texts: Readonly<Record<string, string>> = { [DELTA]: 
 }
 
 /** The same desk on the page engine of the product: there somebody can end between the last question and the file. */
-export function onEngine(one: Desk) {
-  const host = new EnginePages({ clock: one.clock, restMs: 10 })
+export function onEngine(one: Desk, protection?: ConstructorParameters<typeof EnginePages>[0]["protection"]) {
+  const host = new EnginePages({ clock: one.clock, restMs: 10, protection, emit: change => one.pageChanged(change) })
   for (const [path, text] of one.pages.files) host.seed(path, text)
   Object.assign(one.pages, { files: host.files, panes: host.service.panes, turn: host.service.turn })
   const open = (path: string, window: string) => {

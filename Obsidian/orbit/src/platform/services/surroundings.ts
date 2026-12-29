@@ -1,3 +1,4 @@
+import type { HostDevice } from "../../contracts/platform.ts";
 import type { App, EventRef } from "obsidian";
 import type { Clock, Language } from "../../kernel/index.ts";
 import { usesSync } from "../obsidian-sync/borrowed.ts";
@@ -5,7 +6,7 @@ import type { BorrowedReport } from "../borrowed.ts";
 import { surroundingsChanged, type Surroundings } from "../../contracts/services.ts";
 
 export function sameSurroundings(a: Surroundings, b: Surroundings): boolean {
-  return a.form === b.form
+  return a.form === b.form && a.platform === b.platform && a.system === b.system && a.macKeys === b.macKeys
     && a.language === b.language
     && a.dark === b.dark
     && a.fontSize === b.fontSize
@@ -47,6 +48,9 @@ export function createSurroundingsController(options: {
 
   const service: Surroundings = {
     get form() { return current.form; },
+    get platform() { return current.platform; },
+    get system() { return current.system; },
+    get macKeys() { return current.macKeys; },
     get language() { return current.language; },
     get dark() { return current.dark; },
     get fontSize() { return current.fontSize; },
@@ -68,13 +72,6 @@ export function createSurroundingsController(options: {
   };
 }
 
-function readLanguage(getLanguage?: () => string): Language {
-  try {
-    if (getLanguage) return getLanguage().toLowerCase().startsWith("zh") ? "zh" : "en";
-  } catch {}
-  const nav = typeof navigator !== "undefined" ? navigator.language : "en";
-  return nav.toLowerCase().startsWith("zh") ? "zh" : "en";
-}
 
 function readTimeZone(): string {
   try {
@@ -96,15 +93,15 @@ function readFontSize(borrowed: BorrowedReport, doc: Document | undefined): numb
 
 export function createObsidianSurroundings(options: {
   readonly app: App;
-  readonly form: Surroundings["form"];
+  readonly device: HostDevice;
   readonly clock: Clock;
   readonly borrowed: BorrowedReport;
   readonly emit: (signal: typeof surroundingsChanged, snapshot: Surroundings) => void;
   readonly signal: AbortSignal;
-  readonly getLanguage?: () => string;
+  readonly language: () => Language;
   readonly detectGit?: () => boolean;
 }): SurroundingsController {
-  const { app, clock, borrowed, emit, signal, getLanguage, detectGit } = options;
+  const { app, clock, borrowed, emit, signal, language, detectGit } = options;
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
   let git = false;
@@ -122,8 +119,8 @@ export function createObsidianSurroundings(options: {
       });
     const online = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
     return {
-      form: options.form,
-      language: readLanguage(getLanguage),
+      ...options.device,
+      language: language(),
       dark,
       fontSize: readFontSize(borrowed, doc),
       timeZone: readTimeZone(),
@@ -144,7 +141,7 @@ export function createObsidianSurroundings(options: {
     const stop = new AbortController();
     const scope = AbortSignal.any([signal, stop.signal]);
     const trigger = () => { controller.refresh(); };
-    for (const name of ["online", "offline", "languagechange"]) {
+    for (const name of ["online", "offline"]) {
       win.addEventListener(name, trigger, { signal: scope });
     }
     try {

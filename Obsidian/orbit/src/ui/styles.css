@@ -13,7 +13,6 @@
 @import "./parts/key-hint/key-hint.css";
 @import "./parts/unfolding-action/unfolding-action.css";
 @import "./parts/toolbar/toolbar.css";
-@import "./parts/places/places.css";
 @import "./parts/window-sketch/window-sketch.css";
 @import "./parts/button/button.css";
 @import "./parts/action-row/action-row.css";
@@ -46,7 +45,9 @@
 @import "./parts/step-rows/step-rows.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
+@import "./ties.css";
 @import "./parts/dependency-graph/dependency-graph.css";
+@import "./parts/plane/plane.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
 @import "./parts/tree-table/tree-table.css";
@@ -60,7 +61,9 @@
 @import "./parts/failed-state/failed-state.css";
 @import "./parts/loading-state/loading-state.css";
 @import "./parts/thread/thread.css";
+@import "./parts/margin/margin.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./contrast.css";
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
@@ -70,3 +73,4 @@
 @import "../modules/review/styles.css";
 @import "../modules/diagram/styles.css";
 @import "../modules/mention/buttons.css";
+@import "../modules/component/styles.css";

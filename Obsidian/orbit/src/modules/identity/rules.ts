@@ -368,7 +368,7 @@ const knownPersonRow = (list: List, person: PersonId): Row | undefined => {
 
 export function oldDisplayName(from: string, rawPerson: string, language: "zh" | "en" = "en"): string {
   if (rawPerson === ME && from.split("/")[0] === "personal") {
-    return language === "zh" ? "早先的 Personal 版" : "Earlier Personal version";
+    return language === "zh" ? "早先的个人版" : "Earlier Personal version";
   }
   if (rawPerson.startsWith("gh-")) {
     const stripped = rawPerson.slice(3);

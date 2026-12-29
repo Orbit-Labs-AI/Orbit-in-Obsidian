@@ -2,6 +2,7 @@ import {
   contract,
   dialog,
   flag,
+  give,
   list,
   maybe,
   one,
@@ -17,6 +18,7 @@ import {
   type Of,
   type Words,
 } from "../kernel/index.ts";
+import { stateSources } from "./logs.ts";
 
 export interface StoreLogStats {
   readonly files: number;
@@ -95,7 +97,7 @@ const carrierKind = one({
   git: { zh: "Git", en: "Git" },
   "obsidian-sync": { zh: "Obsidian Sync", en: "Obsidian Sync" },
   folder: { zh: "同步文件夹", en: "Sync folder" },
-  none: { zh: "仅本机", en: "Local only" },
+  none: { zh: "仅这台设备", en: "This device only" },
 }, { zh: "同步方式", en: "Sync carrier" });
 
 const capacityReport = shape({
@@ -183,7 +185,7 @@ export const storeStatus = operation({
   uses: [storeInspection],
   name: { zh: "查看存储状态", en: "Inspect store status" },
   what: {
-    zh: "查看暂不可读记录、等待中的变更、受阻文件、容量预警与未就绪记录集。",
+    zh: "查看暂不可读记录、等待中的修改、暂无法同步的文件、容量预警与未就绪记录集。",
     en: "Inspect held records, waiting causal gaps, carrier-blocked files, capacity warnings and collection readiness.",
   },
   input: shape({}),
@@ -273,5 +275,6 @@ export const storeModule = contract({
   gives: [
     storeDiagnostics,
     storeStatePart,
+    give(stateSources, { id: "store.state-source", feature: "store.held-records", data: {} }),
   ],
 });

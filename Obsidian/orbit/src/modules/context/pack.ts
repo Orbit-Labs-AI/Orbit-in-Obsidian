@@ -1,7 +1,7 @@
 import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes, type Visibility,
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
@@ -32,7 +32,10 @@ const picked = ({ on, why, seen, words }: Handle): Picked => ({
 });
 const different = (seen: string | null, revision: string) => !!seen && seen !== revision && seen !== digest(revision);
 const denied = () => new Refusal("not-allowed", "Not allowed");
-type Classify = (key: Key, path?: string) => Promise<boolean>;
+interface Privacy {
+  classify(key: Key, path?: string): Promise<boolean>;
+  scope(path: string): Visibility;
+}
 
 export interface Moments {
   /** Says at once what a note is at this moment. */
@@ -40,10 +43,10 @@ export interface Moments {
   /** Lets the module anchor look at the note just as this reader gets it, with what isn't saved yet. */
   show(file: FileKey, path: string, as: Reader): Promise<void>;
 }
-type Checks = (() => boolean)[];
+type Checks = ((phase?: "publishing") => boolean)[];
 const TURNS = 20;
 const current = new WeakMap<ContextPacket, Checks>();
-export const isCurrent = (packet: ContextPacket): boolean => current.get(packet)?.every(check => check()) ?? false;
+export const isCurrent = (packet: ContextPacket, phase?: "publishing"): boolean => current.get(packet)?.every(check => check(phase)) ?? false;
 
 export async function pack(...given: Given): Promise<ContextPacket> {
   for (let turn = 0; turn < TURNS; turn++) {
@@ -54,8 +57,8 @@ export async function pack(...given: Given): Promise<ContextPacket> {
   throw new Refusal("changed", contextRefusals.changed);
 }
 
-type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, classify: Classify, notesNow: () => Promise<Moments>, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, classify, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
+type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes];
+async function compose(checks: Checks, ...[context, as, ask, limit, { classify, scope }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -85,6 +88,11 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
     const [mark] = await marks([key]);
     if (mark == null) throw new Refusal("missing", "Not found");
+    if (path && context.workspace.kind === "team") {
+      const live = scope(path);
+      holds(() => scope(path), live);
+      if (live === "unknown" || mark !== (live === "private")) throw denied();
+    }
     return mark || await classify(key, path);
   }
 
@@ -97,9 +105,10 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
     return { path: out.path, hidden };
   }
 
-  async function stays(path: string): Promise<Moments> {
-    const moments = await notesNow();
-    holds(() => moments.of(path), moments.of(path));
+  const destination = ask.answer === "reply" ? undefined : read(picked(ask.about[0]).address as Place)?.file;
+  async function stays(file: FileKey, path: string): Promise<Moments> {
+    const moments = await notesNow(), before = moments.of(path);
+    checks.push(phase => phase === "publishing" && file === destination || moments.of(path) === before);
     return moments;
   }
 
@@ -114,7 +123,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    await stays(path);
+    await stays(file, path);
     const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
     value.add(packet, pick);
@@ -129,7 +138,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
       try {
         if (!file) throw new Refusal("missing", "Not found");
         if (!opened.has(file)) {
-          const at = await open(file), moments = await stays(at.path);
+          const at = await open(file), moments = await stays(file, at.path);
           mayStays(getBlocks, { file });
           await moments.show(file, at.path, as);
           opened.set(file, at);

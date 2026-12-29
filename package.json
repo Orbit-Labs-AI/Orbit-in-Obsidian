@@ -25,6 +25,7 @@
     "test:apps": "node Obsidian/orbit/scripts/test.ts --apps",
     "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
     "docs": "node Obsidian/orbit/scripts/docs.ts",
+    "docs:reference": "node Obsidian/orbit/scripts/docs/reference.ts",
     "check:docs": "node Obsidian/orbit/scripts/docs.ts --check",
     "check:registry": "node Obsidian/orbit/scripts/registry.ts"
   },

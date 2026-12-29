@@ -154,6 +154,11 @@ export function keyboardPx(win: Win): number {
   return insetPx(win, "--keyboard-height", "marginBottom", false);
 }
 
+export function keyboardRaised(win: Win): boolean {
+  const view = win.visualViewport;
+  return keyboardPx(win) > 0 || Boolean(view && view.offsetTop + view.height < win.innerHeight - 2);
+}
+
 /** What can be seen of a window: safe areas on all four sides, the keyboard, and Obsidian's mobile toolbar. */
 export function roomOf(win: Win): Box {
   const winW = win.innerWidth, winH = win.innerHeight;
@@ -238,7 +243,7 @@ function applyRoomVars(element: HTMLElement, win: Win, room: Box) {
   element.style.setProperty("--orbit-room-left", px(room.left));
 }
 
-function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
+export function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; readonly bottom: number } {
   if (active.isContentEditable) {
     const sel = win.getSelection?.();
     if (sel && sel.rangeCount > 0) {
@@ -276,7 +281,7 @@ function caretRectOf(win: Win, active: HTMLElement): { readonly top: number; rea
   return { top: r.top, bottom: r.bottom };
 }
 
-function isScrollableY(win: Win, el: HTMLElement): boolean {
+export function isScrollableY(win: Win, el: HTMLElement): boolean {
   if (el.scrollHeight <= el.clientHeight + 1) return false;
   try {
     const cs = win.getComputedStyle(el);
@@ -288,7 +293,7 @@ function isScrollableY(win: Win, el: HTMLElement): boolean {
   }
 }
 
-function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
+export function scrollableAncestors(win: Win, from: Element, limit: Element): HTMLElement[] {
   const out: HTMLElement[] = [];
   for (let el: Element | null = from.parentElement; el; el = el.parentElement) {
     const html = el as HTMLElement;
@@ -468,11 +473,8 @@ class Stack {
     this.#keepFocus(target);
     const holder = [...this.layers].reverse().find(layer => coversChrome(layer.kind) && layer.element.contains(target));
     if (!holder || !target.matches?.(FIELD)) return;
+    if (!keyboardRaised(this.win) && !this.win.document.querySelector(".mobile-toolbar")) return;
     const room = roomOf(this.win);
-    const kb = keyboardPx(this.win);
-    const vv = this.win.visualViewport;
-    const reduced = kb > 0 || Boolean(vv && vv.offsetTop + vv.height < this.win.innerHeight - 2) || Boolean(this.win.document.querySelector(".mobile-toolbar"));
-    if (!reduced) return;
     if (!this.#saved.has(holder)) {
       const scroller = primaryScrollerOf(this.win, holder, target);
       if (scroller) {
@@ -641,7 +643,7 @@ export class Layer implements Steps {
       }
       applyRoomVars(this.element, win, roomOf(win));
       stack.layers.push(this);
-      view.body.append(this.element);
+      (this.anchor?.closest(".modal.mod-settings") ?? view.body).append(this.element);
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
       this.life.effect(() => {
@@ -667,7 +669,16 @@ export class Layer implements Steps {
     const sizes = this.life.sizes(() => this.lay());
     sizes.add(this.element);
     sizes.add(this.anchor);
-    this.life.seen(this.anchor, seen => { if (!seen) this.close("anchor"); });
+    let untilBlur: End | undefined;
+    this.life.seen(this.anchor, seen => {
+      untilBlur?.();
+      if (seen) return;
+      const active = this.element.ownerDocument.activeElement;
+      if (!active?.matches(FIELD) || !this.element.contains(active) || !this.anchor || !visible(this.anchor) || !keyboardRaised(this.#stack.win)) return this.close("anchor");
+      untilBlur = this.life.on(this.element, "focusout", event => {
+        if (!this.element.contains(event.relatedTarget as Node | null)) this.close("anchor");
+      });
+    });
     this.#moved = this.life.moved(this.anchor, () => this.lay());
     this.#lay();
     if ((this.kind === "popover" || this.kind === "menu") && !options.beside) this.focus();
@@ -746,7 +757,7 @@ export class Layer implements Steps {
     const at = prev.layers.indexOf(this);
     if (at >= 0) prev.layers.splice(at, 1);
     prev.settle();
-    next.document.body.append(this.element);
+    (this.anchor?.closest(".modal.mod-settings") ?? next.document.body).append(this.element);
     prev.forgetScroll(this);
     applyRoomVars(this.element, next, roomOf(next));
     const target = stackOf(prev.host, next);

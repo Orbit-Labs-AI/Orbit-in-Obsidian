@@ -3,41 +3,42 @@
     outline: none;
   }
 
-  .orbit-view:has(> .orbit-view-line) {
-    display: flex;
-    flex-direction: column;
+  .orbit-view {
+    position: relative;
   }
 
-  .orbit-view-line {
+  .orbit-picture {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-picture-bar {
     flex: none;
   }
 
-  .orbit-view-line > .orbit-root {
-    block-size: auto;
-  }
-
-  .orbit-view-page {
+  .orbit-picture-copy {
     flex: 1 1 0;
     min-block-size: 0;
+    overflow: hidden;
+    pointer-events: none;
   }
 
-  .orbit-view-line:has(.orbit-places) + .orbit-view-page .orbit-page-top {
-    padding-block-start: 8px;
+  .orbit-picture-box {
+    border-radius: var(--orbit-round);
+    background: var(--orbit-near);
   }
 
-  .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-    padding: 16px 64px;
+  .orbit-picture-live {
+    block-size: 100%;
+    inline-size: 100%;
   }
 
-  @container orbit (inline-size < 860px) {
-    .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-      padding-inline: 20px;
-    }
-  }
-
-  @container orbit (inline-size < 510px) {
-    .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-      padding-inline: 14px;
-    }
+  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
+    visibility: hidden;
   }
 }

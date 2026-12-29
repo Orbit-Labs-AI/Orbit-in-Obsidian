@@ -23,6 +23,26 @@
     cursor: pointer;
   }
 
+  /* The word with its arrow beside it, and the ground a little wider than both. */
+  .orbit-picker-trigger {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    gap: 6px;
+    margin-inline-start: -10px;
+    padding-inline: 10px;
+    border-radius: var(--orbit-round);
+  }
+
+  .orbit-picker-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
+    background: var(--orbit-touched);
+  }
+
+  .orbit-picker[data-wrong] .orbit-picker-val {
+    text-decoration: underline wavy 1.5px var(--orbit-crit);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 0.3em;
+  }
+
   .orbit-picker-trigger[data-empty] {
     color: var(--orbit-soft);
   }
@@ -90,7 +110,6 @@
     align-items: center;
     gap: 4px 8px;
     padding-block: 4px;
-    border-block-end: 1px solid var(--orbit-edge);
   }
 
   .orbit-picker-add {
@@ -103,12 +122,12 @@
     padding-inline: 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-here);
-    font-size: var(--orbit-side);
+    font-size: var(--orbit-text);
     cursor: pointer;
   }
 
-  .orbit-picker-add:hover {
-    background: var(--orbit-near);
+  .orbit-picker-add:hover:not([aria-disabled="true"]) {
+    background: var(--orbit-touched);
   }
 
   .orbit-picker-add[aria-disabled="true"] {
@@ -128,10 +147,6 @@
 
   .orbit-picker-inline-wrap {
     inline-size: min(320px, 100%);
-    border: 1px solid var(--orbit-line);
-    border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
-    padding: 4px;
   }
 
   .orbit-picker-list {

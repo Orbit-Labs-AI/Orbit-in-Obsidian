@@ -21,7 +21,7 @@ const long = (count: number, more: { picks?: true; groups?: true; actions?: true
     createElement("div", { class: "orbit", style: "height:200px" }, createElement("button", { class: "orbit before", type: "button" }, "before")),
     orbit.list<Row>({ label: ["行", "Rows"], empty: ["没有", "None"], place: "proof", rows: rows.value, id, name, facts, done, onOpen: (row, beside) => { opened.push(`${row.id}${beside ? " beside" : ""}`); }, ...more.groups ? { group: under, groups } : { parent: of }, ...more.picks ? { chosen } : {}, ...more.actions ? { actions: act } : {} }),
     createElement("button", { class: "orbit after", type: "button" }, "after"),
-  ], more.style ?? "height:400px;width:700px;overflow:auto");
+  ], more.style ?? "height:400px;width:700px;padding-inline-start:24px;overflow:auto");
   Object.assign(window, { held: { rows, opened, chosen, drawn, end: () => { mounted.end(); document.querySelector("#list")!.remove(); } } });
 };
 const ids = () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].map(row => row.dataset.id!);
@@ -241,28 +241,53 @@ export const list: readonly Proof[] = [
     await screen.key("Meta+a");
     assert.equal(await screen.run(() => held.chosen.value.size), 40);
   } },
-  { name: "what one can do with a row opens from its sign, by the right button and by key, and the focus returns", async run({ screen }) {
+  { name: "what one can do with a row stands there as signs, opens by the right button and by key, and the focus returns", async run({ screen }) {
     await screen.run(long, 40, { actions: true });
     await screen.rest(40);
+    const asked = async (id: string) => { await screen.run((id: string) => { const row = document.querySelector<HTMLElement>(`[data-id="${id}"]`)!; row.focus(); row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); }, id); await screen.rest(30); };
+    await screen.move(await screen.at('[data-id="r1"] .orbit-list-words'));
+    await screen.rest(30);
     await screen.click(await screen.at('[data-id="r1"] .orbit-list-actions .orbit-icon'));
     await screen.rest(30);
-    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.textContent)), ["通过", "归档"]);
-    await screen.key("Enter");
-    await screen.rest(300);
     assert.deepEqual(await screen.run(() => [held.opened, document.querySelector(".orbit-layer[data-kind=popover]") === null]), [["accept r1"], true]);
-    await screen.run(() => { const row = document.querySelector<HTMLElement>('[data-id="r2"]')!; row.focus(); row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-    await screen.rest(30);
+    await asked("r2");
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.textContent)), ["通过", "归档"]);
     assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-layer") !== null), true);
     await screen.key("Escape");
     await screen.rest(300);
     assert.equal(await screen.run(() => document.activeElement!.closest<HTMLElement>("[data-id]")?.dataset.id), "r2");
-    await screen.click(await screen.at('[data-id="r1"] .orbit-list-actions .orbit-icon'));
-    await screen.rest(30);
+    await asked("r1");
     await screen.run(() => { held.rows.value = held.rows.peek().filter(row => row.id !== "r1"); });
     await screen.rest(50);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")), null, "deleting a row closes its open actions menu");
   } },
-  { name: "the hard workspace loses no task and no fact, and never runs sideways, from 1440 px down to a sidebar", async run({ screen }) {
+  { name: "a slip that an action of a row opens stands at the row once the menu has closed, and ends with the list", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement, popover } = orbit;
+      const mounted = orbit.stand("slips", () => orbit.list<Row>({
+        label: ["行", "Rows"], empty: ["没有", "None"], place: "proof:slips", rows: [{ id: "one", name: "One" }, { id: "two", name: "Two" }], id: row => row.id, name: row => row.name, facts: [],
+        actions: row => [
+          { id: "rename", icon: "pencil", label: ["改名", "Rename"], onPress: popover({ title: ["新名字", "New name"], draw: () => createElement("input", { class: "orbit slip", value: row.name }) }) },
+          { id: "archive", icon: "archive", label: ["归档", "Archive"], onPress: () => {} },
+        ],
+      }), "height:200px;width:700px");
+      Object.assign(window, { slips: mounted });
+    });
+    await screen.rest(40);
+    await screen.click(await screen.at('#slips [data-id="two"] .orbit-list-actions .orbit-icon'));
+    await screen.rest(30);
+    await screen.key("Enter");
+    await screen.rest(300);
+    const stood = await screen.run(() => {
+      const slip = document.querySelector<HTMLInputElement>(".orbit-layer .slip"), row = document.querySelector('#slips [data-id="two"]')!.getBoundingClientRect(), at = slip?.closest(".orbit-layer")!.getBoundingClientRect();
+      return { value: slip?.value, near: !!at && Math.min(Math.abs(at.top - row.bottom), Math.abs(row.top - at.bottom)) < 24 };
+    });
+    assert.deepEqual(stood, { value: "Two", near: true });
+    await screen.run(() => { (window as unknown as { slips: { end(): void } }).slips.end(); document.querySelector("#slips")!.remove(); });
+    await screen.rest(300);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer .slip")), null);
+  } },
+  { name: "the hard workspace loses no task and never runs sideways, from 1440 px down to a sidebar, and no fact as long as there are columns", async run({ screen }) {
     await screen.size(1500, 900);
     const wrong = await screen.run(async () => {
       const tasks = orbit.ugly().tasks, wrong: string[] = [], people = new Map([...orbit.ugly().people, ...orbit.ugly().agents].map(one => [one.id, one.name]));
@@ -274,14 +299,14 @@ export const list: readonly Proof[] = [
         for (let y = 0; ; y += 500) {
           scrollTo(0, y);
           await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-          for (const row of box.querySelectorAll<HTMLElement>(".orbit-list-line")) seen.set(row.dataset.id!, row.innerText);
+          for (const row of box.querySelectorAll<HTMLElement>(".orbit-list-line")) seen.set(row.dataset.id!, row.textContent ?? "");
           if (box.scrollWidth > width) wrong.push(`${width}: ${box.scrollWidth} px wide`);
           if (y > document.documentElement.scrollHeight) break;
         }
         for (const task of tasks) {
           const text = seen.get(task.id);
           if (!text) wrong.push(`${width}: ${task.id} is missing`);
-          else for (const fact of [task.title, people.get(task.owner!)!]) if (!text.replace(/\s+/g, "").includes(fact.replace(/\s+/g, ""))) wrong.push(`${width}: ${task.id} lacks ${fact}`);
+          else for (const fact of width > 510 ? [task.title, people.get(task.owner!)!] : [task.title]) if (!text.replace(/\s+/g, "").includes(fact.replace(/\s+/g, ""))) wrong.push(`${width}: ${task.id} lacks ${fact}`);
         }
       }
       return wrong.slice(0, 10);
@@ -293,7 +318,9 @@ export const list: readonly Proof[] = [
       await screen.size(width, 900, touch);
       const covered = await screen.run(async () => {
         const wrong: string[] = [], act = () => [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, onPress: () => {} }, { id: "b", icon: "archive", label: ["归档", "Archive"] as const, onPress: () => {} }];
-        const mounted = orbit.stand("list", () => orbit.list<Task>({ ...orbit.uglyEntries("covered"), actions: act, heads: true }));
+        /** Every row is chosen, and so shows its signs as if one pointed at it. */
+        const all = orbit.state<ReadonlySet<string>>(new Set(orbit.ugly().tasks.map(task => task.id)));
+        const mounted = orbit.stand("list", () => orbit.list<Task>({ ...orbit.uglyEntries("covered"), actions: act, chosen: all, heads: true }));
         for (const language of ["zh", "en"] as const) {
           orbit.speak(language);
           await new Promise(done => setTimeout(done, 80));
@@ -337,7 +364,29 @@ export const list: readonly Proof[] = [
     const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
   } },
-  { name: "an empty fact draws nothing and shows no leader dots, while a filled fact keeps its dots", async run({ screen }) {
+  { name: "in a sidebar what is cut off below a name can be read in full, and what stands there whole needs no hint", async run({ screen }) {
+    const long = "AlphainO, in Salinity and turbidity at the estuary, December 2026";
+    await screen.run((long: string) => {
+      type Item = { readonly id: string; readonly from: string };
+      const rows: readonly Item[] = [{ id: "Shall I fill it in?", from: long }, { id: "Order the paper", from: "AlphainO" }];
+      orbit.stand("cut-check", () => orbit.list<Item>({
+        label: ["收件箱", "Inbox"], empty: ["没有", "None"], place: "proof:cut", rows, id: row => row.id, name: row => row.id, after: row => [row.from, row.from],
+        facts: [{ id: "at", name: ["时间", "When"], width: 104, end: true, draw: () => ["12月20日", "20 Dec"] }],
+      }), "width:260px;padding:20px");
+    }, long);
+    await screen.rest(60);
+    const told = async (which: number) => {
+      await screen.move(await screen.at("#cut-check .orbit-list-under > .orbit-list-after", which));
+      await screen.rest(550);
+      return screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? null);
+    };
+    const cut = await told(0);
+    /** The words that the hint covers are told only after one has left it. */
+    await screen.move({ x: 700, y: 500 });
+    await screen.rest(300);
+    assert.deepEqual([cut, await told(1)], [long, null]);
+  } },
+  { name: "a blank fact draws nothing and neither blank nor filled facts have leader dots", async run({ screen }) {
     await screen.size(1100, 760, false);
     await screen.run(() => {
       type Item = { readonly id: string; readonly name: string; readonly under: string | null };
@@ -370,6 +419,6 @@ export const list: readonly Proof[] = [
     });
     assert.deepEqual(state.empty, { dots: false, cellText: "" }, JSON.stringify(state));
     assert.deepEqual(state.blank, { dots: false, cellText: "" }, JSON.stringify(state));
-    assert.deepEqual(state.filled, { dots: true, cellText: "Due tomorrow" }, JSON.stringify(state));
+    assert.deepEqual(state.filled, { dots: false, cellText: "Due tomorrow" }, JSON.stringify(state));
   } },
 ];

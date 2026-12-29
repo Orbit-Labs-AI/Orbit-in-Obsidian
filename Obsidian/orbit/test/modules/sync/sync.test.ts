@@ -1,12 +1,14 @@
 import { deepStrictEqual, doesNotMatch, ok, rejects, strictEqual } from "node:assert/strict";
+import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  heldReasons, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+  followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
+import { statusItem } from "../../../src/modules/sync/status-item.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -28,17 +30,27 @@ class Road implements Transport {
     this.files.delete(path);
     return true;
   }
+  async keepBranch(head: string) {
+    if (this.state.ownCommits?.head !== head) return false;
+    this.state = { ...this.state, ownCommits: { ...this.state.ownCommits, kept: true } };
+    return true;
+  }
+  async followAgain(head: string) {
+    if (this.state.ownCommits?.head !== head) return false;
+    this.state = settled;
+    return true;
+  }
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
   use() {}
   nudge() {}
   async now() {}
 }
 
-async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"] } = {}) {
+async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"], language = (): "en" | "zh" => "en" } = {}) {
   const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard"].includes(of.id)), "me");
   device.setup = () => ({
-    person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
-    services: [offer(surroundings, { form: phone ? "phone" : "computer", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
+    person: "me", language, workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
+    services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
   });
   const orbit = await device.open();
   t.after(() => device.close());
@@ -48,7 +60,7 @@ async function open(t: TestContext, { phone = false, carrier = null as Surroundi
   const call = async <I, O>(operation: Operation<I, O>, input: NoInfer<I>) => (await world.finish(orbit.me.call(operation, input))).out;
   return { world, road, device, orbit, call };
 }
-const now = (more: Partial<Status>): Status => ({ by: ["git"], phase: "settled", waiting: 0, says: null, since: null, cause: null, file: null, held: 0, asks: 0, ...more });
+const now = (more: Partial<Status>): Status => ({ by: ["git"], phase: "settled", waiting: 0, says: null, since: null, cause: null, file: null, ownCommits: null, held: 0, asks: 0, ...more });
 
 test("whoever knows nothing of Git reads what to do at every stop", { tags: ["sync.panel"] }, () => {
   for (const cause of stopCauses) {
@@ -71,7 +83,7 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
     strictEqual(item(now({ phase, waiting: 2, cause: "held" })).words![1], words, "what waits is said in every state");
   deepStrictEqual(item(now({ phase: "stopped", cause: "authentication" })), { words: ["同步已停止", "Sync has stopped"], tone: "attention" });
   deepStrictEqual(item(now({ phase: "not-set-up", cause: "no-git" })), { words: ["同步未就绪", "Sync isn't ready"], tone: "attention" });
-  deepStrictEqual(item(now({ held: 2, asks: 2 })), { words: ["2 个文件未同步 · 2 项等你决定", "2 files held back · 2 for you to decide"], tone: "attention" });
+  deepStrictEqual(item(now({ held: 2, asks: 2 })), { words: ["2 项等你决定", "2 for you to decide"], tone: "attention" });
   const at = now({ since: settled.since as Status["since"] }), asking = now({ phase: "working", since: "2026-12-29T10:09:00.000Z" as Status["since"] });
   deepStrictEqual(calm(at, asking), at);
   const apart = { ...at, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
@@ -79,8 +91,23 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   strictEqual(calm(at, now({ phase: "working", waiting: 1 })).phase, "working");
   strictEqual(calm(null, asking).phase, "working");
   strictEqual(calm(now({ phase: "offline" }), asking).phase, "working");
-  deepStrictEqual(said(now({ held: 1 })).long, ["1 个文件未同步", "1 file held back"], "a page never says that all is out above a file that isn't");
+  deepStrictEqual(said(now({ held: 1 })).long, ["1 个文件还没有同步，其余内容都已同步。", "1 file not in step yet. Everything else is."], "a page never says that all is out above a file that isn't");
   ok(said(at).short.every(words => /\d\d/.test(words)));
+});
+
+test("the sync status item reads the current interface language on each update", { tags: ["sync.status-bar", "ui.language"] }, async t => {
+  let language: "en" | "zh" = "en";
+  const { orbit, world, road } = await open(t, { language: () => language });
+  const stop = new AbortController(), seen: string[] = [];
+  t.after(() => stop.abort());
+  road.state = { ...settled, phase: "working", waiting: 3 };
+  statusItem(orbit.stay(orbit.me, stop.signal), ({ words }) => seen.push(words));
+  await world.finish(orbit.still());
+  strictEqual(seen.at(-1), "3 files to send");
+  language = "zh";
+  road.tell();
+  await world.finish(orbit.still());
+  strictEqual(seen.at(-1), "3 个文件待发出");
 });
 
 test("the state names the carrier, the cause and how many things wait for a person", { tags: ["sync.status-op", "sync.delivery-status"] }, async t => {
@@ -88,9 +115,34 @@ test("the state names the carrier, the cause and how many things wait for a pers
   road.state = { ...settled, phase: "stopped", says: { zh: "两种方式", en: "Two ways" }, cause: "second" };
   road.files.set("a.md", "clash").set("b.md", "private").set("c.md", "many").set("d.md", "many").set("e.md", "emptied");
   const status = await call(syncStatus, { file: "b.md" });
-  deepStrictEqual([status.by, status.phase, status.cause, status.held, status.asks], [["git", "obsidian-sync"], "stopped", "second", 5, 3], "one batch of deletions is one decision");
+  deepStrictEqual([status.by, status.phase, status.cause, status.held, status.asks], [["git", "obsidian-sync"], "stopped", "second", 4, 3], "one batch of deletions is one decision, and a private page is where it belongs");
   deepStrictEqual(status.file, { at: "held-back", says: heldReasons.private });
   await rejects(call(syncStatus, { file: "nowhere.md" }), (error: Refusal) => error.code === "missing");
+});
+
+test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {
+  const { road, call } = await open(t), head = "a".repeat(40);
+  road.state = { ...settled, ownCommits: { head, reason: "private", kept: false } };
+  const initial = await call(syncStatus, {});
+  deepStrictEqual(initial.ownCommits, road.state.ownCommits);
+  strictEqual(initial.asks, 1);
+  deepStrictEqual(await call(followAgain, { head: "b".repeat(40) }), { accepted: false });
+  deepStrictEqual(await call(keepBranch, { head }), { accepted: true });
+  const kept = await call(syncStatus, {});
+  strictEqual(kept.asks, 0);
+  strictEqual(kept.ownCommits?.kept, true);
+  deepStrictEqual(await call(followAgain, { head }), { accepted: true });
+  strictEqual((await call(syncStatus, {})).ownCommits, null);
+});
+
+test("what somebody keeps on this device on purpose is never called out of step, and can still be looked up", { tags: ["sync.status-op", "sync.skipped-files"] }, async t => {
+  const { road, call } = await open(t);
+  road.files.set("Private/Diary.md", "private").set("Archive/Old.md", "excluded").set(".hidden", "hidden");
+  const status = await call(syncStatus, {});
+  deepStrictEqual([status.held, status.asks, said(status).mark, item(status).tone], [0, 0, "synced", "quiet"]);
+  deepStrictEqual((await call(syncHeld, {})).total, 3);
+  road.files.set("film.mov", "too-large");
+  strictEqual((await call(syncStatus, {})).held, 1, "a file that cannot travel is one that somebody misses elsewhere");
 });
 
 test("held files come with what a person can choose first, a hundred at a time, and a choice reaches only what was shown", { tags: ["sync.skipped-files"] }, async t => {
@@ -134,6 +186,6 @@ test("a phone, which has no Git, still says what keeps it in step", { tags: ["sy
 test("held files are never labelled Synced after a completed round", { tags: ["sync.status-bar"] }, () => {
   const status = now({ held: 2, since: settled.since as Status["since"], says: heldReasons["type-off"] });
   strictEqual(said(status).mark, "waiting");
-  deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "attention" });
+  deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "quiet" }, "it says so, and calls nobody who has nothing to decide");
   strictEqual(said(now({ waiting: 1 })).mark, "waiting");
 });

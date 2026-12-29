@@ -6,10 +6,46 @@ import { test } from "node:test";
 import { shared, type Side } from "./two.ts";
 
 const file = join(import.meta.dirname, "killed.ts");
-const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1) => new Promise<string | null>((resolve, reject) => {
-  const child = spawn(process.execPath, [file, side.root, side.device, step, String(nth)], { stdio: ["ignore", "ignore", "inherit"] });
+const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1, pane = "") => new Promise<string | null>((resolve, reject) => {
+  const child = spawn(process.execPath, [file, side.root, side.device, step, String(nth), pane], { stdio: ["ignore", "ignore", "inherit"] });
   child.once("error", reject);
   child.once("exit", (_, signal) => resolve(signal));
+});
+
+for (const [pane, step] of [["closed", "displaced"], ["open", "installed"], ["typing", "written"], ["composing", "brought"]] as const) {
+  test("Pages survives a kill at " + step + " with the note " + pane, { tags: ["sync.delivery-status"], skip: process.platform === "win32" }, async t => {
+    const old = "one\n\ntwo\n", next = "one\n\ntwo from Ann\n";
+    const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
+    await Promise.all([a.now(), b.now()]);
+    await b.stop();
+    await a.write("Plan.md", next);
+    await a.now();
+    assert.equal(await killed(b, step, 1, pane), "SIGKILL");
+    assert.equal(await b.read("Plan.md"), step === "installed" ? next : step === "displaced" ? null : old);
+    const again = await s.open("B");
+    assert.equal((await again.now()).phase, "settled");
+    assert.equal(await again.read("Plan.md"), next);
+    assert.equal(await s.there("Plan.md"), next.trimEnd());
+    assert.equal(await again.git("status", "--porcelain"), "");
+  });
+}
+
+test("a kill after moving a note and before receiving its changed text resumes at the new name", { tags: ["document.pulled-renames"], skip: process.platform === "win32" }, async t => {
+  const old = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n", next = old + "six\n";
+  const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.stop();
+  await a.remove("Plan.md");
+  await a.write("Moved.md", next);
+  await a.now();
+  assert.equal(await killed(b, "renamed"), "SIGKILL");
+  assert.equal(await b.read("Moved.md"), old);
+  const again = await s.open("B", { async carriedMoves() { return assert.fail("move already landed"); } });
+  assert.equal((await again.now()).phase, "settled");
+  assert.equal(await again.read("Plan.md"), null);
+  assert.equal(await again.read("Moved.md"), next);
+  assert.equal(await s.there("Moved.md"), next.trimEnd());
+  assert.equal(await again.git("status", "--porcelain"), "");
 });
 
 for (const boundary of ["planned", "displaced", "installed", "indexed"]) {

@@ -123,7 +123,7 @@ const says = {
   cut: { zh: "这项任务的结尾缺失，说明可能不完整。", en: "The end of this task is missing, so its description may be incomplete." },
   marks: { zh: "这项任务前后的标记有损坏，请核对它的说明。", en: "The marks around this task are damaged. Check its description." },
   words: { zh: "这些文字写在任务的说明之外，没有放进任务。", en: "These words stood in the task outside its description and aren't part of the task." },
-  comments: { zh: "有人直接改过这里的评论副本。评论另行导入，改动过的文字附在这里。", en: "Somebody typed into this copy of the comments. Comments are taken over on their own; the changed text stands here." },
+  comments: { zh: "有人直接改过这里的评论副本。评论另行导入，修改过的文字附在这里。", en: "Somebody edited this copy of the comments directly. Comments are imported separately; the modified text is included below." },
   shown: { zh: "笔记里写的是另一个标题。", en: "The note shows another title." },
   box: { zh: "复选框与记录的状态不同，已按复选框处理。原状态附在这里。", en: "The checkbox and the recorded status differed. The checkbox counts; the recorded status stands here." },
   place: { zh: "复选框、分组和记录的状态互不相同，已按记录处理。", en: "Checkbox, section and recorded status differ. The recorded status counts." },
@@ -132,7 +132,7 @@ const says = {
 
 export const readTaskPage = uninterrupted(pageSteps);
 export function *pageSteps(path: string, text: string, edition: Edition, all: readonly Line[] = linesOf(text)): Generator<void, TaskPage> {
-  const versions = versionsOf(all), tasks: OldTask[] = [], remarks: Damaged[] = [], used = new Set<number>();
+  const versions = versionsOf(text, all), tasks: OldTask[] = [], remarks: Damaged[] = [], used = new Set<number>();
   let first = Infinity, last = -1;
   const seen = new Set<string>();
   for (const lines of versions) {

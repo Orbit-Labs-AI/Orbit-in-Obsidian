@@ -50,7 +50,7 @@ import { Language } from "@codemirror/language";
 import type { ChangeSet, Extension } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { Shape } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say, type FieldWords } from "./words.ts";
+import { standalone, type FieldLocale, FIELD_WORDS, say, type FieldWords } from "./words.ts";
 
 export interface Owner {
   readonly app: App;
@@ -59,6 +59,7 @@ export interface Owner {
   readonly orbitField: true;
   readonly shape: Shape;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly signal?: AbortSignal;
   editor: Editor | undefined;
   editMode: ObsidianEditor | undefined;
@@ -327,33 +328,29 @@ function makeProbeContainer(app: InternalApp): HTMLElement {
 
 const found = new WeakMap<App, Found>();
 
-export function look(app: App): Found {
+export function look(app: App, language = standalone): Found {
   const known = found.get(app);
   if (known) return known;
   const internal = app as InternalApp;
   const win = hostDocument(internal)?.defaultView ?? null;
-  const lang = detectLanguage(win);
-  const plainReason = say(FIELD_WORDS.missingPlain, lang);
   const Base = editorClass(internal);
-  let result: Found = { Base: null, gone: [{ name: String(Base), without: plainReason }] };
+  let result: Found = { Base: null, gone: [{ name: String(Base), get without() { return say(FIELD_WORDS.missingPlain, language.peek()); } }] };
   if (typeof Base !== "string") {
     try {
-      result = { Base, gone: parts(internal, Base, win, lang) };
+      result = { Base, gone: parts(internal, Base, win, language) };
     } catch (error) {
-      giveUp(app, error);
-      return look(app);
+      giveUp(app, error, language);
+      return look(app, language);
     }
   }
   found.set(app, result);
   return result;
 }
 
-export function giveUp(app: App, error: unknown): void {
-  const win = hostDocument(app as InternalApp)?.defaultView ?? null;
-  const plainReason = say(FIELD_WORDS.missingPlain, detectLanguage(win));
+export function giveUp(app: App, error: unknown, language = standalone): void {
   found.set(app, {
     Base: null,
-    gone: [{ name: error instanceof Error ? error.message : String(error), without: plainReason }],
+    gone: [{ name: error instanceof Error ? error.message : String(error), get without() { return say(FIELD_WORDS.missingPlain, language.peek()); } }],
   });
 }
 
@@ -396,7 +393,7 @@ function parts(
   app: InternalApp,
   Base: ObsidianEditorClass,
   win: Window | null,
-  lang: "zh" | "en",
+  language: FieldLocale,
 ): readonly MissingInternal[] {
   const nothing = (): void => {};
   const owner = {
@@ -412,7 +409,7 @@ function parts(
   try {
     return PARTS
       .filter(part => !part.there(app, probe, win))
-      .map(({ name, without }) => ({ name, without: say(without, lang) }));
+      .map(({ name, without }) => ({ name, get without() { return say(without, language.peek()); } }));
   } finally {
     try {
       probe.destroy();

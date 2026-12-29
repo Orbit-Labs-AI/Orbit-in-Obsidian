@@ -1,0 +1,56 @@
+# Ask an agent from a note
+
+English | [简体中文](ask-agent.zh-CN.md)
+
+You can ask your built-in **AlphainO** agent directly from a note paragraph or from a comment or reply box. Your agent writes an answer where you asked and changes nothing else.
+
+## Ask where you write
+
+Typing or pasting a name alone starts nothing. Orbit sends a request only when you pick **AlphainO** from the `@` list and press the button or shortcut yourself.
+
+- In a note (Live Preview prose), type `@` and pick **AlphainO**. **Ask** appears beside the name, and a box below the paragraph displays the model and account that will run. Press **Ask** or Mod+Enter (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux) to send the paragraph as it stands. If the current terms are not on screen, the first press draws them without sending; press again to send.
+- In a comment or reply box, pick **AlphainO** from the `@` list and check the line above the button. Press **Comment**, **Reply**, or **Reply and reopen** to post your words and start the request together.
+
+On a computer, press `F6` or run **Focus note panel** from the command palette to move between the note and the open box below a paragraph; `Escape` returns to the cursor while the note stays open. On a phone or tablet, tap **Ask**, **Comment**, **Reply**, and panel buttons directly. Waiting names in a note live in the current window only; after a restart, an unasked name becomes plain text.
+
+## Say exactly what you mean
+
+Type `@` in a note or comment box to choose your agents or a note in the vault. Choosing a note opens its headings (**Heading {level}** in the list) so you can point at a specific section without editing that note. Space closes the list without picking. When two agents share a name, Orbit adds the device name to tell them apart.
+
+To pick the model or thinking level for one request alone, use the line below the waiting name or above the send button. Select **Model** directly, or open **Thinking level and destination** to choose **Thinking level**. Choosing **its own setting** falls back to your default.
+
+## See beforehand what it reads and what it costs
+
+Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, and payer account before anything leaves your device. Unfold **Thinking level and destination** to see the thinking level and destination. Press **Don’t ask it, keep only the name** to keep the mention as plain text without sending a request.
+
+Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. Private sources are included only when the answer stays in a private place.
+
+## Follow it, correct it, stop it
+
+After you send, the request line shows AlphainO beside **Working**, **Writing the answer**, **Answered**, **Stopped**, or **Not finished** along with any reason. While it runs, the answer grows live below the comment or paragraph. Only one request runs at a time on this device; a second one is refused instead of queued.
+
+- Press **Stop** while the line says **Working** to end the run before writing starts. Once **Writing the answer** begins, **Stop** disappears.
+- In a note, press **Hide** on a finished request to tuck it away on this device. A notice offers **Undo**, and any kept answer stays on this device. Hiding an active request lasts only until it finishes without placing an answer.
+- If newer replies arrive in a thread after Orbit checked the terms, the answer line tells you how many were left out (for example, **1 newer reply wasn’t read**).
+
+If Obsidian closes while a request is running, it does not restart automatically. Any preview saved before closing stays available as **What was written so far** so you can read, copy, place, or discard it.
+
+## Put the answer into a note, or take it back
+
+A finished reply in a comment thread posts inside that thread. A finished answer in a note inserts once below the passage (or below the whole list item, callout, or table) when the passage still matches and the destination is safe.
+
+When Orbit holds an answer back (**Waits for your decision**) because the passage changed, the place is uncertain, a source disappeared, the run stopped early, or it drew on private material, the kept answer stays below the question with its reason.
+
+- Choose the placement button that matches the location: **Insert below the paragraph**, **Add at the end of the note**, **Post reply**, **Post as a comment**, or **Replace the passage**. If the original passage changed before a replacement, the first press reads **Compare and replace** and displays **This will be removed** and **This will stand there instead** sign by sign before **Replace what stands there now** writes anything. Stopped runs label these buttons as partial answers.
+- Press **Copy the answer** to copy the original text (even when Orbit shows a closing line added for an unfinished code fence, formula, or comment), or press **Throw it away** to drop the kept answer from this device.
+- If a write or undo is interrupted and Orbit cannot verify what stands in the note, press **Check the note**, read the text shown, and pick **It is there** or **It isn’t there**. Orbit checks only the original receipt when the file changes or a pane opens or closes; matching text alone does not confirm a write.
+
+To remove an unchanged answer that Orbit placed, press **Undo the answer** beside the reply or request line. When later edits prevent isolating that answer safely, the reason replaces the button.
+
+## When it broke off
+
+Nothing is resent or paid twice automatically.
+
+- When a request in a note ends as **Not finished** without a kept or unclear answer and the name still stands in the paragraph, press **Ask again** beside the request line to send a fresh request.
+- When a comment posts but its agent request is refused or interrupted, a line below the comment reads **Your comment is posted. {agents}: not asked yet.** with the reason. Press **Ask now** to send it after reviewing the terms, or **Discard** to clear the pending request. A request tied to a deleted comment or thread stays hidden until that comment or thread is restored.
+- When a run stops or breaks off after producing words, **What was written so far** keeps the last preview saved on this device until you copy, place, or throw it away.

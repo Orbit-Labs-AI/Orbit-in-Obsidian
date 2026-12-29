@@ -112,6 +112,7 @@ class FakeEl {
     }
     return false;
   }
+  contains(node: FakeEl | null): boolean { for (let at = node; at; at = at.parentNode) if (at === this) return true; return false; }
   closest(sel: string): FakeEl | null { let cur: FakeEl | null = this; while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentNode; } return null; }
   querySelector(sel: string): FakeEl | null { return this.querySelectorAll(sel)[0] ?? null; }
   querySelectorAll(sel: string): FakeEl[] {
@@ -342,7 +343,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
           offref: (ref: any) => { const list = wsHandlers.get(ref.ev); if (list) list.splice(list.indexOf(ref.fn), 1); },
           onLayoutReady: (fn: () => void) => { layoutReadyCb = fn; },
           trigger() {},
-          iterateAllLeaves() {},
+          iterateAllLeaves: (each: (leaf: object) => void) => { each({ view: { containerEl: doc.body } }); },
         },
       };
 
@@ -350,7 +351,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       mermaidLoadCalls = 0;
       const runtime = createObsidianDiagramAdapter({
         app: app as App,
-        getLanguage: () => lang,
+        language: () => lang,
         onDiagnostic: e => diagnostics.push(e),
         globalObject: globalObj,
         cssText: ".pele {}",
@@ -405,8 +406,15 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
         { target: nearEl, isIntersecting: true, boundingClientRect: { top: 100, bottom: 200 } },
       ]);
       assert.deepEqual(mountOrder, ["flowchart LR\nNEAR-->1", "BOOM", "flowchart LR\nFAR-->1"]);
-      assert.equal(badEl.querySelector(".pele-error")?.textContent, "Pele mount failure");
+      assert.equal(badEl.querySelector(".pele-error")?.querySelector(".orbit-diagrams-reason")?.textContent, "Pele mount failure");
+      assert.ok(badEl.querySelector(".orbit-diagrams-wrong")?.outerHTML.includes("无法绘制示意图。"), "what went wrong is said in the language of the person");
       assert.ok(diagnostics.some(d => d.event === "diagrams.mount-error"));
+
+      const printDoc = new FakeDoc();
+      printDoc.defaultView = win;
+      const printed = printDoc.body.createDiv({ cls: "workspace-leaf-content" }).createDiv({ cls: "markdown-preview-view" }).createDiv({ cls: "mermaid" });
+      wrappedPele.mount(printed, "flowchart LR\nPRINT-->1", {});
+      assert.equal(mountOrder.at(-1), "flowchart LR\nPRINT-->1", "nobody scrolls in the window of a print, so a picture there never waits to be seen");
 
       const copyBtn = nearEl.querySelector('[data-action="copy"]');
       const fullBtn = nearEl.querySelector('[data-action="full"]');
@@ -429,11 +437,22 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       assert.equal(openedModals.length, 0, "must not open Obsidian Modal");
       assert.equal(fullViewOpened.length, 1);
       assert.equal(fullViewOpened[0].getAttribute("viewBox"), "-40 -20 300 200");
+      const picture = nearEl.querySelector("svg")!, press = (to: { x: number; y: number }, more: object = {}) => {
+        nearEl.dispatch("pointerdown", { clientX: 10, clientY: 10 });
+        nearEl.dispatch("click", { target: picture, clientX: to.x, clientY: to.y, button: 0, defaultPrevented: false, ...more });
+      };
+      press({ x: 11, y: 10 });
+      assert.equal(fullViewOpened.length, 2, "a press on the picture itself shows it large");
+      press({ x: 60, y: 10 });
+      press({ x: 10, y: 10 }, { defaultPrevented: true });
+      press({ x: 10, y: 10 }, { target: nearEl });
+      assert.equal(fullViewOpened.length, 2, "dragging, a link and the ground beside the picture do not");
       const exportedPng = await runtime.host.exportSvgPng?.(fullViewOpened[0]);
       assert.ok(exportedPng && exportedPng.length > 4);
       assert.deepEqual([...exportedPng.slice(0, 4)], [137, 80, 78, 71]);
 
       runtime.host.applySettings({ orbitTheme: true, fitWidth: true, fullSizeButton: false });
+      assert.ok(updatedSources.splice(0).length > 0, "without the large view the pictures are drawn again, with the zoom of Obsidian");
       assert.equal(nearEl.querySelector('[data-action="full"]'), null);
       assert.ok(nearEl.querySelector('[data-action="copy"]'));
 
@@ -443,7 +462,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       runtime.host.mountHeatmap(hmEl, "columns [C1, C2, C3, C4, C5, C6, C7, C8]\nrow Team Alpha [1, 2, 3, 4, 5, 6, 7, 8]", hmCtrl.signal);
       const firstHmNode = hmEl.querySelector("svg");
       const firstHmSvg = firstHmNode?.textContent ?? "";
-      assert.ok(firstHmSvg.includes("orbit-heatmap-chart"));
+      assert.ok(firstHmSvg.includes("orbit-diagrams-heat"));
       roInstances[roInstances.length - 1]!.cb([{ contentRect: { width: 415 } }]);
       assert.equal(hmEl.querySelector("svg"), firstHmNode);
       hmEl.clientWidth = 700;
@@ -554,7 +573,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
             offref: (ref: any) => { const list = wsHandlers.get(ref.ev); if (list) list.splice(list.indexOf(ref.fn), 1); },
             onLayoutReady() {},
             trigger() {},
-            iterateAllLeaves() {},
+            iterateAllLeaves: (each: (leaf: object) => void) => { each({ view: { containerEl: doc.body } }); },
           },
         };
         let peleAlive = 0;
@@ -576,7 +595,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
           render() { return { svg: "<svg></svg>", width: 100, height: 100 }; },
         };
         const globalObj: Record<string, unknown> = { pele: basePele };
-        const runtime = createObsidianDiagramAdapter({ app: app as App, getLanguage: () => "en", globalObject: globalObj });
+        const runtime = createObsidianDiagramAdapter({ app: app as App, language: () => "en", globalObject: globalObj });
         runtime.start();
         const wrappedPele = globalObj["pele"] as PeleEngine;
 

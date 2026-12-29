@@ -37,7 +37,7 @@ function parseAllowedUrl(raw: string): URL {
     throw new Refusal("invalid", { en: "Invalid web address.", zh: "无效的网址。" });
   }
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
-    throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 http 和 https 地址。" });
+    throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 HTTP 和 HTTPS 地址。" });
   }
   return url;
 }
@@ -72,7 +72,7 @@ const endlessRefusal = () => new Refusal("too-long", {
 export const elsewhereRefusal = () => new Refusal("failed", {
   en: "This address leads to another address. Orbit sends this request only to the address that was named.",
   zh: "此网址会跳转到另一个网址。Orbit 只把此请求发给指定的网址。",
-});
+}, { redirect: true });
 
 export const unsent = <E extends Error>(error: E): E & { readonly sent: false } => Object.assign(error, { sent: false as const });
 

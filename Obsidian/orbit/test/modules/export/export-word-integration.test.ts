@@ -214,14 +214,14 @@ describe("exporting to Word, on a computer and on a phone", () => {
     } finally { world.dispose(); }
 
     const other = await createMockPdfWorld({ files: { "A.md": "$\\badmacro{x}$\n\n```mermaid\nbroken\n```" }, language: "en", saveDialog: async () => "/out/a.docx" });
-    Object.assign(other.exports.wordAdapter, { renderMermaid: async () => null });
+    Object.assign(other.exports.wordAdapter, { drawDiagram: async () => null });
     try {
       const { session } = await other.open(["A.md"], { format: "docx" });
       await looked(session);
       await session.save();
       assert.equal(other.messages.length, 2);
       assert.match(other.messages[1]!, /badmacro/);
-      assert.match(other.messages[1]!, /Mermaid diagrams could not be rendered/);
+      assert.match(other.messages[1]!, /Diagrams that could not be rendered were kept as source code/);
     } finally { other.dispose(); }
   });
 
@@ -262,7 +262,25 @@ describe("exporting to Word, on a computer and on a phone", () => {
     try { assert.equal((await world.open(["A.md"])).session.vaultLinks.value, 2); } finally { world.dispose(); }
   });
 
-  it("keeps Word library lazily loaded and reads PNG/SVG dimensions cleanly", async () => {
+  it("looks at a document without drawing, and gives each diagram as the file will hold it", { tags: ["export.word"] }, async () => {
+    const asked: string[] = [], { adapter } = createMockWordAdapter();
+    const world = await createMockPdfWorld({ files: { "A.md": "```mermaid\nflowchart LR\n```\n\n```heatmap\ncolumns [a]\n```\n\n```mermaid\nbroken\n```" }, language: "zh" });
+    const word = { ...adapter, drawDiagram: async (language: string, source: string) => {
+      asked.push(language);
+      return source === "broken" ? null : { png: tinyPng(), title: language === "heatmap" ? "一周" : "", width: 4, height: 3 };
+    } };
+    try {
+      const look = await inspectNotesForWord([world.note("A.md")], world.adapter, word, "A", { isLook: true });
+      assert.deepEqual([asked, look.omissions], [[], []]);
+      const drawn = await Promise.all([...look.later.values()].map(draw => draw()));
+      const { doc, omissions } = await inspectNotesForWord([world.note("A.md")], world.adapter, word, "A");
+      assert.deepEqual(drawn, doc.blocks);
+      assert.deepEqual(doc.blocks.map(one => one.is === "picture" ? one.says : one.is), ["示意图", "一周", "code"]);
+      assert.deepEqual(omissions.map(({ kind, count }) => [kind, count]), [["diagram-fallback", 1]]);
+    } finally { world.dispose(); }
+  });
+
+  it("keeps Word library lazily loaded and reads PNG, SVG and WebP dimensions cleanly", async () => {
     const dir = resolve(import.meta.dirname, "../../../src/modules/export");
     for (const file of ["note.ts", "run.ts", "prepare-word.ts", "image-size.ts", "module.ts", "index.ts", "dialog.ts", "session.ts"]) {
       const src = readFileSync(resolve(dir, file), "utf8");
@@ -273,12 +291,21 @@ describe("exporting to Word, on a computer and on a phone", () => {
     assert.deepEqual(readImageDimensions("png", tinyPng()), { width: 4, height: 3 });
     const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"></svg>');
     assert.deepEqual(readImageDimensions("svg", svg), { width: 320, height: 180 });
+    const webp = (form: string, at: number, numbers: readonly number[]) => {
+      const bytes = new Uint8Array(30);
+      bytes.set(new TextEncoder().encode("RIFF    WEBP" + form));
+      bytes.set(numbers, at);
+      return readImageDimensions("webp", bytes);
+    };
+    assert.deepEqual(webp("VP8X", 24, [0x3f, 0x06, 0, 0x83, 0x03, 0]), { width: 1600, height: 900 });
+    assert.deepEqual(webp("VP8L", 21, [0x3f, 0xc6, 0xe0, 0x00]), { width: 1600, height: 900 });
+    assert.deepEqual(webp("VP8 ", 26, [0x40, 0x06, 0x84, 0x03]), { width: 1600, height: 900 });
 
     const world = await createMockPdfWorld({ files: { "A.md": "# Title\n\nHello" } });
     const word = createMockWordAdapter();
     try {
       const inspected = await inspectNotesForWord([world.note("A.md")], world.adapter, word.adapter, "A");
-      assert.equal(inspected.stats.notes, 1);
+      assert.deepEqual(inspected.doc.blocks.map(({ is }) => is), ["heading", "paragraph"]);
       assert.equal(inspected.omissions.length, 0);
     } finally {
       world.dispose();
@@ -292,7 +319,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       try {
         await runExportOperation(
           { files: ["Harbour.md"], format: "docx", destination: "/exports/Harbour.docx" },
-          { adapter: { ...world.adapter, getLanguage: () => lang }, wordAdapter: world.word.adapter, pdf: world.module },
+          { language: lang === "zh" ? "zh" : "en", adapter: world.adapter, wordAdapter: world.word.adapter, pdf: world.module },
         );
         const bytes = world.word.written.get("/exports/Harbour.docx");
         assert.ok(bytes, lang);

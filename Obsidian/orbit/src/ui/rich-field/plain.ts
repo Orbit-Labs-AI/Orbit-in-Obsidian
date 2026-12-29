@@ -10,7 +10,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StreamParser } from "@codemirror/language";
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
-import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { attachFieldScope } from "./commands.ts";
 import {
@@ -397,7 +397,7 @@ export function plainCore(
         query: found.query,
         note: options.note(),
         where: options.shape,
-        sends: options.sends,
+        sends: options.sends, ...options.asksAgents && { asksAgents: true },
         inside: [],
         signal: abort.signal,
       };
@@ -477,7 +477,7 @@ export function plainCore(
         EditorView.lineWrapping,
         StreamLanguage.define(markdownParser(line)),
         look,
-        placeholder(options.hint),
+        options.hint,
         EditorView.contentAttributes.of({
           spellcheck: "true",
           autocorrect: "on",
@@ -547,6 +547,7 @@ export function plainCore(
   });
 
   const scope = attachFieldScope(app, parent, view, {
+    language: options.language,
     shape: options.shape,
     allowCommands: false,
     restoreFocus: () => {

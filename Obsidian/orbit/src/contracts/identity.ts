@@ -178,7 +178,7 @@ export const getIdentity = operation({
   does: "read",
   agent: "may",
   name: { zh: "我在这里是谁", en: "Who I am here" },
-  what: { zh: "这台设备、使用它的人、本机 Agent，以及有没有设备在等回答。", en: "This device, who uses it, local agents, and whether a device waits for an answer." },
+  what: { zh: "这台设备、使用它的人、这台设备上的 Agent，以及有没有设备在等回答。", en: "This device, who uses it, agents on this device, and whether any device is waiting for a reply." },
   input: shape({}),
   output: here,
   replaces: ["team/orbit-identity/operation/identity.get"],
@@ -481,6 +481,16 @@ export const overview = settingsPart({
   icon: "user-round",
 });
 
+export const workspacePart = settingsPart({
+  id: "identity.workspace",
+  feature: "identity.overview",
+  name: { zh: "工作空间", en: "Workspace" },
+  icon: "user-round",
+  at: "general/basics",
+  order: 30,
+  tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
+});
+
 export const statusItem = give(statusItems, {
   id: "identity.status",
   feature: "identity.status",
@@ -523,6 +533,7 @@ export const identityModule = contract({
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
+    workspacePart,
   ],
 });
 
