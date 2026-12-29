@@ -178,8 +178,9 @@ export class Store {
   privateEvent(act?: Act): boolean { return !!act && (this.privateAct(act.act) || act.do.some(c => this.privateRecord(c.id))); }
   privateRecord(id: string): boolean { return this.#privateIds.has(id) || this.#pendingIds.has(id); }
   privatePlace(id: string): boolean {
-    if (this.#privateIds.has(id)) for (const table of this.#tables.values()) if (table.get(id)?.$.private) return true;
-    return false;
+    if (!this.#privateIds.has(id)) return false;
+    for (const table of this.#tables.values()) if (table.fate(id) === "deleted") return false;
+    return true;
   }
   visible(by: Act["by"], id: string): boolean { return by.person === this.person || !this.privateRecord(id); }
   #began = false;

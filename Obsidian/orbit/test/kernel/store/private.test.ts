@@ -96,6 +96,28 @@ const secret = { title: "Unsent diagnosis", secret: true };
 const common = { title: "Public meeting", secret: false };
 const contents = (disk: Disk, prefix = "") => [...disk.data].filter(([path]) => path.startsWith(prefix)).map(([, body]) => body).join("");
 
+test("a private destination survives a cold restart until the loaded row shows deletion", { tags: ["ops.check-access"] }, async t => {
+  const first = await start();
+  const live = (await first.me.call(write, secret)).out;
+  const gone = (await first.me.call(write, { ...secret, title: "Removed" })).out;
+  await first.me.call(retire, { id: gone }, { expect: first.me.get(notes, gone)!.$.revision, press: first.orbit.press() });
+  await first.orbit.close();
+  const pick = random(++seed);
+  const second = await Orbit.open({
+    disk: first.disk, local: first.local, clock: new Time(), hash: async s => hash(s),
+    random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""),
+  }, [], { person: "ann", workspace: { kind: "solo", name: "" } });
+  t.after(() => second.close());
+  await second.caughtUp();
+  assert.equal(second.store.has(notes), false);
+  assert.equal(second.store.privatePlace(live), true);
+  assert.equal(second.store.privatePlace(gone), true);
+  assert.equal(second.store.privatePlace("note:unknown"), false);
+  await second.store.load(notes);
+  assert.equal(second.store.privatePlace(live), true);
+  assert.equal(second.store.privatePlace(gone), false);
+});
+
 test("a shared answer omits private records before reading, including deleted rows, receipts, context and children", { tags: ["ops.check-access"] }, async t => {
   const inspect = operation({ id: "agent.inspect", name, what: name, feature, does: "read", agent: "may", input: shape({ id: key("note") }), output: text(500) });
   const share = operation({ id: "agent.share", name, what: name, feature, does: "reach", agent: "may", input: shape({}), output: text(500), says: () => "Share" });
