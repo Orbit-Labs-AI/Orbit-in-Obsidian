@@ -35,9 +35,10 @@ export interface ThreadDrawer {
   clear(): void;
 }
 
-/** Only what changes how one writes here. How many comments there are, one sees. */
-function standingLine(resolved: boolean, isPrivate: boolean, keeping: typeof words | typeof onDevice): Child {
-  return resolved ? sentence(isPrivate ? keeping.isResolvedPrivate : words.isResolved, {}, "side") : isPrivate && sentence(keeping.privateHere, {}, "side");
+/** What changes how one writes here, or else that it is about the whole note. How many comments there are, one sees. */
+function standingLine(resolved: boolean, isPrivate: boolean, whole: boolean, keeping: typeof words | typeof onDevice): Child {
+  const says = resolved ? isPrivate ? keeping.isResolvedPrivate : words.isResolved : isPrivate ? keeping.privateHere : whole ? words.wholeNote : null;
+  return says && sentence(says, {}, "side");
 }
 
 export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
@@ -168,7 +169,6 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const footer: Child = endActions.length > 0 && h(ActionRow, { key: "about", label: words.doable }, endActions);
 
     return [
-      writable && standingLine(resolved, Boolean(row.$.private), stay.workspace.kind === "team" ? onDevice : words),
       deleter && h(KeptAfterDelete, {
         key: "deleted-before-reply",
         who: deleter.words,
@@ -203,6 +203,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
           restoreComment: commentRow => removal.restore("comment", commentRow),
         }),
         place: thread,
+        says: standingLine(writable && resolved, writable && Boolean(row.$.private), !pointed.length && row.on.startsWith("file:"), stay.workspace.kind === "team" ? onDevice : words),
         ...(back ? { aside: back } : {}),
         ...(at ? { at } : {}),
         ...(footer ? { footer } : {}),
