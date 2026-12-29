@@ -22,6 +22,10 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Testing AlphainO against real provider APIs, improving billing and key error messages, and verifying the private-prompt privacy fix (`dcbbe5a208`) before any new preview package ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
 
+### Fixed
+
+- A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
+
 ## [0.1.0-dev.24] — in preparation
 
 Development preview line. No final release tag has been published yet. Changes listed under Added and Changed reflect what is already in the fifth preview package or on `next` as of 2026-12-29; features still on branches appear under [Unreleased](#unreleased).
