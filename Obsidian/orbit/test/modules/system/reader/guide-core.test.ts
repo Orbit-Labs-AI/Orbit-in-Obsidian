@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { gunzipSync } from "node:zlib";
+import type { PagesBook } from "../../../../scripts/docs/types.ts";
+import { packBytes } from "../../../../scripts/pack-text.ts";
+import { guideUnpackCounts, loadGuideBody, loadGuideMeta, packedGuideOwners, setGuidePackForTest } from "../../../../src/ui/guide-pack.ts";
 import { packGuide } from "../../../../scripts/guide-pack.ts";
 import {
   adaptGuideMarkdown,
   audienceWhen,
   guideAccess,
+  guideOwners,
   headingAnchor,
   parseGuideLink,
   searchGuide,
@@ -18,20 +21,21 @@ import {
 
 const repoRoot = resolve(import.meta.dirname, "../../../../../..");
 
-function decodePacked(base64: string): unknown {
-  return JSON.parse(gunzipSync(Buffer.from(base64, "base64")).toString("utf8"));
+async function loadRepoGuide(packed = packGuide(repoRoot)) {
+  setGuidePackForTest(packed);
+  try {
+    const owners = packedGuideOwners();
+    assert.ok(owners && owners === packedGuideOwners(), "synchronous owner lookup reuses one decoded table");
+    assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 });
+    const [meta, body] = await Promise.all([loadGuideMeta(), loadGuideBody()]);
+    return { meta, body, owners };
+  } finally {
+    setGuidePackForTest(undefined);
+  }
 }
 
-function loadRepoGuide(): { meta: GuideMeta; body: GuideBody } {
-  const packed = packGuide(repoRoot);
-  return {
-    meta: decodePacked(packed.meta) as GuideMeta,
-    body: decodePacked(packed.body) as GuideBody,
-  };
-}
-
-function syntheticWithTeamPage(): { meta: GuideMeta; body: GuideBody } {
-  const { meta, body } = loadRepoGuide();
+async function syntheticWithTeamPage(): Promise<{ meta: GuideMeta; body: GuideBody }> {
+  const { meta, body } = await loadRepoGuide();
   const teamBodyEn = "# Share tasks\n\nEnglish | [简体中文](share-tasks.zh-CN.md)\n\nAssign work to a teammate or ask a colleague for acceptance.\n\n## Give a task to somebody, or give it back\n\nPick a team member and hand off the task.\n\n## Hand in, accept, send back\n\nA colleague accepts the work.\n";
   const teamBodyZh = "# 和别人分担任务\n\n[English](share-tasks.md) | 简体中文\n\n把任务交给同事，或请团队成员验收。\n\n## 把任务交给别人，或者退回\n\n选择一位成员并移交任务。\n\n## 提交、验收、退回\n\n由同事验收完成。\n";
   const leadBodyEn = "# Set up a team space\n\nEnglish | [简体中文](lead-start.zh-CN.md)\n\nInvite maintainers and configure team governance.\n\n## Let people in\n\nConfirm team devices.\n";
@@ -64,31 +68,61 @@ function syntheticWithTeamPage(): { meta: GuideMeta; body: GuideBody } {
   };
 }
 
-test("system.guide-reader: packGuide packs only existing pages, their drawings, and strips author notes", {
+for (const usage of [true, false]) {
+  test(`system.guide-reader: compact guide preserves every bilingual page, drawing and owner (usage: ${usage})`, {
+    tags: ["system.guide-reader"],
+  }, async () => {
+    const packed = packGuide(repoRoot, { usage });
+    assert.equal(packed.v, 1);
+    const { meta, body, owners } = await loadRepoGuide(packed);
+    const dir = resolve(repoRoot, "docs/guide");
+    const read = (name: string) => readFileSync(resolve(dir, name), "utf8").replaceAll("\r\n", "\n");
+    const book = JSON.parse(read("pages.json")) as PagesBook;
+    const written = book.pages.map(page => page.id).filter(id => existsSync(resolve(dir, id + ".md")));
+    assert.ok(written.length >= 6 && written.length < book.pages.length);
+    const expected: GuideMeta = {
+      groups: book.groups,
+      top: book.top,
+      pages: book.pages.map(({ id, group, en, zh, question, adds, sections }) => ({
+        id, group, en, zh, question, ...(adds?.length ? { adds } : {}),
+        sections: sections.filter(section => usage || !(section.from.includes("telemetry") || section.owns.some(key => key.startsWith("telemetry."))))
+          .map(({ id, en, zh, for: audience, from, owns }) => ({ id, en, zh, for: audience, from, owns })),
+      })),
+      plain: [...new Set(book.plain.flatMap(group => group.features))],
+      written,
+    };
+    assert.deepEqual(meta, expected);
+    assert.deepEqual(Object.keys(body.pages), written);
+    for (const id of written) {
+      assert.deepEqual(body.pages[id], { en: read(id + ".md"), zh: read(id + ".zh-CN.md") }, id);
+    }
+    const drawings = readdirSync(dir).filter(name => name.endsWith(".svg"));
+    assert.ok(drawings.includes("task-states.svg") && drawings.includes("task-states.zh-CN.svg"));
+    assert.deepEqual(Object.keys(body.drawings).sort(), drawings.sort());
+    for (const name of drawings) assert.ok(body.drawings[name] === read(name), name);
+    const expectedOwners = guideOwners(expected);
+    assert.deepEqual(owners, expectedOwners);
+    assert.deepEqual(Object.keys(owners), Object.keys(expectedOwners));
+    assert.ok(JSON.stringify(packed.owners).length < JSON.stringify(owners).length, "owners share repeated entries");
+    assert.ok(packed.meta === packBytes(JSON.stringify(meta)), "metadata uses the shared byte codec");
+    assert.ok(packed.body === packBytes(JSON.stringify(body)), "body uses the shared byte codec");
+  });
+}
+
+test("system.guide-reader: missing guide round-trips empty metadata, body and synchronous owners", {
   tags: ["system.guide-reader"],
-}, () => {
-  const packed = packGuide(repoRoot);
-  assert.equal(packed.v, 1);
-  const meta = decodePacked(packed.meta) as GuideMeta;
-  const body = decodePacked(packed.body) as GuideBody;
-  const rawBook = JSON.parse(readFileSync(resolve(repoRoot, "docs/guide/pages.json"), "utf8")) as { pages: { id: string }[] };
-  assert.equal(meta.pages.length, rawBook.pages.length);
-  assert.ok(meta.written.length >= 6);
-  for (const id of meta.written) {
-    assert.ok(body.pages[id]?.en && body.pages[id]?.zh, `written page ${id} must carry both languages`);
-  }
-  const unwritten = rawBook.pages.map(p => p.id).find(id => !meta.written.includes(id));
-  assert.ok(unwritten, "at least one unwritten page exists for packing proof");
-  assert.equal(body.pages[unwritten!], undefined, "unwritten pages are not packed");
-  assert.ok(body.drawings["task-states.svg"]?.includes("<svg"), "English drawing packed");
-  assert.ok(body.drawings["task-states.zh-CN.svg"]?.includes("<svg"), "Chinese drawing packed");
-  assert.equal("says" in (meta.pages[0]!.sections[0] as unknown as Record<string, unknown>), false, "author-only fields stripped");
+}, async () => {
+  const packed = packGuide(import.meta.dirname);
+  const { meta, body, owners } = await loadRepoGuide(packed);
+  assert.deepEqual(meta, { groups: [], top: { everybody: [], team: [], maintainer: [] }, pages: [], plain: [], written: [] });
+  assert.deepEqual(body, { pages: {}, drawings: {} });
+  assert.deepEqual(owners, guideOwners(meta));
 });
 
 test("system.guide-reader: a team page and a team word cannot be reached by somebody alone in any of the six ways (with planted fault)", {
   tags: ["system.guide-reader"],
-}, () => {
-  const { meta, body } = syntheticWithTeamPage();
+}, async () => {
+  const { meta, body } = await syntheticWithTeamPage();
   const solo: GuideWhenEnv = { workspace: "solo" };
   const member: GuideWhenEnv = { workspace: "team" };
   const maintainer: GuideWhenEnv = { workspace: "team", role: "maintainer" };
@@ -169,8 +203,8 @@ test("system.guide-reader: a team page and a team word cannot be reached by some
 
 test("system.guide-reader: every existing page opens and all its links lead somewhere in both languages (with planted fault)", {
   tags: ["system.guide-reader"],
-}, () => {
-  const { meta, body } = loadRepoGuide();
+}, async () => {
+  const { meta, body } = await loadRepoGuide();
   const access = guideAccess(meta, { workspace: "team", role: "maintainer" });
   const linkRe = /!?\[[^\]]*\]\(([^)\s]+)\)/g;
 
@@ -215,8 +249,8 @@ test("system.guide-reader: every existing page opens and all its links lead some
 
 test("system.guide-reader: How this works is missing where the feature is plain or its page is not written (with planted fault)", {
   tags: ["system.guide-reader"],
-}, () => {
-  const { meta } = loadRepoGuide();
+}, async () => {
+  const { meta } = await loadRepoGuide();
   const solo = guideAccess(meta, { workspace: "solo" });
 
   // Written, non-plain features resolve to their owning page and section
@@ -249,8 +283,8 @@ test("system.guide-reader: How this works is missing where the feature is plain 
 
 test("system.guide-reader: search finds pages by title, question, heading and body text in both languages", {
   tags: ["system.guide-reader"],
-}, () => {
-  const { meta, body } = loadRepoGuide();
+}, async () => {
+  const { meta, body } = await loadRepoGuide();
   const env: GuideWhenEnv = { workspace: "solo" };
 
   assert.ok(searchGuide(meta, body, env, "Keep track of tasks").some(h => h.page.id === "tasks"), "English title");
