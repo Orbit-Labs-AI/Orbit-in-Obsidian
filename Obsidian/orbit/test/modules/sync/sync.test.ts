@@ -48,7 +48,7 @@ async function open(t: TestContext, { phone = false, carrier = null as Surroundi
   const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard"].includes(of.id)), "me");
   device.setup = () => ({
     person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
-    services: [offer(surroundings, { language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
+    services: [offer(surroundings, { form: phone ? "phone" : "computer", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
   });
   const orbit = await device.open();
   t.after(() => device.close());

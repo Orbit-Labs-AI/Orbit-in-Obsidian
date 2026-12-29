@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { simpleGuard } from "./simple-guard.ts";
 import { shared, type Side } from "./two.ts";
 
-const tags = ["sync.exact-commit"];
 const guard = {
   ...simpleGuard,
   async going(...args: Parameters<typeof simpleGuard.going>) {
@@ -23,7 +22,7 @@ async function commit(side: Side, message: string, ...args: string[]) {
 }
 
 for (const format of ["sha1", "sha256"] as const) {
-  test(format + ": even a private file removed in the second of three commits keeps all three off the server", { tags }, async t => {
+  test(format + ": even a private file removed in the second of three commits keeps all three off the server", { tags: ["sync.exact-commit"] }, async t => {
     const s = await shared(t, undefined, format), a = await s.add("A", { guard });
     await a.now();
     await a.write("Private.md", "never share");
@@ -43,7 +42,7 @@ for (const format of ["sha1", "sha256"] as const) {
     assert.match(state.says?.en ?? "", /commits of its own/);
   });
 
-  test(format + ": an agent's three commits and a colleague's update meet without changing the final tree", { tags }, async t => {
+  test(format + ": an agent's three commits and a colleague's update meet without changing the final tree", { tags: ["sync.exact-commit"] }, async t => {
     const s = await shared(t, undefined, format), a = await s.add("A"), b = await s.add("B");
     await Promise.all([a.now(), b.now()]);
     const tips = [];
@@ -67,7 +66,7 @@ for (const format of ["sha1", "sha256"] as const) {
   });
 }
 
-test("two devices commit during the same proposal and retry with the new shared parent", { tags }, async t => {
+test("two devices commit during the same proposal and retry with the new shared parent", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), b = await s.add("B");
   let race = false;
   const a = await s.add("A", { passed: async step => {
@@ -88,7 +87,7 @@ test("two devices commit during the same proposal and retry with the new shared 
   assert.equal(await b.git("status", "--short"), "");
 });
 
-test("keep stays listed across restart; follow saves the private branch, not one file is changed", { tags }, async t => {
+test("keep stays listed across restart; follow saves the private branch, not one file is changed", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A", { guard });
   await a.now();
   await a.write("Private.md", "only here");
@@ -114,7 +113,7 @@ test("keep stays listed across restart; follow saves the private branch, not one
   assert.equal(again.carrier.state.ownCommits, undefined);
 });
 
-test("even a discard not yet scanned at Follow again waits for a version-bound answer after restart", { tags }, async t => {
+test("even a discard not yet scanned at Follow again waits for a version-bound answer after restart", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A", { guard }), b = await s.add("B");
   await Promise.all([a.now(), b.now()]);
   await a.write("Private.md", "local only");
@@ -141,7 +140,7 @@ test("even a discard not yet scanned at Follow again waits for a version-bound a
   assert.equal(await again.read("Peer.md"), "new");
 });
 
-test("an interruption after installing the index recovers the reviewed tip and saves the original commit", { tags }, async t => {
+test("an interruption after installing the index recovers the reviewed tip and saves the original commit", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A", { guard });
   await a.now();
   await a.write("Private.md", "local only");
@@ -166,7 +165,7 @@ test("an interruption after installing the index recovers the reviewed tip and s
   assert.equal(await again.read("Private.md"), "local only");
 });
 
-test("a private commit merged away on a side branch is still part of the history to inspect", { tags }, async t => {
+test("a private commit merged away on a side branch is still part of the history to inspect", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A", { guard });
   await a.now();
   await a.git("switch", "-qc", "draft");
@@ -182,7 +181,7 @@ test("a private commit merged away on a side branch is still part of the history
   assert.equal(await s.there("Plan.md"), "shared");
 });
 
-test("staging after a proposal is built postpones manual history and preserves the real index", { tags }, async t => {
+test("staging after a proposal is built postpones manual history and preserves the real index", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t);
   let armed = false;
   const a = await s.add("A", { passed: async step => {
@@ -207,7 +206,7 @@ test("staging after a proposal is built postpones manual history and preserves t
   assert.equal(await a.git("status", "--short"), "");
 });
 
-test("neither a stale decision nor staged work grants permission to change branch or index", { tags }, async t => {
+test("neither a stale decision nor staged work grants permission to change branch or index", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A", { guard });
   await a.now();
   await a.write("Private.md", "secret");
@@ -224,7 +223,7 @@ test("neither a stale decision nor staged work grants permission to change branc
   assert.equal(await a.git("for-each-ref", "--format=%(refname)", "refs/heads/orbit-kept-*"), "");
 });
 
-test("intermediate ignored, unknown, oversized, and unsupported files cannot ride an otherwise empty merge", { tags }, async t => {
+test("intermediate ignored, unknown, oversized, and unsupported files cannot ride an otherwise empty merge", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t, { "Plan.md": "one", ".gitignore": "Ignored.md\n" });
   for (const [name, reason] of [["Ignored.md", "excluded"], ["Unknown.md", "unknown"], ["Big.bin", "too-large"], ["aux.md", "name"]] as const) {
     const a = await s.add(reason, { guard: { ...simpleGuard, privacy: path => path === "Unknown.md" ? "unknown" : "shared" } });
@@ -241,7 +240,7 @@ test("intermediate ignored, unknown, oversized, and unsupported files cannot rid
   }
 });
 
-test("a new ignore rule after a proposal was built also covers a path found only in its history", { tags }, async t => {
+test("a new ignore rule after a proposal was built also covers a path found only in its history", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t);
   let armed = false;
   const a = await s.add("A", { passed: async step => {
@@ -261,7 +260,7 @@ test("a new ignore rule after a proposal was built also covers a path found only
   assert.equal(await s.there("Plan.md"), "public");
 });
 
-test("an amended commit with identical contents joins once even without a file to send", { tags }, async t => {
+test("an amended commit with identical contents joins once even without a file to send", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A");
   await a.now();
   await a.write("Plan.md", "sent");

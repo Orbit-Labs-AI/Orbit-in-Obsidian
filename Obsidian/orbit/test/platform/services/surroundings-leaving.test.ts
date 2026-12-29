@@ -49,13 +49,13 @@ test("Obsidian Sync carries a vault only when it is connected to one, not becaus
   const { clock } = new Device(new World(11), []), stop = new AbortController();
   const carrier = (instance?: object) => {
     const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
-    return createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
+    return createObsidianSurroundings({ app, clock, form: "computer", borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
   };
   const instance = { initialized: true, vaultId: "remote" as string | null, getRemoteVaultId(): string | null { return this.vaultId; } };
   assert.deepEqual([undefined, { ...instance, initialized: false }, instance, { ...instance, getRemoteVaultId: () => "other" }, { ...instance, vaultId: null }].map(carrier),
     ["git", "git", "obsidian-sync", "git", "git"]);
   const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
-  const { service } = createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
+  const { service } = createObsidianSurroundings({ app, clock, form: "phone", borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
   assert.equal(service.carrier, "obsidian-sync");
   instance.vaultId = null;
   assert.equal(service.carrier, null, "Obsidian says nothing on disconnect; whoever asks gets what holds now");
@@ -171,7 +171,7 @@ test("leaving starts the draft writers and pending file drain together, without 
   assert.equal(world.now - start, 210);
 });
 
-test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
+test("leaving gives listeners three seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(11);
   const device = new Device(world, []);
   const life = new AbortController();
@@ -196,7 +196,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   const t0 = world.now;
   const first = await world.finish(ctrl.trigger());
   assert.equal(first.timedOut, false);
-  assert.equal(first.until, new Date(t0 + 2000).toISOString());
+  assert.equal(first.until, new Date(t0 + 3000).toISOString());
   assert.equal(world.now - t0, 50);
   assert.equal(seen.length, 1);
   assert.equal(errors.length, 1);
@@ -208,7 +208,7 @@ test("leaving gives listeners two seconds and a hanging or throwing listener hol
   assert.equal(secondPromise, dedupPromise);
   const second = await world.finish(secondPromise);
   assert.equal(second.timedOut, true);
-  assert.equal(world.now - t1, 2000);
+  assert.equal(world.now - t1, 3000);
   assert.equal(seen.length, 2);
 
   life.abort();

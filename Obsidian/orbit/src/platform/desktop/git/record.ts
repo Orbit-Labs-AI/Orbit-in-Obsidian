@@ -13,7 +13,12 @@ export interface CommitInfo {
 }
 
 type First = { expected: null; include?: never; create: "empty" | "backup" };
-type Offer = { remote: string; branch: string; approve(commit: string): Promise<boolean> }
+type Offer = {
+  remote: string;
+  branch: string;
+  approve(commit: string): Promise<boolean>;
+  prepare?(commit: string): Promise<boolean>;
+}
   & ({ expected: string; include?: string; create?: never } | First);
 
 export interface Transfer {
@@ -246,8 +251,12 @@ export abstract class Recorder {
       const env = { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(this.#objects) };
       const candidate = await write(env);
       if (!await offer.approve(candidate)) return null;
+      if (offer.prepare) {
+        if (await write({}) !== candidate) throw new GitError("damaged");
+        if (!await offer.prepare(candidate)) return null;
+      }
       await this.#push(offer.remote, offer.branch, candidate, { ...offer, ...signal && { signal } }, env);
-      if (await write({}) !== candidate) throw new GitError("damaged");
+      if (!offer.prepare && await write({}) !== candidate) throw new GitError("damaged");
       return candidate;
     } finally { await rm(dir, { recursive: true, force: true }); }
   }

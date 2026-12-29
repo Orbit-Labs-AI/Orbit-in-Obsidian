@@ -57,7 +57,7 @@ export function isBlockingView(view: unknown, path: string): boolean {
   return !/\.md$/i.test(path) || type !== "markdown";
 }
 
-export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): GitCarrier {
+export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
   const { vault, workspace } = app;
   function blocked(path: string): boolean {
     let found = false;
@@ -66,21 +66,24 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
     });
     return found;
   }
-  const carrier = new GitCarrier({
+  const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,
     ) }),
-  });
+  };
+  const carrier = new GitCarrier(options);
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });
     win.addEventListener("compositionend", () => carrier.closed(), { signal, capture: true });
-    for (const event of ["keydown", "pointerdown"]) win.addEventListener(event, () => carrier.attended(), { signal, passive: true });
+    for (const event of ["keydown", "pointerdown", "input"]) {
+      win.addEventListener(event, () => carrier.attended(false, event === "input"), { signal, passive: true });
+    }
   };
   attend(window);
   window.addEventListener("online", () => carrier.online(), { signal });
   const refs = [workspace.on("window-open", (_, win) => attend(win)), workspace.on("layout-change", () => carrier.closed())];
   signal.addEventListener("abort", () => { for (const ref of refs) workspace.offref(ref); }, { once: true });
-  return carrier;
+  return { carrier, options };
 }

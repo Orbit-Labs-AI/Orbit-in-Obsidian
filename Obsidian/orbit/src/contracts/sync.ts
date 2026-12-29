@@ -94,7 +94,7 @@ export const transport: Service<Transport> = service<Transport>("transport", {
 }, ["sync"]);
 
 export const gitCarries = setting({
-  id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", when: { device: "computer" },
+  id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", agent: "asks", when: { device: "computer" },
   at: "sync/method", order: 10,
   name: { zh: "用 Git 同步仓库", en: "Keep the vault in step through Git" },
   what: { zh: "在这台电脑上，把修改发到仓库的 Git 远端，并收取别处的修改。", en: "On this computer, sends changes to the remote of the vault's Git repository and brings in those of others." },
@@ -213,7 +213,7 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   signals: [syncChanged],
-  operations: { syncChoose, syncHeld, syncNow, openSync, syncStatus, keepBranch, followAgain },
+  operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
   gives: [
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,

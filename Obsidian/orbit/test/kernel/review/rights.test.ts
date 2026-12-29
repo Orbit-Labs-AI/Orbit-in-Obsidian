@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agree, stopWaiting, byPerson, collection, contract, questions, setting, settings, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, trash, vote, words } from "./desk.ts";
 
@@ -10,8 +11,8 @@ const guard = (rule: { may?: (asked: any) => any; sees?: (by: any, of: any, key:
   return drive(of, () => ({ guard: { may: rule.may ?? (() => ({ yes: true })), sees: rule.sees ?? (() => true) } }));
 };
 
-test("R10 an agent changes settings and settles conflicts only after a person's yes", async () => {
-  assert.equal(updateSettings.agent, "asks");
+test("R10 config.update lets agents change safe settings while conflicts and guarded settings still need a person's yes", async () => {
+  assert.equal(updateSettings.agent, "may");
   assert.equal(resolveConflict.agent, "asks");
 });
 
@@ -139,7 +140,7 @@ test("a decision sees only the caller's parents but can still check all records 
   assert.deepEqual((await world.finish(call)).out, ["parent"]);
 });
 
-test("only the owner can enumerate trash and only for records the caller may see", async () => {
+test("only the owner can enumerate trash and only for records the caller may see", { tags: ["store.deletion-receipts"] }, async () => {
   let hidden = "";
   const { world, orbit, me, make } = await start([guard({ sees: (by, _, key) => !by.agent || key !== hidden })]);
   hidden = await make("secret");
@@ -219,11 +220,76 @@ test("undo cannot collapse a settlement into the first of two rival titles; both
   const settled = await choose(friday.act);
   const result = await world.finish(me.call(undo, { act: settled.act! }));
   assert.deepEqual(result.out, { undone: 0, kept: [`${notes.id}/${id}/title`] });
-  assert.match(result.plan!.says.en, /Monday/);
-  assert.match(result.plan!.says.en, /Friday/);
+  assert.ok(result.plan!.says.en.includes(`${notes.id}/${id}/title`));
+  assert.ok(result.plan!.says.en.includes(monday.act));
+  assert.ok(result.plan!.says.en.includes(friday.act));
+  assert.doesNotMatch(result.plan!.says.en, /Monday|Friday/);
+  assert.doesNotMatch(result.plan!.says.zh, /Monday|Friday/);
   assert.equal(me.get(notes, id)!.title, "Friday");
   await choose(monday.act);
   assert.equal(me.get(notes, id)!.title, "Monday");
+});
+
+test("undoing a resolution over rival paths in a team never writes a now-private path into the shared log", { tags: ["ops.undo"] }, async () => {
+  const rules = collection({
+    id: "rules.paths", feature: "rules.paths", key: { id: text(40) },
+    fields: { path: text(300), note: maybe(text(300)) },
+  });
+  const setRule = operation({
+    id: "rules.set", feature: "rules.paths", does: "write", agent: "may", name: words("set"), what: words("set"),
+    input: shape({ path: text(300), note: maybe(text(300)) }), writes: [writes(rules, { create: true, fields: ["path", "note"] })],
+    says: () => "set",
+  });
+  const of = contract({ id: "rules", name: words("rules"), collections: [rules], operations: { setRule } });
+  const privatePaths = new Set<string>();
+  const mod = drive(of, () => ({ operations: {
+    setRule: {
+      checkUndo: async (act: any) => {
+        for (const c of act.do) if (typeof c.set.path === "string" && privatePaths.has(c.set.path)) throw new Error("private");
+      },
+      do(tx: any, { path, note }: { path: string; note?: string }) {
+        const set = { path, ...(note !== undefined && { note }) };
+        if (tx.get(rules, "default")) tx.change(rules, "default", set);
+        else tx.create(rules, set, { key: "default" });
+      },
+    },
+  } }));
+  const world = new World(2026), hub = new Hub(world), team = { kind: "team" as const, name: "Studio" };
+  const ann = new Device(world, [deskModule, mod], "ann"), ben = new Device(world, [deskModule, mod], "ben");
+  for (const device of [ann, ben]) { const setup = device.setup(); device.setup = () => ({ ...setup, workspace: team }); await device.open(); }
+  const meet = async () => {
+    for (const d of [ann, ben, ann, ben]) {
+      await world.finish(hub.meet(d, "git"));
+      await world.finish(d.orbit.still());
+    }
+  };
+  const logAfter = (dev: Device) => {
+    const before = new Map(dev.disk.names("log/").map(name => [name, dev.disk.peek(name) ?? ""]));
+    return () => dev.disk.names("log/").map(name => (dev.disk.peek(name) ?? "").slice((before.get(name) ?? "").length)).join("");
+  };
+  await world.finish(ann.orbit.me.call(setRule, { path: "Notes/brief.md" }));
+  await meet();
+  const annRival = await world.finish(ann.orbit.me.call(setRule, { path: "Design/secret.md" }));
+  const benRival = await world.finish(ben.orbit.me.call(setRule, { path: "Contracts/public.md" }));
+  await meet();
+  privatePaths.add("Design/secret.md");
+  const retired = await world.finish(ann.orbit.me.call(setRule, { path: "Notes/resolved.md", note: "retired" }, { expect: ann.orbit.me.get(rules, "default")!.$.revision }));
+  await meet();
+  const annAdded = logAfter(ann), benAdded = logAfter(ben);
+  const result = await world.finish(ann.orbit.me.call(undo, { act: retired.act! }));
+  await meet();
+  assert.deepEqual(result.out, { undone: 1, kept: ["rules.paths/default/path"] });
+  const writtenAnn = annAdded(), writtenBen = benAdded();
+  assert.equal(writtenAnn.includes("Design/secret.md"), false);
+  assert.equal(writtenAnn.includes("Contracts/public.md"), false);
+  assert.equal(writtenBen.includes("Design/secret.md"), false);
+  assert.equal(writtenBen.includes("Contracts/public.md"), false);
+  const undoAct = await world.finish(ann.orbit.store.log.find(result.act!));
+  assert.ok(undoAct?.words?.includes("rules.paths/default/path"));
+  assert.ok(undoAct?.words?.includes(annRival.act!));
+  assert.ok(undoAct?.words?.includes(benRival.act!));
+  assert.equal(undoAct?.words?.includes("Design/secret.md"), false);
+  assert.equal(undoAct?.words?.includes("Contracts/public.md"), false);
 });
 
 test("choosing a rival needs both the right to leave the finished state and the right to enter the chosen one", { tags: ["ops.check-access"] }, async () => {
@@ -309,6 +375,26 @@ test("undoing keep cannot turn a stale deletion into one covering a concurrent e
   const result = await world.finish(me.call(undo, { act: kept.act! }));
   assert.deepEqual(result.out, { undone: 0, kept: [`${notes.id}/${id}/$gone`] });
   assert.equal(me.get(notes, id)!.title, "Bob's edit");
+});
+
+test("a team writer cannot hide an available solo writer or stand in for a personal or unavailable one", async () => {
+  const fields = { title: text(40), accepted: maybe(flag()), voted: maybe(flag()) };
+  const rows = collection({ id: "job.rows", feature: "job.add", key: { id: text(40) }, fields });
+  const base = { feature: "job.add", name: words("job"), what: words("job"), says: () => "job", does: "write", input: shape(fields) } as const;
+  const create = operation({ ...base, id: "job.create", agent: "may", writes: [writes(rows, { create: true })] });
+  const team = operation({ ...base, id: "job.team", agent: "may", when: { workspace: "team" }, writes: [writes(rows, { fields: ["title", "accepted", "voted"] })] });
+  const title = operation({ ...base, id: "job.title", agent: "may", writes: [writes(rows, { fields: ["title"] })] });
+  const accept = operation({ ...base, id: "job.accept", agent: "never", writes: [writes(rows, { fields: ["accepted"] })] });
+  const of = contract({ id: "job", collections: [rows], operations: { create, team, title, accept } });
+  const { world, orbit } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    create(tx, input) { tx.create(rows, input); },
+    team() {}, title() {}, accept() {},
+  } })) }) }]);
+  const agent = orbit.as(helper, "agent");
+  await world.finish(agent.call(create, { title: "Mine" }));
+  await assert.rejects(world.finish(agent.call(create, { title: "Final", accepted: true })), { code: /^(?:person-only|off)$/ });
+  await assert.rejects(world.finish(agent.call(create, { title: "Vote", voted: true })), { code: "off" });
+  assert.deepEqual([...orbit.me.all(rows)].map(row => row.title), ["Mine"]);
 });
 
 test("a new record may start with defaults that need approval to restore, but never a personal value", async () => {

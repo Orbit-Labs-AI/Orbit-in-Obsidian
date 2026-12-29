@@ -98,6 +98,7 @@ export const empty = (bytes: Buffer) => !bytes.length || bytes.subarray(-16).eve
 export async function freezeBatch(
   { repo, folder }: SourceFiles, conversions: Conversions, paths: readonly string[], offset: number,
   held: Map<string, HeldWhy>, protect: (path: string) => boolean, signal: AbortSignal,
+  omit?: (path: string, bytes: Uint8Array) => Promise<boolean>,
 ) {
   const pages: Page[] = [];
   let size = 0;
@@ -113,7 +114,7 @@ export async function freezeBatch(
     catch (error) { held.set(path, fileIssue(error)); continue; }
     if (bytes && await conversions.changes(repo, path, bytes, signal)) held.set(path, "type-off");
     else if (bytes && protect(path) && empty(bytes)) held.set(path, "emptied");
-    else { pages.push({ path, bytes }); size += bytes?.length ?? 0; }
+    else if (!bytes || !omit || !await omit(path, bytes)) { pages.push({ path, bytes }); size += bytes?.length ?? 0; }
   }
   return { pages, offset };
 }

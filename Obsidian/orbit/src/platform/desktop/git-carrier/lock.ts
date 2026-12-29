@@ -54,9 +54,9 @@ async function dead(text: string) {
 export async function takeLock(gitDir: string, _clock: Clock, signal: AbortSignal, name = "orbit-sync.lock") {
   const file = join(gitDir, name), part = file + "." + randomUUID();
   const claim = (path: string) => link(part, path).then(() => true, error => { if (error.code === "EEXIST") return false; throw error; });
+  const ownerOf = (path: string) => readFile(path, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return null; });
   const release = async (path: string, owner: string) => {
-    const read = await readFile(path, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return null; });
-    if (read === owner) await rm(path);
+    if (await ownerOf(path) === owner) await rm(path);
   };
   try {
     signal.throwIfAborted();
@@ -77,7 +77,9 @@ export async function takeLock(gitDir: string, _clock: Clock, signal: AbortSigna
       try { await release(file, old); } finally { await release(reaping, text); }
       if (!await claim(file)) return null;
     }
-    return () => release(file, text);
+    return Object.assign(() => release(file, text), {
+      async verify() { if (await ownerOf(file) !== text) throw new Trouble("owner"); },
+    });
   } catch (error) {
     signal.throwIfAborted();
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
