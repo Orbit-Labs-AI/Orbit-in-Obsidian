@@ -143,6 +143,19 @@ for (const why of ["copied", "removed", "person"] as const) {
   });
 }
 
+test("only an explicit same-author renewal links to exactly one prior public key, including after a restart", { tags: ["identity.trust"] }, async () => {
+  const here = projection();
+  let current = await device(here);
+  assert.equal(current.previous, undefined);
+  for (const why of ["removed", "removed", "copied", "removed", "person", "removed", "team"] as const) {
+    const expected = why === "removed" ? current.key : undefined;
+    await current.renew(why);
+    assert.equal(current.previous, expected);
+    current = await device(here);
+    assert.equal(current.previous, expected);
+  }
+});
+
 test("a failed person renewal leaves the old device, key and person; losing the callback leaves all three new", { tags: ["identity.trust"] }, async () => {
   const here = projection(), before = await person(here, "", "en");
   const original = await device(here);

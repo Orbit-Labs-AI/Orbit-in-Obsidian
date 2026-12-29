@@ -20,11 +20,13 @@ interface Identity {
   readonly id: string;
   readonly key: string | null;
   readonly privateKey?: CryptoKey;
+  readonly previous?: string;
 }
 
 export interface ThisDevice {
   readonly id: string;
   readonly key: string | null;
+  readonly previous?: string | undefined;
   sign(purpose: string, line: string): Promise<{ line: string; key: string; signature: string }>;
   renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
 }
@@ -48,7 +50,7 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
 }
 
 export async function device(local: Local, renewed?: (id: string, why: Parameters<ThisDevice["renew"]>[0]) => Promise<void>): Promise<ThisDevice> {
-  async function create(changePerson = false): Promise<Identity> {
+  async function create(changePerson = false, previous?: string | null): Promise<Identity> {
     const id = random(32), put = new Map<string, unknown>();
     if (changePerson) put.set("person", random(32));
     async function keep(identity: Identity) {
@@ -58,7 +60,7 @@ export async function device(local: Local, renewed?: (id: string, why: Parameter
     try {
       const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
       const key = base64(await crypto.subtle.exportKey("raw", pair.publicKey));
-      return await keep({ id, key, privateKey: pair.privateKey });
+      return await keep({ id, key, privateKey: pair.privateKey, ...(previous && { previous }) });
     } catch (error) {
       if (!(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
       return keep({ id, key: null });
@@ -70,6 +72,7 @@ export async function device(local: Local, renewed?: (id: string, why: Parameter
   return {
     get id() { return current.id; },
     get key() { return current.key; },
+    get previous() { return current.previous; },
     async sign(purpose, line) {
       if (!purpose || /[\r\n]/.test(purpose)) throw new Error("Invalid signing purpose");
       const { key, privateKey } = current;
@@ -82,7 +85,7 @@ export async function device(local: Local, renewed?: (id: string, why: Parameter
       if (renewing) throw new Error("This device is already changing");
       renewing = true;
       try {
-        current = await create(why === "person");
+        current = await create(why === "person", why === "removed" ? current.key : null);
         await renewed?.(current.id, why);
       } finally { renewing = false; }
     },
