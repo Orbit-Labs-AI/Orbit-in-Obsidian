@@ -37,7 +37,7 @@ function repositories(text: string) {
 
 export function suggestions(context: Context, folders: ReturnType<typeof bindings>) {
   return async ({ project }: Of<typeof listSuggestions.input>, eye: Eye) => {
-    const vault = context.use(files, eye), register = folders.register.now;
+    const vault = context.use(files), register = folders.register.now;
     const match = new Map<string, Project[]>(), attached = new Map<string, Project[]>();
     const add = (map: Map<string, Project[]>, key: string, row: Project) => {
       if (!map.has(key)) map.set(key, []);
@@ -82,6 +82,20 @@ const words = {
 } satisfies Record<string, Words>;
 
 export const suggestionsPart: PartCode = {
+  says(item, stay, show) {
+    let stop: (() => void) | undefined;
+    const update = () => {
+      stop?.();
+      if (!canBind(stay)) { show(null); return; }
+      stop = stay.answer(listSuggestions, { project: item as ProjectKey }, ({ suggestions }) => {
+        const n = suggestions.length;
+        show(n ? { zh: `${n} 个推荐文件夹`, en: n === 1 ? "1 suggested folder" : `${n} suggested folders` } : null);
+      }, error => show(error instanceof Refusal ? error.says : { zh: words.failed[0], en: words.failed[1] }));
+    };
+    update();
+    const rights = stay.rights(update);
+    return () => { stop?.(); rights(); };
+  },
   draw(screen, stay) {
     mount(screen, stay, surface => {
       const { item: project } = screen.input as { item: ProjectKey }, save = saveBinding(screen, stay, surface.ground);

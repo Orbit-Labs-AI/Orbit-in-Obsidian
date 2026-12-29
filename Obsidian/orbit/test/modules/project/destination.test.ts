@@ -45,7 +45,7 @@ test("the deepest project wins, a personal root supplies defaults, and an agent 
   await assert.rejects(find(path, "lab/root"), { code: "no-destination" });
   await assert.rejects(find(".hidden/Intro.md"), { code: "hidden" });
   const agent = at.orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
-  await assert.rejects(at.world.finish(agent.call(connectProject, { project, branches: { "lab/two": null } })), { code: "ask-first" });
+  await assert.rejects(at.world.finish(agent.call(connectProject, { project, branches: { "lab/two": null } }, { expect: at.me.get(projects, project)!.$.revision })), { code: "ask-first" });
   assert.equal((await find(path, "lab/two")).branch, "next");
   at.vault.moveFolder("Book/Chapter", "New");
   await at.world.run();
