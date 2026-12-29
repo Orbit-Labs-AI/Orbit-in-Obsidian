@@ -563,8 +563,8 @@ export const importRules = operation({
   says: (_, lang) => lang === "zh" ? "读取 .split-explorer" : "Read .split-explorer",
 });
 
-export const saveLocalRules = operation({
-  id: "split.save-local-rules", feature: "split.section-rules", does: "write", agent: "may", silent: true,
+export const applyLocalRules = operation({
+  id: "split.apply-local-rules", feature: "split.section-rules", does: "write", agent: "may", silent: true,
   name: { zh: "保存本机私有分区规则", en: "Save device-local split rules" },
   what: { zh: "将未确认可共享的分区、通配符、隐藏例外和栏文件夹保存到这台设备的规则中。", en: "Saves unconfirmed or private places, patterns, hidden exceptions, and pane folders to this device's rules." },
   input: emptyInput,
@@ -853,7 +853,7 @@ export const splitModule = contract({
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
-    saveLocalRules, createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
+    applyLocalRules, createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
     moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
     status, switchSection, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
     updatePane, updateRules,

@@ -1,6 +1,6 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
-  saveLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
+  applyLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
   settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
   type FolderEntry, type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
@@ -447,7 +447,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         },
       },
 
-      saveLocalRules(tx) {
+      applyLocalRules(tx) {
         gate.drainPending(tx);
         engine.markDirty();
         return {};

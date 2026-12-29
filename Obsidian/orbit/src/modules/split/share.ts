@@ -1,6 +1,6 @@
 import type { pagePrivacy } from "../../contracts/document.ts";
 import {
-  deviceRules, legacyShape, paneConfigShape, panes, places, saveLocalRules, vaultRules,
+  deviceRules, legacyShape, paneConfigShape, panes, places, applyLocalRules, vaultRules,
   type FileSection, type FolderEntry, type GlobRule, type PaneConfig, type PlaceEntry,
 } from "../../contracts/split.ts";
 import { digest, Refusal, type Act, type Change, type Difference, type Eye, type Rec, type Stamp, type Tx } from "../../kernel/index.ts";
@@ -198,7 +198,7 @@ export class ShareGate {
     if (!added) return;
     this.#engine.markDirty();
     this.#engine.notify("rules");
-    this.#saving = ctx.work.run({ keys: ["split-local"], lane: "now", from: ctx.own }, async caller => { await caller.call(saveLocalRules, {}); });
+    this.#saving = ctx.work.run({ keys: ["split-local"], lane: "now", from: ctx.own }, async caller => { await caller.call(applyLocalRules, {}); });
   }
 
   share(tx: Tx, plan: SharePlan) {
