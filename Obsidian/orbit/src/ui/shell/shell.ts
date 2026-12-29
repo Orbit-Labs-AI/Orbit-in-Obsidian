@@ -126,6 +126,7 @@ export class Shell extends Component {
     );
     this.#pluginHost = obsidianHost(plugin.app, {
       language, leaving: this.#ending.signal, guide,
+      dialogSurface: change => { this.#tellSurfaces({ kind: "dialog", id: change.id, module: "", open: change.open }); },
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error) && !isQuiet(error)) console.error(error);
@@ -253,6 +254,7 @@ export class Shell extends Component {
       },
       lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
       watchSurfaces: hear => { this.#surfaceHears.add(hear); return () => { this.#surfaceHears.delete(hear); }; },
+      noticeSurface: (kind, id, open) => { shell.notice(kind, id, open); },
       dragSelection: (label, press, move) => session.life.own(dragSelection(this.#plugin.app, session.host, label, press, move)),
       noteTop: setup => noteTop(this.#plugin.app, session.host, session.life, setup),
       noteMargin: setup => session.life.ended ? () => {} : session.life.own(this.#margins.keep(setup)),
@@ -365,6 +367,11 @@ export class Shell extends Component {
 
   #tellSurfaces(change: GuideSurface) {
     for (const hear of [...this.#surfaceHears]) { try { hear(change); } catch (error) { this.#pluginHost.report(error); } }
+  }
+
+  /** Tells whoever watches the surfaces about one that is not a view or dialog. */
+  notice(kind: GuideSurface["kind"], id: string, open: boolean) {
+    this.#tellSurfaces({ kind, id, module: "", open });
   }
 
   #syncSurface() {

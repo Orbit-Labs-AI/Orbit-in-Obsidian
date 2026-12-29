@@ -56,6 +56,11 @@ export const guideHost = service<GuideHost>("system.guide-host", {
   zh: "这里没有可以介绍的窗口。", en: "There is no window here to show around.",
 }, ["system"]);
 
+export type GuideSurfaceKind = "view" | "dialog" | "layout" | "settings" | "split";
+export interface ModuleTourPlace {
+  readonly kind: GuideSurfaceKind;
+  readonly id: string;
+}
 export interface ModuleTourStep {
   readonly id: string;
   readonly title: Name;
@@ -63,6 +68,8 @@ export interface ModuleTourStep {
   readonly body: Name;
   readonly featureIntro: Name;
   readonly selectors: readonly string[];
+  readonly label?: Name;
+  readonly labelSelector?: string;
   readonly fallbackAnchor?: string;
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly teamOnly?: boolean;
@@ -73,11 +80,12 @@ export interface ModuleTourDef {
   readonly module: string;
   readonly badge: Name;
   readonly viewIds: readonly string[];
+  readonly places?: readonly ModuleTourPlace[];
   readonly guidePage?: string;
   readonly steps: readonly ModuleTourStep[];
 }
 export interface GuideSurface {
-  readonly kind: "view" | "dialog";
+  readonly kind: GuideSurfaceKind;
   readonly id: string;
   readonly module: string;
   readonly open: boolean;

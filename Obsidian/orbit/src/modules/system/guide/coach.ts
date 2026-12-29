@@ -79,13 +79,12 @@ export class ModuleCoach {
       return;
     }
     if (this.#active) this.stop();
-    if (change.kind === "dialog") return;
-    const defs = this.#tours.filter(def => def.viewIds.includes(change.id));
-    if (!defs.length || !this.#deps.autoOn() || this.#suppressed()) return;
+    const defs = this.#tours.filter(def => this.#here(def, change));
+    if (!defs.length || !this.#deps.autoOn() || this.#suppressed(change.kind)) return;
     const def = defs.find(one => !this.#deps.seen().has(moduleSeenKey(one.module)));
     if (!def) return;
     const attempt = (left: number) => {
-      if (turn !== this.#turn || this.#active || !this.#deps.autoOn() || this.#suppressed()) return;
+      if (turn !== this.#turn || this.#active || !this.#deps.autoOn() || this.#suppressed(change.kind)) return;
       if (this.start(def.module, { kind: change.kind, id: change.id })) return;
       if (left > 1) this.#life.frame(() => { attempt(left - 1); });
     };
@@ -118,7 +117,7 @@ export class ModuleCoach {
     life.on(win, "resize", () => { this.#place(active); });
     life.on(win, "scroll", () => { this.#place(active); }, { capture: true });
     life.on(win, "keydown", event => {
-      if (event.key !== "Escape" || this.#suppressed()) return;
+      if (event.key !== "Escape" || this.#held()) return;
       event.preventDefault();
       this.#dismiss(active);
     }, { capture: true });
@@ -185,16 +184,36 @@ export class ModuleCoach {
     return -1;
   }
 
+  #here(def: ModuleTourDef, change: GuideSurface): boolean {
+    if (change.kind === "view" && def.viewIds.includes(change.id)) return true;
+    return Boolean(def.places?.some(place => place.kind === change.kind && place.id === change.id));
+  }
+
+  #norm(text: string | null | undefined): string { return (text ?? "").replace(/\s+/g, " ").trim(); }
+
+  #says(element: HTMLElement, step: ModuleTourStep): boolean {
+    if (!step.label) return true;
+    const want = this.#norm(this.#text(step.label));
+    const has = (node: Element) => this.#norm(node.textContent) === want || this.#norm(node.getAttribute("data-words")) === want;
+    if (!step.labelSelector) return has(element);
+    let parts: Element[];
+    try { parts = [...element.querySelectorAll(step.labelSelector)]; } catch { return false; }
+    return parts.some(has);
+  }
+
   #targetOf(step: ModuleTourStep): HTMLElement | null {
     const doc = this.#deps.ground.win.peek().document;
-    const selectors = step.fallbackAnchor ? [...step.selectors, step.fallbackAnchor] : step.selectors;
-    for (const selector of selectors) {
+    for (const selector of step.selectors) {
       let found: HTMLElement[];
       try { found = [...doc.querySelectorAll<HTMLElement>(selector)]; } catch { continue; }
-      const shown = found.find(one => !one.closest(".orbit-coach-card") && this.#shown(one));
-      if (shown) return shown;
+      const shown = found.filter(one => !one.closest(".orbit-coach-card") && this.#shown(one));
+      const chosen = step.label ? shown.find(one => this.#says(one, step)) : shown[0];
+      if (chosen) return chosen;
     }
-    return null;
+    if (!step.fallbackAnchor) return null;
+    let fallback: HTMLElement[];
+    try { fallback = [...doc.querySelectorAll<HTMLElement>(step.fallbackAnchor)]; } catch { return null; }
+    return fallback.find(one => !one.closest(".orbit-coach-card") && this.#shown(one)) ?? null;
   }
 
   #shown(el: HTMLElement): boolean {
@@ -311,9 +330,18 @@ export class ModuleCoach {
     this.stop();
   }
 
-  #suppressed(): boolean {
+  #held(): boolean {
     if (this.#deps.suppressed?.()) return true;
     const doc = this.#deps.ground.win.peek().document;
+    return Boolean(doc.querySelector(".orbit-dialog .orbit-setting-sheet, [role='dialog']:not([data-leaving]), .modal-container"));
+  }
+
+  #suppressed(kind: GuideSurface["kind"]): boolean {
+    if (this.#deps.suppressed?.()) return true;
+    const doc = this.#deps.ground.win.peek().document;
+    if (doc.querySelector(".orbit-dialog .orbit-setting-sheet")) return true;
+    if (kind === "dialog") return false;
+    if (kind === "settings") return Boolean(doc.querySelector("[role='dialog']:not([data-leaving])"));
     return Boolean(doc.querySelector("[role='dialog']:not([data-leaving]), .modal-container"));
   }
 

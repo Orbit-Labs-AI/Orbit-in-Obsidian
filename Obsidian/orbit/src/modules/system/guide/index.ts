@@ -1,25 +1,31 @@
 import { openChat } from "../../../contracts/alphaino.ts";
 import { openBoard } from "../../../contracts/board.ts";
 import { openCalendar } from "../../../contracts/calendar.ts";
+import { openList } from "../../../contracts/comment.ts";
+import { openSettings } from "../../../contracts/config.ts";
 import { openDecisions } from "../../../contracts/decision.ts";
 import { openExport } from "../../../contracts/export.ts";
 import { openInbox } from "../../../contracts/inbox.ts";
 import { openMemory } from "../../../contracts/memory.ts";
 import { openMessages } from "../../../contracts/message.ts";
+import { openWaiting } from "../../../contracts/review.ts";
 import { openSearch } from "../../../contracts/search.ts";
-import { openSync } from "../../../contracts/sync.ts";
+import { openFiles } from "../../../contracts/split.ts";
 import { guideContract, guideHost, guideProgress, moduleGuides, moduleSeenKey, noteSeen, seenLimit, type TourStatus } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
-import { Refusal, updateSettings, type AnyOperation, type Context, type Implementation, type Speaker } from "../../../kernel/index.ts";
+import { Refusal, updateSettings, type AnyOperation, type Context, type Implementation, type Json, type Speaker } from "../../../kernel/index.ts";
 import { screens } from "../../../ui/index.ts";
 import { ModuleCoach } from "./coach.ts";
 import { tourOf } from "./module-tours.ts";
 import { stops } from "./stops.ts";
 import { Walk } from "./walk.ts";
 
-const openers: Readonly<Record<string, AnyOperation>> = {
-  board: openBoard, decision: openDecisions, calendar: openCalendar, export: openExport,
-  alphaino: openChat, search: openSearch, memory: openMemory, inbox: openInbox, message: openMessages, settings: openSync,
+const openers: Readonly<Record<string, { readonly op: AnyOperation; readonly input: Json }>> = {
+  board: { op: openBoard, input: {} }, graph: { op: openBoard, input: { view: { layout: "graph" } } },
+  comment: { op: openList, input: {} }, review: { op: openWaiting, input: {} }, decision: { op: openDecisions, input: {} },
+  calendar: { op: openCalendar, input: {} }, export: { op: openExport, input: {} }, alphaino: { op: openChat, input: {} },
+  search: { op: openSearch, input: {} }, memory: { op: openMemory, input: {} }, inbox: { op: openInbox, input: {} },
+  message: { op: openMessages, input: {} }, split: { op: openFiles, input: { pane: "middle" } }, settings: { op: openSettings, input: {} },
 };
 
 export function guideHandlers(context: Context, _caller: Speaker): Implementation<{ id: "system" } & typeof guideContract> {
@@ -87,7 +93,7 @@ export function guideHandlers(context: Context, _caller: Speaker): Implementatio
           const ui = context.use(screens), opener = openers[def.module];
           if (opener) {
             const stay = ui.stay(context.signal);
-            await stay.call(opener, {});
+            await stay.call(opener.op, opener.input);
           }
           coachOf()?.startSoon(def.module);
         }

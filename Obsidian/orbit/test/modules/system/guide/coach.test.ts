@@ -342,12 +342,18 @@ test("the setting, operations and seen records of module guides work through the
     const status = await world.finish(orbit.me.call(startModuleGuide, { module: "board" }));
     assert.deepEqual({ ...status.out }, { active: false, module: "board", steps: moduleTours.find(one => one.module === "board")!.steps.length, seen: false });
     assert.equal(moduleTours.length, 14, "the catalog covers the fourteen module surfaces");
+    assert.equal(moduleTours.reduce((sum, def) => sum + def.steps.length, 0), 60, "the catalog holds sixty steps");
+    const ids = new Set<string>();
     for (const def of moduleTours) {
       assert.match(def.module, /^[a-z]+$/);
       assert.ok(def.badge.zh && def.badge.en && def.steps.length >= 3, def.module);
+      assert.ok(def.viewIds.length + (def.places?.length ?? 0) > 0, `${def.module} is reachable from a surface`);
       for (const one of def.steps) {
+        assert.ok(!ids.has(one.id), `${one.id} is unique`);
+        ids.add(one.id);
         assert.ok(one.title.zh && one.title.en && one.buttonHint.zh && one.buttonHint.en && one.featureIntro.zh && one.featureIntro.en && one.body.zh && one.body.en, `${def.module}/${one.id}`);
         assert.ok(one.selectors.length > 0, `${def.module}/${one.id} has a selector`);
+        assert.ok(!one.label || one.labelSelector, `${def.module}/${one.id} says where its words stand`);
       }
     }
     const pages = new Set((JSON.parse(readFileSync(new URL("../../../../../../docs/guide/pages.json", import.meta.url), "utf8")) as { pages: { id: string }[] }).pages.map(one => one.id));
@@ -434,4 +440,126 @@ test("the guide page lists every module guide and resets all of them", { tags: [
     env.dispose();
     await device.close();
   }
+});
+
+test("a step tells apart two controls with the same selector by their visible words in either language", async t => {
+  const env = domHost(), doc = env.win.document;
+  const row = doc.createElement("div");
+  row.className = "pick";
+  doc.body.appendChild(row);
+  const make = (zh: string, en: string) => {
+    const button = doc.createElement("button"), words = doc.createElement("span");
+    button.className = "orbit orbit-unfolding-action";
+    words.className = "orbit orbit-unfolding-action-words";
+    words.textContent = en;
+    button.appendChild(words);
+    row.appendChild(button);
+    return { button, words, zh, en };
+  };
+  const filter = make("筛选", "Filter"), display = make("显示", "Display");
+  const tour = boardTour([stepOf("pick", [".pick .orbit-unfolding-action"], { label: pair("筛选", "Filter"), labelSelector: ".orbit-unfolding-action-words", fallbackAnchor: ".pick" })]);
+  const { coach } = coachOn(env, { tours: [tour] });
+  t.after(() => { coach.destroy(); env.dispose(); });
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  assert.ok(filter.button.classList.contains("orbit-coach-target"));
+  assert.ok(!display.button.classList.contains("orbit-coach-target"));
+  coach.stop();
+  filter.words.textContent = "筛选";
+  display.words.textContent = "显示";
+  (env.host.language as unknown as { value: "zh" | "en" }).value = "zh";
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  assert.ok(filter.button.classList.contains("orbit-coach-target"), "the Chinese words find the same control");
+  assert.ok(!display.button.classList.contains("orbit-coach-target"));
+});
+
+test("dialog, settings, layout and split surfaces open their tours inside their own container and stay quiet for the first-start sheet or the ribbon tour", async t => {
+  const env = domHost(), doc = env.win.document;
+  const dialog = doc.createElement("div");
+  dialog.className = "orbit-dialog";
+  dialog.setAttribute("role", "dialog");
+  const exportButton = doc.createElement("button");
+  exportButton.id = "export-button";
+  dialog.appendChild(exportButton);
+  doc.body.appendChild(dialog);
+  const exportTour: ModuleTourDef = { module: "export", badge: pair("导出", "Export"), viewIds: [], places: [{ kind: "dialog", id: "export.open" }], guidePage: "export", steps: [stepOf("export.save", ["#export-button"])] };
+  const byDialog = coachOn(env, { tours: [exportTour] });
+  t.after(() => byDialog.coach.destroy());
+  byDialog.coach.surface({ kind: "dialog", id: "export.open", module: "export", open: true });
+  await settle(env);
+  assert.ok(card(doc)?.innerText.includes("Export"), "a dialog tour opens beside its own dialog");
+  assert.equal(doc.querySelector(".orbit-coach-card")?.getAttribute("role"), "region");
+  assert.equal(doc.querySelectorAll("[role=dialog]").length, 1, "the card adds no dialog");
+  byDialog.coach.surface({ kind: "dialog", id: "export.open", module: "export", open: false });
+  await settle(env);
+  assert.equal(card(doc), null, "closing the dialog ends its tour");
+  dialog.remove();
+
+  const modal = doc.createElement("div");
+  modal.className = "modal-container";
+  const settings = doc.createElement("div");
+  settings.className = "modal mod-settings";
+  const orbitSettings = doc.createElement("div");
+  orbitSettings.className = "orbit-settings";
+  const row = doc.createElement("div");
+  row.className = "orbit-settings-row";
+  orbitSettings.appendChild(row);
+  settings.appendChild(orbitSettings);
+  modal.appendChild(settings);
+  doc.body.appendChild(modal);
+  const settingsTour: ModuleTourDef = { module: "settings", badge: pair("设置", "Settings"), viewIds: [], places: [{ kind: "settings", id: "config.tab" }], guidePage: "settings", steps: [stepOf("settings.find", [".orbit-settings-row"])] };
+  const bySettings = coachOn(env, { tours: [settingsTour] });
+  t.after(() => bySettings.coach.destroy());
+  bySettings.coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
+  await settle(env);
+  assert.ok(card(doc)?.innerText.includes("Settings"), "the settings tour opens inside the Obsidian settings window");
+  bySettings.coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: false });
+  await settle(env);
+  assert.equal(card(doc), null);
+  modal.remove();
+
+  const layoutButton = doc.createElement("button");
+  layoutButton.id = "graph-layout";
+  doc.body.appendChild(layoutButton);
+  const layoutTour: ModuleTourDef = { module: "graph", badge: pair("依赖图", "Graph"), viewIds: [], places: [{ kind: "layout", id: "graph" }], guidePage: "plan", steps: [stepOf("graph.open", ["#graph-layout"])] };
+  const byLayout = coachOn(env, { tours: [layoutTour] });
+  t.after(() => byLayout.coach.destroy());
+  const blocker = doc.createElement("div");
+  blocker.setAttribute("role", "dialog");
+  doc.body.appendChild(blocker);
+  byLayout.coach.surface({ kind: "layout", id: "graph", module: "graph", open: true });
+  await settle(env);
+  assert.equal(card(doc), null, "a view or layout tour waits while a dialog stands");
+  blocker.remove();
+  byLayout.coach.surface({ kind: "layout", id: "graph", module: "graph", open: true });
+  await settle(env);
+  assert.ok(card(doc)?.innerText.includes("Graph"), "the layout triggers its tour once the workspace is free");
+  byLayout.coach.stop();
+
+  const sheet = doc.createElement("div");
+  sheet.className = "orbit-dialog";
+  sheet.setAttribute("role", "dialog");
+  const inside = doc.createElement("div");
+  inside.className = "orbit-setting-sheet";
+  const detailButton = doc.createElement("button");
+  detailButton.id = "detail-title";
+  doc.body.appendChild(detailButton);
+  sheet.appendChild(inside);
+  doc.body.appendChild(sheet);
+  const detailTour: ModuleTourDef = { module: "detail", badge: pair("任务详情", "Details"), viewIds: [], places: [{ kind: "dialog", id: "detail.open" }], guidePage: "tasks", steps: [stepOf("detail.title", ["#detail-title"])] };
+  const byDetail = coachOn(env, { tours: [detailTour] });
+  t.after(() => byDetail.coach.destroy());
+  byDetail.coach.surface({ kind: "dialog", id: "detail.open", module: "detail", open: true });
+  await settle(env);
+  assert.equal(card(doc), null, "the first-start sheet keeps every module tour quiet");
+  sheet.remove();
+  byDetail.coach.surface({ kind: "dialog", id: "detail.open", module: "detail", open: true });
+  await settle(env);
+  assert.ok(card(doc)?.innerText.includes("Details"));
+  byDetail.coach.stop();
+  byDetail.setSuppressed(true);
+  byDetail.coach.surface({ kind: "dialog", id: "detail.open", module: "detail", open: true });
+  await settle(env);
+  assert.equal(card(doc), null, "the ribbon tour keeps a dialog tour quiet");
 });
