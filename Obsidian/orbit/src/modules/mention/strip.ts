@@ -5,7 +5,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type Place, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
-import { read, type Look, type Names } from "./names.ts";
+import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import { termsKey, type Offers, type Reading } from "./offers.ts";
 import { words } from "./words.ts";
 
@@ -36,11 +36,10 @@ export interface Going {
   readonly choice: Choice;
   readonly picks: readonly PickedItem[];
 }
-const nowhere: Look = { place: () => null, is: () => "unknown" };
 
-export function goingOf({ text, picks, lapsed }: StripNow, names: Names): readonly Going[] {
+export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax = parse): readonly Going[] {
   if (!picks.length && !lapsed.length && !/@|obsidian:\/\/orbit\?agent=/.test(text)) return [];
-  const tree = parse(text), { to, dropped } = recipients(picks, tree, null, lapsed), asked = new Map(to.map(({ agent, wish }) => [addressKey({ to: "agent", ...agent }), wish ?? noWish]));
+  const tree = syntax(text), { to, dropped } = recipients(picks, tree, null, lapsed), asked = new Map(to.map(({ agent, wish }) => [addressKey({ to: "agent", ...agent }), wish ?? noWish]));
   const all = new Map<string, Going>();
   for (const pick of [...picks, ...lapsed]) {
     const choice = choiceOf(pick.value);
@@ -95,6 +94,7 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
   readonly scope: TermsScope;
   end(): void;
 } {
+  const syntax = fieldTree();
   const shown = new Map<HTMLElement, ShownEntry>(), ownLines = new Map<HTMLElement, OwnEntry>(), underLines = new Map<HTMLElement, UnderEntry>(), isOpen = state(false);
   const holdAll = (items: readonly { readonly agent: AgentRef; readonly wish: Wish }[]): (() => void) => {
     const stops = items.map(({ agent, wish }) => offers.hold(agent, wish));
@@ -315,13 +315,13 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
       return entry.end;
     },
     going: now => {
-      const going = goingOf(now, names());
+      const going = goingOf(now, names(), syntax);
       return going.length ? JSON.stringify(going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])) : "";
     },
     strip(_picks, place, change, now) {
       sweep(place.parentElement);
       offers.renew();
-      const going = goingOf(now, names());
+      const going = goingOf(now, names(), syntax);
       for (const { how, choice: { wish }, picks } of going) if (how === "asked") for (const { id, value } of picks) {
         const had = choiceOf(value)!;
         if (canonical(had.wish) !== canonical(wish)) void Promise.resolve().then(() => place.parentElement && change(id, JSON.stringify({ ...had, wish })));

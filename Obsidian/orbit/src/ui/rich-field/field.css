@@ -101,6 +101,11 @@
     font-size: var(--font-ui-small);
     cursor: pointer;
   }
+  .orbit-suggest-way-step {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .orbit-suggest-way::before {
     content: "\2039";
   }

@@ -196,6 +196,7 @@ export const toAgent = shape({ to: one(["agent"]), person: id, agent: id }), toP
 const target = either(
   toFile, toPlace, toItem, toTool, toAgent, toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
 );
+export const askFields = { words, offset, id, target, toFile, toPlace, toItem, toTool };
 export const asked = shape({
   request: key("request"),
   digest: text(80),
