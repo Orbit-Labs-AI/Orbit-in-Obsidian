@@ -290,12 +290,12 @@ const reportFields = {
 const fields = ["build", "decisionFormat", "came", "old"] as const;
 export const orbitDevices = collection({
   id: "transfer.devices", feature: "transfer.announce-build",
-  name: { zh: "各设备运行的 Orbit 版本", en: "Orbit versions on team devices" },
+  name: { zh: "各设备运行的 Orbit 版本", en: "Orbit versions by device" },
   key: { device }, fields: reportFields, quiet: fields,
 });
 export const personalDevices = collection({
   id: "transfer.personal-devices", feature: "transfer.personal-device-id", place: "device",
-  name: { zh: "本机运行的 Orbit 版本与旧编号", en: "Local Orbit build and previous device IDs" },
+  name: { zh: "本机运行的 Orbit 版本与旧编号", en: "Local Orbit version and previous device IDs" },
   key: { device }, fields: reportFields, quiet: fields,
 });
 
@@ -412,7 +412,7 @@ export const transferModule = contract({
   what: { zh: "检查旧版插件，或在重新加载后切回旧版。", en: "Check legacy plugins or switch back on reload." },
   alarms: true,
   collections: [orbitDevices, personalDevices],
-  operations: { handback, inspect, open: openTransfer, setDevice, listDevices, checkFormat },
+  operations: { checkFormat, handback, inspect, listDevices, open: openTransfer, setDevice },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {
     zh: "先用 transfer.inspect 查看旧版插件；切回由本人确认。",

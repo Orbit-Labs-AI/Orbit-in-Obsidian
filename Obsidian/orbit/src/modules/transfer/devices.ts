@@ -145,7 +145,7 @@ export function deviceReports(context: Context) {
       if (match && UUID.test(match[1]!) && !old.includes(match[1]!)) old.push(match[1]!);
     }
     const build = source.build, decisionFormat = 2;
-    if (!prior) tx.create(collection, { build, decisionFormat, came: new Date(context.now()).toISOString(), old }, { device });
+    if (!prior) tx.create(collection, { build, decisionFormat, came: new Date(context.now()).toISOString(), old }, { key: device });
     else if (prior.build !== build || prior.decisionFormat !== decisionFormat || prior.old.length !== old.length) {
       tx.expect(prior.$.revision);
       tx.change(collection, device, { build, decisionFormat, old });
