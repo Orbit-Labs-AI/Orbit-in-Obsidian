@@ -7,16 +7,17 @@ import { Hand } from "../../e2e/hand.ts";
 const PHRASE = "ERASEAPP-7788-WORD";
 const DOOMED = "Solo erase target", SURVIVOR = "Surviving task", SURVIVOR_COMMENT = "Surviving comment";
 const utf8 = (text: string) => Buffer.from(text, "utf8"), utf16 = (text: string) => Buffer.from(text, "utf16le");
-const needles: readonly (readonly [string, Buffer])[] = [["utf8", utf8(PHRASE)], ["utf16", utf16(PHRASE)], ["title-utf8", utf8(DOOMED)]];
+const needles: readonly (readonly [string, Buffer])[] = [["utf8", utf8(PHRASE)], ["utf16", utf16(PHRASE)], ["title-utf8", utf8(DOOMED)], ["title-utf16", utf16(DOOMED)], ["comment-utf8", utf8("Doomed comment")], ["comment-utf16", utf16("Doomed comment")]];
 
 async function scanVault(root: string): Promise<string[]> {
   const hits: string[] = [];
   async function visit(rel: string): Promise<void> {
-    for (const entry of await readdir(join(root, rel || "."), { withFileTypes: true }).catch(() => [])) {
+    const entries = await readdir(join(root, rel || "."), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
+    for (const entry of entries) {
       const path = rel ? rel + "/" + entry.name : entry.name;
       if (path === ".git" || path.startsWith(".git/")) continue;
       if (entry.isDirectory()) { await visit(path); continue; }
-      const body = await readFile(join(root, path)).catch(() => Buffer.alloc(0));
+      const body = await readFile(join(root, path)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return Buffer.alloc(0); throw error; });
       for (const [name, bytes] of needles) if (body.includes(bytes)) hits.push(path + " (" + name + ")");
     }
   }
