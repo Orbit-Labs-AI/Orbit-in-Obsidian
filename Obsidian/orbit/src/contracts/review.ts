@@ -185,18 +185,21 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const whose = (one: ReviewDecision) => team ? one.by : "", every = team?.enough === "every", asked = team ? team.asked : [""];
   const withdrawn = latestRequest?.kind === "withdraw";
   const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && (!team || asked.includes(one.by))).toSorted((a, b) => compareDecisions(a, b, currentVersion));
-  const settles = (one: ReviewDecision, old: ReviewDecision) => !!one.version && one.supersedes.includes(old.id) && (whose(one) === whose(old) || !every && one.kind === "approve" && old.kind === "send-back");
+  const settles = (one: ReviewDecision, old: ReviewDecision) => one.supersedes.includes(old.id) && (whose(one) === whose(old) || !every && one.kind === "approve" && old.kind === "send-back");
   const open = given.filter(old => !given.some(one => settles(one, old)));
   const answers = new Map<string, ReviewDecision>();
   for (const one of open) if (!answers.has(whose(one))) answers.set(whose(one), one);
 
-  const fits = (one: ReviewDecision) => !!one.version && (!currentVersion || holds(one.version));
+  const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
   const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
   const missing = asked.filter(one => !answers.has(one)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
   const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
     : latestRequest?.kind === "revise" ? "revised" : "waiting";
   const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
+  const approvedVersion = state === "approved"
+    ? every && sound.some(one => !one.version) ? null : sound.find(one => one.version)?.version ?? null
+    : holding?.kind === "approve" ? holding.version || null : null;
   const waiting = state === "waiting" || state === "revised" || state === "changed";
 
   const left = (one: string) => team?.left?.(one) ?? false, last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
@@ -208,7 +211,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const turn = !team || state === "approved" || state === "withdrawn" ? [] : called.length ? called : team.asker ? [team.asker] : [];
   return {
     round, state, holding, others: open.filter(one => answers.get(whose(one)) !== one), latestRequest,
-    approvedVersion: holding?.kind === "approve" ? holding.version || null : null, reason: holding?.reason ?? "", note: latestRequest?.note ?? "", waiting,
+    approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "", waiting,
     since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at ?? null, people, turn,
   };
 }

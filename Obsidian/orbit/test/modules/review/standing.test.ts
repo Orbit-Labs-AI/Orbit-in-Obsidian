@@ -64,16 +64,28 @@ test("a withdrawn review waits for nobody, and a late answer to it changes nothi
   assert.deepEqual(stands([asked, withdrawn], [late], v1), { state: "withdrawn", turn: [], people: ["bob waiting", "carol waiting"], holding: null });
 });
 
-test("a legacy answer with no version remains in history and needs a new decision", { tags: ["review.legacy"] }, () => {
-  const old = evaluateReview({ requests: [], decisions: [says("me", "approve", { version: "" })] }, v2);
-  assert.equal(old.state, "changed");
-  assert.equal(old.approvedVersion, null);
-  assert.equal(old.waiting, true);
-  const unknown = says("bob", "approve", { version: "" }), current = says("carol", "approve", { version: v2 });
-  const both = evaluateReview({ requests: [asks("alice")], decisions: [unknown, current] }, v2, { team: team({ enough: "every" }) });
-  assert.equal(both.state, "changed");
-  assert.deepEqual(both.turn, ["bob"]);
-  assert.equal(both.people.find(one => one.person === "bob")?.is, "changed");
+test("a legacy approval settles the same person's older request for changes without calling anyone back", { tags: ["review.legacy"] }, () => {
+  const back = says("bob", "send-back", { version: "" });
+  const approved = says("bob", "approve", { version: "", supersedes: [back.id] });
+  const result = evaluateReview({ requests: [asks("alice")], decisions: [back, approved] }, v2, { team: team({ asked: ["bob"] }) });
+  assert.equal(result.state, "approved");
+  assert.equal(result.waiting, false);
+  assert.deepEqual(result.turn, []);
+  assert.equal(result.approvedVersion, null);
+  assert.equal(result.holding?.id, approved.id);
+});
+
+test("a mixed legacy and known result proves a version only when one known approval suffices", { tags: ["review.legacy", "review.several"] }, () => {
+  const old = says("bob", "approve", { version: "", versionAt: 9000 }), current = says("carol", "approve", { version: v2 });
+  const row = { requests: [asks("alice")], decisions: [old, current] };
+  const all = evaluateReview(row, v2, { team: team({ enough: "every" }) });
+  assert.equal(all.state, "approved");
+  assert.equal(all.approvedVersion, null);
+  assert.deepEqual(all.turn, []);
+  assert.equal(all.waiting, false);
+  assert.equal(evaluateReview(row, v2, { team: team() }).approvedVersion, v2);
+  assert.equal(evaluateReview(row, v1, { team: team() }).approvedVersion, null);
+  assert.equal(evaluateReview(row, null, { team: team() }).approvedVersion, v2);
 });
 
 test("the version is the words and properties, not line ends, byte order mark or the coloured line of an old Orbit", { tags: ["review.what-counts"] }, () => {

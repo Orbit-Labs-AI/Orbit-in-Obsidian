@@ -526,6 +526,29 @@ test("notes over 2,000,000 chars are approved without crashing withText and expl
   assert.equal(await certain(), false);
 });
 
+test("an imported approval without a version stays approved and out of the Inbox but cannot authorize publishing", {
+  tags: ["review.legacy", "review.check"],
+}, async t => {
+  const { world, orbit } = await privacyDesk(t);
+  const path = "Notes/Public.md";
+  const { review, version } = (await world.finish(orbit.me.call(submitReview, { path }))).out;
+  await world.finish(orbit.me.call(approveReview, { path, version }, { press: orbit.press() }));
+  const answer = orbit.me.get(reviews, review)!.decisions[0]!;
+  await world.finish(orbit.store.commit({
+    by: { person: orbit.me.me }, via: "window", op: approveReview.id,
+    do: [orbit.store.table(reviews).change(review, { ["decisions/" + answer.id]: { ...answer, version: "" } })],
+  }));
+  const result = (await world.finish(orbit.me.call(checkReview, { review }))).out;
+  assert.equal(result.state, "approved");
+  assert.equal(result.approved, false);
+  assert.equal(result.approvedVersion, null);
+  assert.equal(result.waiting, false);
+  assert.deepEqual(result.turn, []);
+  assert.equal((await world.finish(orbit.me.call(listReviews, { waitingOnly: true }))).out.reviews.length, 0);
+  await world.finish(orbit.part(inboxModule.id).start());
+  assert.equal((await world.finish(orbit.me.call(listWaiting, {}))).out.entries.some(one => one.item === review), false);
+});
+
 test("an empty note has a comparable saved text, not a too-long or missing one", { tags: ["review.check"] }, async t => {
   const { world, orbit, vault } = await privacyDesk(t);
   const path = "Notes/Empty.md";

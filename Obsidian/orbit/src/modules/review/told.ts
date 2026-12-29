@@ -42,7 +42,7 @@ const says = {
   nobodyElse: { zh: "没有人可以审阅了，等{who}另请一位。", en: "Nobody is left to review this until {who} asks somebody else." },
   back: { zh: "{who}要求修改。", en: "Changes requested by {who}." }, backFor: { zh: "{who}要求修改，等{turn}处理。", en: "Changes requested by {who}, waiting for {turn}." },
   backWhy: { zh: "{who}要求修改：{reason}", en: "Changes requested by {who}: {reason}" }, backForWhy: { zh: "{who}要求修改，等{turn}处理：{reason}", en: "Changes requested by {who}, waiting for {turn}: {reason}" },
-  approved: { zh: "{who}已通过。", en: "Approved by {who}." }, before: { zh: "{who}审阅的是早先的版本。", en: "{who} reviewed an earlier text." },
+  approved: { zh: "{who}已通过。", en: "Approved by {who}." }, before: { zh: "{who}在旧版 Orbit 中通过，没有记下是哪一版。", en: "Approved by {who} in an older Orbit, which didn’t note the version." },
   changed: { zh: "{who}通过之后，笔记有修改。", en: "Approved by {who}, changed since." },
 } as const satisfies Record<string, Name>;
 
@@ -51,8 +51,8 @@ export function toldOf(now: Standing, looker: Looker, { reason: why = true }: { 
   const { state, turn } = now, { me, solo } = looker, named = (all: readonly string[]) => peopleOf(all, looker);
   const who = (is: Standing["people"][number]["is"]) => solo ? [me] : now.people.filter(one => one.is === is).map(one => one.person);
   if (!state || state === "withdrawn") return null;
-  if (state === "approved") return { words: says.approved, with: { who: named(who("approved")) } };
-  if (state === "changed") return { words: now.approvedVersion ? says.changed : says.before, with: { who: named(who("changed")) } };
+  if (state === "approved") return { words: now.approvedVersion ? says.approved : says.before, with: { who: named(who("approved")) } };
+  if (state === "changed") return { words: says.changed, with: { who: named(who("changed")) } };
   if (state === "sent-back") {
     const by = who("sent-back"), reason = !why || by.length > 1 ? "" : now.reason.trim(), whose = turn.length > 0;
     return { words: reason ? whose ? says.backForWhy : says.backWhy : whose ? says.backFor : says.back, with: { who: named(by), turn: named(turn), reason } };

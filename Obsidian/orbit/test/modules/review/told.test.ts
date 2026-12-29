@@ -42,7 +42,7 @@ test("a revision, an approval that lapsed, one of an old Orbit and a review that
   assert.deepEqual(says(stands("changed", { bob: "changed" }, ["bob"]), looker("bob")), ["你通过之后，笔记有修改。", "Approved by you, changed since."]);
   assert.deepEqual(says(stands("changed", { wang: "changed" }, ["wang"]), looker("alice")), ["王小明通过之后，笔记有修改。", "Approved by 王小明, changed since."]);
   assert.deepEqual(says(stands("approved", { bob: "approved", carol: "waiting" }, []), looker("alice")), ["Bob 已通过。", "Approved by Bob."]);
-  assert.deepEqual(says(stands("changed", { bob: "changed" }, ["bob"], { approvedVersion: null }), looker("alice")), ["Bob 审阅的是早先的版本。", "Bob reviewed an earlier text."]);
+  assert.deepEqual(says(stands("approved", { bob: "approved" }, [], { approvedVersion: null }), looker("alice")), ["Bob 在旧版 Orbit 中通过，没有记下是哪一版。", "Approved by Bob in an older Orbit, which didn’t note the version."]);
   assert.deepEqual(says(stands("waiting", { bob: "left" }, ["alice"]), looker("alice")), ["没有人可以审阅了，请另请一位。", "Nobody is left to review this. Ask somebody else."]);
   assert.deepEqual(says(stands("waiting", { bob: "left" }, ["alice"]), looker("carol")), ["没有人可以审阅了，等 Alice 另请一位。", "Nobody is left to review this until Alice asks somebody else."]);
   assert.equal(toldOf(stands("withdrawn", { bob: "waiting" }, []), looker("bob")), null);
