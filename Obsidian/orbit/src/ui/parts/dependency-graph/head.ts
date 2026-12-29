@@ -51,7 +51,7 @@ export const Head = component({
 }, ui => {
   const { doing } = ui.props.peek(), { at } = doing, here: Here = { at, say: words => ui.say(words) }, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
   return ({ goal, name, label, back, ask, others, marked, wrong, faults, told }) => {
-    const says = [name, goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
+    const says = [createElement("span", { ...at("goal-title"), title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
     const hasMeta = goal.steps > 0 || wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0;
     return createElement("header", at("head"),
       back !== undefined && createElement("div", at("back"), leads(here, "back", asWritten(back), doing.back, { before: WORDS.back })),
