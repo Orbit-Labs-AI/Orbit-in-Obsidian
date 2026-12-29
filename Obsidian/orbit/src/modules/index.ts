@@ -147,7 +147,6 @@ export const modules: readonly Module[] = [
   { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/wire.ts") },
   { of: systemModule, load: () => import("./system/index.ts") },
-  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: toolModule, load: () => import("./tool/index.ts") },
   { of: templateModule, load: () => import("./template/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
