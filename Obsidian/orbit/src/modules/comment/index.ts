@@ -6,6 +6,7 @@ import {
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import { implement, Refusal, type Act, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { isDurableKey, sameSending, unsettled } from "./rules.ts";
@@ -266,6 +267,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }),
     },
     gives: {
+      "comment.counted": countedComments,
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf),
       "comment.window": (screen, stay) => {

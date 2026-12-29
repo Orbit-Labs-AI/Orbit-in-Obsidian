@@ -5,6 +5,7 @@ import {
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
+import { counted, units, type Metric } from "./metrics.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
@@ -628,6 +629,15 @@ export const taskItem = on.item({
   },
 });
 
+const metrics: readonly Metric[] = [
+  { id: "task.created", name: { zh: "新建的任务", en: "Tasks created" }, unit: units.tasks, how: { zh: "新建的任务，算在新建的那一天和新建它的人名下。归档的也算，删除的不算。", en: "Tasks that were made, on that day and for whoever made them. Archived ones count, deleted ones don’t." } },
+  { id: "task.done", name: { zh: "完成的任务", en: "Tasks done" }, unit: units.tasks, how: { zh: "现在是“已完成”的任务，算在完成的那一天和完成它的人名下。重新打开的不再算，归档的仍然算。", en: "Tasks that are done now, on the day they were finished and for whoever finished them. One that is reopened no longer counts, an archived one still does." } },
+  { id: "task.assigned", name: { zh: "分配的任务", en: "Assignments" }, unit: units.tasks, how: { zh: "把任务交给别人或 Agent 的次数，按任务现在的负责人计算。自己领取的不算。", en: "Tasks given to somebody else or to an agent, by who has them now. Taking one on oneself doesn’t count." },
+    alone: { name: { zh: "交给 Agent 的任务", en: "Tasks given to agents" }, how: { zh: "交给 Agent 的任务，按任务现在的负责人计算。", en: "Tasks that agents were given, by who has them now." } } },
+  { id: "task.open", name: { zh: "未完成的任务", en: "Open tasks" }, unit: units.tasks, now: true, how: { zh: "现在没有完成也没有取消的任务，归档的不算；另按状态列出全部任务。", en: "Tasks that are neither done nor canceled now, without archived ones. All tasks are listed by status beside it." } },
+  { id: "task.overdue", name: { zh: "逾期的任务", en: "Overdue tasks" }, unit: units.tasks, now: true, how: { zh: "截止日期早于今天而仍未完成的任务。", en: "Open tasks whose due date is before today." } },
+];
+
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
@@ -641,7 +651,7 @@ export const taskModule = contract({
 
     beside, ties,
   ],
-  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }), give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} })],
+  gives: [give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }), give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }), give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} })],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },
