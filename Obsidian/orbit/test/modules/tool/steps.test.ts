@@ -4,7 +4,7 @@ import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src
 import { approvals, chooseSteps, createApproval, declineSteps, deleteApproval, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { accept, add, drive, fetchTitle, hang, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
+import { accept, add, count, drive, fetchTitle, hang, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
 import { DELTA, deskWithRuns, TEXT } from "../docmodel/desk.ts";
 import { inputsFor } from "../../../src/modules/tool/plans.ts";
 
@@ -373,6 +373,36 @@ test("a missing field after a successful change stops the plan there and every l
   assert.ok(made.steps[1]?.why);
   assert.deepEqual([...at.me.all(notes)].map(row => row.title), ["kept"]);
   assert.equal(at.rows()[0]?.state, "stopped");
+});
+
+test("successive replacements of the same field can advance only over this plan’s own acts", { tags: ["tool.changes"] }, async () => {
+  const at = await desk(), id = await at.make(), expect = [at.me.get(notes, id)!.$.revision];
+  const made = await at.world.finish(at.propose(["second", "third", "fourth"].map(title => ({ operation: rename.id, input: { id, title }, expect }))));
+  assert.deepEqual([made.state, at.me.get(notes, id)?.title], ["done", "fourth"]);
+});
+
+test("a person editing between two steps prevents carrying the old record revision across their change", { tags: ["tool.changes"] }, async () => {
+  const at = await desk(), id = await at.make(), other = await at.make(), expect = [at.me.get(notes, id)!.$.revision];
+  const release = Promise.withResolvers<string>();
+  let turns = 0;
+  hang.look = () => ++turns === 1 ? Promise.resolve("new") : release.promise;
+  try {
+    const running = at.propose([
+      { operation: rename.id, input: { id, title: "second" }, expect },
+      { operation: fetchTitle.id, input: { id: other }, expect: [at.me.get(notes, other)!.$.revision] },
+      { operation: count.id, input: { id }, expect },
+    ]);
+    await at.pass();
+    assert.equal(at.me.get(notes, id)?.title, "second");
+    const intervened = at.me.call(rename, { id, title: "person" });
+    await at.pass();
+    await intervened;
+    release.resolve("new");
+    const result = await at.world.finish(running);
+    assert.deepEqual(result.steps.map(step => step.state), ["done", "done", "failed"]);
+    assert.equal(at.me.get(notes, id)?.title, "person");
+    assert.ok(!at.me.get(notes, id)?.count);
+  } finally { hang.look = undefined; }
 });
 
 test("a personal preference that arrives while an earlier change runs holds for the next independent change", { tags: ["tool.without-asking", "agent.approval"] }, async () => {

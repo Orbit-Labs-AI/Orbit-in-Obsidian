@@ -9,7 +9,10 @@ import {
 import { reasonsFor } from "./approvals.ts";
 import { inputsFor, Plans, report, type PlanKey, type Saved } from "./plans.ts";
 
+interface SeenRecord { readonly of: AnyCollection; readonly id: string; readonly revision: Revision }
+
 interface Prepared {
+  readonly targets: readonly SeenRecord[];
   readonly actor: Speaker;
   readonly operation: AnyOperation;
   readonly input: Json;
@@ -23,6 +26,7 @@ interface Work {
   readonly inputs: ReturnType<typeof inputsFor>;
   readonly steps: Step[];
   readonly actions: Map<number, Prepared>;
+  readonly advanced: Map<Revision, Revision>;
   readonly until: string;
   readonly signal: AbortSignal;
   readonly lifetime: AbortSignal;
@@ -146,7 +150,7 @@ export class Changes implements Steps {
     });
     const life = new AbortController();
     const until = new Date(this.#context.now() + limits.waits).toISOString();
-    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), until, signal, lifetime: life.signal, privateRead: false };
+    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), advanced: new Map(), until, signal, lifetime: life.signal, privateRead: false };
     try {
       for (const [n, input] of inputs.entries()) {
         const resolved = input(steps);
@@ -192,11 +196,26 @@ export class Changes implements Steps {
     }
   }
 
+  #latest(work: Work, revision: Revision): Revision {
+    let next = revision;
+    while (work.advanced.has(next)) next = work.advanced.get(next)!;
+    return next;
+  }
+
+  #remember(work: Work, { actor, targets }: Prepared, act: string | undefined) {
+    if (!act) return;
+    const entry = this.#context.use(agentEntry);
+    for (const { of, id, revision } of targets) {
+      const now = entry.get(actor, of, id)?.$;
+      if (now && now.last.act === act && !now.open.length && now.revision !== revision) work.advanced.set(revision, now.revision);
+    }
+  }
+
   async #prepare(work: Work, n: number, input: Json, lifetime = work.lifetime): Promise<void> {
     const step = work.steps[n]!, operation = this.#operation(step.operation), key = keyOf(work.plan, n);
     const may = work.proposal.run.may(operation, input);
     if (!may.yes) throw new Refusal(may.code, may.says);
-    const options: Options = { key, ...step.expect && { expect: step.expect as readonly Revision[] } };
+    const options: Options = { key, ...step.expect && { expect: step.expect.map(value => this.#latest(work, value as Revision)) } };
     const actor = await this.#actor(work.proposal, lifetime);
     const note = operation === patchNote ? await previewNote(actor, input, key) : null;
     const used = note?.input ?? input;
@@ -205,7 +224,14 @@ export class Changes implements Steps {
     if (out !== undefined) change.fields.input.check(out, "out");
     const reversible = note?.back ?? (operation.does === "write" && operation.writes.every(rule => rule.place !== "device"));
     this.#markRead(work, preview);
-    const prepared = { actor, operation, input: used, options: { ...options, plan: preview.seal }, preview, reversible };
+    const entry = this.#context.use(agentEntry);
+    const targets = preview.records.flatMap(({ in: name, id, made }): SeenRecord[] => {
+      const of = this.#collections.get(name);
+      if (made || !of) return [];
+      const row = entry.get(actor, of, id);
+      return row ? [{ of, id, revision: row.$.revision }] : [];
+    });
+    const prepared = { actor, targets, operation, input: used, options: { ...options, plan: preview.seal }, preview, reversible };
     work.actions.set(n, prepared);
     const shown = digest(JSON.stringify([preview.says, preview.changes, used, note?.texts]));
     work.steps[n] = { ...step, says: preview.says, texts: note?.texts ?? null, ...note && { noteSince: note.since }, ...preview.private && { privateResult: true }, because: this.#reasons(work, prepared), shown };
@@ -221,9 +247,17 @@ export class Changes implements Steps {
         const resolved = inputs[n]!(steps);
         if (resolved.is === "left-out") { steps[n] = { ...step, state: "left-out" }; continue; }
         if (resolved.is === "waits") continue;
-        if (!actions.has(n)) {
+        const original = actions.get(n);
+        if (!original || original.targets.some(target => work.advanced.has(target.revision))) {
           await this.#prepare(work, n, resolved.input);
-          if (allowed && steps[n]!.because.length) throw changed();
+          const updated = actions.get(n)!;
+          if (original) {
+            for (const { of, id, revision } of original.targets) {
+              const current = this.#context.use(agentEntry).get(updated.actor, of, id);
+              if (current?.$.revision !== this.#latest(work, revision)) throw changed();
+            }
+            if (allowed && (steps[n]!.shown !== step.shown || updated.operation.agent === "asks")) throw changed();
+          } else if (allowed && steps[n]!.because.length) throw changed();
         }
         const prepared = actions.get(n)!;
         const reasons = this.#reasons(work, prepared);
@@ -240,6 +274,7 @@ export class Changes implements Steps {
         const { out, act } = await prepared.actor.call(operation, input, options);
         steps[n] = completed(steps[n]!, act ?? null, out);
         this.#markRead(work, prepared.preview);
+        this.#remember(work, prepared, act);
         if (steps[n]!.why) return this.#save(work, "stopped");
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
