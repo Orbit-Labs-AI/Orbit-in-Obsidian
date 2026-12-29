@@ -140,6 +140,19 @@ const reads = async (wanted: string) => {
   assert.equal(is, wanted);
 };
 const QUESTION = NOTE + "\n@AlphainO how many boats pay?";
+const askBelow = async (words: string) => {
+  await hand.run(() => {
+    const { editor } = (window as any).app.workspace.activeEditor;
+    editor.focus();
+    editor.setCursor({ line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length });
+  });
+  await hand.key("Enter", "Enter", 13);
+  await hand.key("Enter", "Enter", 13);
+  await mention(words);
+  await hand.until("Ask", () => !!document.querySelector(".orbit-note-pick-action"));
+  await hand.clickOn(".orbit-note-pick-action");
+  return next();
+};
 const note: Steps = [
   ["a press on Ask beside the name in the text sends the question with its note", async () => {
     await hand.run(async () => {
@@ -188,17 +201,7 @@ const note: Steps = [
     await hand.picture("5-undone");
   }],
   ["an untracked change above a final answer gives a reason and leaves both texts", async () => {
-    await hand.run(() => {
-      const { editor } = (window as any).app.workspace.activeEditor;
-      editor.focus();
-      editor.setCursor({ line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length });
-    });
-    await hand.key("Enter", "Enter", 13);
-    await hand.key("Enter", "Enter", 13);
-    await mention("please count again.");
-    await hand.until("Ask again", () => !!document.querySelector(".orbit-note-pick-action"));
-    await hand.clickOn(".orbit-note-pick-action");
-    const again = await next(), before = await written();
+    const again = await askBelow("please count again."), before = await written();
     again.say("Nine pay.");
     again.end();
     await reads(before + "\n\nNine pay.");
@@ -208,6 +211,21 @@ const note: Steps = [
     await hand.until("refusal", shows, "Everything stays as it is");
     await reads(before.replace("Two", "Four") + "\n\nNine pay.");
     await hand.picture("6-untracked");
+  }],
+  ["an answer that is cut inside an open code block writes nothing: its text stays, Insert is refused in words, and Copy takes all of it", async () => {
+    const open = "The fees:\n\n```js\nconst boats = 12;\nconst pay = ";
+    await hand.run(() => { navigator.clipboard.writeText = async text => { (window as any).copied = text; }; });
+    const cut = await askBelow("please show it as code."), before = await written();
+    cut.say(open);
+    cut.end({}, "MAX_TOKENS");
+    await hand.press("insert", "Insert partial answer below the paragraph");
+    await hand.until("the reason", shows, "It was not written; the answer is still kept for you");
+    await hand.press("copy", "Copy the answer");
+    await hand.until("what was copied", () => (window as any).copied !== undefined);
+    assert.equal(await hand.run(() => (window as any).copied), open);
+    await reads(before);
+    await hand.picture("7-open-code");
+    await small("7-open-code");
   }],
 ];
 const BOX = ".orbit-dialog .orbit-composer .cm-content";
