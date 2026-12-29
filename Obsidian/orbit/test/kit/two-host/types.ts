@@ -1,7 +1,7 @@
 export type Side = "here" | "mini";
-export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent" | "while-asleep";
+export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent" | "while-asleep" | "day-of-work";
 export type AdapterName = "dev23" | "orbit";
-export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments" | "incoming-notes";
+export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments" | "incoming-notes" | "tasks" | "decisions";
 export type CheckWord = "passed" | "failed" | "unproven";
 
 export interface UnprovenGap {
@@ -48,6 +48,40 @@ export interface WordingPlace {
   press?: string;
 }
 
+export interface VaultFileEntry {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
+export interface RecordSummary {
+  id: string;
+  text: string;
+  author: string;
+}
+
+export type DayActionKind =
+  | "edit-note"
+  | "new-note"
+  | "rename-note"
+  | "move-folder"
+  | "delete-note"
+  | "task"
+  | "comment"
+  | "decision";
+
+export interface DayAction {
+  id: string;
+  side: Side;
+  kind: DayActionKind;
+  path?: string;
+  to?: string;
+  expectedFile?: string;
+  words?: string;
+  phase: "awake-1" | "while-other-asleep" | "awake-2" | "awake-3";
+  order: number;
+}
+
 export interface Look {
   threads: number;
   comments: Comment[];
@@ -59,6 +93,10 @@ export interface Look {
   places: WordingPlace[];
   conflictCards: string[];
   sync: SyncSnapshot;
+  vaultFiles?: VaultFileEntry[];
+  notes?: Record<string, string>;
+  tasks?: RecordSummary[];
+  decisions?: RecordSummary[];
 }
 
 export interface SideWords {
@@ -73,11 +111,15 @@ export interface Plan {
   machine: string;
   people: Record<Side, string>;
   words: Record<Side, SideWords>;
+  orderSeed?: string;
+  dayActions?: DayAction[];
 }
 
 export interface ReportChecks {
   remoteUnchangedBeforeReopen?: boolean;
   cutOffReachedRemote?: boolean;
+  hereLidClosed?: boolean;
+  miniLidClosed?: boolean;
 }
 
 export interface Report {
@@ -90,6 +132,7 @@ export interface Report {
   machine: string;
   ownApp: boolean;
   adapter?: AdapterName;
+  orderSeed?: string;
   looks: Record<string, Look>;
   checks?: ReportChecks;
   unproven?: UnprovenGap[];
@@ -111,6 +154,7 @@ export interface Verdict {
 export interface PullGoal {
   comments?: number;
   revisionChanged?: boolean;
+  vaultWide?: boolean;
 }
 
 export type Step =
@@ -131,11 +175,23 @@ export type Step =
   | { do: "quit" }
   | { do: "checkRemoteUnchanged" }
   | { do: "reopen" }
-  | { do: "waitAutoSync" };
+  | { do: "waitAutoSync" }
+  | { do: "appendNote"; path: string; text: string }
+  | { do: "createNote"; path: string; content: string }
+  | { do: "renameNote"; from: string; to: string }
+  | { do: "moveFolder"; from: string; to: string }
+  | { do: "deleteNote"; path: string }
+  | { do: "createTask"; title: string }
+  | { do: "createDecision"; question: string; options: string[] }
+  | { do: "commentText"; note: string; anchor: string; text: string }
+  | { do: "markLidClosed"; side: Side }
+  | { do: "lookVault"; moment: string; readPaths: string[] };
 
 export interface JourneyOrder {
   journey: JourneyId;
   words: SideWords;
+  orderSeed?: string;
+  dayActions?: DayAction[];
 }
 
 export interface Order {
