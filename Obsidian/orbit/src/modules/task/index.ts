@@ -1,3 +1,4 @@
+import { foundTasks } from "./found.ts";
 import { taskModule } from "../../contracts/task.ts";
 import { implement } from "../../kernel/index.ts";
 import { countedTasks } from "./counted.ts";
@@ -11,7 +12,7 @@ import { writes } from "./write.ts";
 export default implement(taskModule, context => {
   const work = new Work(context), item = page(work);
   return {
-    gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.waiting": waitingTasks(work, item) },
+    gives: { "task.found": foundTasks(context), "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.waiting": waitingTasks(work, item) },
     operations: { ...reads(work), ...writes(work) },
   };
 });

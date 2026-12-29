@@ -1,14 +1,14 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"search.agent-find","zh":"Agent 用同一个操作查找","en":"Agents find through the same operation","what":"Gives an agent the same finds as a person, each with an address and version it can read again, only what it may read, and says what was not searched."},
+  {"id":"search.agent-find","zh":"Agent 用同一个操作查找","en":"Agents find through the same operation","what":"An agent searches only shared items unless it explicitly requests private items in its own chat. The worker forgets the set after each question."},
   {"id":"search.closed-folders","zh":"不搜索的文件夹","en":"Folders left out of search","what":"Keeps chosen folders, and the files that Obsidian excludes, out of every search by people and agents, whatever the case or Unicode form of the folder's name."},
   {"id":"search.copy","zh":"复制搜索结果","en":"Copy what was found","what":"Puts the notes and items that were found into the clipboard as a list of links."},
   {"id":"search.excerpts","zh":"显示匹配处的片段","en":"Show each match in its surroundings","what":"Shows the words around each match with the match marked and the headings above it, more of them on request, folded or unfolded for each note."},
   {"id":"search.files","zh":"搜索附件里的文字","en":"Search the words in attachments","what":"Finds words inside PDF, Word, canvas and text files with their page, and gives an agent the words of one file; pictures are such a kind too as soon as something can read them."},
   {"id":"search.filters","zh":"按类型、文件夹和时间筛选","en":"Filter by kind, folder and time","what":"Narrows a search to kinds, a folder or a time with chips that can be taken away one by one."},
   {"id":"search.find","zh":"边输入边搜索","en":"Search while typing","what":"Searches notes, headings, paragraphs and table rows in Chinese and English, newest notes first. Each letter replaces the previous search; results arrive in pages while the search continues."},
-  {"id":"search.items","zh":"搜索任务、评论、项目和决策","en":"Find tasks, comments, projects and decisions","what":"Finds the items of other modules beside the notes, each with the rights of its own module."},
+  {"id":"search.items","zh":"搜索任务、评论、项目和决策","en":"Find tasks, comments, projects and decisions","what":"Finds tasks, comments, projects and decisions the caller can see and refreshes their state whenever the source changes."},
   {"id":"search.keep-up","zh":"搜索随修改更新","en":"Search keeps up with changes","what":"Takes in every changed, moved and deleted note by event as soon as it is saved, and compares the list of files at each opening, so that nothing missed stays wrong."},
   {"id":"search.left-out","zh":"说明没有搜索什么","en":"Say what was not searched","what":"Says below the results how many notes were looked through and what was not searched and why, never a bare zero."},
   {"id":"search.magnifier","zh":"放大镜打开 Orbit 的搜索","en":"The magnifier opens Orbit's search","what":"Puts Orbit's search in the place of the magnifier in the left sidebar, with a command, a link, a menu on folders and the selected words, and gives the place back when switched off."},

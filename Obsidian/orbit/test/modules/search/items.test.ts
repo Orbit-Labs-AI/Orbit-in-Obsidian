@@ -6,6 +6,7 @@ import { find, itemSources, type Answer, type Findable } from "../../../src/cont
 import { SearchItems } from "../../../src/modules/search/items.ts";
 import { foundTasks } from "../../../src/modules/task/found.ts";
 import type { ToIndex } from "../../../src/shared/search/types.ts";
+import { createTestServices } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 type Packet = Extract<ToIndex, { do: "items" }>;
@@ -29,7 +30,12 @@ async function setup() {
   const world = new World();
   const sent: Packet[] = [], sets = new Map<string, Findable[]>();
   let items!: SearchItems, agents!: Context;
-  const device = new Device(world, [
+  class TestDevice extends Device {
+    readonly kit = createTestServices({ clock: this.clock, omit: ["net"] });
+    override setup() { return this.kit.setup(super.setup()); }
+    override async close() { await super.close(); await this.kit.dispose(); }
+  }
+  const device = new TestDevice(world, [
     { of: task, load: async () => ({ default: implement(task, context => ({
       operations: {
         add(tx, input) {

@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import { dated } from "./calendar.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import {
@@ -701,6 +702,7 @@ export const taskModule = contract({
     beside, ties,
   ],
   gives: [
+    give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
