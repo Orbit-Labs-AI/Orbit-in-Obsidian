@@ -41,7 +41,7 @@ async function undo() {
 }
 
 const shape = (width: number, height: number, finger: boolean) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: finger ? 2 : 1, mobile: finger });
-const touch = (on: boolean) => session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: on, maxTouchPoints: on ? 5 : 0 });
+const touch = (on: boolean) => session.host.cdp!.send("Emulation.setTouchEmulationEnabled", on ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
 const night = (on: boolean) => hand.run(on => { (window as any).app.changeTheme(on ? "obsidian" : "moonstone"); }, on);
 const settle = () => new Promise(done => setTimeout(done, 300));
 const inputs = { split: { as: "split", path: long }, join: { as: "join", paths: parts } } as const;
@@ -115,6 +115,22 @@ async function proves(language: "en" | "zh") {
   await touch(false);
 }
 await walk(session, hand, "moving blocks", ready, [
+  ["the split and join dialogs stand at three sizes in both looks and both languages, the act names the count, the chosen order stands above the picker and nothing sticks out under a finger", async () => {
+    await looks("en");
+    await hand.run(() => { localStorage.setItem("language", "zh"); });
+    await session.keepStored("language");
+    await session.relaunch({ enableOrbit: true });
+    await ready();
+    await pastFirstPage(hand);
+    await looks("zh");
+    await proves("zh");
+    await hand.run(() => { localStorage.removeItem("language"); });
+    await session.keepStored("language");
+    await session.relaunch({ enableOrbit: true });
+    await ready();
+    await pastFirstPage(hand);
+    await proves("en");
+  }],
   ["a block and its footnote move, another note follows, Undo restores all bytes", async () => {
     await open(old);
     const answer = await call<{ twice: boolean; along: { footnotes: number } }>("compose.move", { ...await choose(), to: target });
@@ -136,16 +152,5 @@ await walk(session, hand, "moving blocks", ready, [
     await hand.picture("taken-out");
     await undo();
     await assert.rejects(onDisk(result.made[0]!.path), { code: "ENOENT" });
-  }],
-  ["the split and join dialogs stand at three sizes in both looks, in English", () => looks("en")],
-  ["the act names the count, the chosen order stands above the picker, no button is named by a path, and nothing sticks out under a finger", () => proves("en")],
-  ["the same dialogs in Chinese", async () => {
-    await hand.run(() => { localStorage.setItem("language", "zh"); });
-    await session.keepStored("language");
-    await session.relaunch({ enableOrbit: true });
-    await ready();
-    await pastFirstPage(hand);
-    await looks("zh");
-    await proves("zh");
   }],
 ]);
