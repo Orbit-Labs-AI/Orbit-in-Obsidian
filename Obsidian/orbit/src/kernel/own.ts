@@ -119,7 +119,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           const old = before[0];
           if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
             leave();
-            alternatives.push(target + ": " + before.map(h => h.stamp.act + " = " + JSON.stringify(h.value)).join(", "));
+            alternatives.push(target + ": " + before.map(h => h.stamp.act).join(", "));
             continue;
           }
           if (old && !table.accepts(path, old.value)) { leave(); continue; }
