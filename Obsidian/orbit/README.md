@@ -69,6 +69,10 @@ Submit a note with `review.submit` (by an agent or via command/menu). A single h
 
 One line above each page of Orbit names the places one can go to; the present one is bold. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the line and the commands lead to the same places. What has no room goes into “More”, which also holds “Settings of Orbit”. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.
 
+## Send a request from a computer
+
+From this package in the source checkout, run `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`. Use the same Node version as the build. Obsidian’s CLI must be enabled. The [host](src/platform/host/README.md#requests-from-outside) checks both copies of the vault path. If Orbit asks you to decide, answer in that vault. A timeout does not mean a change failed. Use the returned ticket with `--became` instead of sending it again.
+
 ## Build and test
 
 See [Touch checks in Obsidian](test/e2e/README.md) to run a phone or tablet check and add steps for a module.

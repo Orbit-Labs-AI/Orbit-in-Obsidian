@@ -183,6 +183,7 @@ export function createNetController(options: {
       entered = true;
       scope.throwIfAborted();
       const body = typeof given === "function" ? given() : given;
+      scope.throwIfAborted();
       scope.addEventListener("abort", end, { once: true });
       stats.starts++;
       if (typeof body === "string") stats.bytesOut += new TextEncoder().encode(body).byteLength;
