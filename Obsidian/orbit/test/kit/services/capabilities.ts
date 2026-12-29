@@ -1,4 +1,4 @@
-import { Refusal, type Gesture, type Json } from "../../../src/kernel/index.ts";
+import { Refusal, type Json } from "../../../src/kernel/index.ts";
 import { sanitizeSaveName } from "../../../src/platform/services/index.ts";
 import type { Clipboard, ClipboardData, Printing, SaveAs } from "../../../src/contracts/services.ts";
 
@@ -36,10 +36,7 @@ export function createFakeSaveAs(): FakeSaveAs {
     saved,
     setNextPath(path) { nextPath = path; },
     service: {
-      async save(name: string, data: Uint8Array, by: Gesture) {
-        if (!by || typeof by !== "object") {
-          throw new Refusal("not-allowed", { en: "Saving requires a user action.", zh: "另存文件需要用户操作。" });
-        }
+      async save(name: string, data: Uint8Array) {
         const clean = sanitizeSaveName(name);
         if (nextPath === null) return null;
         const chosen = nextPath ?? "/exports/" + clean;

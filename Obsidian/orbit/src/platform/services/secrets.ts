@@ -70,7 +70,7 @@ export function createSecrets(backend: SecretBackend, deleter?: SecretDeleteApi)
   return { ...bound(), for: ({ signal }) => bound(signal) };
 }
 
-export function createObsidianSecrets(app: App, borrowed: BorrowedReport): Secrets | undefined {
+export function createObsidianSecrets(app: App, borrowed: BorrowedReport): ReturnType<typeof createSecrets> | undefined {
   let storage: Partial<SecretBackend> | undefined;
   try {
     storage = app.secretStorage;

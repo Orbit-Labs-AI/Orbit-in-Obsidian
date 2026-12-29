@@ -40,10 +40,10 @@ describe("diagram full-view shared dialog", () => {
     } as unknown as Screens;
 
     const copiedSvgs: SVGSVGElement[] = [];
-    const savedCalls: { name: string; bytes: Uint8Array; by: Gesture }[] = [];
+    const savedCalls: { name: string; bytes: Uint8Array }[] = [];
     let currentSaveAs: SaveAs | null = {
-      async save(name, data, by) {
-        savedCalls.push({ name, bytes: data, by });
+      async save(name, data) {
+        savedCalls.push({ name, bytes: data });
         return name;
       },
     };
@@ -164,7 +164,6 @@ describe("diagram full-view shared dialog", () => {
       assert.equal(savedCalls.length, 1);
       assert.equal(savedCalls[0]?.name, "Release Flow.png");
       assert.deepEqual(savedCalls[0]?.bytes, fakePng);
-      assert.equal(savedCalls[0]?.by, fakeGesture);
       assert.match(doc.body.textContent ?? "", /Saved image: Release Flow.png/);
 
       currentSaveAs = null;

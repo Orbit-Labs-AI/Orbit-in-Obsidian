@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Refusal, type Json } from "../../kernel/index.ts";
 import type { Printing } from "../../contracts/services.ts";
-import type { PrintingController } from "../services/printing.ts";
+import { requirePdf, type PrintingController } from "../services/printing.ts";
 
 function extractPdfOptions(options: Json): Record<string, unknown> {
   const out: Record<string, unknown> = { printBackground: true, preferCSSPageSize: true };
@@ -61,7 +61,7 @@ export function createDesktopPrinting(options: { readonly signal: AbortSignal })
           if (scope.aborted) throw stoppedRefusal();
           const data = await win.webContents.printToPDF(pdfOptions);
           if (scope.aborted) throw stoppedRefusal();
-          return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          return requirePdf(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
         } catch (error) {
           if (error instanceof Refusal) throw error;
           if (scope.aborted) throw stoppedRefusal();
@@ -112,7 +112,8 @@ export function createDesktopPrinting(options: { readonly signal: AbortSignal })
         });
         if (scope.aborted) throw stoppedRefusal();
         const raw = await readFile(pdfFile);
-        return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+        if (scope.aborted) throw stoppedRefusal();
+        return requirePdf(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
       } catch (error) {
         if (error instanceof Refusal) throw error;
         if (scope.aborted) throw stoppedRefusal();
