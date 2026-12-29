@@ -37,4 +37,57 @@
     padding-block: 6px 4px;
     animation: orbit-come var(--orbit-quick);
   }
+
+  .orbit-disclosure[data-as="tabs"] .orbit-disclosure-line {
+    flex-wrap: nowrap;
+    gap: 20px;
+    min-block-size: 28px;
+  }
+
+  .orbit-disclosure-tab {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    min-block-size: 28px;
+    padding: 0;
+    border-radius: var(--orbit-round);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .orbit-disclosure-tab:is(:hover, [data-open]) {
+    color: var(--orbit-ink);
+  }
+
+  .orbit-disclosure-tab[data-open] {
+    font-weight: 600;
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 calc(100% - 1px) / 100% 2px no-repeat;
+  }
+
+  .orbit-disclosure-count {
+    color: var(--orbit-soft);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-disclosure :is(.orbit-disclosure-more, .orbit-disclosure-end) {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    margin-inline-start: auto;
+  }
+
+  @media (hover: none) {
+    .orbit-disclosure[data-as="tabs"] :is(.orbit-disclosure-line, .orbit-disclosure-tab) {
+      min-block-size: var(--orbit-target);
+    }
+
+    .orbit-disclosure-tab[data-open] {
+      background-position: 0 calc(100% - 7px);
+    }
+  }
 }
