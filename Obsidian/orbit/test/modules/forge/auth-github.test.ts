@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { authModule } from "../../../src/contracts/auth.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import {
   accountMatch, autoConnect, disconnectGitHub, forgeModule, gitHubConsumers, gitHubEntry,
   identityGate, memberScope, openConnect, readGitHub, retryConnection, type Entry, type GitHubConsumers,
 } from "../../../src/contracts/forge.ts";
-import { getAccount, hostAddress } from "../../../src/contracts/forge-act.ts";
+import { getAccount, hostAddress, signInWith } from "../../../src/contracts/forge-act.ts";
 import { confirmDevice, getIdentity, identityModule, removeDevice, trustDevice } from "../../../src/contracts/identity.ts";
 import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
@@ -14,37 +14,106 @@ import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, processes, secrets, type Processes, type Secrets } from "../../../src/contracts/services.ts";
-import { offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { offer, Orbit, Refusal, updateSettings } from "../../../src/kernel/index.ts";
 import { Disk, hash as diskHash, Time } from "../../kernel/store/disk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
-import { start } from "./fixture.ts";
+import { forgeModules, start } from "./fixture.ts";
 
 const tokenA = "synthetic-first-entry";
 const tokenB = "synthetic-second-entry";
 
-test("the packaged host runs sign-in tools only for a deliberate device sign-in, not opening or disconnecting", { tags: ["auth.github-auto", "host.offline-default"] }, async t => {
+async function packaged(t: TestContext) {
+  const world = new World(), device = new Device(world, forgeModules, "ada"), fake = new FakeGitHub();
   const access = new DeviceAccess(), calls: string[] = [];
-  const { device, world, entry, me } = await start({
-    processes: access.processes({
-      windows: true,
-      run: async command => {
-        calls.push(command.program);
-        return { code: 0, out: new TextEncoder().encode(command.program === "git.exe" ? "password=" + tokenA + "\n" : ""), err: "" };
-      },
-      open: () => assert.fail(),
-    }),
+  const network = access.net(fake.controller.service);
+  const vault = access.secrets({ for: () => ({
+    get: async () => undefined,
+    set: async (_, value) => assert.equal(value, null),
+  }) });
+  const programs = access.processes({
+    windows: true,
+    run: async command => {
+      calls.push(command.program);
+      return { code: 0, out: new TextEncoder().encode(command.program === "git.exe" ? "password=" + tokenA + "\n" : ""), err: "" };
+    },
+    open: () => assert.fail(),
   });
-  t.after(() => device.close());
+  const orbit = device.orbit = await world.finish(Orbit.open(device.host(), forgeModules, {
+    ...device.setup(), services: [offer(net, network), offer(secrets, vault), offer(processes, programs)],
+  }));
+  t.after(() => { access.dispose(); return device.close(); });
+  access.attach(orbit);
+  const me = orbit.me;
+  await world.finish(me.call(createProject, { name: "Tools", repositories: [repo] }));
+  let load: (() => Promise<Entry>) | undefined;
+  const stop = me.items(gitHubEntry, entries => { load = entries[0]?.load; });
+  await world.run();
+  stop();
+  const entry = await world.finish(load!());
+  const discover = () => world.finish(entry.change({ discover: true }, me, orbit.press()));
+  const who = { module: "forge", by: { person: orbit.person }, signal: me.signal };
+  const api = network.for(who);
+  const request = { url: "https://api.github.com/repos/" + repo, why: "GitHub", most: 1024, headers: { authorization: "Bearer " + tokenA } };
+  const denied = (error: unknown) => error instanceof Refusal && error.code === "off";
+  const closed = () => assert.rejects(api.open(request, me.signal), denied);
+  return { world, orbit, me, entry, discover, calls, closed, api, request, denied, fake, access, vault, who };
+}
+
+test("the packaged host permits GitHub reads only during a verified desktop sign-in and never stores the CLI token", { tags: ["auth.github-auto", "host.offline-default"] }, async t => {
+  const { world, orbit, me, entry, discover, calls, fake, closed, api, request, denied } = await packaged(t);
   await world.finish(entry.opened());
   assert.deepEqual(calls, []);
-  const result = await world.finish(entry.change({ discover: true }, me(), device.orbit.press()));
-  assert.deepEqual(result, { login: "alice" });
+  await closed();
+  assert.deepEqual(await discover(), { login: "alice" });
   assert.deepEqual(calls, ["gh.exe", "git.exe"]);
-  await world.finish(me().call(disconnectGitHub, {}, { press: device.orbit.press() }));
+  const { out } = await world.finish(me.call(readGitHub, { repository: repo, mode: "refresh" }));
+  assert.equal(out.source, "live");
+  assert.equal(out.items.length, 1);
+  const other = { ...request, url: "https://api.github.com.example.org/repos/" + repo };
+  await assert.rejects(api.open(other, me.signal), denied);
+  await assert.rejects(api.fetch(request, me.signal), denied);
+  const pause = Promise.withResolvers<void>(), running: AbortSignal[] = [];
+  fake.intercept = async (_, signal, reply) => {
+    running.push(signal);
+    await pause.promise;
+    return reply;
+  };
+  const pending = api.open(request, me.signal);
+  try {
+    await world.run();
+    assert.equal(running[0]?.aborted, false);
+    await world.finish(me.call(disconnectGitHub, {}, { press: orbit.press() }));
+    assert.equal(running[0]?.aborted, true);
+  } finally { pause.resolve(); }
+  await assert.rejects(pending);
   await world.finish(entry.opened());
   assert.equal(calls.length, 2);
+  await closed();
+});
+
+test("a rejected, cleared or blocked desktop connection cannot authorize repository traffic", { tags: ["host.offline-default"] }, async t => {
+  const { world, orbit, me, discover, closed, fake, vault, who } = await packaged(t);
+  fake.intercept = () => response(401);
+  assert.deepEqual(await discover(), { problem: "rejected" });
+  await closed();
+  delete fake.intercept;
+  assert.deepEqual(await discover(), { login: "alice" });
+  await vault.for(who).set("github.com/device", null);
+  await closed();
+  assert.deepEqual(await discover(), { login: "alice" });
+  await world.finish(me.call(updateSettings, { for: "device", set: { [signInWith.id]: "token" } }, { press: orbit.press() }));
+  await closed();
+});
+
+test("reattaching a packaged host does not restore temporary access from the device record", { tags: ["host.offline-default"] }, async t => {
+  const { discover, access, orbit, closed } = await packaged(t);
+  assert.deepEqual(await discover(), { login: "alice" });
+  access.dispose();
+  await closed();
+  access.attach(orbit);
+  await closed();
 });
 
 test("auto-connect tries saved token, GitHub CLI and Git credential once and skips after disconnect", { tags: ["auth.github-auto"] }, async t => {
