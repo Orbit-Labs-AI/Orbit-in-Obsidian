@@ -77,6 +77,19 @@ export default implement(docmodelModule, context => {
     const mayWrite = (path = note.path) => { const key = note.check(path); confine(note.readersOf(path)); return key }
     return { ...note, mayWrite }
   }
+  /** Once an answer is finished, the end of its caller doesn't take it away: from then on docmodel looks for itself, and no further than he could. */
+  function lasting(from: Caller): Look {
+    const eye = context.look(from)
+    return {
+      ...eye,
+      get(of, key) {
+        if (!from.signal.aborted) return eye.get(of, key)
+        const row = context.get(of, key)
+        return row?.$.private && eye.sharedAnswer ? undefined : row
+      },
+      readPrivate: () => (from.signal.aborted ? !eye.sharedAnswer : eye.readPrivate()),
+    }
+  }
   /** The part of a place behind the note, which has to be this one. */
   function placeIn({ path, pathOf }: ResolvedNote, at: string, index: number): Place {
     const file = read(at as Place)?.file
@@ -127,7 +140,7 @@ export default implement(docmodelModule, context => {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const note = await writable(file, caller)
+          const note = await writable(file, caller, lasting(caller))
           const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }

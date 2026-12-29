@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
 import { docmodelModule, getBlocks, getOutline, intents, managedNotes, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { ManagedNotes } from "../../../src/contracts/docmodel.ts"
+import { registeredFiles } from "../../../src/contracts/document.ts"
 import { contract, flag, give, implement, operation, Refusal, shape } from "../../../src/kernel/index.ts"
 import type { Key, Module, Speaker } from "../../../src/kernel/index.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
@@ -99,6 +100,28 @@ test("what a run has written into a private note is one step of undo, and what t
   await one.move("Shared/Diary.md", DIARY)
   await back(DIARY)
   assert.equal(one.pages.files.get(DIARY), SECRET)
+})
+
+for (const [at, path] of [["comment:shared", DELTA], ["own-chat", DELTA], ["own-chat", DIARY]] as const) test(`an answer that is finished is written although its run ends: for ${at}, into ${path}`, { tags: ["docmodel.drafts"] }, async t => {
+  const { one, open, begin, finish } = await start(t), { speaker, stop } = open(at), text = one.pages.files.get(path)!
+  const answer = await begin(speaker, path), running = answer.finish()
+  stop.abort()
+  const done = await finish(running)
+  assert.ok("saved" in done && done.saved, JSON.stringify(done))
+  assert.deepEqual([one.pages.files.get(path), answer.state], [text + "\n" + WORDS + "\n", "written"])
+})
+
+for (const moment of ["its note has become private", "its run has read something private"] as const) test(`the end of its run doesn't get an answer in where it may not stand: ${moment}`, { tags: ["docmodel.drafts"] }, async t => {
+  const { one, open, begin, finish, files, entry } = await start(t), isHidden = moment === "its note has become private", { speaker, stop } = open(isHidden ? "comment:shared" : "own-chat")
+  const answer = await begin(speaker, DELTA)
+  one.pages.meanwhile = now => {
+    if (now !== "read" || stop.signal.aborted) return
+    if (isHidden) files.get(DELTA)!.hide()
+    else assert.ok(entry.get(speaker, registeredFiles, files.get(DIARY)!.file))
+    stop.abort()
+  }
+  await assert.rejects(finish(answer.finish()), refusal(isHidden ? "no-note" : "private"))
+  assert.deepEqual([one.pages.files.get(DELTA), answer.state], [TEXT, "dropped"])
 })
 
 test("the person's own chat reads what isn't known to be shared, and is marked by it; an answer for others hears nothing of it", { tags: ["docmodel.read-by-places"] }, async t => {
