@@ -606,16 +606,8 @@ export function drawWhenOpen(open: State<boolean>, draw: (into: unknown) => () =
     };
     if (open.peek() || rowEl?.classList.contains("is-flashing")) mountNow();
     const stopOpen = open.subscribe(isOpen => { if (isOpen) mountNow(); });
-    const onAnim = (event: Event) => {
-      if ((event as AnimationEvent).animationName === "orbit-setting-found") {
-        open.value = true;
-        mountNow();
-      }
-    };
-    rowEl?.addEventListener("animationstart", onAnim);
     return () => {
       stopOpen();
-      rowEl?.removeEventListener("animationstart", onAnim);
       stopInner?.();
       stopInner = undefined;
     };

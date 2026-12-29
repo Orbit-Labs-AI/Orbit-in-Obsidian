@@ -170,7 +170,6 @@
 
   .orbit-setting-head-lead {
     color: var(--orbit-soft);
-    text-wrap: pretty;
   }
 
   .orbit-setting-row {
@@ -216,7 +215,13 @@
     font-size: var(--orbit-small);
     line-height: 1.52;
     overflow-wrap: anywhere;
-    text-wrap: pretty;
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-setting-head-lead,
+    .orbit-setting-row-what {
+      text-wrap: pretty;
+    }
   }
 
   .orbit-setting-row-note {
