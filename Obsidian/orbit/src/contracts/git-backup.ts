@@ -218,7 +218,8 @@ export interface GitDesk {
   now(signal: AbortSignal): Promise<Recording>;
   latest(): SignedReceipt | null;
   review(signal: AbortSignal, maintainer?: boolean): Promise<Of<typeof checks>>;
-  confirm(action: keyof Of<typeof checks>, version: string, signal: AbortSignal, authorize?: (team: string) => Promise<void>): Promise<boolean>;
+  confirm(action: keyof Of<typeof checks>, version: string, signal: AbortSignal,
+    authorize?: (team: string) => Promise<void>, handback?: () => Promise<void>): Promise<boolean>;
   worktrees(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof worktrees>>;
   saves(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof saves>>;
   excluded(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof excluded>>;

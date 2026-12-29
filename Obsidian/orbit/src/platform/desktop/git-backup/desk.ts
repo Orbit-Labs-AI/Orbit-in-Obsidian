@@ -3,6 +3,7 @@ import type { Guard } from "../../../contracts/guard.ts";
 import { heldPage, heldReasons, stopCauses, type HeldWhy } from "../../../contracts/sync.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { preferredGit } from "./automation.ts";
 import { accepts, type BackupLoop, type GitCarrier, type GitCarrierOptions } from "../git-carrier/index.ts";
 import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { historyBranch } from "./checkpoint.ts";
@@ -43,7 +44,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
   const access = setup({ ...options, obsidianSync: host.mixed }, () => choice, () => guard);
   const browse = catalogue(async signal => {
     const deviceDir = await options.deviceDir();
-    const repo = await openGit(options.root, signal, { deviceDir, gitPath: choice?.program ?? "" });
+    const repo = await openGit(options.root, signal, { deviceDir, gitPath: await preferredGit(options, choice?.program) });
     try { return { repo, binding: await access.approved(repo, signal) }; }
     catch (error) { await repo.dispose(); throw error; }
   });
@@ -154,8 +155,11 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       return state;
     },
     review: (signal, maintainer) => access.review(signal, maintainer),
-    async confirm(action, version, signal, authorize) {
-      const accepted = await access.confirm(action, version, signal, authorize);
+    async confirm(action, version, signal, authorize, handback) {
+      const accepted = await access.confirm(action, version, signal, authorize, handback && (async () => {
+        await handback();
+        await ready;
+      }));
       if (accepted && choice?.backup) carrier.online();
       return accepted;
     },

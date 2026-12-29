@@ -27,7 +27,9 @@ export function changed(): never {
   });
 }
 
-export async function deviceFiles(options: GitCarrierOptions) {
+type Device = Pick<GitCarrierOptions, "root" | "configDir" | "deviceDir">;
+
+export async function deviceFiles(options: Device) {
   const directory = await realpath(await options.deviceDir());
   const root = await realpath(options.root), where = relative(root, directory);
   if (!isAbsolute(where) && where !== ".." && !where.startsWith(".." + sep)) changed();
@@ -107,25 +109,60 @@ function assign(settings: Settings, values: Settings) {
   }
 }
 
+export async function importGitTimers(options: Device, signal: AbortSignal) {
+  const device = await deviceFiles(options);
+  const copied = device.key + "-timers-imported";
+  if (await device.storage.read(copied)) return;
+  const check = () => signal.throwIfAborted();
+  const { root, configDir } = options;
+  let source = (await file(root, configDir + "/plugins/orbit-sync/device.json")).before;
+  if (source === null) {
+    const git = await lstat(join(root, ".git")).catch(error => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (git?.isDirectory()) source = (await file(root, ".git/orbit-sync/local.json")).before;
+  }
+  if (source !== null) {
+    const held = object(source)["obsidianGit"];
+    if (held != null && !await device.storage.read(device.timers)) {
+      const previous = picked(object(JSON.stringify(held)));
+      if (Object.keys(previous).length) await device.storage.write(device.timers, JSON.stringify({ previous, running: null }), check);
+    }
+  }
+  await device.storage.write(copied, "yes", check);
+}
+
+function programFrom(settings: Settings | undefined) {
+  const value = settings?.["gitPath"];
+  return typeof value === "string" ? value : "";
+}
+
+export async function preferredGit(options: GitCarrierOptions, configured = "") {
+  const program = configured || programFrom(options.runningGit?.()?.settings);
+  if (program) return program;
+  const { before } = await file(options.root, options.configDir + "/plugins/obsidian-git/data.json");
+  return before ? programFrom(object(before)) : "";
+}
+
 export async function automation(options: GitCarrierOptions) {
   const device = await deviceFiles(options);
   const saved = await device.storage.read(device.timers);
   const data = await file(options.root, options.configDir + "/plugins/obsidian-git/data.json");
   const live = options.runningGit?.() ?? null;
-  if (live && (!live.settings || !live.automaticsManager?.reload || data.before === null)) changed();
+  if (live && (!live.settings || !live.automaticsManager?.reload && !options.reloadGit || data.before === null)) changed();
   const settings = data.before === null ? null : object(data.before);
   const previous = picked(settings ?? {}), running = live?.settings ? picked(live.settings) : null;
   const stamp = fingerprint(data.before, running, saved);
   const active = [previous, running].some(values => values && keys.some(key => values[key] !== undefined && values[key] !== paused[key]));
   const quiet = (values: Settings) => keys.every(key => values[key] === paused[key]);
   const canRestore = !!saved && !!settings && quiet(previous) && (!running || quiet(running));
-  const path = live?.settings?.["gitPath"] ?? settings?.["gitPath"];
-  const program = typeof path === "string" ? path : "";
+  const program = programFrom(live?.settings) || programFrom(settings ?? undefined);
 
-  async function apply(values: Settings, enabled: Settings, check: () => void) {
+  async function apply(values: Settings, enabled: Settings, check?: () => void) {
     if (!settings) changed();
     const verify = () => {
-      check();
+      check?.();
       if ((options.runningGit?.() ?? null) !== live || live?.settings && fingerprint(picked(live.settings)) !== fingerprint(running)) changed();
     };
     const next = { ...settings };
@@ -133,21 +170,30 @@ export async function automation(options: GitCarrierOptions) {
     await data.write(JSON.stringify(next, null, 2), verify);
     if (live?.settings) {
       assign(live.settings, enabled);
-      await live.automaticsManager!.reload("commit", "push", "pull");
+      if (live.automaticsManager?.reload) await live.automaticsManager.reload("commit", "push", "pull");
+      else await options.reloadGit!();
     }
   }
 
   return {
     stamp, program, active, canRestore,
-    async pause(check: () => void) {
-      if (!active) return;
-      if (saved) changed();
+    async pause(check: () => void, start?: () => Promise<void>) {
+      if (!active) return start?.();
+      const copy = JSON.stringify({ previous, running });
+      if (saved && saved !== copy) changed();
       check();
-      await device.storage.write(device.timers, JSON.stringify({ previous, running }), check);
-      await apply(paused, paused, check);
+      if (!saved) await device.storage.write(device.timers, copy, check);
+      try {
+        await apply(paused, paused, check);
+        await start?.();
+      } catch (error) {
+        const rollback = await automation(options);
+        if (rollback.canRestore) await rollback.restore();
+        throw error;
+      }
     },
-    async restore(check: () => void) {
-      if (!canRestore || !saved) changed();
+    async restore(check?: () => void) {
+      if (!canRestore || !saved || await device.storage.read(device.timers) !== saved) changed();
       const copy = object(saved);
       const original = picked(object(JSON.stringify(copy["previous"])));
       const runtime = copy["running"] ? picked(object(JSON.stringify(copy["running"]))) : original;

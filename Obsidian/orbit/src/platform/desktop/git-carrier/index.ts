@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
 import type { Guard } from "../../../contracts/guard.ts";
-import { automation, type RunningGit } from "../git-backup/automation.ts";
+import { automation, preferredGit, type RunningGit } from "../git-backup/automation.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
@@ -20,6 +20,7 @@ export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
   readonly runningGit?: () => RunningGit | null;
+  readonly reloadGit?: () => Promise<void>;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -381,7 +382,7 @@ export class GitCarrier implements Carrier, Transport {
 
   async #open(signal: AbortSignal): Promise<Opened> {
     const { root, clock, waits = () => null, passed = () => {} } = this.#is;
-    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir, gitPath: this.#choice?.program ?? "" });
+    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir, gitPath: await preferredGit(this.#is, this.#choice?.program) });
     let release;
     try {
       release = await ownWorktree(this.#is, repo, signal);

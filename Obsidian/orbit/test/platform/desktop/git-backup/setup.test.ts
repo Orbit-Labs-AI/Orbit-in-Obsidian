@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
 import { setup } from "../../../../src/platform/desktop/git-backup/setup.ts";
+import { importGitTimers } from "../../../../src/platform/desktop/git-backup/automation.ts";
 import type { GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
 import { lab, openLocalGit } from "../git/lab.ts";
 import { simpleGuard } from "../git-carrier/simple-guard.ts";
@@ -116,6 +117,42 @@ test("a handback after restart restores just the five saved timers, never a late
   assert.equal(await reopened.confirm("restore", (await reopened.review(signal)).restore!.version, signal), true);
   assert.deepEqual(JSON.parse(await read(path)), { ...timers, unknown: "newer" });
   assert.equal((await reopened.review(signal)).restore, null);
+});
+
+test("handback stops the old writer before restoring the reviewed settings and keeps previously absent keys absent", { tags: ["git.obsidian-git-handover"] }, async t => {
+  const { desk, state, write, read } = await fixture(t);
+  const original = { autoPullInterval: 8, extra: "kept" };
+  await write(path, JSON.stringify(original));
+  const first = await desk.review(signal);
+  assert.equal(await desk.confirm("backup", first.backup!.version, signal), true);
+  const reviewed = await desk.review(signal);
+  const handback = async () => {
+    assert.deepEqual(JSON.parse(await read(path)), { ...paused, extra: "kept" });
+    state.choice = { ...state.choice, runner: "obsidian-git" };
+    await desk.activate(state.choice, signal);
+  };
+  assert.equal(await desk.confirm("restore", reviewed.restore!.version, signal, undefined, handback), true);
+  assert.deepEqual(JSON.parse(await read(path)), original);
+});
+
+test("the switch imports only this device's saved timer values once and never consults an older copy after damage", { tags: ["git.obsidian-git-handover"] }, async t => {
+  const { desk, options, state, read, write } = await fixture(t);
+  const current = ".obsidian/plugins/orbit-sync/device.json";
+  await write(path, JSON.stringify({ ...paused, unknown: "mine" }));
+  await write(".git/orbit-sync/local.json", JSON.stringify({ obsidianGit: { ...timers, autoSaveInterval: 90 } }));
+  await write(current, "{");
+  await assert.rejects(importGitTimers(options, signal));
+  assert.equal((await desk.review(signal)).restore, null);
+  const old = JSON.stringify({ enabled: true, obsidianGit: timers });
+  await write(current, old);
+  await importGitTimers(options, signal);
+  state.choice = { ...state.choice, runner: "obsidian-git" };
+  assert.equal(await desk.confirm("restore", (await desk.review(signal)).restore!.version, signal), true);
+  assert.deepEqual(JSON.parse(await read(path)), { ...timers, unknown: "mine" });
+  assert.equal(await read(current), old);
+  await write(current, "{");
+  await importGitTimers(options, signal);
+  assert.equal((await desk.review(signal)).restore, null);
 });
 
 test("a push-only rewrite cannot send the reviewed address to a different repository", { tags: ["git.live-backup"] }, async t => {

@@ -7,7 +7,7 @@ import { Refusal, type Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import type { GitCarrierOptions } from "../git-carrier/index.ts";
 import { takeLock } from "../git-carrier/lock.ts";
-import { Trouble } from "../git-carrier/trouble.ts";
+import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { WorkingCopy } from "../git-carrier/working-copy.ts";
 import { automation, changed, deviceFiles, fingerprint } from "./automation.ts";
 import { ignorePlan } from "./ignore.ts";
@@ -72,6 +72,7 @@ async function locked<T>(folder: string, options: GitCarrierOptions, signal: Abo
 
 export function setup(options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null) {
   const shown = new Map<Action, { version: string; stamp: string; guard: Guard | null }>();
+  let handingBack = false;
   const stamp = (...parts: unknown[]) => fingerprint(choice(), guard()?.generation, ...parts);
   const offer = (action: Action, mark: string, says: Name) => {
     const old = shown.get(action);
@@ -119,7 +120,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     });
     if (!repo) return result;
     try {
-      const lock = await repo.staleLock?.(signal);
+      const lock = guard() && await repo.staleLock?.(signal);
       if (lock) result.lock = offer("lock", stamp(repo.folder, lock), {
         en: "This index lock is over ten minutes old. Remove it only if no Git command is running.",
         zh: "索引锁已存在超过十分钟。请确认没有 Git 命令在运行，再移除它。",
@@ -140,7 +141,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     } finally { await repo.dispose(); }
   }
 
-  const confirm: GitDesk["confirm"] = async (action, version, signal, authorize) => {
+  const confirm: GitDesk["confirm"] = async (action, version, signal, authorize, handback) => {
     const token = shown.get(action);
     if (!token || token.version !== version) return false;
     shown.delete(action);
@@ -149,18 +150,29 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
       signal.throwIfAborted();
       if (guard() !== protect || protect?.generation !== generation || choice() !== active) changed();
     };
-    if (protect !== token.guard || !active) return false;
+    if (protect !== token.guard) return false;
     try {
       const local = await deviceFiles(options);
       return await locked(local.directory, options, signal, async verify => {
         const timers = await automation(options);
         if (action === "restore") {
-          if (active.runner === "orbit" && (active.backup || active.sync) || !timers.canRestore || stamp(timers.stamp) !== token.stamp) return false;
+          if (!timers.canRestore || stamp(timers.stamp) !== token.stamp) return false;
           await verify();
-          await timers.restore(check);
+          check();
+          if (active?.runner === "orbit" && (active.backup || active.sync)) {
+            if (!handback) return false;
+            handingBack = true;
+            try {
+              await handback();
+              await timers.restore(() => {
+                signal.throwIfAborted();
+                if (choice()?.runner !== "obsidian-git") changed();
+              });
+            } finally { handingBack = false; }
+          } else await timers.restore(check);
           return true;
         }
-        if (active.runner !== "orbit") return false;
+        if (active?.runner !== "orbit") return false;
         const repo = await open(timers, signal);
         try {
           return await locked(repo.folder, options, signal, async owns => {
@@ -194,8 +206,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
               signal.throwIfAborted();
               if (guard() !== protect || protect.generation !== generation || choice() !== reviewed) changed();
             };
-            await timers.pause(valid);
-            await local.storage.write(local.approval, where.binding, valid);
+            await timers.pause(valid, () => local.storage.write(local.approval, where.binding, valid));
             return true;
           });
         } finally { await repo.dispose(); }
@@ -213,6 +224,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
       if (current !== choice()) changed();
     };
     if (current.runner === "obsidian-git") {
+      if (handingBack) return;
       const timers = await automation(options);
       if (timers.canRestore) await timers.restore(check);
     } else if (current.sync && !current.backup && guard()) {
@@ -229,5 +241,16 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     }
   }
 
-  return { review, confirm, approved, activate };
+  return {
+    async review(signal: AbortSignal, maintainer?: boolean) {
+      try { return await review(signal, maintainer); }
+      catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Refusal) throw error;
+        if (error instanceof GitError || error instanceof Trouble) throw new Refusal("failed", explained(error)[1]);
+        changed();
+      }
+    },
+    confirm, approved, activate,
+  };
 }

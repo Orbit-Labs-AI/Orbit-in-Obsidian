@@ -1,4 +1,4 @@
-import { gitDesk, gitTeamDestination, updateIgnoreBlock, type GitDesk } from "../../contracts/git-backup.ts";
+import { gitDesk, gitRunner, gitTeamDestination, updateIgnoreBlock, type GitDesk } from "../../contracts/git-backup.ts";
 import { Refusal, updateSettings, type Context, type Eye, type Speaker } from "../../kernel/index.ts";
 
 export function gitSetup(context: Context) {
@@ -10,7 +10,10 @@ export function gitSetup(context: Context) {
         }
         await turn.call(updateSettings, { for: "team", set: { [gitTeamDestination.id]: team } });
       };
-      return { accepted: await context.use(gitDesk).confirm(action, version, turn.signal, authorize) };
+      const handback = async () => {
+        await turn.call(updateSettings, { for: "device", set: { [gitRunner.id]: "obsidian-git" } });
+      };
+      return { accepted: await context.use(gitDesk).confirm(action, version, turn.signal, authorize, handback) };
     },
   });
   return {
