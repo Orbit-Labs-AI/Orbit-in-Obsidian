@@ -203,6 +203,7 @@ export class Gate {
   readonly #team: () => boolean;
   readonly #lentRuns = new Set<AgentRun>();
   readonly #sharedCreations = new Map<string, number[]>();
+  readonly #pendingProposals = new Map<string, number>();
 
   constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
     this.#speak = speak;
@@ -235,14 +236,34 @@ export class Gate {
     }
   }
 
-  onChange(): void {
+  #recent(name: string, created?: number): number[] {
+    const cutoff = this.#host.clock.now() - 86_400_000;
+    const recent = (this.#sharedCreations.get(name) ?? []).filter(at => at > cutoff);
+    if (created !== undefined && created > cutoff) recent.push(created);
+    this.#sharedCreations.set(name, recent);
+    return recent;
+  }
+
+  keepProposals() {
+    const times = Array.from(this.#sharedCreations.keys(), name => [name, this.#recent(name)] as const).filter(([, at]) => at.length);
+    return times.length ? { owner: this.#store.person, times } : undefined;
+  }
+
+  onChange(act?: Act): void {
+    if (act?.proposal && act.do.length === 1 && act.do[0]?.made && act.device === this.#store.device &&
+        act.by.person === this.#store.person && this.#store.privateAct(act.act) && this.#find(act.do[0].in)?.fromShared) {
+      this.#recent(act.do[0].in, Date.parse(act.at));
+    }
     for (const run of [...this.#lentRuns]) {
       this.checkLent(run);
       if (run.signal.aborted || run.reads.signal.aborted) this.#lentRuns.delete(run);
     }
   }
 
-  async open(): Promise<void> {
+  async open(proposals?: ReturnType<Gate["keepProposals"]>): Promise<void> {
+    if (proposals?.owner === this.#store.person) {
+      for (const [name, times] of proposals.times) this.#sharedCreations.set(name, times);
+    }
     await this.#store.load(questions);
     if ([...this.#homes.values()].some(({ operation }) => operation.does === "reach" && !("legacy" in operation))) await this.#store.load(reaches);
   }
@@ -558,7 +579,7 @@ export class Gate {
     return of;
   }
 
-  #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string, committing = false): void {
+  #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): string | undefined {
     const { run } = caller;
     if (!run) return;
     this.checkLent(run);
@@ -566,25 +587,33 @@ export class Gate {
     if (allowedShared) {
       const limits = allowedShared.fromShared!;
       const runCount = run.created.get(allowedShared.id) ?? 0;
-      const now = this.#host.clock.now();
-      const cutoff = now - 86_400_000;
-      const dayList = (this.#sharedCreations.get(allowedShared.id) ?? []).filter(ts => ts > cutoff);
-      this.#sharedCreations.set(allowedShared.id, dayList);
-      if (runCount >= limits.perRun || dayList.length >= limits.perDay) {
+      const count = this.#recent(allowedShared.id).length + (this.#pendingProposals.get(allowedShared.id) ?? 0);
+      if (runCount >= limits.perRun || count >= limits.perDay) {
         throw new Refusal("too-many", {
           en: "This run has reached the limit for private proposals.",
           zh: "本次运行已达到私密提议的数量上限。",
         });
       }
-      if (committing) {
-        run.created.set(allowedShared.id, runCount + 1);
-        dayList.push(now);
-      }
-      return;
+      return allowedShared.id;
     }
     if (!run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
     if (run.shared || leaves(operation) || operation.does === "write" && key && !changes.length ||
       changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
+    return undefined;
+  }
+
+  async #propose(name: string, run: AgentRun, commit: () => Promise<Act>): Promise<Act> {
+    this.#pendingProposals.set(name, (this.#pendingProposals.get(name) ?? 0) + 1);
+    run.created.set(name, (run.created.get(name) ?? 0) + 1);
+    try { return await commit(); }
+    catch (error) {
+      run.created.set(name, run.created.get(name)! - 1);
+      throw error;
+    } finally {
+      const left = this.#pendingProposals.get(name)! - 1;
+      if (left) this.#pendingProposals.set(name, left);
+      else this.#pendingProposals.delete(name);
+    }
   }
 
   #protectedModule(id: string, by: By): boolean {
@@ -1187,17 +1216,19 @@ export class Gate {
       return { out };
     }
     if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out, ...(notice && { notice }) };
-    this.#protect(caller, operation, changes, key, true);
+    const proposal = this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
     const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
-    const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
+    const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
+      ...(proposal && { proposal: true as const }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
       ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, () => {
       for (const fn of saved) {
         try { fn(); } catch (error) { this.#report(operation.id, error); }
       }
     });
+    const act = proposal ? await this.#propose(proposal, caller.run!, commit) : await commit();
     this.onChange();
     if (operation === agree) {
       const id = (input as { question: string }).question;
