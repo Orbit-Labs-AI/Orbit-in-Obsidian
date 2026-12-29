@@ -56,7 +56,7 @@ async function repository(team: boolean, fill: (git: History, now: number) => vo
 }
 const told = (lines: readonly Listed[]) => lines.map(one => [one.by?.person ?? null, one.says.en, one.path, one.from]);
 
-test("in a team Git says who changed a note; no program begins before somebody looks, and it ends when nobody reads on", quick, async () => {
+test("in a team Git says who changed a note; no program begins before somebody looks, and it ends when nobody reads on", { ...quick, tags: ["activity.history-catchup"] }, async () => {
   const { git, list, rest } = await repository(true, (git, now) => {
     git.add("c1", now - 3 * DAY, "Bo", { path: "Tides.md", after: "one" });
     git.add("c2", now - 2 * DAY, "Bo", { path: "Tides.md", before: "one", after: "two" }, { path: "Templates/Letter.md", after: "x" }, { path: "map.png", after: "x" });
@@ -71,7 +71,7 @@ test("in a team Git says who changed a note; no program begins before somebody l
   assert.equal(git.count.ended, git.count.commits);
 });
 
-test("one’s own commits stay out in a team, by the address under which Git writes here or the one of GitHub", quick, async () => {
+test("one’s own commits stay out in a team, by the address under which Git writes here or the one of GitHub", { ...quick, tags: ["activity.history-catchup"] }, async () => {
   const { list } = await repository(true, (git, now) => {
     const by = (id: string, ago: number, name: string, email: string) => git.from(id, now + ago, { name, email }, { path: `${id}.md`, after: id });
     by("before", -DAY, "Ada", "ADA@example.org");
@@ -82,7 +82,7 @@ test("one’s own commits stay out in a team, by the address under which Git wri
   assert.deepEqual(told((await list()).lines), [["git:Bo", "Created", "others.md", "others"], ["gh-ada", "Created", "before.md", "outside"]], "only what is older than the record of this device");
 });
 
-test("page by page every change stands once, also where a clock was wrong, and a page reads no further than it has to", quick, async () => {
+test("page by page every change stands once, also where a clock was wrong, and a page reads no further than it has to", { ...quick, tags: ["activity.history-catchup", "activity.partial-history"] }, async () => {
   const { git, list } = await repository(true, (git, now) => {
     for (let n = 0; n < 900; n++) git.add(`c${n}`, now - 60 * DAY + n * HOUR + (n % 7 === 3 ? 5 * HOUR : 0), "Bo", { path: `${n % 90}.md`, ...n >= 90 && { before: `t${n - 90}` }, after: `t${n}` });
   });
@@ -96,7 +96,7 @@ test("page by page every change stands once, also where a clock was wrong, and a
   assert.deepEqual([found.length, new Set(found).size, git.count.commits], [900, 900, 1]);
 });
 
-test("a change of properties alone is no line, all texts of a page are asked for at once, and an agent hears nothing of a private note", quick, async () => {
+test("a change of properties alone is no line, all texts of a page are asked for at once, and an agent hears nothing of a private note", { ...quick, tags: ["activity.aggregate"] }, async () => {
   const { orbit, git, list } = await repository(true, (git, now) => {
     git.add("c1", now - 2 * DAY, "Bo", { path: "A.md", before: "---\nstatus: open\n---\nThe same.", after: "---\nstatus: done\n---\nThe same.\n" }, { path: "B.md", before: "The old one", after: "The new one" });
     git.add("c2", now - DAY, "Bo", { path: "private/Diary.md", before: "x", after: "y" });
@@ -107,7 +107,7 @@ test("a change of properties alone is no line, all texts of a page are asked for
   assert.deepEqual((await list({}, orbit.as({ person: "gh-ada", agent: { id: "alphaino" } }, "agent"))).lines.map(one => one.path), ["B.md"]);
 });
 
-test("a note stands under the name it has today, also where it was moved twice, and that it was moved is told only when asked for", quick, async () => {
+test("a note stands under the name it has today, also where it was moved twice, and that it was moved is told only when asked for", { ...quick, tags: ["activity.aggregate"] }, async () => {
   const { orbit, list } = await repository(true, (git, now) => {
     git.add("c1", now - 5 * DAY, "Bo", { path: "private/Tides.md", after: "one" });
     git.add("c2", now - 4 * DAY, "Bo", { path: "Tides.md", was: "private/Tides.md", before: "one", after: "one" });
@@ -120,7 +120,7 @@ test("a note stands under the name it has today, also where it was moved twice, 
   assert.deepEqual(heard.map(one => [one.says.en, one.path]), [["Created", "Tides.md"], ["Edited", "Guide/Tides.md"]], "what a note was while it was private an agent doesn’t hear");
 });
 
-test("what came in is told once: by whoever committed it, as his own other device, or as another device where no commit explains it", quick, async () => {
+test("what came in is told once: by whoever committed it, as his own other device, or as another device where no commit explains it", { ...quick, tags: ["activity.history-catchup"] }, async () => {
   const { world, orbit, git, files, list, rest } = await repository(true, () => {});
   const paths = ["Bo.md", "Mine.md", "Mine, long ago.md", "Phone.md"];
   for (const path of paths) files.seed(path, "before");
@@ -137,7 +137,7 @@ test("what came in is told once: by whoever committed it, as his own other devic
   assert.deepEqual(told((await list({ git: false })).lines).map(one => one[3]), ["away", "away", "away", "away"], "without Git this device says what it knows");
 });
 
-test("Git that fails is named, and what this device has noted stands there all the same", quick, async () => {
+test("Git that fails is named, and what this device has noted stands there all the same", { ...quick, tags: ["activity.delivery-retry"] }, async () => {
   const { world, git, files, list, rest } = await repository(true, () => {});
   files.edit("Phone.md", "x", sync);
   await world.run(world.now + 1_000);
@@ -149,7 +149,7 @@ test("Git that fails is named, and what this device has noted stands there all t
   assert.deepEqual(missing.map(({ source, why }) => [source, /Git (没有回答|did not answer)/.test(why)]), [["activity.commits", true]]);
 });
 
-test("alone Git only tells of the time before this device kept its own record, is asked only by who reads that far, and names nobody", quick, async () => {
+test("alone Git only tells of the time before this device kept its own record, is asked only by who reads that far, and names nobody", { ...quick, tags: ["activity.history-catchup"] }, async () => {
   const { world, git, files, list, rest } = await repository(false, (git, now) => {
     git.add("c1", now - 9 * DAY, "Somebody", { path: "A.md", after: "one" });
     git.add("c2", now - 8 * DAY, "Ada", { path: "A.md", before: "one", after: "two" });

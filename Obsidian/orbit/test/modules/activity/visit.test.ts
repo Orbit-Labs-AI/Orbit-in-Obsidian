@@ -8,7 +8,7 @@ import { desk, HOUR, two } from "./fixture.ts";
 
 const quick = { timeout: 45_000 };
 
-test("new is what has come since the last visit, also what was made before it; one’s own hand here is never new", quick, async () => {
+test("new is what has come since the last visit, also what was made before it; one’s own hand here is never new", { ...quick, tags: ["activity.visit"] }, async () => {
   const { world, mac, phone, meet } = await two();
   await mac.me(createTask, { title: "Seen" });
   assert.equal((await mac.list()).lines[0]!.fresh, false, "nothing is new on the first visit");
@@ -28,7 +28,7 @@ test("new is what has come since the last visit, also what was made before it; o
   assert.equal(phone.orbit.me.get(here, thisDevice), undefined, "the visit belongs to the device");
 });
 
-test("alone nobody else is ever named; in a team each stands under his own name, an agent with whom he works for", quick, async () => {
+test("alone nobody else is ever named; in a team each stands under his own name, an agent with whom he works for", { ...quick, tags: ["activity.timeline"] }, async () => {
   const solo = await two();
   await solo.phone.me(createTask, { title: "On the phone" });
   await solo.meet();
@@ -42,7 +42,7 @@ test("alone nobody else is ever named; in a team each stands under his own name,
   assert.deepEqual(who.map(one => one.id).sort(), ["gh-bo", "gh-bo/alphaino"]);
 });
 
-test("what is private stands here with a mark and never in an answer to an agent", quick, async () => {
+test("what is private stands here with a mark and never in an answer to an agent", { ...quick, tags: ["activity.timeline"] }, async () => {
   const world = new World(9), { me, agent, list, orbit } = await desk(world);
   await me(createTask, { title: "For all" });
   const { would, out: { tasks: [secret] } } = await world.finish(orbit.me.call(createTask, { title: "Ask the doctor" }, { dry: true }));
@@ -54,13 +54,13 @@ test("what is private stands here with a mark and never in an answer to an agent
   assert.deepEqual([heard.lines.map(one => one.title), heard.arrived, JSON.stringify(heard).includes("doctor")], [["For all"], "", false]);
 });
 
-test("an agent can’t say that the person has seen something", quick, async () => {
+test("an agent can’t say that the person has seen something", { ...quick, tags: ["activity.visit"] }, async () => {
   const { agent, list, orbit } = await desk(new World(12));
   await assert.rejects(agent(markSeen, { arrived: (await list()).arrived }), only("not-looked"));
   assert.equal(orbit.me.get(here, thisDevice), undefined);
 });
 
-test("whoever has looked while there was nothing yet finds the first thing marked", quick, async () => {
+test("whoever has looked while there was nothing yet finds the first thing marked", { ...quick, tags: ["activity.visit"] }, async () => {
   const world = new World(12), { list, seen, agent, me } = await desk(world);
   await seen();
   world.now += HOUR;

@@ -10,7 +10,7 @@ import { DAY, desk, HOUR, told } from "./fixture.ts";
 
 const quick = { timeout: 45_000 };
 
-test("what has happened stands newest first, in the words of whoever declared it, with who did it", quick, async () => {
+test("what has happened stands newest first, in the words of whoever declared it, with who did it", { ...quick, tags: ["activity.timeline"] }, async () => {
   const world = new World(3), { me, agent, list, finish, orbit } = await desk(world);
   assert.deepEqual((await list()).lines, []);
   const { project } = await me(createProject, { name: "Harbour guide" });
@@ -26,7 +26,7 @@ test("what has happened stands newest first, in the words of whoever declared it
   assert.deepEqual(lines.map(one => one.concerns), [false, true, false, false], "only what an agent did to his task concerns him");
 });
 
-test("several changes of one item by one person on one day are one line, named by what says the most and still holds", quick, async () => {
+test("several changes of one item by one person on one day are one line, named by what says the most and still holds", { ...quick, tags: ["activity.aggregate"] }, async () => {
   const world = new World(4), { me, agent, list, finish, orbit } = await desk(world);
   const { tasks: [task] } = await me(createTask, { title: "Print the book", due: null });
   for (const due of ["2027-01-02", "2027-01-03"] as const) { world.now += HOUR; await me(updateTask, { tasks: [task!], set: { due } }, { expect: orbit.me.get(tasks, task!)!.$.revision }); }
@@ -41,7 +41,7 @@ test("several changes of one item by one person on one day are one line, named b
   assert.equal((await list()).lines.length, 2, "another hand makes a line of its own");
 });
 
-test("five and more that were made in one go are one line that says how many; four are four", quick, async () => {
+test("five and more that were made in one go are one line that says how many; four are four", { ...quick, tags: ["activity.aggregate"] }, async () => {
   const world = new World(5), { agent, list } = await desk(world);
   for (const n of [1, 2, 3, 4]) await agent(createTask, { title: `Label ${n}` });
   assert.equal((await list()).lines.length, 4);
@@ -51,7 +51,7 @@ test("five and more that were made in one go are one line that says how many; fo
   assert.equal((await list({ each: true })).lines.length, 5);
 });
 
-test("comments stand under the words that were written and what they are about; deleted words are said nowhere", quick, async () => {
+test("comments stand under the words that were written and what they are about; deleted words are said nowhere", { ...quick, tags: ["activity.timeline"] }, async () => {
   const world = new World(6), { me, agent, list, orbit } = await desk(world);
   const { tasks: [task] } = await me(createTask, { title: "Order the labels" });
   world.now += DAY;
@@ -64,7 +64,7 @@ test("comments stand under the words that were written and what they are about; 
   assert.equal(JSON.stringify(await list({ each: true })).includes("harbour is meant"), false);
 });
 
-test("an item that is gone keeps its line and the title that it had", quick, async () => {
+test("an item that is gone keeps its line and the title that it had", { ...quick, tags: ["activity.timeline"] }, async () => {
   const world = new World(7), { me, list, orbit } = await desk(world);
   const { tasks: [task] } = await me(createTask, { title: "A mistake" });
   world.now += DAY;
@@ -72,7 +72,7 @@ test("an item that is gone keeps its line and the title that it had", quick, asy
   assert.deepEqual(told((await list()).lines), ["ada | Task deleted | A mistake", "ada | New task | A mistake"]);
 });
 
-test("filters by time, by who, by kind, by place and by words", quick, async () => {
+test("filters by time, by who, by kind, by place and by words", { ...quick, tags: ["activity.filters"] }, async () => {
   const world = new World(8), { me, agent, list } = await desk(world);
   const { project } = await me(createProject, { name: "Harbour guide" });
   await agent(createTask, { title: "Old one", project });
@@ -93,7 +93,7 @@ test("filters by time, by who, by kind, by place and by words", quick, async () 
   assert.deepEqual([who.map(one => one.id).sort(), what.map(one => one.event)], [["ada", "ada/alphaino"], ["task.created"]]);
 });
 
-test("in a team the page shows what the others and the agents did, and his own only when he asks for it or for somebody; alone it shows everything", () => {
+test("in a team the page shows what the others and the agents did, and his own only when he asks for it or for somebody; alone it shows everything", { tags: ["activity.filters"] }, () => {
   assert.deepEqual(asksFor({ period: "week" }, true), { period: "week", own: false });
   assert.deepEqual(asksFor({ period: "week", own: true }, true), { period: "week" });
   assert.deepEqual(asksFor({ who: ["me"] }, true), { who: ["me"] });

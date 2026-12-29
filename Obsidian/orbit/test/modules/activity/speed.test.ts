@@ -23,7 +23,7 @@ async function log() {
   return Array.from({ length: ACTS / FILE }, (_, at) => { const some = all.slice(at * FILE, (at + 1) * FILE); return encode(some, `log/import/${writer}-${some[0]!.n}-${some.at(-1)!.n}`); });
 }
 
-test("with 100,000 acts the first page takes one file and less than 200 ms of work, and reading on stays as quick", { timeout: 70_000 }, async t => {
+test("with 100,000 acts the first page takes one file and less than 200 ms of work, and reading on stays as quick", { timeout: 70_000, tags: ["activity.partial-history"] }, async t => {
   const { list, orbit, device } = await desk(new World(32), { person: "ada", files: await log() });
   const read = () => [device.disk, device.local].reduce((sum, { count }) => ({ files: sum.files + count.read, characters: sum.characters + count.characters }), { files: 0, characters: 0 });
   const timed = async (asked: Parameters<typeof list>[0]) => {

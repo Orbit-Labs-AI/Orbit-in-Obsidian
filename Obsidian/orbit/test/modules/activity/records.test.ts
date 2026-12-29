@@ -21,14 +21,14 @@ const transfer: Module = { of, load: async () => ({ default: implement(of, () =>
   note(tx, { began }) { tx.create(runs, { store: "team", began, late: false, from: [], counts: [] } as never); },
 } })) }) };
 
-test("whatever takes old records over is open to Activity, also before its module has begun", () => {
+test("whatever takes old records over is open to Activity, also before its module has begun", { tags: ["activity.partial-history"] }, () => {
   const reads = new Set(activityModule.reads.map(one => one.id));
   const told = new Set(modules.flatMap(({ of }) => (of.events ?? []).flatMap(({ of }) => of.oldRights && (of.shownAs || of.id.startsWith("comment.")) ? [of.id] : [])));
   assert.deepEqual([...told].filter(id => !reads.has(id)), []);
   assert.ok(reads.has(runs.id) && told.has("task.tasks"));
 });
 
-test("what the old version knew stands at its own time, and the page can say from when on everything is here", { timeout: 45_000 }, async () => {
+test("what the old version knew stands at its own time, and the page can say from when on everything is here", { timeout: 45_000, tags: ["activity.partial-history"] }, async () => {
   const world = new World(14), { me, agent, list } = await desk(world, { more: [transfer] }), moved = new Date(world.now).toISOString();
   const old = (title: string, made: string, last: string, person: string) => ({ values: { title }, by: { person }, at: last, made: { by: { person }, at: made } });
   await me(take, { key: "plan:harbour", old: old("Harbour", "2025-03-01T08:00:00+08:00", "2025-05-02T00:00:00.000Z", "ada") });

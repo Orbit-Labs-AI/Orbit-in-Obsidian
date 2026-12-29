@@ -28,7 +28,7 @@ const pages = async (sources: readonly Source[], limit: number, fits: (one: List
 };
 const keys = (lines: readonly Listed[]) => lines.map(one => one.line);
 
-test("however the sources are cut into pages, every line stands once and in one order", async () => {
+test("however the sources are cut into pages, every line stands once and in one order", { tags: ["activity.timeline"] }, async () => {
   const random = seeded(7), below = (n: number) => Math.floor(random() * n);
   for (let round = 0; round < 60; round++) {
     const all = Array.from({ length: below(90) }, (_, n) => line(below(20), `${below(4)}.${n}`)), names = ["a", "b", "c"], sorted = all.toSorted(inOrder);
@@ -39,22 +39,22 @@ test("however the sources are cut into pages, every line stands once and in one 
   }
 });
 
-test("what two sources tell of under one key stands once", async () => {
+test("what two sources tell of under one key stands once", { tags: ["activity.timeline"] }, async () => {
   assert.deepEqual(keys(await pages([source("a", [line(3, "x"), line(1, "y")]), source("b", [line(3, "x"), line(2, "z")])], 2)), ["x", "z", "y"]);
 });
 
-test("a source that knows of nothing for a while says how far it has read, and nobody’s older line passes it", async () => {
+test("a source that knows of nothing for a while says how far it has read, and nobody’s older line passes it", { tags: ["activity.partial-history"] }, async () => {
   let asked = 0;
   const far: HappenedSource = { read: (_look, { before }) => ++asked === 1 ? { lines: [], end: false, since: null, reached: { at: moment(5), line: "m" } } : { lines: older(before, [line(4, "late")]).map(({ source: _, ...one }) => one), end: true, since: null } };
   assert.deepEqual(keys(await pages([source("a", [line(9, "new"), line(3, "old")]), { id: "far", code: far, load: async () => far }], 5)), ["new", "late", "old"]);
 });
 
-test("only the next of an answer is taken as a place", () => {
+test("only the next of an answer is taken as a place", { tags: ["activity.partial-history"] }, () => {
   assert.deepEqual(spotOf(written(line(1, "a b"))), { at: moment(1), line: "a b" });
   for (const wrong of ["", "yesterday", `${moment(1)}`, "2026-12-29T08:00:00Z x"]) assert.throws(() => spotOf(wrong), { code: "wrong-place" });
 });
 
-test("while somebody reads on, late work and new work come in where they belong: nothing twice, nothing lost", async () => {
+test("while somebody reads on, late work and new work come in where they belong: nothing twice, nothing lost", { tags: ["activity.partial-history"] }, async () => {
   const random = seeded(23), below = (n: number) => Math.floor(random() * n);
   for (let round = 0; round < 40; round++) {
     const all = Array.from({ length: 40 + below(60) }, (_, n) => line(below(300), `d.${n}`)), answer = (before: Spot | null): Answer => {
@@ -76,7 +76,7 @@ test("while somebody reads on, late work and new work come in where they belong:
   }
 });
 
-test("what a source has given stays while it can’t be read, and what it no longer tells of goes once it can", () => {
+test("what a source has given stays while it can’t be read, and what it no longer tells of goes once it can", { tags: ["activity.delivery-retry"] }, () => {
   const answer = (lines: readonly Listed[], missing: readonly string[] = []): Answer => ({ lines, next: null, who: [], what: [], since: null, partial: false, arrived: "", missing: missing.map(source => ({ source, why: "", late: false })) });
   const reel = new Reel(async () => answer([]), () => {}, async () => {}), git = line(2, "commit", { source: "git" });
   reel.top(answer([line(3, "a"), git]));
@@ -86,7 +86,7 @@ test("what a source has given stays while it can’t be read, and what it no lon
   assert.deepEqual(keys(reel.lines), ["b"]);
 });
 
-test("many notes that were moved in one go are one line under the folder that they share, and it stays the same line while more come", () => {
+test("many notes that were moved in one go are one line under the folder that they share, and it stays the same line while more come", { tags: ["activity.aggregate"] }, () => {
   const moved = (n: number) => line(n, `m${n}`, { item: null, path: `Projects/Delta/${n % 2 ? "Notes" : "Drafts"}/${n}.md`, place: `Projects/Delta/${n % 2 ? "Notes" : "Drafts"}`, event: "document.moved" });
   const five = gathered([1, 2, 3, 4, 5].map(moved).sort(inOrder)), six = gathered([1, 2, 3, 4, 5, 6].map(moved).sort(inOrder));
   assert.deepEqual([five.length, five[0]!.times, five[0]!.path, five[0]!.item, five[0]!.parts.length], [1, 5, "Projects/Delta", null, 5]);

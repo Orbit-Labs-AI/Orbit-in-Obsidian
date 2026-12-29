@@ -8,7 +8,7 @@ import { desk } from "./fixture.ts";
 
 const quick = { timeout: 45_000 };
 
-test("a source that is slow, broken or incomplete is named and holds up none of the others", quick, async () => {
+test("a source that is slow, broken or incomplete is named and holds up none of the others", { ...quick, tags: ["activity.delivery-retry"] }, async () => {
   const world = new World(10);
   const source = (id: string, read: HappenedSource["read"]): Module => {
     const of = contract({ id, name: { zh: id, en: id }, gives: [give(happened, { id: `${id}.news`, feature: "activity.timeline", data: { name: { zh: id, en: id } } })] });
