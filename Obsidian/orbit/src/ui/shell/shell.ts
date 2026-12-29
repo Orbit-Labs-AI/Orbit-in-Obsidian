@@ -1,10 +1,11 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, Platform, type Plugin, type WorkspaceLeaf } from "obsidian";
-import { dialogs, fences, offer, Refusal, statusItems, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type StatusData, type ViewData } from "../../kernel/index.ts";
+import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
+import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
@@ -13,11 +14,15 @@ import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
-import type { Language, Words } from "../words.ts";
+import { pair, type Language, type Words } from "../words.ts";
+import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
+import { caretSource } from "../note-layer/caret.ts";
+import { createStandInsExtension } from "../note-layer/stand-ins.ts";
+import { StandInRegistry } from "../stand-ins.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
-import { absence, gone, pair, retry, unnamed } from "./absence.ts";
+import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
@@ -41,10 +46,9 @@ export class Shell extends Component {
   readonly #declared: ReadonlyMap<unknown, Declared>;
   readonly #contracts: ReadonlyMap<string, Contract>;
   readonly #fences = new Map<Declared, () => void>();
-  readonly #statusEnds = new Map<string, () => void>();
   readonly #offers = computed((): Offers | null => {
-    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
-    return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value, shell = this;
+    return orbit && { orbit, note: this.#note().value?.path ?? null, get link() { return shell.#linkAtCursor(); }, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
@@ -60,6 +64,7 @@ export class Shell extends Component {
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
   readonly #noteTop: ReturnType<typeof noteTops>;
+  readonly #standIns: StandInRegistry;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -79,6 +84,7 @@ export class Shell extends Component {
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
+    this.#standIns = new StandInRegistry(error => this.host.report(error));
     this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
@@ -111,6 +117,7 @@ export class Shell extends Component {
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
+      standIns: given => this.#standIns.register(given),
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
@@ -122,6 +129,7 @@ export class Shell extends Component {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
+    registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
@@ -131,6 +139,16 @@ export class Shell extends Component {
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
+    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
+    this.#plugin.registerEditorExtension(createStandInsExtension({
+      host: this.host,
+      registry: this.#standIns,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? "" : "";
+      },
+      isLivePreview: state => Boolean(state.field(editorLivePreviewField as never, false)),
+    }));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
@@ -147,8 +165,13 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
+      if (!file) return;
+      const line = this.#linkLineOf(editor);
+      intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.#language, this.#choose);
+    }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
 
@@ -163,40 +186,11 @@ export class Shell extends Component {
       if (all.length === 3) this.#given.value = new Set(all.flatMap(one => one ?? []));
     });
     stay.items(ways, items => { this.#ways.value = items; });
-    if (typeof this.#plugin.addStatusBarItem === "function") {
-      stay.items(statusItems, items => {
-        const active = new Set(items.map(one => one.id));
-        for (const [id, end] of [...this.#statusEnds]) {
-          if (!active.has(id)) { end(); this.#statusEnds.delete(id); }
-        }
-        for (const item of items) {
-          if (this.#statusEnds.has(item.id)) continue;
-          const el = this.#plugin.addStatusBarItem();
-          el.classList.add("mod-clickable", "orbit-status-item");
-          el.style.display = "none";
-          const data = item.data as StatusData;
-          const stopClick = this.host.life.on(el, "click", () => { if (data.opens) void this.open(data.opens).catch(err => this.host.report(err, this.here)); });
-          const sub = new AbortController();
-          const itemStay = orbit.stay(orbit.me, AbortSignal.any([attached.signal, sub.signal]));
-          const show = (next: { readonly words: string; readonly tone?: "quiet" | "attention" }) => {
-            el.textContent = next.words;
-            el.style.display = next.words ? "" : "none";
-            el.dataset["tone"] = next.tone ?? "quiet";
-          };
-          void (item.code ? Promise.resolve(item.code) : item.load()).then(fn => {
-            if (!sub.signal.aborted && typeof fn === "function") fn(itemStay, show);
-          }).catch(err => this.host.report(err, this.here));
-          this.#statusEnds.set(item.id, () => { sub.abort(); stopClick(); el.remove(); });
-        }
-      });
-    }
     stay.rights(() => { this.#turn.value += 1; });
     stay.modules(all => { this.#turn.value += 1; this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id)); });
   }
   /** There is no kernel now; with words, because it could not open. */
   detach(why: Words | null = null) {
-    for (const end of this.#statusEnds.values()) end();
-    this.#statusEnds.clear();
     this.#attached?.abort();
     this.#orbit.value = why;
     this.#given.value = null;
@@ -282,8 +276,23 @@ export class Shell extends Component {
     });
   }
 
-  #lines(at: string, about?: Json) {
-    const all = this.#ways.value, offers = this.#offers.value;
+  #linkLineOf(editor: Editor): number | null {
+    const lineIndex = editor.getCursor().line;
+    const text = editor.getLine(lineIndex);
+    if (!parseLinkLine(text)) return null;
+    return insideBlock(editor.getValue(), lineIndex) ? null : lineIndex + 1;
+  }
+
+  #linkAtCursor() {
+    const view = this.#plugin.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view?.file || view.getMode() !== "source") return null;
+    const line = this.#linkLineOf(view.editor);
+    return line ? { path: view.file.path, line } : null;
+  }
+
+  #lines(at: string, about?: Json, files?: readonly TAbstractFile[]) {
+    const kinds = files?.map(file => file instanceof TFile ? file.extension === "md" ? "note" : "other" : "folder");
+    const all = this.#ways.value.filter(({ data: { only } }) => !only || !kinds || kinds.some(kind => only.includes(kind))), offers = this.#offers.value;
     return offers ? linesOf(offers, all, at, about, this.#press) : [];
   }
   readonly #press: Press = async (way, about, event) => {

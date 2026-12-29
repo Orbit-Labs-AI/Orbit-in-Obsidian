@@ -1,18 +1,21 @@
 import type { Menu, Plugin } from "obsidian";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
-import { inLanguage, type Language, type Words } from "../words.ts";
-import { absence, gone, pair } from "./absence.ts";
+import { inLanguage, pair, type Language, type Words } from "../words.ts";
+import { absence, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
 type Go = (press: Gesture | undefined) => Promise<unknown>;
 /** A press on a way: it is asked again then, and what is refused rejects. */
 export type Press = (way: AnyWay, about: Json | undefined, event: unknown) => Promise<void>;
+export type LinkSpot = { readonly path: string; readonly line: number };
 export type Offers = {
   readonly orbit: Orbit;
   /** The path of the open note. */
   readonly note?: string | null | undefined;
+  /** The standalone link line under the cursor in the open note, 1-based. */
+  readonly link?: LinkSpot | null | undefined;
   readonly dialogs: readonly Declared[];
   open(dialog: Declared, input: unknown): Promise<void>;
 };
@@ -25,9 +28,23 @@ const isObject = (value: unknown): value is Readonly<Record<string, Json>> => ty
 const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
-export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+export function ask({ orbit, note, link, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
-  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  let spot: LinkSpot | null | undefined;
+  if (needs === "link") {
+    spot = isObject(about) && typeof about.path === "string" && typeof about.line === "number"
+      ? { path: about.path, line: about.line }
+      : link;
+    if (!spot) return new Refusal("missing", { zh: "先把光标放在链接所在的行。", en: "Put the cursor on a line with a link first." });
+  }
+  const fields = invokes.input.fields;
+  const injected: Record<string, Json> = {};
+  if (needs === "note" && fields?.path) injected.path = note!;
+  if (needs === "link" && spot) {
+    if (fields?.path) injected.path = spot.path;
+    if (fields?.line) injected.line = spot.line;
+  }
+  const given = over(input, Object.keys(injected).length ? over(injected, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
@@ -38,7 +55,7 @@ export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, i
 export const goes = (offers: Offers, way: AnyWay, about?: Json) => absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way, about);
 const offered = (offers: Offers, way: AnyWay, about?: Json) => !(goes(offers, way, about) instanceof Refusal);
 /** Obsidian keeps a command that only lacks what is open now, so that its hotkey can be set and pressed at any time. */
-const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs
+const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs && !offers.note
   ? !absence(offers.orbit, way.module, way.data.when) && offers.orbit.me.may(way.data.invokes, way.data.input).yes : offered(offers, way);
 
 /** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
@@ -75,7 +92,7 @@ export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], langua
 type Known = { readonly item: AnyWay; end(): void };
 type Inside = {
   readonly commands: { readonly commands: Readonly<Record<string, unknown>> };
-  readonly hotkeyManager: { readonly customKeys?: Readonly<Record<string, Hotkey[] | undefined>> };
+  readonly hotkeyManager: { readonly customKeys?: Hotkeys; readonly defaultKeys?: Hotkeys };
   readonly workspace: { readonly leftRibbon: { removeRibbonAction(id: string): void } };
 };
 
@@ -83,14 +100,15 @@ type Inside = {
 export const oldCommand = (key: string) => /^[^/]+\/([^/]+)\/command\/(.+)$/.exec(key)?.slice(1).join(":");
 
 type Hotkey = { modifiers: import("obsidian").Modifier[]; key: string };
+type Hotkeys = Readonly<Record<string, Hotkey[] | undefined>>;
 const pressedAs = ({ modifiers, key }: Hotkey) => [...[...modifiers].sort(), key.toLowerCase()].join("+");
 /** What the person has set for the old commands, even if that is none; else the one it is declared with, unless he has given those keys to something. Nothing while an old command still stands there. */
-export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Readonly<Record<string, Hotkey[] | undefined>> = {}): Hotkey[] {
+export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Hotkeys = {}, defaults: Hotkeys = {}): Hotkey[] {
   const old = [...new Set([...data.replaces ?? [], ...data.invokes.replaces ?? []].flatMap(key => oldCommand(key) ?? []))], mine = old.flatMap(id => custom[id] ? [id] : []);
   if (mine.length) return mine.filter(id => !Object.hasOwn(known, id)).flatMap(id => custom[id]!);
   if (!data.hotkey || old.some(id => Object.hasOwn(known, id))) return [];
   const parts = data.hotkey.split("+"), own: Hotkey = { modifiers: parts.slice(0, -1) as Hotkey["modifiers"], key: parts.at(-1)! };
-  return Object.values(custom).some(keys => keys?.some(one => pressedAs(one) === pressedAs(own))) ? [] : [own];
+  return Object.values({ ...defaults, ...custom }).some(keys => keys?.some(one => pressedAs(one) === pressedAs(own))) ? [] : [own];
 }
 
 /** The commands and the signs in the ribbon that stand in Obsidian now: those of the declared ones that are offered, and commands that wait for an open note. */
@@ -120,7 +138,7 @@ export class Ways {
 
   #command(way: AnyWay) {
     const { app } = this.#plugin, { commands, hotkeyManager } = app as unknown as Inside;
-    const hotkeys = hotkeysOf(way, commands.commands, hotkeyManager.customKeys);
+    const hotkeys = hotkeysOf(way, commands.commands, hotkeyManager.customKeys, hotkeyManager.defaultKeys);
     this.#plugin.addCommand({
       id: way.id, name: this.#name(way), ...way.data.icon ? { icon: way.data.icon } : {}, ...hotkeys.length ? { hotkeys } : {},
       checkCallback: asks => {
