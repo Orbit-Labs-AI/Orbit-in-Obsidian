@@ -27,6 +27,10 @@
   padding-inline: 8px 4px;
 }
 
+.orbit-split-head {
+  container: orbit-split-head / inline-size;
+}
+
 @layer orbit.parts {
   .orbit-split-head .orbit-action-row {
     flex-wrap: nowrap;
@@ -35,11 +39,23 @@
   }
 
   .orbit-split-head .orbit-action-row > .orbit-button {
-    flex: 0 1 auto;
-    max-inline-size: 60%;
+    flex: 1 1 auto;
+    min-inline-size: 6em;
     gap: 2px;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
+  }
+
+  .orbit-split-head .orbit-action-row > .orbit-button > .orbit-button-words {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @container orbit-split-head (inline-size < 280px) {
+    .orbit-split-head .orbit-icon-row-name {
+      display: none;
+    }
   }
 
   .orbit-split-head .orbit-action-row > .orbit-button:hover {
@@ -85,11 +101,18 @@
   background: var(--background-modifier-border);
 }
 
+.orbit-split > [role=separator]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: -18px;
+}
+
 .orbit-split > [role=separator]:is(:hover, :focus-visible, :active)::before {
   height: 2px;
   background: var(--interactive-accent);
 }
 
 @media (pointer: coarse) {
-  .orbit-split > [role=separator] { flex-basis: 44px; }
+  .orbit-split-head .orbit-action-row { min-block-size: 44px; }
 }

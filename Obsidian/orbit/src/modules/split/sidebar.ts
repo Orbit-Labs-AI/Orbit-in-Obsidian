@@ -53,9 +53,11 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
     bar.setAttribute("role", "separator");
     head.id = "orbit-split-head-" + id;
     const toggle = title.element.querySelector("button");
+    let stopTitle: (() => void) | undefined;
     if (toggle) {
       toggle.id ||= "orbit-split-toggle-" + id;
       bar.setAttribute("aria-labelledby", toggle.id);
+      stopTitle = host.language.subscribe(lang => { toggle.title = lang === "zh" ? pane.name.zh : pane.name.en; });
     }
     bar.setAttribute("aria-orientation", "horizontal");
     bar.tabIndex = 0;
@@ -100,7 +102,7 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
       bar.onpointercancel = () => drag(0, false);
       bar.onlostpointercapture = () => { bar.onpointermove = bar.onpointerup = bar.onpointercancel = null; };
     };
-    return { title, shows, bar, head, body, show, unfoldAll };
+    return { title, stopTitle, shows, bar, head, body, show, unfoldAll };
   });
   const firstItem = items[0];
   const waitingHost = firstItem ? firstItem.head.ownerDocument.createElement("div") : null;
@@ -127,7 +129,7 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
       });
     },
     unfoldAll: (id: PaneId, open: boolean, breathe: () => Promise<boolean>) => items[panes.findIndex(p => p.id === id)]?.unfoldAll(open, breathe),
-    close() { waiting?.end(); waitingHost?.remove(); for (const item of items) item.title.end(); lists.close(); },
+    close() { waiting?.end(); waitingHost?.remove(); for (const item of items) { item.stopTitle?.(); item.title.end(); } lists.close(); },
   };
 }
 

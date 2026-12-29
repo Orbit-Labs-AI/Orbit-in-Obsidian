@@ -396,6 +396,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           const owner = (path: string) => resolved.paneFor(path, engine.classifier.sectionOf(path, true), true);
           const target = pane ?? (folder ? owner(folder) : resolved.catchAllId);
           const targetPane = resolved.visible.find(p => p.id === target) ?? resolved.visible.find(p => p.id === resolved.catchAllId)!;
+          const memberFolder = context.workspace.kind === "team" ? (finding.currentMemberFolder() ?? host?.currentMemberFolder) : undefined;
           const targetFolder = resolveNewItemFolder({
             ...(folder !== undefined ? { requestedFolder: folder } : {}),
             activeScope: dState.scope[targetPane.id] ?? null,
@@ -405,9 +406,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
             isProtected: p => engine.isStoreRoot(p) || engine.isProtected(p) || !vaultFiles?.get(p)?.folder || owner(p) !== targetPane.id,
             fallback: () => engine.topFolders(),
             allowVaultRoot: !folder && targetPane.id === resolved.catchAllId && context.workspace.kind === "solo",
-            ...(context.workspace.kind === "team" && (finding.currentMemberFolder() ?? host?.currentMemberFolder)
-              ? { currentMemberFolder: finding.currentMemberFolder() ?? host?.currentMemberFolder }
-              : {}),
+            ...(memberFolder !== undefined ? { currentMemberFolder: memberFolder } : {}),
           });
           if (targetFolder === null) throw new Refusal("missing", {
             zh: "请先在这一栏选择可写的文件夹。", en: "Choose a writable folder in this pane first.",

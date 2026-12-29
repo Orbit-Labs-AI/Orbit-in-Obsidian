@@ -106,9 +106,9 @@ export async function revealInPane(
   if (engine.files && !entry) return { pane: null, why: "missing" };
   const folder = Boolean(entry?.folder);
 
-  engine.syncClassifier(caller);
-  const resolved = engine.resolve(caller);
-  const vis = engine.visibility(caller, resolved);
+  engine.syncClassifier(engine.context);
+  const resolved = engine.resolve(engine.context);
+  const vis = engine.visibility(engine.context, resolved);
   const section = engine.classifier.sectionOf(path, folder);
   const kind = folder ? null : engine.classifier.kindOf(path);
   const paneId = resolved.paneFor(path, section, folder);
@@ -129,7 +129,7 @@ export async function revealInPane(
     }
   }
 
-  const layout = engine.readDeviceState(caller);
+  const layout = engine.readDeviceState(engine.context);
   if (layout.collapsed[paneId]) {
     await caller.call(togglePane, { pane: paneId, collapsed: false });
   }
@@ -199,7 +199,7 @@ export function watchFinding(
     context.defer(context.settings([settingMemberFolders, settingLayout], applyMemberFolders));
     context.defer(context.live(panes, {}, () => applyMemberFolders()));
     context.hear(filesChanged, change => {
-      if (change.files.some(f => f.folder || f.path.endsWith(`/${MEMBER_MARKER}`))) applyMemberFolders();
+      if (change.files.some(f => Boolean(engine.files?.get(f.path)?.folder) || f.is === "deleted" || f.path.endsWith(`/${MEMBER_MARKER}`))) applyMemberFolders();
     });
     applyMemberFolders();
   }

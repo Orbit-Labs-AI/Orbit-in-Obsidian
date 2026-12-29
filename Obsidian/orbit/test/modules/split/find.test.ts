@@ -131,7 +131,7 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     } as unknown as App;
 
     const makeRow = () => ({ classList: { contains: (c: string) => c === "tree-item" } }) as unknown as HTMLElement;
-    const makePane = (id: string, owns: TAbstractFile): OpenPane => ({
+    const makePane = (id: PaneId, owns: TAbstractFile): OpenPane => ({
       id,
       head: {} as HTMLElement,
       body: {} as HTMLElement,

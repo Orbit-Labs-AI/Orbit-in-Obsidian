@@ -20,8 +20,8 @@ export function foldersOf(pane: PaneConfig, panes: readonly PaneConfig[], root: 
 }
 
 const ORDERS: Readonly<Record<SortOrder, Words>> = {
-  alphabetical: ["文件名（A 到 Z）", "File name (A to Z)"],
-  alphabeticalReverse: ["文件名（Z 到 A）", "File name (Z to A)"],
+  alphabetical: ["文件名（升序）", "File name (A to Z)"],
+  alphabeticalReverse: ["文件名（降序）", "File name (Z to A)"],
   byModifiedTime: ["修改时间（从新到旧）", "Modified time (new to old)"],
   byModifiedTimeReverse: ["修改时间（从旧到新）", "Modified time (old to new)"],
   byCreatedTime: ["创建时间（从新到旧）", "Created time (new to old)"],

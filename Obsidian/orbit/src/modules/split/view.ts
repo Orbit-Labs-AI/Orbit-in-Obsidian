@@ -1,12 +1,12 @@
 import {
   createSnapshot, deviceRules, deviceState, dialogHistory, dialogPaneManager, listHistory, moveDeviceRulesToVault,
-  openFiles, panes, restoreSnapshot, snapshots, status, undoDeviceChange, updatePane, type FolderEntry, type PaneConfig,
+  openFiles, panes, restoreSnapshot, snapshots, status, undoDeviceChange, updatePane, type FolderEntry, type PaneConfig, type PaneId,
 } from "../../contracts/split.ts";
 import { moves, undoLast, undoMove } from "../../contracts/split-moves.ts";
 import type { Line, Lines, Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, Chip, component, confirm, EditableWord, EmptyState, h, list, mount, Picker, PlainField, state,
-  UnfoldingAction, type Child, type Fact, type Moves, type PickerOption, type Spot, type Surface, type ToolbarAction, type Words,
+  UnfoldingAction, type Cell, type Child, type Fact, type From, type Moves, type PickerOption, type Spot, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import type { SplitEngine } from "./engine.ts";
 
@@ -76,13 +76,13 @@ function iconOptions(current: string): readonly PickerOption[] {
   return base;
 }
 
-export function reorderPaneIds(ids: readonly string[], movingId: string, to: Spot): string[] | null {
+export function reorderPaneIds<T extends string>(ids: readonly T[], movingId: T, to: Spot): T[] | null {
   if (to.at !== "between") return null;
   const without = ids.filter(id => id !== movingId);
   const index = to.before !== null
-    ? without.indexOf(to.before)
+    ? without.indexOf(to.before as T)
     : to.after !== null
-      ? without.indexOf(to.after) + 1
+      ? without.indexOf(to.after as T) + 1
       : without.length;
   const at = index < 0 ? without.length : index;
   without.splice(at, 0, movingId);
@@ -163,7 +163,7 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
 
     const localHidden = engine.readDeviceState(engine.context).localHidden;
     const rows = shared.yes ? resolved.all : resolved.all.filter(pane => !pane.hidden);
-    const apply = (paneId: string, action: "show" | "hide" | "remove" | "set-catch-all", scope: "device" | "vault" = "vault") =>
+    const apply = (paneId: PaneId, action: "show" | "hide" | "remove" | "set-catch-all", scope: "device" | "vault" = "vault") =>
       stay.call(updatePane, { action, scope, pane: paneId });
 
     const roleText = (pane: PaneConfig): Words => {
@@ -231,9 +231,9 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
       return items;
     };
 
-    const inlineTitle = (pane: PaneConfig): Child => {
+    const inlineTitle = (pane: PaneConfig): Cell => {
       const label: Words = [pane.name.zh, pane.name.en];
-      if (!shared.yes) return stay.say(pane.name);
+      if (!shared.yes) return label;
       return h(EditableWord, {
         name: W.paneName,
         value: label,
@@ -271,6 +271,7 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
         name: pane => stay.say(pane.name),
         title: inlineTitle,
         facts,
+        empty: W.noFolders,
         ...movesSpec && { moves: movesSpec },
         ...shared.yes && { actions: rowActions },
       }),
@@ -308,23 +309,21 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
     role: "none",
     keys: [],
     states: { rest: ["列表", "List"] },
-  }, ui => () => {
+  }, () => () => {
     const entries = historyAns.value.value?.entries ?? [];
     const undoableIndices = entries.flatMap((entry, index) => entry.source !== "snapshot" && entry.undoable ? [index] : []);
-    const revertMulti = async (entryId: string) => {
+    const revertMulti = async (entryId: string, from: From) => {
       const preview = (await stay.call(undoLast, { to: entryId, dryRun: true })).out;
       const steps = preview.undid.length;
       const filesCount = preview.moved.length;
-      const ok = await confirm(ui.ground, {
+      confirm({
         title: W.revertTitle,
-        cause: [
+        says: [
           `将撤销最近的 ${steps} 步操作${filesCount ? `（移回 ${filesCount} 项文件或文件夹）` : ""}。`,
           `This will undo the last ${steps} step(s)${filesCount ? ` and move ${filesCount} item(s) back` : ""}.`,
         ],
-        action: W.revertTo,
-        cancel: ["取消", "Cancel"],
-      });
-      if (ok) await stay.call(undoLast, { to: entryId });
+        act: { label: W.revertTo, onPress: () => stay.call(undoLast, { to: entryId }) },
+      })(from);
     };
     return [
       h(AlertBar, { tone: "ink", text: W.historyNote }),
@@ -360,7 +359,7 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
               }),
               multi && h(Button, {
                 label: W.revertTo,
-                onPress: () => { void revertMulti(entry.id); },
+                onPress: from => { void revertMulti(entry.id, from); },
               }),
             ]);
           }),

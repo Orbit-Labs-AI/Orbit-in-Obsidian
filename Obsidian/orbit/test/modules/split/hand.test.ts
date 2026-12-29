@@ -70,7 +70,7 @@ async function setupHand(t: TestContext, options: {
   const fakeLifecycleMod: Module | null = options.withLifecycle ? {
     of: lifecycleModule,
     load: async () => ({
-      default: implement(lifecycleModule, () => ({
+      default: implement(lifecycleModule, (() => ({
         alarms() {},
         operations: {
           ...Object.fromEntries(Object.keys(lifecycleModule.operations).map(name => [name, () => ({})])),
@@ -81,7 +81,7 @@ async function setupHand(t: TestContext, options: {
         },
         follows: Object.fromEntries(Object.keys(lifecycleModule.follows ?? {}).map(name => [name, () => {}])),
         gives: Object.fromEntries((lifecycleModule.gives ?? []).map(g => [g.id, () => {}])),
-      })) as never,
+      })) as never),
     }),
   } : null;
 
@@ -135,7 +135,7 @@ async function setupHand(t: TestContext, options: {
     stay: signal => orbit.stay(orbit.me, signal),
     pressed: () => undefined,
     here: dom.ground,
-    note: { value: null, peek: () => null, subscribe: () => () => {} } as Screens["note"],
+    note: { value: null, peek: () => null, subscribe: () => () => {} } as unknown as Screens["note"],
     notes: {
       picked: () => null,
       text: async () => null,
@@ -474,9 +474,10 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     assert.equal(hovers.at(-1), "is-being-dragged-over");
     assert.equal(expanded, false, "folder must not expand before 600 ms");
 
-    await dom.dom.clock.advance(599);
+    const domClock = (dom.dom as unknown as { clock: { advance(ms: number): Promise<void> } }).clock;
+    await domClock.advance(599);
     assert.equal(expanded, false, "folder must not expand at 599 ms");
-    await dom.dom.clock.advance(1);
+    await domClock.advance(1);
     assert.equal(expanded, true, "closed folder must auto-open after 600 ms hover");
 
     iconBtn.dispatchEvent(dragEvent("dragover"));

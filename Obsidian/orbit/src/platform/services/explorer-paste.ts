@@ -16,12 +16,12 @@ interface List {
 }
 
 interface ClipboardSlot {
-  handler?: ClipboardActions;
+  handler?: ClipboardActions | undefined;
   readonly views: Set<List>;
 }
 
 function isList(value: unknown): value is List {
-  return Boolean(value) && typeof value === "object" && "fileItems" in value && "tree" in value && "revealInFolder" in value;
+  return value !== null && typeof value === "object" && "fileItems" in value && "tree" in value && "revealInFolder" in value;
 }
 
 class ClipboardRegistry {
