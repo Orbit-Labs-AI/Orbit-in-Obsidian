@@ -387,6 +387,26 @@ test("passing checks with Error text or Chinese pass while leftover group, profi
   for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) await gone(pid);
 });
 
+test("a passed check stays passed when a lingering lock holds its profile folder", { skip: process.platform === "win32" }, t => {
+  const unlock = `const fs = require("node:fs");
+    setTimeout(() => { try { fs.chmodSync(process.argv[1], 0o700); } catch {} }, 1200);`;
+  const { report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": `import { spawn } from "node:child_process";
+      import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      ${begin}
+      const locked = join(process.env.ORBIT_E2E_TMP, "locked");
+      mkdirSync(locked, { recursive: true });
+      writeFileSync(join(locked, "held.txt"), "held");
+      chmodSync(locked, 0o500);
+      const helper = spawn(process.execPath, ["-e", ${JSON.stringify(unlock)}, locked], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH ?? "" } });
+      helper.unref();`,
+  });
+  assert.equal(exit, 0, output);
+  assert.equal(report.state, "passed");
+  assert.equal(report.checks[0].state, "passed");
+});
+
 test("an already-aborted stop signal prevents launch from spawning or opening its log", async t => {
   const root = fixture(t, { "never.ts": 'import { writeFileSync } from "node:fs"; writeFileSync("spawned", "");' });
   const { launch } = await import("../../scripts/apps.ts");

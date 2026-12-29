@@ -88,6 +88,7 @@ function environment(home, prefixDirs = []) {
     env.TMP = tmp;
   } else {
     env.HOME = home;
+    env.XDG_CONFIG_HOME = path.join(home, ".config");
     env.TMPDIR = tmp;
   }
   env.PATH = [...prefixDirs, fakeBin, env.PATH].join(path.delimiter);
