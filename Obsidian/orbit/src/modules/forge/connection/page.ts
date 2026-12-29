@@ -69,7 +69,7 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
       const pending = shown.peek();
       if (pending) session.discard(pending.ticket);
     });
-    stay.on(changed, () => { if (base !== session.base || session.login) screen.close(); });
+    stay.on(changed, () => { if (base !== session.base || (session.login && session.login !== previous)) screen.close(); });
     return () => {
       const pending = shown.value;
       if (!base) return h(AlertBar, { tone: "warn", text: ["请先设置有效的 HTTPS 地址。", "Set a valid HTTPS address first."] });

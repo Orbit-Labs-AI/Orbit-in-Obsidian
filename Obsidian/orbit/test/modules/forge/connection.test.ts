@@ -315,3 +315,24 @@ test("the connect dialog names a custom GitHub host in its primary action and hi
   assert.ok(primaries[0]!.textContent?.includes("Connect to source.example"));
   enterprise.close();
 });
+
+test("a changed event while the connect dialog is open on the connected account keeps it open", { tags: ["forge.settings"] }, async t => {
+  const { device, world, change, read } = await setup();
+  t.after(() => device.close());
+  await change(token);
+  const dom = domHost(), pages = new Pages(device.orbit, dom.host);
+  t.after(() => { pages.end(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  const close = pages.open(el, forgeModule, connectGitHub, { input: {} });
+  await world.run();
+  dom.flushFrames();
+  assert.equal(dom.errors.length, 0);
+  assert.ok(el.querySelector(".orbit-setting-sheet"));
+  await read();
+  await world.run();
+  dom.flushFrames();
+  assert.equal(dom.errors.length, 0);
+  assert.ok(el.querySelector(".orbit-setting-sheet"), "the dialog stays open while the connected account is unchanged");
+  assert.ok(el.querySelector("input"), "the token field is still there after the changed event");
+  close();
+});
