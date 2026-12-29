@@ -35,8 +35,9 @@
     margin-block: calc((1.5em - var(--orbit-target)) / 2);
   }
 
+  /* It takes the room of what one sees, and the place to press reaches out evenly, so it stands in the middle of a narrow column. */
   .orbit-checkbox[data-compact] .orbit-checkbox-hit {
-    margin: 0;
+    margin: calc((16px - var(--orbit-target)) / 2);
   }
 
   .orbit-checkbox-input {

@@ -96,12 +96,17 @@ try {
     await hand.picture("7-boxes")
     const columns = await hand.run(() => {
       const rows = [...document.querySelectorAll<HTMLElement>('.orbit-list-line[data-kind="row"]')].filter(one => one.getClientRects().length)
-      return { kinds: new Set(rows.map(one => one.querySelector(".orbit-checkbox") ? "checkbox" : "task")).size, lefts: [".orbit-stem-sign", ".orbit-list-words, .orbit-list-under > :first-child"].map(part => [...new Set(rows.flatMap(one => [...one.querySelectorAll(part)].map(it => Math.round(it.getBoundingClientRect().left))))]) }
+      const apart = (all: number[]) => Math.max(...all) - Math.min(...all), at = (one: Element) => one.getBoundingClientRect()
+      return {
+        kinds: new Set(rows.map(one => one.querySelector(".orbit-checkbox") ? "checkbox" : "task")).size,
+        marks: apart(rows.map(one => { const { left, width } = at(one.querySelector(".orbit-checkbox-box, .orbit-stem-sign svg")!); return left + width / 2 })),
+        words: apart(rows.flatMap(one => [...one.querySelectorAll(".orbit-list-words, .orbit-list-under > :first-child")].map(it => at(it).left))),
+      }
     })
     const reason = await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.innerText.includes(words))?.querySelector<HTMLElement>(".orbit-list-more")?.innerText ?? null, gauge)
     assert.equal(reason, say("重复项请在笔记中勾选", "Tick a repeating one in its note"), "a repeating line says below its words why it isn't ticked here")
     assert.equal(columns.kinds, 2, "tasks and checkboxes are both in sight")
-    assert.deepEqual(columns.lefts.map(all => all.length), [1, 1], "a checkbox stands in the columns of a task, its day below its words: " + JSON.stringify(columns.lefts))
+    assert.ok(columns.marks <= 1 && columns.words <= 1, "a box stands below the circle of a task, words and day below its words: " + JSON.stringify(columns))
   })
   await step("a tick is written into the note, and Undo takes it back", async () => {
     const at = await box(counting)
