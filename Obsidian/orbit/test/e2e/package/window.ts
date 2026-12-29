@@ -9,7 +9,9 @@ type OrbitUnderTest = {
   host: { device?: { id: string } };
   health(): { unwritten?: number };
   problems: { where: string; error: unknown }[];
+  as(identity: { person: unknown; agent: { id: string } }, role: "agent"): Pick<OrbitUnderTest["me"], "call">;
   me: {
+    me: unknown;
     workspace?: { kind: string };
     call(operation: unknown, input: unknown): Promise<{ out: { tasks: Task[]; text?: string } }>;
     text(table: unknown, key: string, field: string): Promise<{ text: string }>;

@@ -210,21 +210,7 @@ const measureSelector = async (
     },
     { selectors, kind, width, height, fnSource: MEASURE_SOURCE },
   );
-  if (sweep) {
-    const mobile = width === 390;
-    const resize = async (next: number) => {
-      await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: next, height, deviceScaleFactor: 2, mobile });
-      await rest();
-    };
-    try {
-      for (const next of mobile ? [390, 360] : [1440, 1180, 820]) {
-        await resize(next);
-        await sweep.inspect(page, selectors, next, mobile);
-      }
-    } finally {
-      await resize(width);
-    }
-  }
+  if (sweep) await sweep.visit(page, selectors, width, height, rest);
   return measured;
 };
 
@@ -305,6 +291,13 @@ try {
     thread: commentThread,
     text: "Verified against the autumn banding sheet.",
   });
+
+  if (sweep) {
+    const old = await makeTask("discard", "Old index of species");
+    const { revision } = await call("task.get", { task: old });
+    await call("task.delete", { tasks: [old] }, revision);
+    await sweep.submitReview("Guide.md");
+  }
 
   const sweepSize = async (sz: (typeof CENTRE_SIZES)[number]) => {
     await setSize(sz.width, sz.height, sz.touch);
@@ -424,6 +417,8 @@ try {
     await recordPage("board/list", "work", () => call("board.open", { view: { layout: "list" } }), undefined, () => waitText("board/list rows loaded", "Draw the tide chart again"));
     await recordPage("board/columns", "work", () => call("board.open", { view: { layout: "columns" } }), undefined, () => waitText("board/columns rows loaded", "Draw the tide chart again"));
     await recordPage("board/table", "work", () => call("board.open", { view: { layout: "table" } }), undefined, () => waitText("board/table rows loaded", "Draw the tide chart again"));
+    if (sweep) await sweep.more(sz, { rest, clear, ensureGuideActive, hasCommand, execCommand });
+
     if (await hasCommand("orbit:graph.open")) {
       await recordPage("board/causes", "work", () => execCommand("orbit:graph.open"));
     } else {
