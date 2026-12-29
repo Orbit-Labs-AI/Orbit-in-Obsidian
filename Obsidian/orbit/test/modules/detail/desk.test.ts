@@ -1308,6 +1308,33 @@ test("W1: J3 crash between making a project and clearing its draft does not dupl
   await device.close();
 });
 
+test("W1: Escape on a pending replacement discards the whole edit, not just its last keystroke", async () => {
+  const here = await alone(), { world } = here, [key] = await here.make({ title: "Estimate", estimate: 12 });
+  const page = await here.open(key!), view = viewOf(here, page), base = { text: "12", revision: page.item!.revision };
+  const first = view.recordDraft("estimate", "99999", base);
+  await world.run();
+  ok(first?.revision);
+  const latest = view.recordDraft("estimate", "60", base, first);
+  ok(latest);
+  view.drafts.clear("estimate", { ...latest });
+  await world.run();
+  strictEqual(view.drafts.get("estimate")?.text, undefined);
+  strictEqual(here.me.get(drafts, draftId(view.drafts.keyOf("estimate")))?.key, undefined);
+
+  const other = viewOf(here, page);
+  const mine = view.recordDraft("estimate", "40", base);
+  await world.run();
+  ok(mine?.revision);
+  other.recordDraft("estimate", "55", base);
+  await world.run();
+  const replacement = view.recordDraft("estimate", "60", base, mine);
+  ok(replacement);
+  view.drafts.clear("estimate", replacement);
+  await world.run();
+  strictEqual(other.drafts.get("estimate")?.text, "55");
+  strictEqual(view.drafts.get("estimate")?.text, "55");
+});
+
 test("W1: J4 two instances editing the same task: closing an older input must not erase a newer one", async () => {
   const here = await alone(), { world, me } = here;
   const [key] = await here.make({ title: "Race", estimate: 12 }) as [TaskKey];
