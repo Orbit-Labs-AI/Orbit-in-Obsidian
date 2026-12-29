@@ -330,16 +330,15 @@ export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean, t
     ? { ...own, gone: true, answer: "yes", whose: me.person, conflict: lost }
     : { ...own, answer: "no", whose: targetPerson ?? null, conflict: false };
 
-const writerOf = (list: List, device: DeviceId | null): Row | undefined => {
-  if (device === null) return undefined;
-  let fallback: Row | undefined;
-  for (const row of list.values()) {
-    if (isOld(row.source) || row.card?.device !== device || row.whose === null) continue;
-    if (row.answer === "yes") return row;
-    if (!fallback) fallback = row;
-  }
-  return fallback;
-};
+const rowsOfDevice = (list: List, device: DeviceId | null): readonly Row[] =>
+  device === null ? [] : [...list.values()].filter(row => !isOld(row.source) && row.card?.device === device && row.whose !== null);
+
+const firstWriter = (rows: readonly Row[]): Row | undefined => rows.find(row => row.answer === "yes") ?? rows[0];
+
+const writerOf = (list: List, device: DeviceId | null): Row | undefined => firstWriter(rowsOfDevice(list, device));
+
+const standingWriterOf = (list: List, me: Me, device: DeviceId | null): Row | undefined =>
+  firstWriter(rowsOfDevice(list, device).filter(row => !isGone(list, me, row.source)));
 
 export function who(
   list: List,
@@ -348,19 +347,19 @@ export function who(
   written: { readonly device: DeviceId | null; readonly old?: unknown },
 ): PersonId | null {
   if (written.old) return null;
-  const writer = written.device === me.device ? null : writerOf(list, written.device);
+  const writer = written.device === me.device ? null : standingWriterOf(list, me, written.device);
   if (written.device !== me.device && writer?.answer !== "yes") return null;
   if (id === ME) return written.device === me.device ? me.person : writer!.whose;
   if (id === me.person) return id;
   return (
-    [...list.values()].find(row => row.answer === "yes" && (row.card?.person === id || row.whose === id))?.whose ?? null
+    [...list.values()].find(row => row.answer === "yes" && !isGone(list, me, row.source) && (row.card?.person === id || row.whose === id))?.whose ?? null
   );
 }
 
 export function author(list: List, me: Me, wrote: Wrote): PersonId | null {
   if (wrote.old || !wrote.by) return null;
   if (wrote.device === me.device) return wrote.by.person === me.person || wrote.by.person === ME ? me.person : null;
-  const row = writerOf(list, wrote.device);
+  const row = standingWriterOf(list, me, wrote.device);
   return row?.answer === "yes" && (row.card?.person === wrote.by.person || wrote.by.person === ME) ? row.whose : null;
 }
 
