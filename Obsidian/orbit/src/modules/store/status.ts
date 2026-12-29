@@ -310,13 +310,16 @@ export function inspectOrbitStore(
       }
       let totalBytes = 0;
       let largestBytes = 0;
-      for (const file of running.orbit.store.log.files.values()) {
+      let files = 0;
+      for (const [path, file] of running.orbit.store.log.files.entries()) {
+        if (path.startsWith("private/") || path.includes("/private/")) continue;
+        files += 1;
         totalBytes += file.length;
         if (file.length > largestBytes) largestBytes = file.length;
       }
       const carrier = running.host.carrier;
       return {
-        files: running.orbit.store.log.files.size,
+        files,
         totalBytes,
         largestBytes,
         limitBytes: carrier?.most ? Math.min(DEFAULT_LOG_LIMIT_BYTES, carrier.most) : DEFAULT_LOG_LIMIT_BYTES,
