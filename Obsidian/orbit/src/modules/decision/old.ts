@@ -8,7 +8,7 @@ import { histories, oldAuthor, oldVersions, type OldEvent } from "../../shared/o
 const choice = /^Orbit\/data\/choices\/([0-9a-f-]+)\.json$/;
 const teamFile = /^(?:Collaboration|Agent\/collaboration)\/(?:team\/)?team\.json$/;
 const flags = /^(?:Collaboration|Agent\/collaboration)\/(?:log\/)?flags\/.+\.json$/;
-const unread = { zh: "旧决策或选票不完整，已保留原文供核对。", en: "This decision or ballot is incomplete. Its original words are kept for review." };
+const unread = { zh: "旧决策或选票不完整，已保留原文供核对。", en: "This decision or ballot is incomplete. Its original text is kept to check." };
 const asText = (value: unknown) => typeof value === "string" ? value : "";
 const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(timeOf(value));
 type Row = Reading<typeof decisions>;
