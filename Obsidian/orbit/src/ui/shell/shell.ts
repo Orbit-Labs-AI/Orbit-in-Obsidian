@@ -126,7 +126,7 @@ export class Shell extends Component {
       text, action, lasting: !!action,
       note: { title: path, onOpen: () => this.#notes.show(path) },
     });
-    this.#attached?.signal.addEventListener("abort", message.close, { once: true });
+    if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
     return message.open;
   }
 
