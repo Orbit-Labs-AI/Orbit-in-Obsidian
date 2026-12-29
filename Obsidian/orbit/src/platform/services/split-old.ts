@@ -5,7 +5,7 @@ import type { PreviousSplit } from "../../contracts/split.ts";
 export async function readPrevious(app: App, files: Pick<Files, "read">): Promise<PreviousSplit> {
   const { adapter, configDir } = app.vault;
   const base = (configDir || ".obsidian") + "/plugins/orbit-split-explorer";
-  const read = async (path: string) => (await adapter.stat(path))?.type === "file" ? files.read(path) : null;
+  const read = async (path: string) => (await adapter.stat(path))?.type === "file" ? adapter.read(path) : null;
   const load = (suffix: string): unknown => app.loadLocalStorage("split-explorer-" + suffix);
   const id = load("device"), account = load("sections-account");
   const device = typeof id === "string" && /^[a-f0-9]{6,16}$/.test(id) ? id : null;
@@ -19,7 +19,7 @@ export async function readPrevious(app: App, files: Pick<Files, "read">): Promis
     }
     for (const dir of dirs) for (const path of (await list(dir)).files) {
       if (!path.startsWith(dir + "/") || !/^(?:\d{4}-\d{2}-)?[a-f0-9]{6,16}\.jsonl$/.test(path.slice(dir.length + 1))) continue;
-      yield { path, text: await files.read(path) };
+      yield { path, text: dir.startsWith("Collaboration/") ? await files.read(path) : await adapter.read(path) };
     }
   }
   return {
