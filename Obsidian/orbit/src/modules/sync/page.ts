@@ -91,7 +91,10 @@ export const page: Draw = (screen, stay) => {
     });
     const stands = (status: Status) => {
       const out = troubled(status);
-      if (!out) return h(StateMark, { state: said(status).mark, label: status.says ? pair(status.says) : said(status).long });
+      if (!out) return [
+        h(StateMark, { key: "state", state: said(status).mark, label: said(status).long }),
+        status.says && h(AlertBar, { key: "says", text: pair(status.says) }),
+      ];
       return h(FailedState, {
         density: "inline", tone: out.by === "nobody" ? "warn" : "crit", live: out.by === "nobody" ? "region" : "alert",
         cause: fill(["{says}。{does}", "{says}. {does}"], { says: pair(status.says ?? { zh: said(status).short[0], en: said(status).short[1] }), does: out.does }),

@@ -47,7 +47,7 @@ Network transfers take one extra Git call to read personal and system SSH, crede
 
 ## Offline comparison
 
-Mac mini, one run per task, dev.23 / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
+Mac mini, one run per task, the previous Team edition / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
 
 | Task | Launches | CPU seconds | Pipe bytes |
 | --- | ---: | ---: | ---: |
