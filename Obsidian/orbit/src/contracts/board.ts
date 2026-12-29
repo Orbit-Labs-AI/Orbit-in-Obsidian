@@ -488,7 +488,7 @@ export const refreshBoard = operation({
 
 export const createMemberNote = operation({
   id: "board.create-member-note", feature: "board.visit-view", does: "reach", agent: "may", uses: [files], when: { workspace: "team" },
-  name: { zh: "生成成员任务笔记", en: "Create member board note" },
+  name: { zh: "生成个人看板笔记", en: "Create personal board note" },
   what: { zh: "为团队成员生成一篇包含看板链接与公开待办任务的笔记；绝不包含私密任务，从不覆盖已有文件。", en: "Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files." },
   input: shape({
     person: text(80, { zh: "成员标识", en: "Member identity" }),

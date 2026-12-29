@@ -70,12 +70,12 @@ function targetsOf(board: Board, rows: Rows): { readonly visibleKeys: ReadonlySe
   return { visibleKeys, selected, hiddenCount }
 }
 
-async function applyPlan(board: Board, plan: ManyPlan, event: Event): Promise<void> {
+async function applyPlan(board: Board, plan: ManyPlan, event?: Event): Promise<void> {
   try {
     const result = await commitMany(board.stay, plan, {
       workspace: board.stay.workspace.kind,
       currentPerson: () => board.actor(),
-      press: board.surface.screen.pressed(event),
+      press: event ? board.surface.screen.pressed(event) : undefined,
     })
     const remaining = new Set<string>()
     for (const one of result.left) remaining.add(one.key)
@@ -94,7 +94,7 @@ async function applyPlan(board: Board, plan: ManyPlan, event: Event): Promise<vo
   }
 }
 
-async function runBatch(board: Board, rows: Rows, change: ManyChange, event: Event): Promise<void> {
+async function runBatch(board: Board, rows: Rows, change: ManyChange, event?: Event): Promise<void> {
   const { visibleKeys, selected } = targetsOf(board, rows)
   let plan: ManyPlan
   try {
@@ -118,22 +118,27 @@ async function runBatch(board: Board, rows: Rows, change: ManyChange, event: Eve
     return
   }
   openDialog(board.surface.ground, board.surface.life, {
+    key: "board.many.confirm",
     title: words.confirmTitle,
-    size: "small",
-    draw: close => [
-      sentence(pair(plan.summary), {}),
-      plan.left.length > 0 && sentence(fill(words.refusedHead, { n: plan.left.length }), {}),
-      ...plan.left.slice(0, 12).map(one => sentence(asWritten(one.title + " — " + one.why.zh + " / " + one.why.en), {})),
-      h(Button, {
-        label: change.kind === "delete" ? fill(words.confirmDelete, { n: plan.goes.length }) : fill(words.confirmApply, { n: plan.goes.length }),
-        tone: change.kind === "delete" ? "danger" : "main",
-        onPress: ({ event: pressEvent }: From) => {
-          close()
-          void applyPlan(board, plan, pressEvent)
-        },
-      }),
-      h(Button, { label: words.confirmCancel, onPress: close }),
-    ],
+    width: "small",
+    start: {},
+    draw: ({ layer }) => {
+      const close = () => layer.close("done")
+      return [
+        sentence(pair(plan.summary), {}),
+        plan.left.length > 0 && sentence(fill(words.refusedHead, { n: plan.left.length }), {}),
+        ...plan.left.slice(0, 12).map(one => sentence(asWritten(one.title + " — " + one.why.zh + " / " + one.why.en), {})),
+        h(Button, {
+          label: change.kind === "delete" ? fill(words.confirmDelete, { n: plan.goes.length }) : fill(words.confirmApply, { n: plan.goes.length }),
+          tone: change.kind === "delete" ? "danger" : "main",
+          onPress: ({ event: pressEvent }: From) => {
+            close()
+            void applyPlan(board, plan, pressEvent)
+          },
+        }),
+        h(Button, { label: words.confirmCancel, onPress: close }),
+      ]
+    },
   })
 }
 
@@ -144,6 +149,7 @@ function statusPopover(board: Board, rows: Rows): Opens {
       const actions: ToolbarAction[] = [
         ...Object.entries(statuses).map(([id, name]): ToolbarAction => ({
           id,
+          icon: "circle-dot",
           label: pair(name),
           onPress: ({ event }: From) => {
             close()
@@ -152,6 +158,7 @@ function statusPopover(board: Board, rows: Rows): Opens {
         })),
         {
           id: "reopen",
+          icon: "rotate-ccw",
           label: words.reopen,
           onPress: ({ event }: From) => {
             close()
@@ -170,6 +177,7 @@ function priorityPopover(board: Board, rows: Rows): Opens {
     draw: close => {
       const actions: ToolbarAction[] = Object.entries(priorities).map(([id, name]) => ({
         id,
+        icon: "flag",
         label: pair(name),
         onPress: ({ event }: From) => {
           close()
@@ -275,15 +283,21 @@ export const ChosenBar = component({
     h(Button, {
       label: words.due,
       icon: "calendar",
-      onPress: (from: From) => dateSlip({
-        label: words.due,
-        value: null,
-        clear: true,
-        today: board.today.peek(),
-        onPick: (next, event) => {
-          void runBatch(board, rows, { kind: "due", due: next }, event)
-        },
-      })(from),
+      onPress: popover({
+        title: words.due,
+        head: "heard",
+        draw: close => dateSlip({
+          label: words.due,
+          value: "",
+          today: board.today.peek(),
+          clearable: true,
+          onClose: why => { if (why !== "done") close() },
+          onCommit: next => {
+            close()
+            void runBatch(board, rows, { kind: "due", due: next || null })
+          },
+        }),
+      }),
     }),
     board.people && h(Button, { label: board.alone ? words.agent : words.assignee, icon: "user", onPress: assigneePopover(board, rows) }),
     h(Button, { label: words.project, icon: "folder", onPress: projectPopover(board, rows) }),

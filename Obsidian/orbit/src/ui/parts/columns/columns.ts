@@ -598,7 +598,8 @@ export const Columns = component({
             folds: folds.value,
             toggleBand: bandId => {
               const key = bandKey(bandId);
-              const currentlyFolded = folds.peek().has(key) ? true : Boolean(ui.props.peek().bands?.find(b => b.id === bandId)?.folded);
+              const stored = folds.peek().get(key);
+              const currentlyFolded = stored === undefined ? Boolean(ui.props.peek().bands?.find(b => b.id === bandId)?.folded) : !stored;
               set(key, currentlyFolded);
             },
             name: ui.props.value.name,

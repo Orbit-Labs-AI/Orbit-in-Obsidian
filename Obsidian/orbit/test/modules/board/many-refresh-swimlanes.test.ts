@@ -40,18 +40,21 @@ function fakeVault(initial: Record<string, string> = {}): { readonly vault: File
   const store = new Map<string, string>(Object.entries(initial))
   const vault: Files = {
     all(): readonly FileInfo[] {
-      return [...store.entries()].map(([path, content]) => ({ path, bytes: content.length, changed: 1000 }))
+      return [...store.entries()].map(([path, content]) => ({ path, bytes: content.length, changed: 1000, folder: false }))
     },
-    info(path: string): FileInfo | null {
+    get(path: string): FileInfo | undefined {
       const content = store.get(path)
-      return content === undefined ? null : { path, bytes: content.length, changed: 1000 }
+      return content === undefined ? undefined : { path, bytes: content.length, changed: 1000, folder: false }
     },
-    async read(path: string): Promise<string | null> {
-      return store.get(path) ?? null
+    async read(path: string): Promise<string> {
+      const content = store.get(path)
+      if (content === undefined) throw new Error("missing " + path)
+      return content
     },
-    async readBytes(path: string): Promise<Uint8Array | null> {
+    async bytes(path: string): Promise<Uint8Array> {
       const text = store.get(path)
-      return text === undefined ? null : new TextEncoder().encode(text)
+      if (text === undefined) throw new Error("missing " + path)
+      return new TextEncoder().encode(text)
     },
     async write(path: string, expected: string | null, content: string): Promise<boolean> {
       const current = store.get(path) ?? null
@@ -66,11 +69,8 @@ function fakeVault(initial: Record<string, string> = {}): { readonly vault: File
       store.set(to, content)
       return true
     },
-    async remove(path: string): Promise<void> {
+    async trash(path: string): Promise<void> {
       store.delete(path)
-    },
-    watch() {
-      return () => {}
     },
   }
   return { vault, store }

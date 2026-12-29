@@ -25,7 +25,7 @@ export interface BandViewProps {
   readonly bands: readonly Lane[];
   readonly bandOf: (row: Row) => string;
   readonly cardsIn: (laneId: string) => readonly Card<Row>[];
-  readonly folds: ReadonlySet<string>;
+  readonly folds: ReadonlyMap<string, boolean>;
   readonly toggleBand: (bandId: string) => void;
   readonly name: (row: Row) => string;
   readonly sign?: ((row: Row) => Child) | undefined;
@@ -113,7 +113,8 @@ export function drawBands(props: BandViewProps): Child {
     if (!lane) return null;
     return createElement("div", { ...at("band-single"), "data-lane": lane.id },
       bands.map(band => {
-        const folded = folds.has(bandKey(band.id)) ? true : Boolean(band.folded);
+        const stored = folds.get(bandKey(band.id));
+        const folded = stored === undefined ? Boolean(band.folded) : !stored;
         const cards = cardsFor(lane.id, band.id);
         const count = cards.reduce((n, c) => n + c.parts.length, 0);
         const target = cellTarget(lane.id, band.id);
@@ -161,7 +162,8 @@ export function drawBands(props: BandViewProps): Child {
       )),
     ),
     bands.map(band => {
-      const folded = folds.has(bandKey(band.id)) ? true : Boolean(band.folded);
+      const stored = folds.get(bandKey(band.id));
+      const folded = stored === undefined ? Boolean(band.folded) : !stored;
       const total = countBand(band.id);
       return createElement("section", { ...at("band", { folded }), key: band.id, "data-band": band.id },
         createElement("div", {
