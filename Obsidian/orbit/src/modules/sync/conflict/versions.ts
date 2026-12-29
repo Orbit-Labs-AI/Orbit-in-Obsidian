@@ -61,13 +61,14 @@ export function versions(
   const action = (take: Take, tone: "quiet" | "main" = "quiet") => h(Button, { key: take, label: label(take), tone, blocked, onPress: () => choose(take) });
   const body = (item: Side, side: "before" | "after"): Child => {
     const diff = before !== null && after !== null && before !== after && h(Diff, { key: entry.conflict, before, after, alone: side });
+    const content = diff || (item.words ? sentence(asWritten("{text}"), { text: asWritten(lf(item.words)) }) : null);
     if (item.copy) {
       const { path } = item.copy;
       const file = beside ? sentence(asWritten("{path}"), { path: asWritten(path) })
         : h(Button, { label: words.open, icon: "file-text", blocked, onPress: () => open(path) });
-      return [file, diff];
+      return [file, content];
     }
-    return diff || (item.words ? sentence(asWritten("{text}"), { text: asWritten(lf(item.words)) }) : sentence(deleted(item) ? words.deleted : words.empty, {}, "side"));
+    return content || sentence(deleted(item) ? words.deleted : words.empty, {}, "side");
   };
   const version = (take: "first" | "second"): Half => ({
     head: author(issue[take].by, me), body: body(issue[take], take === "first" ? "before" : "after"), act: may(take) && h(ActionRow, { label: label(take) }, action(take)),

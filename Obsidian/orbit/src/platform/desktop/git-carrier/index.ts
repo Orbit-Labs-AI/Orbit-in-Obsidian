@@ -80,7 +80,7 @@ export class GitCarrier implements Carrier, Transport {
   #state: CarrierState;
   #guard: Guard | null = null;
   #receive?: ((paths: readonly string[]) => Promise<void>) | undefined;
-  readonly #ignored = (path: string) => this.#opened?.exchange.ignored(path) ?? null;
+  #lookup: Parameters<Guard["ignoresChanged"]>[0];
   #wasOff = false;
   #requested: Guard | null = null;
   #changing = false;
@@ -147,7 +147,7 @@ export class GitCarrier implements Carrier, Transport {
     this.#apply();
   }
 
-  #apply() {
+  #apply(refresh = false) {
     if (this.#changing || this.#backup) return;
     this.#changing = true;
     const errors: unknown[] = [];
@@ -163,23 +163,29 @@ export class GitCarrier implements Carrier, Transport {
         if (!target || this.#restart) {
           this.#restart = false;
           this.#guard = null;
+          this.#lookup = undefined;
           try { this.#stop(); }
           finally { if (previous) detach(previous); }
           if (previous) continue;
           if (!target) break;
         }
-        if (target !== this.#guard) {
+        if (refresh || target !== this.#guard) {
+          refresh = false;
           this.#guard = target;
-          try { target.ignoresChanged(path => this.#guard === target ? this.#ignored(path) : null); }
+          const lookup = (path: string): boolean | null => this.#guard === target && this.#lookup === lookup
+            ? this.#opened?.exchange.ignored(path) ?? null : null;
+          this.#lookup = lookup;
+          try { target.ignoresChanged(lookup); }
           catch (error) {
             errors.push(error);
+            this.#lookup = undefined;
             this.#guard = previous;
-            detach(target);
+            if (previous !== target) detach(target);
             this.#requested = null;
             continue;
           }
-          if (previous) detach(previous);
-          if (this.#run) this.#arm(0, { all: true });
+          if (previous && previous !== target) detach(previous);
+          if (this.#run && previous !== target) this.#arm(0, { all: true });
           continue;
         }
         if (!this.#run) {
@@ -465,7 +471,13 @@ export class GitCarrier implements Carrier, Transport {
       this.#opened?.checks.checked(false);
       if (error instanceof Trouble && error.kind === "policy") {
         await this.#close();
-        this.#guard?.ignoresChanged(this.#ignored);
+        if (signal.aborted) return;
+        try { this.#apply(true); }
+        catch (failure) {
+          this.#show(this.#says(this.#run ? failure : new Trouble("unguarded")));
+          return;
+        }
+        if (signal.aborted) return;
         this.#all = true;
       }
       if (all) this.#all = true;
@@ -490,6 +502,7 @@ export class GitCarrier implements Carrier, Transport {
       const owner = this;
       const exchange = new Exchange({
         repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
+        ignoresChanged: () => { if (owner.#opened?.exchange === exchange) owner.#apply(true); },
         get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });

@@ -267,6 +267,43 @@ test("whoever hears that the rules have changed may set the carrier again at onc
   assert.equal(a.carrier.state.phase, "not-set-up");
 });
 
+for (const path of ["rules", "policy"]) {
+  test("guard refresh failure stops Git and permits a clean restart: " + path, { tags: ["sync.skipped-files"] }, async t => {
+    const s = await shared(t, { "File.md": "before", ".gitignore": "*.secret\n" });
+    let fail = false, change = false, generation = 0;
+    let lookup: Parameters<Guard["ignoresChanged"]>[0];
+    const guard: Guard = {
+      ...simpleGuard, get generation() { return generation; },
+      ignoresChanged(read) {
+        if (fail && read) throw new Error("lookup failed");
+        lookup = read;
+        generation++;
+      },
+    };
+    const a = await s.add("A", { guard, passed(step) {
+      if (step === "built" && change) { fail = true; change = false; generation++; }
+    } });
+    await a.now();
+    const prior = lookup;
+    if (path === "rules") {
+      fail = true;
+      assert.throws(() => a.carrier.touched(".gitignore"), /lookup failed/);
+    } else {
+      await a.write("File.md", "after");
+      change = true;
+      await a.now();
+    }
+    assert.equal(a.carrier.kind, "folder");
+    assert.equal(prior?.("File.md"), null);
+    assert.equal(await s.there("File.md"), "before");
+    fail = false;
+    a.carrier.use(true, guard);
+    await a.now();
+    assert.equal(a.carrier.state.phase, "settled");
+    assert.equal(prior?.("File.md"), null);
+  });
+}
+
 test("a guard that disables Git during a replacement cannot leave a live ignore lookup behind", { tags: ["sync.skipped-files"] }, async t => {
   const s = await shared(t, { "Plan.md": "plan" });
   let stop = () => {};

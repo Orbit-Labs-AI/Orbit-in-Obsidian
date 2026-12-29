@@ -73,6 +73,17 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   return { el, draw, model, actions, press, settle, opened, part, refresh: () => change.get(syncChanged)?.() };
 }
 
+test("equal copy contents remain visible alongside both file names", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t), one = question();
+  s.model.rows = [{ ...one, issue: { ...one.issue,
+    first: { ...one.issue.first, copy: { path: "A {copy}.md", sum: "A" }, words: "Shared text" },
+    second: { ...one.issue.second, copy: { path: "B {copy}.md", sum: "B" }, words: "Shared text" },
+  } }];
+  await s.draw();
+  assert.equal(s.el.textContent?.match(/Shared text/g)?.length, 2);
+  assert.match(s.el.textContent!, /B \{copy\}\.md/);
+});
+
 test("a copy whose name has braces still shows the text differences and chooses the matching second device", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t), original = question();
   s.model.rows = [{ ...original, issue: { ...original.issue,
