@@ -90,7 +90,7 @@ class Home extends Desk {
 }
 import { Seat } from "./seats.ts";
 import type { TestContext } from "node:test";
-import { comparison } from "../../../src/modules/identity/team/devices/view.ts";
+import { review } from "./review.ts";
 async function seat(t: TestContext, name: string, team = true) {
   const at = await Seat.at(name, { team });
   t.after(async () => {
@@ -103,20 +103,6 @@ async function seat(t: TestContext, name: string, team = true) {
   off();
   if (team) assert.ok(roster);
   return Object.assign(at, { roster });
-}
-
-type Control = { props: { label?: readonly string[]; checked?: { value: boolean }; blocked?: unknown; onPress?: (from: object) => Promise<void> } };
-
-async function review(at: Awaited<ReturnType<typeof seat>>, source: string) {
-  const surface = { stay: at.orbit.me, screen: { pressed: () => at.orbit.press() } };
-  const ui = comparison(surface as unknown as Parameters<typeof comparison>[0], at.roster!, () => {});
-  const rows = await at.devices();
-  ui.prepare(rows);
-  return () => {
-    const page = ui.draw(rows, at.identity.here(), source);
-    const children = (page.props as { children: (Control | false)[] }).children;
-    return children.filter((child): child is Control => !!child);
-  };
 }
 
 import { people, createGroup, updateGroup, updateMember, deleteMember, known, trustDevice, removeDevice } from "../../../src/contracts/identity.ts";

@@ -32,6 +32,13 @@ const snapshot = (overrides: Partial<SyncSnapshot> = {}): SyncSnapshot => ({
   ...overrides,
 });
 
+test("orbit adapter returns the person name from the plan instead of the host's Me", async () => {
+  const adapter = Object.assign(orbitAdapter(), {
+    activeHost: () => ({ eval: async () => "Me" }),
+  });
+  assert.equal(await adapter.person(), "maint");
+});
+
 test("orbit syncSnapshot adds status.conflicts to held files", async () => {
   const adapter = Object.assign(orbitAdapter(), {
     orbitRequest: async (operation: string) => {
