@@ -231,6 +231,8 @@ export default class OrbitPlugin extends Plugin {
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
+        if (this.#closing || this.ready !== opening) return;
+        await pages.recover();
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
           running.orbit.me.on(filesHeld, items => {

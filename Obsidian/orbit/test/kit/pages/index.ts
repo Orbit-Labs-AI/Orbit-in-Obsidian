@@ -6,7 +6,11 @@ import {
   bare,
   cursorBehindSplit,
   deviceClashes,
+  deviceJournal,
+  isTruncatedBytes,
+  isTruncatedText,
   minimalChanges,
+  type WriteJournal,
   pageChanged,
   pages,
   PagesEngine,
@@ -183,6 +187,7 @@ export class MemoryPages {
   readonly #sections = new Set<MemorySection>();
   readonly #paths = new Map<string, { path: string }>();
   readonly origins: OriginTracker;
+  readonly journal: WriteJournal;
   readonly outlived: string[] = [];
   readonly told: { readonly path: string; readonly others: readonly string[] }[] = [];
   readonly #lifetime: AbortController;
@@ -202,14 +207,16 @@ export class MemoryPages {
     this.bridge = createSignalBridge();
     this.origins = new OriginTracker(options.clock);
     const { files } = this;
-    const clashes = deviceClashes(() => ({
-      read: async keys => new Map(keys.map(key => [key, files.get("device:" + key)])),
-      async write(put, remove = []) {
+    const deviceLocal = {
+      read: async (keys: readonly string[]) => new Map(keys.filter(key => files.has("device:" + key)).map(key => [key, files.get("device:" + key)])),
+      async write(put: ReadonlyMap<string, unknown>, remove: readonly string[] = []) {
         for (const key of remove) files.delete("device:" + key);
         for (const [key, value] of put) files.set("device:" + key, String(value));
       },
-      keys: async prefix => [...files.keys()].filter(key => key.startsWith("device:" + prefix)).map(key => key.slice("device:".length)),
-    }));
+      keys: async (prefix: string) => [...files.keys()].filter(key => key.startsWith("device:" + prefix)).map(key => key.slice("device:".length)),
+    };
+    const clashes = deviceClashes(() => deviceLocal);
+    const journal = this.journal = deviceJournal(() => deviceLocal);
     this.modules = [this.bridge.module, pagesModule(clashes)];
     this.engine = new PagesEngine({
       clock: options.clock,
@@ -218,6 +225,7 @@ export class MemoryPages {
       ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
       ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
       clashes,
+      journal,
       carries: path => this.origins.carries(path),
       keptAside: (path, others) => { this.told.push({ path, others }); },
       outlived: path => { this.outlived.push(path); },
@@ -241,6 +249,29 @@ export class MemoryPages {
       writeBytes: async (path, bytes) => {
         if (bytes) this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
         else this.delete(path);
+      },
+      restoreText: async (path, was, wanted) => {
+        const current = this.files.get(path);
+        if (current === undefined) {
+          if (!was.length) return false;
+          this.files.set(path, was);
+          return true;
+        }
+        if (!isTruncatedText(current, was, wanted)) return false;
+        this.files.set(path, was);
+        return true;
+      },
+      restoreBytes: async (path, was, wanted) => {
+        const current = this.files.get(path);
+        if (current === undefined) {
+          if (!was.byteLength) return false;
+          this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(was));
+          return true;
+        }
+        const curBytes = new TextEncoder().encode(current);
+        if (!isTruncatedBytes(curBytes, was, wanted)) return false;
+        this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(was));
+        return true;
       },
       process: async (path, _origin, work) => {
         const file = this.#file(path);
