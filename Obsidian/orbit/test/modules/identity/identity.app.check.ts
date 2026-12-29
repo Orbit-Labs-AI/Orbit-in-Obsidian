@@ -18,10 +18,13 @@ const L = zh
       me: "还是我",
       other: "新使用者",
       earlierAuthor: "的那位作者",
+      myName: "我的名字",
+      myNameEmpty: "尚未设置（用于本机和导出）",
       thisDevice: "这台设备",
       myDevices: "我的设备",
       removed: "已移除",
       rename: "改名",
+      more: "更多操作",
       remove: "移除",
       removeConfirm: "移除设备",
       deviceName: "工作室 Mac",
@@ -44,10 +47,13 @@ const L = zh
       me: "Still me",
       other: "Somebody new",
       earlierAuthor: "Whoever wrote here until",
+      myName: "My name",
+      myNameEmpty: "Not set (used on this device and in exports)",
       thisDevice: "This device",
       myDevices: "My devices",
       removed: "Removed",
       rename: "Rename",
+      more: "More actions",
       remove: "Remove",
       removeConfirm: "Remove device",
       deviceName: "Studio Mac",
@@ -160,10 +166,16 @@ const clickRowAction = async (rowName: string, actionLabel: string) => {
   const pos = await hand.run(
     async (name: string, label: string) => {
       const rows = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item, .orbit-setting-item-row")];
-      const row = rows.find(el => el.innerText.includes(name));
+      const matchesButton = (b: HTMLElement) =>
+        b.innerText.trim() === label || b.textContent?.trim() === label || b.getAttribute("aria-label") === label;
+      const byHeading = rows.find(el =>
+        el.querySelector<HTMLElement>(".orbit-setting-item-name")?.innerText.trim() === name
+        && [...el.querySelectorAll<HTMLElement>("button")].some(matchesButton));
+      const row = byHeading ?? rows.find(el =>
+        el.innerText.includes(name)
+        && [...el.querySelectorAll<HTMLElement>("button")].some(matchesButton));
       if (!row) return null;
-      const buttons = [...row.querySelectorAll<HTMLElement>("button")];
-      const btn = buttons.find(b => b.innerText.trim() === label || b.getAttribute("aria-label") === label);
+      const btn = [...row.querySelectorAll<HTMLElement>("button")].find(matchesButton);
       if (!btn) return null;
       btn.scrollIntoView({ block: "center" });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -252,9 +264,11 @@ const steps: [string, () => Promise<void>][] = [
         words: [...row.querySelectorAll<HTMLElement>(".orbit-setting-item-main > span")].map(one => one.innerText.trim()),
         buttons: [...row.querySelectorAll<HTMLElement>("button")].map(one => one.innerText.trim()),
       })));
+      assert.ok(text.includes(L.myDevices), text);
       assert.equal(offered.length, 3);
-      assert.deepEqual(offered[1], { words: ["AlphainO"], buttons: [L.rename] });
-      assert.deepEqual([offered[2]!.words[1], offered[2]!.buttons], [L.thisDevice, [L.rename]]);
+      assert.deepEqual(offered[0], { words: [L.myName, L.myNameEmpty], buttons: [L.rename] });
+      assert.deepEqual([offered[1]!.words[1], offered[1]!.buttons], [L.thisDevice, [L.rename]]);
+      assert.deepEqual(offered[2], { words: ["AlphainO"], buttons: [L.rename] });
       const statusHidden = await hand.run(() => {
         const item = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
         return !item || item.style.display === "none" || item.textContent?.trim() === "";
@@ -279,7 +293,7 @@ const steps: [string, () => Promise<void>][] = [
       await slipCloses();
       await pageHas("renamed device appears", L.deviceName);
 
-      await tabTo("AlphainO", L.rename, true);
+      await tabTo("AlphainO", L.rename, false);
       await hand.key("Enter", "Enter", 13);
       await slipOpens();
       await typeOver(L.agentName);
@@ -288,7 +302,12 @@ const steps: [string, () => Promise<void>][] = [
       await pageHas("renamed agent appears", L.agentName);
       const after = await focused();
       assert.ok(after.row.includes(L.agentName) && after.words === L.rename, `the focus is back on the button, not on ${JSON.stringify(after)}`);
-      assert.equal(await hand.run(() => document.querySelectorAll(".orbit-toast").length), 0, "the row says it, no notice does");
+      const notices = await hand.run(() =>
+        [...document.querySelectorAll<HTMLElement>(".orbit-toast [data-note]")]
+          .map(el => el.innerText.trim())
+          .filter(text => !/Orbit has a look of its own\.|Orbit 有一套自己的外观。/.test(text)),
+      );
+      assert.deepEqual(notices, [], "the row says it, no notice does");
     },
   ],
   [
@@ -307,7 +326,6 @@ const steps: [string, () => Promise<void>][] = [
       await slipCloses();
       assert.ok((await pageText()).includes(L.deviceName));
 
-      await hand.press("collapse My devices", L.myDevices);
       await clickRowAction("AlphainO", L.rename);
       await slipOpens();
       await typeOver(L.agentLater);
@@ -318,9 +336,7 @@ const steps: [string, () => Promise<void>][] = [
       await hand.click(outside.x, outside.y);
       await slipCloses();
       await pageHas("a press outside stores the name", L.agentLater);
-      assert.equal((await pageText()).includes(L.deviceName), false, "what is folded stays folded when the page reads anew");
-      await hand.press("re-open My devices", L.myDevices);
-      await pageHas("My devices open again", L.deviceName);
+      assert.ok((await pageText()).includes(L.deviceName));
     },
   ],
   [
@@ -371,7 +387,12 @@ const steps: [string, () => Promise<void>][] = [
       await injectVaultFiles(iphoneFiles);
       await hand.until("iPhone appears", () => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes("iPhone"));
 
-      await clickRowAction("iPad", L.remove);
+      await clickRowAction("iPad", L.more);
+      await hand.reach(
+        "remove iPad",
+        label => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.getClientRects().length && (one.innerText.trim() === label || one.textContent?.trim() === label)),
+        L.remove,
+      );
       await hand.until("remove confirm dialog opens", label => document.body.innerText.includes(label), L.removeConfirm);
       await hand.press("confirm remove iPad", L.removeConfirm);
       await hand.until(
@@ -554,7 +575,7 @@ const steps: [string, () => Promise<void>][] = [
       await hand.run((labels: readonly string[]) => {
         const heads = [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded='true']")];
         for (const h of heads) if (labels.some(label => h.innerText.includes(label))) h.click();
-      }, [L.myDevices, L.removed]);
+      }, [L.removed]);
       await openRenewDialog();
       await clickRadio(L.other);
       await hand.press("confirm somebody new", L.confirm);
