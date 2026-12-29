@@ -180,7 +180,7 @@ test("declarations carry stable register kinds, own way IDs, bilingual collectio
   deepStrictEqual(sig.name, { en: "Changed", zh: "已变化" });
 });
 
-test("eager points load contributors before first use and order items by order then id", async () => {
+test("eager points load contributors before first use and order items by order then id", { tags: ["runtime.service-registry"] }, async () => {
   const triggers = point<{ readonly key: string }, () => string>({ id: "ed.trigger", feature: "ed.trig", eager: true });
   const host = contract({ id: "ed", name: zh("Editor", "编辑器"), what: zh("Editor", "编辑器"), points: [triggers] });
   const modA = contract({
