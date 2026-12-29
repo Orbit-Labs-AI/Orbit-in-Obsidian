@@ -97,19 +97,25 @@ export class ShareGate {
     if (!this.canManage(by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
   }
 
-  isShared(raw: string): boolean {
+  isShared(raw: string, requireKnown = false): boolean {
     if (!this.team) return true;
     const path = raw.replaceAll("\\", "/").trim().replace(/^(?:(?:(?:record|audit):|!|\/)\s*)+/i, "").replace(/\/+$/, "").trim();
     if (!path || path.startsWith("#") || CONFLICT_MARKER.test(path)) return false;
     const workspace = this.#engine.context.workspace;
     const file = this.#privacy(workspace, path), folder = this.#privacy(workspace, path + "/_");
-    return file === "shared" && folder === "shared";
+    if (file === "shared" && folder === "shared") return true;
+    if (file === "private" || folder === "private") return false;
+    if (requireKnown) throw new Refusal("privacy-unknown", {
+      zh: "尚未确认共享范围，分栏和规则保持不变。",
+      en: "Sharing rules are not known yet. Panes and rules have not changed.",
+    });
+    return false;
   }
 
-  #line = (line: string) => {
+  #line = (line: string, requireKnown = false) => {
     if (!this.team) return true;
     const parsed = lineToGlobRule(line);
-    return parsed.ok && this.isShared(line) && this.isShared(parsed.rule.pattern);
+    return parsed.ok && this.isShared(line, requireKnown) && this.isShared(parsed.rule.pattern, requireKnown);
   };
   #rule = (r: GlobRule) => this.isShared(r.pattern);
   #folder = (f: FolderEntry) => this.isShared(f.path);
@@ -145,7 +151,7 @@ export class ShareGate {
       const parsed = legacyShape.check(value);
       return !parsed.ok || parsed.value.patterns.some(r => !this.#rule(r) || !!r.original && !this.isShared(r.original));
     }
-    if (field === "hiddenExceptions") return !Array.isArray(value) || !value.every(this.#line);
+    if (field === "hiddenExceptions") return !Array.isArray(value) || !value.every(line => this.#line(line));
     return field.startsWith("hiddenExceptions/") && (typeof value !== "string" || !this.#line(value));
   }
 
@@ -226,8 +232,9 @@ export class ShareGate {
     const pins: Record<string, FolderEntry[]> = {}, patterns: GlobRule[] = [], hidden: string[] = [];
     let witness: Shared | undefined;
     const keys = new Set<string>();
+    const shareable = (path: string) => this.isShared(path, plan.following);
     const wrote = (of: Shared, id: string) => {
-      if (!witness && !plan.following) this.requireMaintainer(tx.by);
+      if (!witness) this.requireMaintainer(tx.by);
       witness ??= of;
       if (of === witness) keys.add(id);
     };
@@ -245,7 +252,7 @@ export class ShareGate {
       const id = sharedKey(path), old = tx.get(places, id);
       if (!plan.device && tx.get(places, path)) retire.add(path);
       const own = base.places[path];
-      if (plan.device || !this.isShared(path)) {
+      if (plan.device || !shareable(path)) {
         const section = write.section === undefined ? own?.section : write.section;
         const kind = write.kind === undefined ? own?.kind : write.kind;
         local[path] = section || kind ? { ...(section && { section }), ...(kind && { kind }) } : null;
@@ -260,7 +267,7 @@ export class ShareGate {
       if (prior?.origin) {
         const { origin, choice, before } = prior;
         const file = isKey(origin) ? tx.get(places, origin)?.file : origin;
-        prior = file && !this.isShared(file) ? { choice, before } : { choice, before, origin: isKey(origin) ? origin : sharedKey(origin) };
+        prior = file && !shareable(file) ? { choice, before } : { choice, before, origin: isKey(origin) ? origin : sharedKey(origin) };
         if (prior.origin) origins.add(prior.origin);
       }
       if (!section && !kind && !prior) { retire.add(id); continue; }
@@ -283,6 +290,7 @@ export class ShareGate {
     for (const id of retire) {
       const row = tx.get(places, id);
       if (!row || live.has(id)) continue;
+      if (row.file) this.isShared(row.file, true);
       const keep = origins.has(id);
       if (!row.file && !row.kind && !row.section && !row.alternatives && (!row.prior || keep) && !row.$.open.length) continue;
       tx.expect(row.$.revision);
@@ -292,7 +300,7 @@ export class ShareGate {
     }
 
     const pin = (p: PaneConfig) => {
-      const [folders, privatePins] = split(p.folders, this.#folder);
+      const [folders, privatePins] = split(p.folders, f => shareable(f.path));
       if (privatePins.length) (pins[p.id] ??= []).push(...privatePins);
       return { ...p, folders };
     };
@@ -318,17 +326,17 @@ export class ShareGate {
     if (plan.rules) {
       const old = tx.get(vaultRules, "default"), rules = plan.rules;
       const select = (list: readonly GlobRule[]) => {
-        const [shared, mine] = split(list, this.#rule);
+        const [shared, mine] = split(list, rule => shareable(rule.pattern));
         patterns.push(...mine);
         return shared;
       };
       const next = select(rules.patterns ?? old?.patterns ?? []);
-      const [lines, mine] = split(rules.hiddenExceptions ?? old?.hiddenExceptions ?? [], this.#line);
+      const [lines, mine] = split(rules.hiddenExceptions ?? old?.hiddenExceptions ?? [], line => this.#line(line, plan.following));
       hidden.push(...mine);
       const source = rules.legacy ?? old?.legacy;
       const kept = source?.patterns.flatMap(({ original, ...r }) => {
-        if (!this.#rule(r)) { patterns.push(r); return []; }
-        return [original && this.isShared(original) ? { ...r, original } : r];
+        if (!shareable(r.pattern)) { patterns.push(r); return []; }
+        return [original && shareable(original) ? { ...r, original } : r];
       });
       const legacy = source && (kept?.length || old?.legacy) ? { source: source.source, patterns: kept ?? [] } : null;
       const groups = (rules.alternatives === undefined ? old?.alternatives : rules.alternatives)?.map(select).filter(g => g.length);

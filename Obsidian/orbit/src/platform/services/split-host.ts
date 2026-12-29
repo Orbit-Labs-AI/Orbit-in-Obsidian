@@ -1,4 +1,5 @@
 import { TFile, TFolder, type App } from "obsidian";
+import { orbitRoot } from "../../shared/orbit-root.ts";
 import { openPanes, type OpenPanes } from "./explorer-parts.ts";
 import { explorerHooks } from "./obsidian-explorer.ts";
 import { readPrevious } from "./split-old.ts";
@@ -7,7 +8,7 @@ import type { NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean; readonly onScreen?: OpenPanes }): SplitHostAdapter {
   return {
     configDir: app.vault.configDir || ".obsidian",
-    storeRoot: "Orbit",
+    storeRoot: orbitRoot,
     desktop: options.desktop,
     readPrevious: files => readPrevious(app, files),
     ...explorerHooks(app, options.desktop, options.onScreen ?? openPanes(app)),

@@ -5,10 +5,10 @@ import { test } from "node:test";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import {
-  createSnapshot, deviceRules, followPaths, importRules, inspectPath, markKind, moveDeviceRulesToVault,
+  createInPane, createSnapshot, deviceRules, followPaths, importRules, inspectPath, markKind, moveDeviceRulesToVault,
   panes, places, restoreSnapshot, switchSection, updatePane, updateRules, vaultRules,
 } from "../../../src/contracts/split.ts";
-import { pathPrivacy, privateFolder } from "../../../src/contracts/guard.ts";
+import { pathPrivacy, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { resolveConflict, undo, updateSettings } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -397,10 +397,16 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     await soloOpen.world.finish(soloOpen.orbit.close());
 
     const edits = changesAfter(soloOpen.dev);
+    let confirmed = false;
     const teamOpen = await openSplit({
-      world, device: soloOpen.dev, person: "ann", workspace: team, privacy: "actual",
+      world, device: soloOpen.dev, person: "ann", workspace: team,
+      privacy: path => pathPrivacy(path, { folder: confirmed ? "Notes" : null, additional: confirmed ? ["Diary"] : [], ignored: false }),
       files: { "Notes/personal.md": "# Personal", "Diary/2026.md": "# Diary", ".split-explorer": "/Diary/2026.md\n" },
     });
+    await world.finish(teamOpen.orbit.still());
+    assert.equal([...teamOpen.orbit.me.all(places)].filter(row => row.file).length, 1);
+    assert.equal(edits(), "");
+    confirmed = true;
     teamOpen.policy();
     await world.run(world.now + 500);
     await world.finish(teamOpen.orbit.still());
@@ -455,6 +461,62 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     assert.deepEqual(teamOpen.orbit.me.get(panes, "default")?.panes.find(p => p.id === "upper")?.folders, [folder("Notes")]);
     assert.deepEqual(dRec2.paneFolders["upper"], [folder("Private")]);
   }
+});
+
+for (const maintainer of [false, true]) test(`unresolved privacy never clears a shared split on a ${maintainer ? "maintainer" : "member"} device`, { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  const { world, orbit, dev } = await openSplit({ workspace: team, privacy: "guarded", person: "bob" });
+  const call = orbit.me.call;
+  await world.finish(call(updateSettings, { for: "team", set: { [privateFolder.id]: "Hidden" } }));
+  await world.finish(orbit.still());
+  await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [folder("Notes")] }));
+  await world.finish(call(updateRules, { scope: "vault", patterns: [rule("/Notes")], places: { "Notes/x.md": { section: "agent" } } }));
+  if (!maintainer) orbit.setRole(undefined);
+  await world.finish(orbit.still());
+  const shared = () => [
+    [...orbit.me.all(places)].filter(p => p.file).length,
+    orbit.me.get(vaultRules, "default")!.patterns.length,
+    orbit.me.get(panes, "default")!.panes.flatMap(p => p.folders).length,
+  ];
+  assert.deepEqual(shared(), [1, 1, 1]);
+  const edits = changesAfter(dev);
+  let guard: Guard | undefined;
+  const stop = orbit.me.items(transferGuard, items => { guard = items[0]?.code; });
+  assert.ok(guard);
+  guard.ignoresChanged(() => null);
+  await world.finish(orbit.still());
+  assert.deepEqual(shared(), [1, 1, 1]);
+  assert.equal(edits(), "");
+  guard.ignoresChanged(path => path.startsWith("Notes"));
+  await world.finish(orbit.still());
+  assert.deepEqual(shared(), maintainer ? [0, 0, 0] : [1, 1, 1]);
+  if (!maintainer) assert.equal(edits(), "");
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+  stop();
+});
+
+test("pane creation checks the final folder for members and agents, including fallback", { tags: ["split.new-item-routing"] }, async () => {
+  const made: string[] = [];
+  const { world, orbit } = await openSplit({
+    workspace: team, privacy: "guarded", maintainer: false,
+    files: { "Tools/obsidian/setup.md": "", "Notes/one.md": "" },
+    host: { topFolders: () => ["Tools/obsidian"], createFile: async path => { made.push(path); return path; } },
+  });
+  const agent = orbit.as({ person: orbit.person, agent: { id: "helper" } }, "agent");
+  for (const speaker of [orbit.me, agent]) {
+    for (const kind of ["note", "folder"] as const) {
+      await assert.rejects(world.finish(speaker.call(createInPane, { kind, folder: "Tools/obsidian", name: "Blocked" })), { code: "protected" });
+    }
+    await assert.rejects(world.finish(speaker.call(createInPane, { kind: "note", name: "Fallback" })), { code: "protected" });
+  }
+  await world.finish(orbit.me.call(createInPane, { kind: "note", folder: "Notes", name: "Welcome" }));
+  await world.finish(orbit.me.call(createInPane, { kind: "folder", folder: "Notes", name: "Plans" }));
+  assert.deepEqual(made, ["Notes/Welcome.md", "Notes/Plans"]);
+});
+
+test("pane creation waits when a team guard is unavailable", { tags: ["split.new-item-routing"] }, async () => {
+  const { world, orbit, mem } = await openSplit({ workspace: team, maintainer: false });
+  await assert.rejects(world.finish(orbit.me.call(createInPane, { kind: "note", folder: "Notes", name: "Wait" })), { code: "rights-unknown" });
+  assert.equal(mem.map.has("Notes/Wait.md"), false);
 });
 
 test("revoking a maintainer blocks shared split writes but leaves device edits available", { tags: ["split.manage-panes", "split.section-rules", "split.move-section"] }, async () => {

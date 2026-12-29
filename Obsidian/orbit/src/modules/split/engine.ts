@@ -7,6 +7,7 @@ import {
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import { key, shape, type Context, type Files, type Look, type Tx } from "../../kernel/index.ts";
+import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import { Classifier } from "./classifier.ts";
 import { isHiddenPath, normalizeExtensions, parseShowList, visibilityOf } from "./hidden.ts";
 import { defaultPanes, resolvePanes, type ResolvedPanes } from "./panes.ts";
@@ -49,11 +50,9 @@ export class SplitEngine {
 
   topFolders(): string[] { return this.#host?.topFolders?.() ?? []; }
   configDir(): string { return this.#host?.configDir ?? ".obsidian"; }
-  storeRoot(): string { return this.#host?.storeRoot ?? (this.context.workspace.kind === "team" ? "Collaboration" : "Orbit"); }
   isStoreRoot(path: string): boolean {
-    const top = path.split("/")[0]?.toLowerCase() ?? "";
-    const configured = this.storeRoot().toLowerCase();
-    return top === configured || top === "orbit" || top === "collaboration";
+    const top = path.split("/", 1)[0]!.toLowerCase();
+    return isOrbitRoot(top) || top === "collaboration" || top === this.#host?.storeRoot.toLowerCase();
   }
 
   sectionProperty(): string {

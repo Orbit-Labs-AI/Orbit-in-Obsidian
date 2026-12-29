@@ -75,6 +75,7 @@ export async function openSplit(options: {
   device?: Device;
   privacy?: ((path: string) => "shared" | "private" | "unknown") | "actual" | "guarded";
   maintainer?: boolean;
+  withGuard?: boolean;
   person?: string;
 } = {}) {
   const world = options.device?.world ?? options.world ?? new World(10);
@@ -103,7 +104,7 @@ export async function openSplit(options: {
     },
   };
   const mods = [accessMod, configured, emitterMod];
-  if (privacy === "guarded") mods.push({ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") });
+  if (privacy === "guarded" || options.withGuard) mods.push({ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") });
   const person = options.person ?? "alice";
   const isTeam = options.workspace?.kind === "team";
   const dev = options.device ?? new Device(world, mods, person);
