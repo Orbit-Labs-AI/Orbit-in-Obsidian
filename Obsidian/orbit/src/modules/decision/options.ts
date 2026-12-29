@@ -17,8 +17,8 @@ import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
   other: ["写下别的答案", "Something else"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
-  undo: ["撤销", "Undo"], partly: ["有些改动无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
-  decided: ["已决定。", "Decided."], done: ["已决定，后续改动也已完成。", "Decided, and what follows is done."], carried: ["后续改动已完成。", "What follows is done."],
+  undo: ["撤销", "Undo"], partly: ["部分修改无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
+  decided: ["已决定。", "Decided."], done: ["已决定，后续修改也已完成。", "Decided, and follow-up changes are done."], carried: ["后续修改已完成。", "Follow-up changes are done."],
   carry: ["落实结果", "Carry it out"], why: { zh: "为什么这样决定？可以不写", en: "Why? You can leave it out" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
 } satisfies Record<string, Words | Name>;
 /** An answer that somebody wrote himself stands in the list like the others. */

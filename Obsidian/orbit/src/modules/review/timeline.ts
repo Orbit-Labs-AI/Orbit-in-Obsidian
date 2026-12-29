@@ -30,7 +30,7 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
 
       missing.push({
         source: "history",
-        why: context.say({ zh: "版本历史来源未接入此列表，这里只列出审阅、评论和文件记录中的经过。", en: "Version history sources are not connected here; these steps come from review, comments and file records." }),
+        why: context.say({ zh: "修改记录来源未接入此列表，这里只列出审阅、评论和文件记录中的经过。", en: "Edit history sources are not connected here; these steps come from review, comments, and file records." }),
       });
       const all = new Map<string, ReviewStep>();
       const add = (step: ReviewStep) => { if (!all.has(step.id)) all.set(step.id, step); };
@@ -54,7 +54,7 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
         });
       }
       for (const decision of held.void) {
-        const why = context.say({ zh: "不计入现在的结果（不是被请的人本人给出的结论）", en: "Does not count toward the present standing (not given by an asked person himself)" });
+        const why = context.say({ zh: "不计入当前结果（并非受邀审阅人本人给出的结论）", en: "Does not count toward the present standing (not given by an invited reviewer)" });
         add({
           id: `void:${decision.id}`, kind: decision.kind, at: decision.at, person: decision.by, agent: null,
           round: decision.round, words: cut(decision.reason ? `${why}: ${decision.reason}` : why, reviewLimits.reason),
