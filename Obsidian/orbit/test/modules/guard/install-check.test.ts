@@ -27,7 +27,8 @@ test("the guard operation reads the selected vault and never lets a team overrid
   });
   const orbit = await dev.open();
   t.after(() => dev.close());
-  const result = (await world.finish(orbit.me.call(inspectInstall, { mode: "uninstall", teamVaultOverride: true }))).out;
+  await world.finish(orbit.part("guard").start());
+  const result = (await orbit.me.call(inspectInstall, { mode: "uninstall", teamVaultOverride: true })).out;
   equal(result.ok, false);
   ok(result.issues.some(issue => issue.code === "team-uninstall-refused"));
 });
