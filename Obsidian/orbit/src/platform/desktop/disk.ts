@@ -64,8 +64,9 @@ export function computer(root: string, skipped?: (path: string) => void, retry: 
   return {
     get keeps() { return keeps; },
     async number() {
-      const { dev, ino } = await stat(root, { bigint: true });
-      return dev && ino ? dev + ":" + ino : "";
+      const { dev, ino, birthtimeNs } = await stat(root, { bigint: true });
+      if (!dev || !ino) return "";
+      return birthtimeNs > 0n ? dev + ":" + ino + ":" + birthtimeNs : dev + ":" + ino;
     },
     async devices() {
       try { return (await readdir(await physical(parts("log")), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }

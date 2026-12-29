@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import fs, { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import fs, { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -221,4 +221,30 @@ test("an unlink that completed before the error is not repeated", { tags: ["stor
   assert.equal(calls, 1);
   assert.deepEqual(control.waits, []);
   assert.equal(await disk.read("one"), undefined);
+});
+
+test("folder identity includes birthtimeNs when known and omits it when unavailable", async t => {
+  const { root, disk } = await vault(t);
+  const real = await stat(root, { bigint: true });
+  if (real.birthtimeNs > 0n) {
+    assert.equal(await disk.number(), `${real.dev}:${real.ino}:${real.birthtimeNs}`);
+  }
+  const origStat = fs.stat;
+  let injected = { dev: 2049n, ino: 77n, birthtimeNs: 9001n };
+  fs.stat = (async (target: Parameters<typeof fs.stat>[0], opts?: Parameters<typeof fs.stat>[1]) => {
+    const info = await origStat(target, opts as never);
+    if (opts && typeof opts === "object" && "bigint" in opts && opts.bigint && String(target) === root) {
+      return Object.assign(Object.create(Object.getPrototypeOf(info)), info, injected);
+    }
+    return info;
+  }) as typeof fs.stat;
+  syncBuiltinESMExports();
+  t.after(() => { fs.stat = origStat; syncBuiltinESMExports(); });
+  assert.equal(await disk.number(), "2049:77:9001");
+  injected = { dev: 2049n, ino: 77n, birthtimeNs: 9002n };
+  assert.equal(await disk.number(), "2049:77:9002");
+  injected = { dev: 2049n, ino: 77n, birthtimeNs: 0n };
+  assert.equal(await disk.number(), "2049:77");
+  injected = { dev: 0n, ino: 77n, birthtimeNs: 9001n };
+  assert.equal(await disk.number(), "");
 });
