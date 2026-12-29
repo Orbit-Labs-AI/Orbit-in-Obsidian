@@ -44,6 +44,11 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node Obsidian/orbit/test/e2e/windows-app.mjs
+      - name: Run the installer on synthetic vaults
+        if: matrix.shard == 1
+        timeout-minutes: 4
+        shell: bash
+        run: node Obsidian/orbit/test/e2e/installer-app.mjs "$RUNNER_TEMP/orbit"
       - name: Run packaged app checks
         timeout-minutes: 8
         shell: bash
