@@ -1,4 +1,4 @@
-import type { ExportNoteRef, PdfInternalLinksMode, PdfRenderHost } from "../../../platform/export-adapter.ts";
+import type { ExportNoteRef, ExportRenderLifetime, PdfInternalLinksMode, PdfRenderHost } from "../../../platform/export-adapter.ts";
 
 export interface RenderedDocEntry {
   readonly file: ExportNoteRef;
@@ -15,14 +15,13 @@ export interface PageLink {
   readonly fragment: string;
   readonly elsewhere: boolean;
   readonly label: string;
+  readonly originalNodes: readonly Node[];
 }
 
 export interface EmbeddedLinkTarget {
   readonly start: string;
   readonly headings: ReadonlyMap<string, string>;
 }
-
-const savedChildren = new WeakMap<HTMLAnchorElement, readonly Node[]>();
 
 export function headingKey(value: unknown): string {
   return String(value || "").replace(/[#|^:%[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
@@ -70,7 +69,8 @@ export function resolvePageLinks(docs: readonly RenderedDocEntry[], host: PdfRen
       const fragment = near?.id || (key && known?.targets.get(key)) || known?.start || "";
       const elsewhere = !near && Boolean(path) && path !== entry.file.path;
       anchor.classList.toggle("is-unresolved", !path);
-      links.push({ anchor, path, subpath, fragment, elsewhere, label: anchor.textContent || "" });
+      const originalNodes = Array.from(anchor.childNodes).map(node => node.cloneNode(true));
+      links.push({ anchor, path, subpath, fragment, elsewhere, label: anchor.textContent || "", originalNodes });
     }
   }
   return links;
@@ -84,13 +84,6 @@ function pathTextOf(label: string, path: string, subpath: string): string {
   return trimmed + " (" + full + ")";
 }
 
-function restoreAnchor(anchor: HTMLAnchorElement): void {
-  const prior = savedChildren.get(anchor);
-  if (!prior) return;
-  anchor.replaceChildren(...prior.map(node => node.cloneNode(true)));
-  savedChildren.delete(anchor);
-}
-
 export function applyPageLinks(
   links: readonly PageLink[],
   mode: PdfInternalLinksMode,
@@ -98,15 +91,18 @@ export function applyPageLinks(
   embedded?: ReadonlyMap<string, EmbeddedLinkTarget>,
 ): void {
   const prefix = "obsidian://open?vault=" + encodeURIComponent(vault) + "&file=";
-  for (const { anchor, path, subpath, fragment, label } of links) {
-    restoreAnchor(anchor);
+  for (const { anchor, path, subpath, fragment, label, originalNodes } of links) {
+    if (anchor.hasAttribute("data-orbit-path-text")) {
+      anchor.replaceChildren(...originalNodes.map(node => node.cloneNode(true)));
+      anchor.removeAttribute("data-orbit-path-text");
+    }
     if (fragment) {
       anchor.setAttribute("href", "#" + fragment);
     } else if (path && mode === "obsidian") {
       anchor.setAttribute("href", prefix + encodeURIComponent(path + subpath));
     } else if (path && mode === "path") {
       anchor.removeAttribute("href");
-      savedChildren.set(anchor, Array.from(anchor.childNodes).map(node => node.cloneNode(true)));
+      anchor.setAttribute("data-orbit-path-text", "1");
       anchor.textContent = pathTextOf(label, path, subpath);
     } else if (path && mode === "embed") {
       const target = embedded?.get(path);
@@ -119,3 +115,60 @@ export function applyPageLinks(
     }
   }
 }
+
+export async function renderEmbeddedLinkPreviews(
+  doc: Document,
+  paths: readonly string[],
+  host: PdfRenderHost,
+  lifetime: ExportRenderLifetime,
+  isDead: () => boolean,
+): Promise<{ readonly element: HTMLElement; readonly targets: Map<string, EmbeddedLinkTarget> } | null> {
+  const chosen = paths.filter(path => /\.md$/i.test(path)).slice(0, 20);
+  if (!chosen.length) return null;
+  const section = doc.createElement("section");
+  section.className = "orbit-pdf-linked-previews";
+  section.style.cssText = "margin-top:24px;padding-top:16px;border-top:1px solid var(--background-modifier-border)";
+  const targets = new Map<string, EmbeddedLinkTarget>();
+  for (const [index, path] of chosen.entries()) {
+    const basename = (path.split("/").at(-1) || path).replace(/\.md$/i, "");
+    let md: string;
+    try {
+      md = await host.readNoteMarkdown({ kind: "note", path, basename, extension: "md" });
+    } catch {
+      continue;
+    }
+    if (isDead()) return null;
+    const id = "pe-linked-" + index;
+    const article = doc.createElement("article");
+    article.className = "orbit-pdf-linked-note";
+    article.id = id;
+    article.setAttribute("data-linked-path", path);
+    article.style.cssText = "margin-bottom:18px;padding:12px 14px;border-left:2px solid var(--background-modifier-border)";
+    const titleEl = doc.createElement("div");
+    titleEl.className = "orbit-pdf-linked-title";
+    titleEl.style.cssText = "font-weight:600;margin-bottom:6px";
+    titleEl.textContent = basename + " (" + path + ")";
+    const body = doc.createElement("div");
+    body.className = "markdown-preview-sizer markdown-preview-section";
+    article.append(titleEl, body);
+    section.append(article);
+    try {
+      await host.renderMarkdown(md, body, path, lifetime);
+    } catch {
+      body.textContent = md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+    }
+    if (isDead()) return null;
+    const headings = new Map<string, string>();
+    let hIndex = 0;
+    for (const heading of Array.from(body.querySelectorAll(headingsSelector))) {
+      const key = headingKey(heading.getAttribute("data-heading") || heading.textContent);
+      if (!heading.id) heading.id = id + "-h-" + hIndex++;
+      if (key && !headings.has(key)) headings.set(key, heading.id);
+    }
+    for (const nested of Array.from(body.querySelectorAll<HTMLAnchorElement>("a.internal-link"))) nested.removeAttribute("href");
+    targets.set(path, { start: id, headings });
+  }
+  return targets.size > 0 ? { element: section, targets } : null;
+}
+
+const headingsSelector = headings;
