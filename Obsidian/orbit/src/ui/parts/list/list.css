@@ -122,26 +122,30 @@
     background: var(--orbit-here);
   }
 
-  /* What one can do stands at the end of the name, before the facts: no fact moves or is covered when it comes. */
+  /* What one can do has a column of its own at the end of the row, kept free all the time: nothing moves when it comes, and it never lies where one presses to open the row. */
   .orbit-list-actions {
-    grid-area: 1 / 1;
-    justify-self: end;
-    padding-inline-start: 8px;
-    background: var(--orbit-bed);
+    --orbit-act: var(--orbit-target);
+    grid-row: 1;
+    grid-column: -2 / -1;
+    justify-content: flex-end;
+    min-inline-size: calc(var(--orbit-acts) * var(--orbit-act));
+  }
+
+  .orbit-list {
+    --orbit-act: var(--orbit-target);
   }
 
   @media (hover: hover) {
+    .orbit-list {
+      --orbit-act: var(--orbit-bar);
+    }
+
     .orbit-list-actions {
       --orbit-target: var(--orbit-bar);
     }
 
     .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-actions:not([data-asked]) {
       visibility: hidden;
-    }
-
-    /* A long name gives way to the signs, so that nothing is covered. */
-    .orbit-list-line:is(:has(> .orbit-list-actions[data-asked]), :hover, :focus-within, [data-chosen]) > .orbit-list-name {
-      padding-inline-end: calc(var(--orbit-acts, 0) * var(--orbit-bar) + 8px);
     }
   }
 
@@ -201,7 +205,7 @@
 
   @media (hover: hover) {
     .orbit-list[data-slim] .orbit-list-actions {
-      grid-area: 1 / 1;
+      align-self: start;
       margin-block: calc((var(--orbit-lead) - var(--orbit-bar)) / 2);
     }
   }
