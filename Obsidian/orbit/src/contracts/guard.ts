@@ -1,7 +1,7 @@
 import {
   isPrivateVaultPath,
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
-  Refusal, updateSettings, whole, type Name, type Of,
+  Refusal, updateSettings, whole, type By, type May, type Name, type Of,
 } from "../kernel/index.ts";
 import { recordRule } from "./access-records.ts";
 import { placeRules } from "./access-touches.ts";
@@ -65,6 +65,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
+  words: [{ zh: "私有文件夹 不共享 暂停发送", en: "private folder keep files private pause uploads" }],
   id: "guard.private-folder", feature: "guard.private-folder", for: "person", normal: "",
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
@@ -73,7 +74,7 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "advanced", agent: "asks", at: "sync/protection", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
   what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享，私有、私人、private 和 Git 忽略文件仍保持私密。在维护者确认额外的私有文件夹（或选择没有额外的私有文件夹）之前，或选择存在冲突、旧保护清单无法读取时，发送会暂缓。", en: "Enter one folder name. Matching folders at any depth stay private, along with the built-in English and Chinese private folder names and Git-ignored files. Sending pauses until a maintainer confirms the additional private folder or selects none, or while team choices conflict or a legacy protection file cannot be read." },
   says: {
@@ -105,6 +106,7 @@ export interface Guard {
   readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
+  mayCreate?(path: string, by: By): May | undefined;
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover" | "merge"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
@@ -164,9 +166,10 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "person",
-  at: "sync/method", order: 30, level: "advanced", agent: "asks",
-  name: { zh: "删除限额", en: "Deletion limit" },
-  what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
+  at: "sync/protection", order: 30, level: "advanced", agent: "asks",
+  name: { zh: "批量删除限额", en: "Mass-deletion limit" },
+  what: { zh: "10 分钟内删除或回退的文件超过此数量时，同步会暂停并等待确认，范围为 0 至 100 个。多处规则同时存在时，以最低的限额为准。", en: "Pauses sync and asks for confirmation when more than this many files are deleted or reverted within 10 minutes, from 0 to 100. Where several rules apply, the lowest limit counts." },
+  words: [{ zh: "批量 删除 误删 确认 保护 上限", en: "delete many files by mistake ask confirm protect" }],
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 

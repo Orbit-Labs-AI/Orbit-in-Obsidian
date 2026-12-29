@@ -148,22 +148,26 @@ export default implement(editorModule, context => {
   const stopTriggers = context.items(triggers, syncTriggerItems);
   const stopNoteMarks = context.items(noteMarks, syncNoteMarkItems);
   const stopNotePanels = context.items(notePanels, syncNotePanelItems);
-  if (checkpoints) {
-    const keys = new Map<string, DraftKey>();
-    const update = (rows: Iterable<Rec<typeof drafts>>, removed?: readonly string[]) => {
-      const gone = new Set(removed ?? keys.keys());
-      for (const row of rows) {
-        gone.delete(row.key);
-        keys.set(row.key, draftPartsOf(row));
+  const keys = new Map<string, DraftKey>();
+  const update = (rows: Iterable<Rec<typeof drafts>>, removed?: readonly string[]) => {
+    const gone = new Set(removed ?? keys.keys());
+    for (const row of rows) {
+      gone.delete(row.key);
+      keys.set(row.key, draftPartsOf(row));
+    }
+    for (const id of gone) {
+      const key = keys.get(id);
+      if (key) {
+        mounted?.forgetDraft?.(key);
+        checkpoints?.remove(key);
       }
-      for (const id of gone) {
-        const key = keys.get(id);
-        if (key) checkpoints?.remove(key);
-        keys.delete(id);
-      }
-    };
-    context.index(drafts, () => ({ rebuild: update, apply: update }), notifyDraftViews);
-  } else context.hear(draftChanged, notifyDraftViews);
+      keys.delete(id);
+    }
+  };
+  context.index(drafts, () => ({ rebuild: update, apply: update }), () => {
+    notifyDraftViews();
+    void mounted?.syncDrafts?.();
+  });
 
   context.hear(leaving, async ({ until }, from) => {
     try {

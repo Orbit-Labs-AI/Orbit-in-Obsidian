@@ -1,6 +1,7 @@
 @layer orbit.parts {
   .orbit-metric-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     color: var(--orbit-soft);
@@ -18,6 +19,7 @@
     display: inline-flex;
     align-items: baseline;
     min-block-size: var(--orbit-target);
+    min-inline-size: var(--orbit-target);
     padding-inline: 2px;
     border-radius: var(--radius-s);
     color: var(--orbit-here);

@@ -1,7 +1,7 @@
 import { taskKind, type BoardField, type ShownField } from "../../../contracts/board.ts"
 import { localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { asWritten, dayWords, EditableWord, fill, h, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
+import { asWritten, dayWords, EditableWord, fill, h, PriorityMark, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
 import type { Item } from "../tasks.ts"
 import type { Board, EditField, Row } from "./board.ts"
 import { slipOf, stateWord } from "./change.ts"
@@ -44,9 +44,10 @@ function cell(board: Board, item: Item, field: BoardField, dense: boolean): Chil
   /** Nothing points at a word there, so an empty one is left out instead of waiting unseen; it can be set in the task. */
   if (!value && board.phone.value) return null
   if (!value && !dense && (field === "priority" || field === "assignees" && board.alone)) return null
-  if (!edits || (field === "due" && closed(item.row)) || !board.mayField(item, edits)) return value && sentence(value, {})
-  const tone = field === "due" && item.overdue ? "crit" : "ink"
-  return h(EditableWord, { name: fieldLabel(board, field), ...value && { value }, missing: noneOf(board, field), tone, change: { slip: slipOf(board, item, edits) } })
+  const priority = field === "priority" && item.row.priority !== "none" ? item.row.priority : undefined
+  if (!edits || (field === "due" && closed(item.row)) || !board.mayField(item, edits)) return priority ? h(PriorityMark, { priority, label: value }) : value && sentence(value, {})
+  const tone = field === "due" && item.overdue ? "crit" : field === "priority" && item.row.priority === "urgent" ? "warn" : "ink"
+  return h(EditableWord, { name: fieldLabel(board, field), ...value && { value }, missing: noneOf(board, field), ...priority && { sign: h(PriorityMark, { priority, words: "none" }) }, tone, change: { slip: slipOf(board, item, edits) } })
 }
 
 /** The fields that a view shows, in its order; a card says who does it and how urgent it is in one place. */

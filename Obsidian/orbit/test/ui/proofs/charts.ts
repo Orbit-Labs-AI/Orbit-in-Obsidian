@@ -550,6 +550,10 @@ export const charts: readonly Proof[] = [
         orbit.h(orbit.Diagram, { title: ["同步流一", "Sync flow A"], svg: liveSvg.value, source: "flowchart LR\n  A --> B", onCopy: () => { copied.push(1); } }),
         orbit.createElement("p", { id: "diag-after" }, "下一段正文"),
       ], "width:640px");
+      orbit.stand("diag-author", () => orbit.h(orbit.Diagram, {
+        title: ["作者样式", "Author styles"],
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" class="flowchart" viewBox="0 0 120 40"><style>.special rect{stroke:blue!important}</style><g class="node special" data-look="neo"><rect width="24" height="24"/><circle cx="72" cy="20" r="10" style="stroke:red;filter:opacity(0.8)"/></g></svg>',
+      }), "width:320px");
       orbit.stand("diag-bad", () => orbit.h(orbit.Diagram, { title: ["损坏图", "Broken"], svg: "<svg><broken" }), "width:420px");
       orbit.stand("diag-unsafe", () => orbit.h(orbit.Diagram, {
         title: ["来源不明", "Untrusted"],
@@ -563,6 +567,11 @@ export const charts: readonly Proof[] = [
     });
     await screen.rest(80);
 
+    assert.deepEqual(await screen.run(() => {
+      const rect = getComputedStyle(document.querySelector("#diag-author .node rect")!);
+      const circle = getComputedStyle(document.querySelector("#diag-author .node circle")!);
+      return [rect.stroke, circle.stroke, circle.filter];
+    }), ["rgb(0, 0, 255)", "rgb(255, 0, 0)", "opacity(0.8)"]);
     const checks = await screen.run(() => ({
       foWords: document.querySelector("#diag-live .orbit-diagram-holder foreignObject")?.textContent?.trim() ?? "",
       hasBr: document.querySelector("#diag-live .orbit-diagram-holder foreignObject br") !== null,
@@ -635,7 +644,7 @@ export const charts: readonly Proof[] = [
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind='dialog']")), null);
     await screen.run(() => { delete (window as unknown as { diagCopied?: unknown; liveDiagSvg?: unknown }).diagCopied; delete (window as unknown as { liveDiagSvg?: unknown }).liveDiagSvg; });
   } },
-  { name: "diagram is frameless with one quiet sign at rest, reveals toolbar on focus, opens menu on touch, and fits Mermaid labels at 16 and 20 px in light and dark", async run({ screen }) {
+  { name: "diagram is frameless with one quiet sign at rest, reveals toolbar on focus, opens menu on touch, and fits Mermaid labels on the ground with flat outlines in both views", async run({ screen }) {
     await screen.run(() => {
       const example = orbit.stock.find(one => one.declaration.id === "diagram")!.examples[0]!;
       const Show = orbit.component({ id: "diag-show", name: ["", ""], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, ui => () => example.draw(ui.ground, ui.life));
@@ -659,12 +668,13 @@ export const charts: readonly Proof[] = [
     assert.equal(rest.barOpacity, "0");
     assert.equal(rest.cueOpacity, "1");
 
-    await screen.run(() => { document.querySelector<HTMLButtonElement>("#diag-centre .orbit-diagram-bar button")!.focus(); });
-    await screen.rest(220);
-    const focused = await screen.run(() => ({
-      barOpacity: getComputedStyle(document.querySelector("#diag-centre .orbit-diagram-bar")!).opacity,
-      cueOpacity: getComputedStyle(document.querySelector("#diag-centre .orbit-diagram-cue")!).opacity,
-    }));
+    const focused = await screen.run(() => {
+      const bar = document.querySelector("#diag-centre .orbit-diagram-bar")!;
+      const cue = document.querySelector("#diag-centre .orbit-diagram-cue")!;
+      bar.querySelector("button")!.focus();
+      for (const transition of [...bar.getAnimations(), ...cue.getAnimations()]) transition.finish();
+      return { barOpacity: getComputedStyle(bar).opacity, cueOpacity: getComputedStyle(cue).opacity };
+    });
     assert.equal(focused.barOpacity, "1");
     assert.equal(focused.cueOpacity, "0");
 
@@ -678,10 +688,24 @@ export const charts: readonly Proof[] = [
     await screen.rest(40);
     assert.equal(await screen.run(() => document.querySelector("#diag-centre pre.orbit-diagram-source")), null);
 
-    const measureClip = (sel: string) => screen.run((sel: string) => {
+    const measureDiagram = (sel: string) => screen.run((sel: string) => {
       const svg = document.querySelector(sel + " .orbit-diagram-svg");
       if (!svg) return { total: 0, issues: ["missing svg"] };
       const issues: string[] = [];
+      const probe = document.createElement("span");
+      svg.parentElement!.append(probe);
+      probe.style.backgroundColor = "var(--orbit-ground)";
+      probe.style.color = "var(--orbit-pen)";
+      const ground = getComputedStyle(probe).backgroundColor, pen = getComputedStyle(probe).color;
+      probe.remove();
+      for (const label of svg.querySelectorAll(".edgeLabel p, span.edgeLabel, .labelBkg")) {
+        const paint = getComputedStyle(label).backgroundColor;
+        if (paint !== ground) issues.push(`${label.localName} paints ${paint} instead of ${ground}`);
+      }
+      for (const shape of svg.querySelectorAll(".node > .label-container")) {
+        const { stroke, filter } = getComputedStyle(shape);
+        if (stroke !== pen || filter !== "none") issues.push(`${shape.localName} paints ${stroke}, ${filter} instead of ${pen}`);
+      }
       let total = 0;
       for (const fo of svg.querySelectorAll("foreignObject")) {
         const text = fo.textContent?.replace(/\s+/g, " ").trim() ?? "";
@@ -699,16 +723,16 @@ export const charts: readonly Proof[] = [
       return { total, issues };
     }, sel);
 
-    for (const [theme, sz] of [["orbit-light", "16"], ["orbit-light", "20"], ["orbit-dark", "16"], ["orbit-dark", "20"]] as const) {
+    for (const [theme, sz] of [["orbit-light", "16"], ["orbit-light", "20"], ["orbit-dark", "16"], ["orbit-dark", "20"], ["default-dark", "16"], ["default-light", "16"]] as const) {
       await screen.run((t: string, z: string) => { orbit.wear(t, z); }, theme, sz);
       await screen.rest(60);
-      const inline = await measureClip("#diag-centre");
+      const inline = await measureDiagram("#diag-centre");
       assert.equal(inline.total, 4);
       assert.deepEqual(inline.issues, [], `inline ${theme} ${sz}: ${JSON.stringify(inline.issues)}`);
       const fullIdx = await screen.run(() => [...document.querySelectorAll<HTMLButtonElement>("#diag-centre button")].findIndex(b => (b.textContent ?? "").includes("全屏")));
       await screen.click(await screen.at("#diag-centre button", fullIdx));
       await screen.rest(80);
-      const full = await measureClip(".orbit-diagram-full-canvas");
+      const full = await measureDiagram(".orbit-diagram-full-canvas");
       assert.equal(full.total, 4);
       assert.deepEqual(full.issues, [], `full ${theme} ${sz}: ${JSON.stringify(full.issues)}`);
       await screen.key("Escape");

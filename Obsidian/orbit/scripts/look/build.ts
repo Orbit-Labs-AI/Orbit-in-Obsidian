@@ -4,7 +4,7 @@ import { parse, write } from "./color.ts";
 import { make, modes, readMap, readRecorded } from "./make.ts";
 
 /** The colors that a picture of a window is drawn with, beside the accent: src/ui/parts/window-sample. */
-const sampled = ["--background-primary", "--background-secondary", "--background-modifier-border", "--menu-background", "--text-faint", "--text-muted", "--text-normal"];
+const sampled = ["--background-primary", "--background-secondary", "--background-modifier-border", "--menu-background", "--text-muted", "--text-normal"];
 const target = new URL("../../src/modules/ui/theme.ts", import.meta.url);
 
 /** The text of theme.ts, and what is wrong with the map or the tokens. */
@@ -12,7 +12,7 @@ export function buildLook(there = existsSync(target) ? readFileSync(target, "utf
   const map = readMap(), { css, values, problems } = make(map, readRecorded());
   const samples = modes.map(mode => {
     const all = values[mode], accent = `hsl(${["h", "s", "l"].map(part => all["--accent-" + part]).join(", ")})`;
-    return `  ${mode}: { ${[...sampled.map(name => [name, write(parse(all[name]!))]), ["--interactive-accent", accent]].map(([name, value]) => `"${name}": "${value}"`).join(", ")} },`;
+    return `  ${mode}: { ${[...sampled.map(name => [name, write(parse(all[name]!))]), ["--interactive-accent", accent], ["--text-on-accent", all["--text-on-accent"]!]].map(([name, value]) => `"${name}": "${value}"`).join(", ")} },`;
   });
   if (/[`\\]|\$\{/.test(css)) throw new Error("the style sheet holds a sign that a template cannot");
   const { version, minAppVersion } = map.theme, text = `/** Orbit's own look for Obsidian. Made by scripts/look/build.ts from the map and the tokens there: change those and run it, never this file. */

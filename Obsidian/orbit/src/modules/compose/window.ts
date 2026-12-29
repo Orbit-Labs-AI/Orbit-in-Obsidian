@@ -4,7 +4,7 @@ import type { Draw, Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeFor } from "../../shared/markdown/place.ts";
 import {
-  ActionRow, asWritten, Button, Checkbox, fill, h, mount, NoteList, PickerList, screens, Segmented, SettingSheet, state,
+  ActionRow, asWritten, Button, Checkbox, fill, h, mount, NoteList, PickerList, screens, Segmented, sentence, SettingSheet, state,
   type Child, type Life, type PickerOption, type Words,
 } from "../../ui/index.ts";
 import { choice, reorder } from "./menu.ts";
@@ -59,7 +59,7 @@ function order(start: string[]) {
       return rows.map((path, i) => h(ActionRow, { key: path, label: asWritten(path), end: [
         i > 0 && h(Button, { label: ["上移", "Up"], icon: "arrow-up", onPress: () => { paths.value = reorder(rows, i, -1); } }),
         i + 1 < rows.length && h(Button, { label: ["下移", "Down"], icon: "arrow-down", onPress: () => { paths.value = reorder(rows, i, 1); } }),
-      ] }, h(Button, { label: ["移出", "Remove"], icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } })));
+      ] }, sentence(asWritten("{path}"), { path: asWritten(path) }), h(Button, { label: ["移出", "Remove"], icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } })));
     },
   };
 }

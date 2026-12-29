@@ -8,6 +8,7 @@
 @import "./parts/path/path.css";
 @import "./parts/state-mark/state-mark.css";
 @import "./parts/person-mark/person-mark.css";
+@import "./parts/priority-mark/priority-mark.css";
 @import "./parts/time/time.css";
 @import "./parts/chip/chip.css";
 @import "./parts/metric/metric.css";
@@ -23,6 +24,7 @@
 @import "./parts/filter-chip/filter-chip.css";
 @import "./field/field.css";
 @import "./settings-row/settings-row.css";
+@import "./settings-row/section.css";
 @import "./parts/text-field/text-field.css";
 @import "./parts/plain-field/plain-field.css";
 @import "./parts/notes/notes.css";
@@ -42,6 +44,7 @@
 @import "./parts/disclosure/disclosure.css";
 @import "./parts/confirm/confirm.css";
 @import "./parts/dialog/dialog.css";
+@import "./sheet.css";
 @import "./parts/list/list.css";
 @import "./parts/step-rows/step-rows.css";
 @import "./parts/timeline/timeline.css";
@@ -67,6 +70,7 @@
 @import "./parts/thread/thread.css";
 @import "./parts/margin/margin.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./parts/icon-row/icon-row.css";
 @import "./shared.css";
 @import "./contrast.css";
 @import "./shell/shell.css";
@@ -84,6 +88,7 @@
 @import "../modules/review/ask-dialog.css";
 @import "../modules/review/panes.css";
 @import "../modules/diagram/styles.css";
+@import "../modules/split/sidebar.css";
 @import "../modules/card/draw/card.css";
 @import "../modules/cite/styles.css";
 @import "../modules/comment/styles.css";

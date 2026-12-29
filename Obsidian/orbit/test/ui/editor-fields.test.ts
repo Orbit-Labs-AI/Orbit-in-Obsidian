@@ -8,6 +8,8 @@ const { Scope } = await import("obsidian");
 
 const {
   drafts,
+  deleteDraft,
+  setDraft,
   editorModule,
   editorStatus,
   fields,
@@ -15,6 +17,7 @@ const {
   triggers,
 } = await import("../../src/contracts/editor.ts");
 const { contract, give, implement, Orbit, operation, Refusal, shape } = await import("../../src/kernel/index.ts");
+const { deviceWords } = await import("../../src/ui/unsent.ts");
 const { offerEditorServices } = await import("../../src/ui/editor-fields.ts");
 const { Device, World } = await import("../kit/world/world.ts");
 const { createFakeLife } = await import("../modules/editor/fake-host.ts");
@@ -134,7 +137,10 @@ function fakeElement(tagName = "div", lang = "zh"): HTMLElement {
 function fakeApp() {
   const registered: unknown[] = [], listening = new Set<unknown>();
   const scope = new Scope();
+  const memory = new Map<string, unknown>();
   const app = {
+    loadLocalStorage: (key: string) => memory.get(key) ?? null,
+    saveLocalStorage: (key: string, value: unknown) => value === null ? memory.delete(key) : memory.set(key, value),
     scope,
     vault: {
       getFileByPath: () => null,
@@ -163,6 +169,33 @@ function fakeApp() {
   } as unknown as App;
   return { app, registered, listening, scope };
 }
+
+test("kept drafts: a silent import, deletion and restoration refresh the live cache without draftChanged", async () => {
+  const world = new World(17), { app } = fakeApp();
+  const editor = { of: editorModule, load: () => import("../../src/modules/editor/index.ts") };
+  const device = new Device(world, [editor], "ada");
+  const orbit = device.orbit = await world.finish(Orbit.open(device.host(), [editor], {
+    workspace: { kind: "solo", name: "" }, person: "ada", services: [...offerEditorServices(app)],
+  }));
+  try {
+    await world.finish(orbit.caughtUp());
+    const words = deviceWords(app)!;
+    const key = ["ui", "dialog", "test"] as const, draft = JSON.stringify(key);
+    const restore = async (text: string, onlyNew = false) => {
+      await world.finish(orbit.me.call(setDraft, { draft, module: key[0], parts: [...key], text, preview: text, onlyNew }));
+      await world.run(world.now + 50);
+      assert.equal(words.read(key)?.text, text);
+    };
+    await restore("imported", true);
+    await restore("updated");
+    const row = orbit.me.get(drafts, draft)!;
+    await world.finish(orbit.me.call(deleteDraft, { draft }, { expect: row.$.revision }));
+    assert.equal(words.read(key), undefined);
+    await restore("restored");
+  } finally {
+    await device.close();
+  }
+});
 
 test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to kernel drafts and cleans up on life.end and close", async () => {
   const world = new World(17);

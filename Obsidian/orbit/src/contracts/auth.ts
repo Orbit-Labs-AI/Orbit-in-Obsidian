@@ -115,10 +115,10 @@ export const connecting = dialog({
   input: shape({ provider: maybe(provider) }),
 });
 export const newKey = dialog({
-  id: "auth.new-key", feature: "auth.api-key", name: { zh: "换一个密钥", en: "Enter another key" }, icon: "key-round", size: "small", input: forAccount,
+  id: "auth.new-key", feature: "auth.api-key", name: { zh: "更换密钥", en: "Enter another key" }, icon: "key-round", size: "small", input: forAccount,
 });
 export const renaming = dialog({
-  id: "auth.rename", feature: "auth.api-key", name: { zh: "给账号改名", en: "Rename the account" }, icon: "pencil", size: "small", input: forAccount,
+  id: "auth.rename", feature: "auth.api-key", name: { zh: "重命名账号", en: "Rename the account" }, icon: "pencil", size: "small", input: forAccount,
 });
 export const removing = dialog({
   id: "auth.remove", feature: "auth.remove-account", name: { zh: "移除账号", en: "Remove the account" }, icon: "trash-2", size: "small", input: forAccount,

@@ -9,7 +9,7 @@ For a personal vault, start with the device you write on. A phone or tablet can 
 
 ## Choose what carries your vault
 
-Choose one way to carry changes in both directions. If Obsidian Sync already does that, leave Git sync off. On a computer, you can still turn on **Back up with Git** beside Obsidian Sync to save copies to a Git repository without bringing remote edits back into the vault, and [read earlier versions](versions.md#where-versions-come-from) from Git history.
+Choose one way to carry changes in both directions. If Obsidian Sync already does that, leave Git sync off. On a computer, you can still turn on **Live backup with Git** beside Obsidian Sync to save copies to a Git repository without bringing remote edits back into the vault, and [read earlier versions](versions.md#where-versions-come-from) from Git history.
 
 ## Set up Obsidian Sync
 
@@ -21,11 +21,11 @@ Orbit checks two Obsidian Sync settings and offers to turn them on with your con
 
 Use a computer with Git installed. The vault folder itself must be the root of a Git repository. Set your name and email in Git, connect the repository to a remote and push the branch once. On another computer, clone that repository with its history and open the copy as a vault.
 
-On each computer, open Orbit's settings, choose **Sync and backup** and turn on **Keep the vault in step through Git**. Don't have another plugin sync the same repository at the same time.
+On each computer, open Orbit's settings, choose **Sync and backup** and turn on **Git sync**. Don't have another plugin sync the same repository at the same time. Turning Git sync off does not turn on Obsidian Sync or turn off **Live backup with Git**. Check each status separately: a confirmed backup doesn't mean that incoming edits have arrived.
 
 ## See whether a change has arrived
 
-Run **Show the state of sync** from the command palette. With Git, **Sync now** checks for changes in both directions. **Synced** means this computer has sent and received its changes. To see whether the other computer has picked them up, check there too. With Obsidian Sync, look at Obsidian's own sync icon.
+Run **Show the state of sync** from the command palette. With Git, **Sync now** checks for changes in both directions. **Synced** means this computer has sent and received its changes, with no conflicts awaiting review. When a conflict remains, the settings show how many decisions are pending. To see whether the other computer has picked them up, check there too. With Obsidian Sync, look at Obsidian's own sync icon.
 
 ## What stays on this device
 
@@ -35,7 +35,7 @@ On the sync page, expand **Files that aren't in step** to see which files are wa
 
 ## Pause, and work offline
 
-When you're offline, keep writing. Git sync resumes when the connection returns. On the sync page, you can pause Git sync temporarily with **Pause sync** (**Pause for an hour** or **Pause until I resume**) and restart with **Resume sync**; Orbit reminds you if it stays paused for more than a day. To turn Git sync off completely on this computer, turn off **Keep the vault in step through Git** and turn it back on when you want to sync again.
+When you're offline, keep writing. Git sync resumes when the connection returns. On the sync page, you can pause Git sync temporarily with **Pause sync** (**Pause for an hour** or **Pause until I resume**) and restart with **Resume sync**; Orbit reminds you if it stays paused for more than a day. To turn Git sync off completely on this computer, turn off **Git sync** and turn it back on when you want to sync again.
 
 ## When syncing stops
 
