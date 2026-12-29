@@ -1,10 +1,10 @@
 import {
-  clock, kinds, limits, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
+  clock, kinds, limits, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
   type Kind, type Listed, type listWaiting, type Waiting, type WaitingSource,
 } from "../../contracts/inbox.ts";
 import { leaving, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
-import { readMarkState, type MarkChange } from "./marks.ts";
+import type { MarkChange } from "./marks.ts";
 
 type Source = Item<Record<never, never>, WaitingSource>;
 export type Answer = Of<typeof listWaiting.output>;
