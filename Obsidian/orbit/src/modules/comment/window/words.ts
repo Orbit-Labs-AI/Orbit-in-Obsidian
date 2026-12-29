@@ -6,6 +6,9 @@ import type { Words } from "../../../ui/index.ts";
 const both = ({ zh, en }: Name): Words => [zh, en], { labels } = commentModule, passage = anchorModule.labels;
 
 export const onDevice = {
+  isResolvedPrivate: ["这段讨论已解决，回复会重新打开它。只保存在这台设备上。", "This discussion is resolved; a reply opens it again. Kept on this device only."],
+  factOnePrivate: ["1 条评论，只保存在这台设备上。", "1 comment, kept on this device only."],
+  factManyPrivate: ["{n} 条评论，只保存在这台设备上。", "{n} comments, kept on this device only."],
   privateHere: ["这段讨论只保存在这台设备上。", "This discussion stays on this device."],
   privateStart: ["新讨论只保存在这台设备上。", "New discussions stay on this device."],
   formerlyShared: ["这段讨论仍在共享记录里，不能再回复或解决。新讨论只保存在这台设备上。", "This discussion is still shared. You can’t reply to it or resolve it. New discussions stay on this device."],
@@ -18,6 +21,7 @@ export const words = {
   reply: both(labels["send-reply"]),
   replyReopen: both(labels["send-reopen"]),
   resolve: both(labels.resolve),
+  resolveAll: both(labels["resolve-all"]),
   reopen: both(labels.reopen),
   resolveAnyway: both(labels["resolve-again"]),
   bare: both(commentModule.name),
@@ -31,6 +35,12 @@ export const words = {
   open: ["未解决的讨论", "Open threads"],
   resolved: ["已解决的讨论", "Resolved threads"],
   isResolved: ["这段讨论已解决，回复会重新打开它。", "This thread is resolved; a reply opens it again."],
+  isResolvedPrivate: ["这段讨论已解决，回复会重新打开它。和你的私密笔记保存在一起。", "This thread is resolved; a reply opens it again. Kept with your private notes."],
+  countPassages: ["{n} 处原文", "{n} passages"],
+  factOne: ["1 条评论", "1 comment"],
+  factMany: ["{n} 条评论", "{n} comments"],
+  factOnePrivate: ["1 条评论，和你的私密笔记保存在一起。", "1 comment, kept with your private notes."],
+  factManyPrivate: ["{n} 条评论，和你的私密笔记保存在一起。", "{n} comments, kept with your private notes."],
   unseen: ["标为已解决时，最后的回复还没有读到。", "It was resolved before the last reply had been read."],
   selected: ["不能确定选中的文字在笔记里的位置，所以没有记下。可以在编辑视图里重新选择，或评论整篇笔记。", "Where the selected words stand in the note isn’t certain, so they were not kept. Select them again in the editor, or comment on the whole note."],
   passages: ["关于“{name}”中的原文", "On passages of {name}"],

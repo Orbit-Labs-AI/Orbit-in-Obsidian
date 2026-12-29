@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { dated } from "./calendar.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -799,6 +800,7 @@ export const taskModule = contract({
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
+    give(itemRules, { id: "task.talk", feature: "comment.in-item", data: { kind: "task" } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {

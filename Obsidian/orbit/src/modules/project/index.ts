@@ -1,3 +1,4 @@
+import { talk } from "./talk.ts";
 import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
@@ -56,7 +57,7 @@ export default implement(projectModule, context => {
     return row;
   }
 
-  return { gives: { "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
+  return { gives: { "project.talk": talk, "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     createProject(tx, { name, again, about, note, files, repositories }) {
       checkRepositories(repositories);

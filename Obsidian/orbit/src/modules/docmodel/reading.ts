@@ -1,5 +1,5 @@
 import { notePath } from "../../contracts/docmodel.ts"
-import { noteTitle } from "../../shared/path.ts"
+import { noteTitle } from "../../shared/path.ts";
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import type { Files, Look } from "../../kernel/index.ts"
 import { limitedTo, nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"

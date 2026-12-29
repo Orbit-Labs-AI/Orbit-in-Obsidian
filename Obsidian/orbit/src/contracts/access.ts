@@ -1,7 +1,7 @@
 import {
   collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { createTask } from "./task.ts";
@@ -32,6 +32,7 @@ declare const readsOf: unique symbol;
 export type RecordChange<C extends AnyCollection, R extends AnyCollection = never> = {
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
+  readonly visible?: Look;
   readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => Known<O> | "new" | null;
 } & (
   | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }

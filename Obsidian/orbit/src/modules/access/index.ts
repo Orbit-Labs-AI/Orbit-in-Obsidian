@@ -1,5 +1,5 @@
 import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
-import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState } from "../../kernel/index.ts";
 import { changesOf } from "./change.ts";
 import { effects } from "./effects.ts";
 import { placesOf } from "./places.ts";
@@ -41,7 +41,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
   });
   stop();
 
-  function check(by: By, changes: readonly Change[], restores: boolean): May {
+  function check(by: By, changes: readonly Change[], restores: boolean, visible?: Look): May {
     const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
     let ask: ReturnType<typeof effects> | undefined;
     for (const change of changes) {
@@ -50,7 +50,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       if (!entry || entry.rule.of.place === "device") continue;
       const { owner, rule } = entry;
       if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
-      ask ??= effects(context, changes, actor);
+      ask ??= effects(context, changes, actor, visible);
       const answer = ask(rule, change);
       if (answer instanceof Promise) void answer.catch(report);
       if (answer?.yes === true) continue;
@@ -65,14 +65,14 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
   return {
     sees: () => true,
     reads: of => rules.get(of.id)?.rule.reads ?? [],
-    may(asked) {
+    may(asked, visible) {
       const { by, changes, past, operation } = asked;
       if (past) return yes;
       if (changes && checked?.changes === changes && checked.by === by) return checked.answer;
       try {
         const first = touched(asked);
         if (!first.yes || !changes?.length) return first;
-        const answer = check(by, changes, operation === undo || operation === resolveConflict);
+        const answer = check(by, changes, operation === undo || operation === resolveConflict, visible);
         const entry = { changes, by, answer };
         checked = entry;
         void Promise.resolve().then(() => { if (checked === entry) checked = undefined; });

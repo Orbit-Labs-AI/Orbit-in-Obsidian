@@ -9,6 +9,7 @@ import {
 import { inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
 import { linesOf, readable, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
+import { createTask } from "../../../src/contracts/task.ts";
 import { agentEntry, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type AgentEntry, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { modules as registered } from "../../../src/modules/index.ts";
@@ -20,7 +21,7 @@ const NOTE_A: Key<"file"> = "file:k7m2q9xd4p";
 const NOTE_B: Key<"file"> = "file:p9x4m2q7kd";
 const PRIVATE_NOTE: Key<"file"> = "file:secret9999";
 const UNRESOLVED_NOTE: Key<"file"> = "file:pending001";
-const TASK_A: Key<"task"> = "task:it12bhwxblp5xmmv";
+const owners = registered.filter(m => ["task", "project", "detail", "editor"].includes(m.of.id));
 const AGENT: By = { person: "gh-ann", agent: { id: "alphaino" } };
 
 const defaultPrivacy = (target: Key) =>
@@ -301,11 +302,12 @@ test("a shared answer sees neither private discussion keys nor words, including 
     entry = context.use(agentEntry);
     return {};
   }) }) };
-  const { one, world } = await start(["me"], { extraModules: [client] });
+  const { one, world } = await start(["me"], { extraModules: [client, ...owners] });
   const { orbit } = one.device, { me } = orbit;
+  const item = (await one.call(createTask, { title: "Harbour" })).out.tasks[0]!;
   const stop = new AbortController();
   t.after(async () => { stop.abort(); await one.device.close(); });
-  const first = (await one.call(createComment, { on: { item: TASK_A }, text: "Harbour fees" })).out;
+  const first = (await one.call(createComment, { on: { item }, text: "Harbour fees" })).out;
   const secret = (await one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Private journal" }, { key: "personal-note" })).out;
   const second = (await one.call(replyTo, { thread: first.thread, text: "Due today" })).out;
   const copy = readable(one.allComments().map(row => ({ name: "Ada", day: row.$.made.at!, text: row.said.text, private: row.$.private })));
@@ -314,7 +316,7 @@ test("a shared answer sees neither private discussion keys nor words, including 
   const open = (at?: Key) => entry.open({
     from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), ...at ? { answer: { at } } : {},
   });
-  for (const at of [undefined, first.thread, first.comment, TASK_A]) {
+  for (const at of [undefined, first.thread, first.comment, item]) {
     const run = open(at), view = orbit.stay(run, stop.signal);
     assert.deepEqual([...view.all(threads)].map(row => row.thread), [first.thread]);
     assert.deepEqual([...view.all(comments)].map(row => row.comment).sort(), [first.comment, second.comment].sort());
@@ -803,8 +805,9 @@ test("concurrent resolve and unseen reply preserve the reply and keep the thread
 });
 
 test("concurrent replies written apart are both preserved in identical order without conflict", { tags: ["comment.reply"] }, async () => {
-  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
-  const { out: { thread } } = await one.call(createComment, { on: { item: TASK_A }, text: "Which printer?" });
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"], { extraModules: owners });
+  const item = (await one.call(createTask, { title: "Print" })).out.tasks[0]!;
+  const { out: { thread } } = await one.call(createComment, { on: { item }, text: "Which printer?" });
   await meet();
 
   await Promise.all([
@@ -840,8 +843,10 @@ test("writing @ mentions in comment text creates only the comment record and tri
 test("agent reply key compatibility deduplicates retries across devices and surfaces divergent wording", { tags: ["comment.agent-write"] }, async () => {
   const { one, two, meet } = await start(["gh-ann", "gh-ann"], {
     moduleOptions: { identity: { author: stamp => stamp.by?.person ?? null } },
+    extraModules: owners,
   });
-  const { out: { thread } } = await one.call(createComment, { on: { item: TASK_A }, text: "@AlphainO how many boxes?" });
+  const item = (await one.call(createTask, { title: "Boxes" })).out.tasks[0]!;
+  const { out: { thread } } = await one.call(createComment, { on: { item }, text: "@AlphainO how many boxes?" });
   await meet();
 
   const sameKey = "request:7c1e/reply";

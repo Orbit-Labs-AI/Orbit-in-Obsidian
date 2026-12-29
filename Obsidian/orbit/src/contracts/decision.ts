@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
@@ -658,6 +659,7 @@ export const decisionModule = contract({
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
+    give(itemRules, { id: "decision.talk", feature: "comment.in-item", data: { kind: "decision" } }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
   ],

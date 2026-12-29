@@ -1,3 +1,4 @@
+import { itemRules } from "./comment-items.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
 import { reference } from "./reference.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
@@ -282,6 +283,7 @@ export const projectModule = contract({
     command(createProject, { icon: "folder-plus" }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
     give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),
+    give(itemRules, { id: "project.talk", feature: "comment.in-item", data: { kind: "project" } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

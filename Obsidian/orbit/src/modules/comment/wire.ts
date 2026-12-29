@@ -6,7 +6,6 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../c
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
-import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
@@ -14,7 +13,7 @@ import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
-import { taskBarrier, type CommentIdentity } from "./rules.ts";
+import type { CommentIdentity } from "./rules.ts";
 import { draftSelections, watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
@@ -57,13 +56,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const barrierOf = (key: TaskKey, look: Pick<Look, "get">) => taskBarrier(context.workspace, key, look.get(tasks, key));
-  const checkTask = (key: TaskKey, look: Pick<Look, "get">) => {
-    const reason = barrierOf(key, look);
-    if (reason) throw new Refusal("private", reason);
-  };
   const currentPrivacy: CurrentPrivacy = (target, change, eye = context) => {
-    if (target.startsWith("task:")) return barrierOf(target as TaskKey, eye) ? "unknown" : "shared";
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target, undefined, eye);
     if (!target.startsWith("file:")) return scope;
@@ -248,12 +241,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  /** On a task the person reads why it can't be, not only that it can't. */
-  const mayComment: PrivacyCheck = (target, eye, change) => {
-    if (target.startsWith("task:")) checkTask(target as TaskKey, eye);
-    return privacy(target, eye, change);
-  };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

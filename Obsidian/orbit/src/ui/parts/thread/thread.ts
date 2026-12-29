@@ -10,6 +10,7 @@ import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
+import { Disclosure } from "../disclosure/disclosure.ts";
 import { EmptyState } from "../empty-state/empty-state.ts";
 import type { Section } from "../menu/lines.ts";
 import { menu } from "../menu/menu.ts";
@@ -136,6 +137,7 @@ export const Thread = component({
     at: s.optional(s.text()),
     /** What it is about, in the order in which it was pointed at; none for a whole note. */
     passages: s.preset(s.own<readonly ThreadPassage[]>(), []),
+    passageSummary: s.optional(s.words()),
     status: s.preset(s.choice("open", "resolved", "working", "waiting"), "open"),
     place: s.optional(s.text()),
     empty: s.optional(s.own<ThreadEmpty>()),
@@ -511,7 +513,7 @@ export const Thread = component({
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, passageSummary, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;
     const drawStream = () => {
       const { above, below } = rows.span.value;
@@ -557,6 +559,10 @@ export const Thread = component({
       open && drawStream());
     }
 
+    const shownPassages = () => passageSummary ? createElement(Disclosure, {
+      label: ui.words("passages"), place: "thread.passages",
+      folds: [{ id: "passages", says: passageSummary, draw: () => drawPassages(passages) }],
+    }) : drawPassages(passages);
     const hasHeader = passages.length > 0 || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
     const hasFoot = footer || composer || showLatest.value;
@@ -564,7 +570,7 @@ export const Thread = component({
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
     hasHeader && createElement("header", ui.at("head"),
-      passages.length > 0 && drawPassages(passages),
+      passages.length > 0 && shownPassages(),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),

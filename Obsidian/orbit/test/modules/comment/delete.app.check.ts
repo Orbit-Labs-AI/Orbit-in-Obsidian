@@ -15,7 +15,7 @@ const LATER_REPLY_TEXT = "Late reply arriving from another device after delete";
 const SECRET_AGENT_ID = "secret-agent-id-42";
 const FORBIDDEN_SOLO = /\b(?:member|colleague|sign in|log in|login)\b|成员|同事|登录/i;
 const FORBIDDEN_GIT = /\bgit\b/i;
-const FORBIDDEN_CONFLICT_BTNS = /Delete anyway|仍然删除|Keep|保留/;
+const FORBIDDEN_CONFLICT_BTNS = /Delete anyway|仍然删除|Keep it|保留这段讨论/;
 const DELETE_SAYS_ZH = "所有设备上都会隐藏，文字仍保留在记录中。";
 const DELETE_SAYS_EN = "Hidden on all devices. The words stay in the log.";
 const MOD_MASK = process.platform === "darwin" ? 4 : 2;
@@ -180,7 +180,7 @@ async function clickMatching(
   labels: readonly string[],
   index = 0,
 ): Promise<void> {
-  const point = await session.host.eval((sel: string, wanted: readonly string[], idx: number) => {
+  const point = await session.host.eval(async (sel: string, wanted: readonly string[], idx: number) => {
     const items = [...document.querySelectorAll<HTMLElement>(sel)];
     const matches = items.filter(el => {
       const r = el.getBoundingClientRect();
@@ -196,8 +196,15 @@ async function clickMatching(
     const found = matches[idx];
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
-    const r = found.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    let last = found.getBoundingClientRect();
+    for (let frame = 0; frame < 60; frame++) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const r = found.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (last.x === r.x && last.y === r.y && found.contains(document.elementFromPoint(x, y))) return { x, y };
+      last = r;
+    }
+    return null;
   }, selector, labels, index);
   assert.ok(point, `Element not found: ${selector} matching [${labels.join(" / ")}] idx=${index}`);
   await clickCenter(session, point);
@@ -277,7 +284,9 @@ async function openNoteAndRunCommand(session: OrbitAppSession, path: string): Pr
 async function dismissToasts(session: OrbitAppSession): Promise<void> {
   for (let i = 0; i < 5; i += 1) {
     const closed = await session.host.eval(() => {
-      const btn = document.querySelector<HTMLElement>('[data-note] button[aria-label="Close"], [data-note] button[aria-label="关闭"]');
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("[data-note] button")].find(button =>
+        [button.textContent?.trim(), button.getAttribute("aria-label")].some(text => text === "Close" || text === "关闭")
+      );
       if (!btn) return false;
       btn.click();
       return true;
@@ -335,7 +344,7 @@ export async function runCommentDeleteAppCheck() {
       const rootRow = allComments.find((c: any) => c.after === null) ?? allComments[0];
       const commentId = "comment:agentreply01";
       await store.commit({
-        by: { person, agent: { id: agentId } },
+        by: { person, agent: { id: agentId, model: "google/gemini-4-neon" } },
         via: "agent",
         op: "comment.reply",
         do: [
@@ -358,6 +367,8 @@ export async function runCommentDeleteAppCheck() {
     }, hostInfo.person, SECRET_AGENT_ID, AGENT_TEXT);
 
     const withAgent = await waitUi(session, "agent reply appears", snap => snap.entries === 3 && snap.text.includes("clearance"));
+    assert.match(withAgent.text, /Gemini 4 Neon/);
+    assert.doesNotMatch(withAgent.text, /google\//);
     assert.equal(withAgent.text.includes(SECRET_AGENT_ID), false, "raw agent.id must never appear in UI: " + withAgent.text);
     assert.ok(/\bAgent\b|智能体/.test(withAgent.text), "agent fallback display name must appear");
 
@@ -540,19 +551,11 @@ export async function runCommentDeleteAppCheck() {
 
     const actsBeforeMovedUndo = await readLogActs(session.vault);
     await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
-    const refusedUndo = await waitUi(
-      session,
-      "toast Undo refuses after note moved and explains why",
-      snap => snap.toastText.includes("笔记已变为私密或已移动，未恢复。") || snap.text.includes("笔记已变为私密或已移动，未恢复。"),
-    );
-    assert.equal(refusedUndo.text.includes("anchor"), false, "comment must remain deleted when toast undo is refused");
+    await waitUi(session, "Undo restores the same comment after a rename", snap => snap.text.includes("anchor") && !snap.text.includes("评论已删除"));
     const actsAfterMovedUndo = await readLogActs(session.vault);
-    assert.equal(actsAfterMovedUndo.length, actsBeforeMovedUndo.length, "refused toast undo must write nothing to Orbit/log");
+    const movedUndo = actsAfterMovedUndo.slice(actsBeforeMovedUndo.length).some(act => act.op === "comment.delete" && typeof act.undoes === "string");
+    assert.ok(movedUndo, "renaming the same shared note permits one undo");
     await captureShot(session, shotsDir, "undo-moved-360-light-zh");
-
-    await dismissToasts(session);
-    await clickMatching(session, '[data-entry] button', ["恢复", "Restore"], 0);
-    await waitUi(session, "explicit Restore still works on shared moved note", snap => snap.text.includes("anchor") && !snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
@@ -585,8 +588,7 @@ export async function runCommentDeleteAppCheck() {
     await setViewportAndTheme(session, 360, 740, false, "zh");
     await openNoteAndRunCommand(session, MOVED_NOTE_PATH);
     await waitUi(session, "after restart 已删除 still lists deleted thread", snap => snap.open && snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
-    await clickMatching(session, '[role="dialog"] button', ["已删除", "Deleted"]);
-    await waitUi(session, "after restart 已删除 shows 恢复", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
+    await waitUi(session, "Deleted stays open as left before restarting", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
     await clickMatching(session, '[role="dialog"] button', ["恢复", "Restore"]);
     await waitUi(session, "thread restored from trash after restart", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
@@ -598,14 +600,23 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "thread hidden before offline answer", snap => snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
     await arrive("comment:laterreply02");
     await waitUi(session, "new comment brings the thread back", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
-    const beforeExpired = (await readLogActs(session.vault)).length;
+    const beforeUndo = await readLogActs(session.vault);
     await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
-    await waitUi(session, "Undo explains that the thread is already back", snap => snap.toastText.includes("无需撤销"));
-    assert.equal((await readLogActs(session.vault)).length, beforeExpired);
+    await dismissToasts(session);
+    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await waitUi(session, "the returned reply stays without a deletion notice", snap => snap.entries === 5 && !snap.text.includes("因之后的修改而保留"));
+    const undone = (await readLogActs(session.vault)).slice(beforeUndo.length);
+    assert.ok(undone.some(act => act.op === "comment.delete-thread" && typeof act.undoes === "string"), JSON.stringify(undone.map(({ op, undoes }) => ({ op, undoes }))));
+    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
+    await waitUi(session, "thread menu after undo", snap => snap.menuText.includes("删除整段讨论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    await waitUi(session, "hidden again before another reply", snap => snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
+    await arrive("comment:laterreply03");
+    await waitUi(session, "another reply returns the thread", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
     await dismissToasts(session);
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
     const shown = await waitUi(session, "exactly one KeptAfterDelete line above the whole thread", snap =>
-      snap.entries === 5 && snap.text.includes("anchor") && snap.text.includes("因之后的修改而保留"));
+      snap.entries === 6 && snap.text.includes("anchor") && snap.text.includes("因之后的修改而保留"));
     assert.equal(shown.text.split("因之后的修改而保留").length, 2);
     assert.equal(FORBIDDEN_CONFLICT_BTNS.test(shown.text), false);
     assert.equal(shown.sideways, 0, shown.overflowDetail.join(", "));
@@ -616,6 +627,14 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "explanation in English", snap => snap.text.includes("kept because of a later change"));
     await captureShot(session, shotsDir, "reopened-1100-light-en");
 
+    await dismissToasts(session);
+    await waitUi(session, "no stale Undo from the previous deletion", snap => !snap.toastText.includes("Undo"));
+    await clickMatching(session, ".orbit-kept-after-delete button", ["Delete"]);
+    await waitUi(session, "one press hides the returned thread and offers Undo", snap => snap.confirmText === "" && snap.entries === 0 && snap.toastText.includes("Undo") && snap.text.includes("Deleted 1"));
+    await clickMatching(session, '[data-note] button', ["Undo"]);
+    await waitUi(session, "Undo restores returned thread from notice", snap => snap.text.includes("Open threads"));
+    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await waitUi(session, "Undo preserves every reply and the earlier deletion", snap => snap.entries === 6 && snap.text.includes("kept because of a later change"));
     const noteFinal = await session.readVaultFile(MOVED_NOTE_PATH);
     assert.equal(noteFinal.sha256, noteBefore.sha256, "source note must remain byte-identical");
 
@@ -629,7 +648,7 @@ export async function runCommentDeleteAppCheck() {
       zhBootLang: hostInfo.lang,
       zhPersonName: hostInfo.personName,
       undoRecorded,
-      movedUndoBlockedLogWrites: actsAfterMovedUndo.length === actsBeforeMovedUndo.length,
+      movedUndo,
       visualMatrix,
       cleanup,
     };
