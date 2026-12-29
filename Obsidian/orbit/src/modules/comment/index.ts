@@ -3,16 +3,15 @@ import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
-import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
-import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { implement, Refusal, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
-import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
-import { allowDelete, destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
+import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck, type TaskCheck } from "./privacy.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -30,10 +29,10 @@ export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
-  readonly currentPrivacy?: (on: Key) => TargetPrivacy;
+  readonly currentPrivacy?: CurrentPrivacy;
+  readonly checkTask?: TaskCheck;
   readonly same?: (a: Key, b: Key) => boolean;
-  readonly myIds?: (by: By) => Iterable<string>;
-  readonly identity?: CommentIdentity;
+  readonly identity?: IdentitySource;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
   readonly nameOf?: NameOfTarget;
@@ -73,8 +72,8 @@ export function createCommentModule(options: CommentOptions = {}) {
     return options.draw(screen, stay);
   };
   return implement(commentModule, context => {
-    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
-    const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
+    const creditOf = () => creditFor(context.device, resolveIdentity(options.identity));
+    const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy, options.checkTask);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -120,8 +119,8 @@ export function createCommentModule(options: CommentOptions = {}) {
         }
         const parent = row.thread && tx.get(threads, row.thread);
         if (!parent || row.$.private !== parent.$.private || unsettled(parent, ["on"])) throw new Refusal("private", commentRefusals.private);
-        verify(plan, parent.on, parent);
-        const credit = creditOf(tx.by);
+        verify(plan, parent.on, parent, tx.visible);
+        const credit = creditOf();
         if (restoring) {
           if (!canRestoreComment(row, tx.by, credit)) throw new Refusal("not-yours", commentRefusals["not-yours"]);
           tx.restore(comments, comment);
@@ -142,7 +141,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           return "item" in on ? { ...await check(on.item, eye), reads: [] } : readChosen(on, eye);
         },
         do(tx, { text: body, names = [], comment: wanted }, about: About) {
-          const scope = { private: verify(about, about.on).private };
+          const scope = { private: verify(about, about.on, undefined, tx.visible).private };
           const saidValue: Said = { text: body, names };
           if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
 
@@ -258,7 +257,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         do(tx, { thread }, about: About) {
           const row = visibleThread(tx, thread);
           if (!row) throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: thread });
-          verify(about, about.on, row);
+          verify(about, about.on, row, tx.visible);
           if (unsettled(row, ["on"]) || !same(row.on, about.on)) throw new Refusal("other-note", commentRefusals["other-note"]);
           if (row.anchors.length + about.reads.length > mostPassages) throw new Refusal("too-many", commentRefusals["too-many"]);
           const anchors = point(tx, about);
@@ -272,7 +271,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           return checkPassages(filesOf(file, reads), eye);
         },
         do(tx, { selection, file, reads }, place: Destination) {
-          verify(place, file);
+          verify(place, file, undefined, tx.visible);
           const row = selection ? tx.get(selections, selection) : undefined;
           const mine = row ? chosenIn(row, tx.by) : !selection || draftSelections(tx, tx.by.person).has(selection);
           if (!reads.length || !mine) throw new Refusal("no-passage", commentRefusals["no-passage"]);
@@ -294,7 +293,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       restoreComment: changeComment(true),
       deleteThread: onThread<Of<typeof deleteThread.input>>((tx, { thread }, current) => {
         const { visible, deleted } = readThread(tx, thread);
-        allowDelete(checkDeleteThreadRight(current, visible, tx.by, creditOf(tx.by)));
+        allowDelete(checkDeleteThreadRight(current, visible, tx.by, creditOf()));
         const ids = [...visible, ...deleted].map(row => row.comment);
         tx.change(threads, thread, { covered: { [context.device]: ids }, last: current.last });
       }),
