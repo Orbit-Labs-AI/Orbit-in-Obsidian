@@ -1,15 +1,17 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, type Module, type Setup } from "../../kernel/index.ts";
+import { Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, watched, type Disk } from "./disk.ts";
-import { kernel, type Host } from "./kernel.ts";
-import { busy, changed, failed, lost, type Tell } from "./messages.ts";
+import { kernel, localDisk, type Host } from "./kernel.ts";
+import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
+import { beforeFirstStore, forRecords } from "./records.ts";
+import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, life: AbortSignal, arrived: (path: string) => void): Disk["watch"] {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void): Disk["watch"] {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
   const notify = (path: string) => {
@@ -27,6 +29,7 @@ function watch(app: App, life: AbortSignal, arrived: (path: string) => void): Di
   return (changed, signal) => {
     if (signal.aborted) return;
     report = changed;
+    time.woke(() => arrived(), signal);
     signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
 }
@@ -34,7 +37,30 @@ function watch(app: App, life: AbortSignal, arrived: (path: string) => void): Di
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly sync: ObsidianSyncRuntime;
+  readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;
+}
+
+async function askSync(app: App, { language }: Options, signal: AbortSignal) {
+  const { Modal, ButtonComponent } = await import("obsidian");
+  signal.throwIfAborted();
+  const zh = language === "zh";
+  const modal = new Modal(app);
+  modal.setTitle("Obsidian Sync");
+  modal.contentEl.createEl("p", { text: zh
+    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
+    : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
+  const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
+  const close = () => modal.close();
+  let choice: "start" | "wait" = "wait";
+  new ButtonComponent(actions).setButtonText(zh ? "继续等待" : "Wait").onClick(close);
+  new ButtonComponent(actions).setButtonText(zh ? "现在启动" : "Start now").setCta().onClick(() => { choice = "start"; close(); });
+  return new Promise<"start" | "wait">(resolve => {
+    modal.onClose = () => resolve(choice);
+    signal.addEventListener("abort", close, { once: true });
+    modal.open();
+  }).finally(() => signal.removeEventListener("abort", close));
 }
 
 async function location(app: App, tell: Tell, signal: AbortSignal, desktop?: boolean) {
@@ -52,6 +78,30 @@ async function location(app: App, tell: Tell, signal: AbortSignal, desktop?: boo
   const { computer } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
   return { folder, files: computer(folder, skip, { signal }), mobile: false };
+}
+
+async function askSharing(language: Options["language"], signal: AbortSignal, tell: Tell, choose: (answer: "solo" | "team") => Promise<void>) {
+  const { Notice, ButtonComponent } = await import("obsidian");
+  if (signal.aborted) return;
+  const zh = language === "zh", fragment = document.createDocumentFragment();
+  fragment.createDiv({ text: zh
+    ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
+    : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
+  const actions = fragment.createDiv({ cls: "modal-button-container" });
+  const notice = new Notice(fragment, 0);
+  const hide = () => notice.hide();
+  signal.addEventListener("abort", hide, { once: true });
+  let answering = false;
+  const button = (label: string, answer: "solo" | "team") => new ButtonComponent(actions).setButtonText(label).onClick(async event => {
+    if (!event.isTrusted || signal.aborted || answering) return;
+    answering = true;
+    signal.removeEventListener("abort", hide);
+    hide();
+    try { await choose(answer); }
+    catch { if (!signal.aborted) tell(failed); }
+  });
+  button(zh ? "只有我使用" : "Only I use it", "solo");
+  button(zh ? "还有其他人使用" : "Others use it too", "team");
 }
 
 async function askMove(offer: { from: string; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
@@ -102,19 +152,41 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   }
   try {
     signal.throwIfAborted();
+    const { sync } = options;
+    const pending = "sync/first-download";
+    const saved = await memory.local.read(["device", pending]);
+    const answer = saved.get(pending);
+    const answered = answer === "solo" || answer === "team";
+    let provisional = false;
+    if (!saved.has("device") || saved.has(pending)) {
+      provisional = !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      if (answered && sync.inspect().phase === "not-set-up") provisional = true;
+      if (provisional && !saved.has(pending)) await memory.local.write(new Map([[pending, true]]));
+      if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
+    }
+    signal.throwIfAborted();
     const time = clock(window, document, lifetime.signal, place.mobile);
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
-      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay on this device.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。" });
+      tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
+        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
       options.restart();
     });
-    const observe = watch(app, lifetime.signal, status.arrived);
-    const space = await status.open();
+    const observe = watch(app, time, lifetime.signal, status.arrived);
+    const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
-    const files = await recover(storage, memory.local, () => tell(changed));
-    const identity = await device(memory.local, async (id, why) => {
+    const vault = app.vault as { getConfig?(key: string): unknown };
+    let userName: unknown;
+    try { userName = vault.getConfig?.("userName"); }
+    catch { userName = undefined; }
+    const who = await person(memory.local, userName, options.language);
+    const id = setup.person ?? who.id;
+    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));
+    const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
+    if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
+    const files = await recover(storage, local, () => tell(changed), space.kind, tell);
+    const identity = await device(local, async (id, why) => {
       await memory.registration?.remember(id);
       if (why === "copied" && !signal.aborted) {
         tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
@@ -130,20 +202,18 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
-      async list(folder, _before, scan) {
+      async list(folder, _, also, scan) {
         const before = cleanBefore;
         if (!place.mobile) cleanBefore = undefined;
-        return files.list(folder, before, scan);
+        return files.list(folder, before, also, scan);
       },
     }, time, observe);
-    const vault = app.vault as { getConfig?(key: string): unknown };
-    let userName: unknown;
-    try { userName = vault.getConfig?.("userName"); }
-    catch { userName = undefined; }
+    const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
     const host: Running["host"] = {
-      person: await person(memory.local, userName, options.language),
-      ...offline(disk),
-      local: memory.local, device: identity, clock: time,
+      person: { ...who, id }, profile: account,
+      disk, carrier: forRecords(carrier, sync),
+      local, device: identity, clock: time,
+      privacy: { tell },
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
@@ -154,6 +224,24 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       if (!path.startsWith("log/" + offer.device + "/") || !file.holds.toString()) continue;
       await askMove(offer, options, signal, tell);
       break;
+    }
+    if (provisional && !signal.aborted) {
+      const checking = new AbortController(), until = AbortSignal.any([signal, lifetime.signal, checking.signal]);
+      const resume = ({ phase }: ReturnType<typeof sync.inspect>) => {
+        if (until.aborted || phase !== "settled") return;
+        checking.abort();
+        options.restart();
+      };
+      const stop = sync.watch(resume);
+      until.addEventListener("abort", stop, { once: true });
+      resume(sync.inspect());
+      if (!answered) await askSharing(options.language, until, tell, async choice => {
+        await memory.local.write(new Map([[pending, choice]]));
+        if (choice === "solo" && !until.aborted) {
+          checking.abort();
+          options.restart();
+        }
+      });
     }
     return { host, orbit, close };
   } catch (error) {

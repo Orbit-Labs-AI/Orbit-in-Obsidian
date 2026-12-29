@@ -10,7 +10,7 @@ interface Scan {
 
 export interface Storage {
   readonly keeps: "power" | "app";
-  list(folder: string, cleanBefore?: number, scan?: Scan): Promise<readonly Seen[]>;
+  list(folder: string, cleanBefore?: number, also?: string, scan?: Scan): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string, confirm?: () => void): Promise<void>;
   remove(path: string, confirm?: () => void): Promise<void>;
@@ -62,10 +62,10 @@ export function watched(files: Storage, time: Clock, listen: Disk["watch"]): Dis
         throw error;
       }
     },
-    async list(folder, before) {
+    async list(folder, before, also) {
       let incomplete = false;
       try {
-        const seen = await files.list(folder, before, { retry: () => { incomplete = true; } });
+        const seen = await files.list(folder, before, also, { retry: () => { incomplete = true; } });
         if (!incomplete) clear();
         return seen;
       } catch (error) {
@@ -128,16 +128,17 @@ interface Walk {
 
 export function listing(walk: Walk, skipped?: (path: string) => void): Storage["list"] {
   let survey = true;
-  return async (folder, before, scan) => {
-    const root = folder ? parts(folder).join("/") : "Orbit";
-    const seen: Seen[] = [], dirs = [(walk.recover ? survey : before !== undefined) ? "Orbit" : root];
+  return async (folder, before, also, scan) => {
+    const roots = [folder ? parts(folder).join("/") : "Orbit"];
+    if (also) roots.push(parts(also).join("/"));
+    const seen: Seen[] = [], dirs = (walk.recover ? survey : before !== undefined) ? ["Orbit"] : [...roots];
     survey = false;
     while (dirs.length) {
       const dir = dirs.pop()!;
       let names;
       try { names = await walk.names(dir); }
       catch (error) {
-        if (!skipped || dir === root || dir === "Orbit") throw error;
+        if (!skipped || roots.includes(dir) || dir === "Orbit") throw error;
         survey = true;
         scan?.retry?.();
         skipped(dir.slice(6));
@@ -165,7 +166,7 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
             path = to;
           } else file = await walk.stat(path);
           if (file?.type === "folder") dirs.push(path);
-          if (file?.type === "file" && path.startsWith(root + "/")) seen.push({ path: path.slice(6), bytes: file.size, changed: file.mtime });
+          if (file?.type === "file" && roots.some(root => path.startsWith(root + "/"))) seen.push({ path: path.slice(6), bytes: file.size, changed: file.mtime });
         } catch (error) {
           survey = true;
           scan?.retry?.();
