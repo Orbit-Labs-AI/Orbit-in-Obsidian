@@ -3,7 +3,7 @@ import { commentModule } from "../../../src/contracts/comment.ts";
 import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule, fields, type FieldsService } from "../../../src/contracts/editor.ts";
 import { guardModule } from "../../../src/contracts/guard.ts";
-import { offer, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { offer, Orbit, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { selectionsFor } from "../../../src/modules/comment/selections.ts";
@@ -25,6 +25,9 @@ export interface HarnessOptions {
   readonly withGuard?: boolean;
   readonly extra?: readonly Module[];
   readonly onOpen?: (input: Json | undefined) => void;
+  readonly waitComment?: () => Promise<void>;
+  readonly waitDocument?: () => Promise<void>;
+  readonly waitGuard?: () => Promise<void>;
   /** The window in which views are drawn, and the boxes in them; without them nothing is drawn. */
   readonly drawnIn?: { readonly host: Host; readonly fields: FieldsService };
   readonly noteMargin?: Screens["noteMargin"];
@@ -66,7 +69,13 @@ export async function createHarness(options: HarnessOptions = {}) {
   const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
   let device!: WiredDevice;
 
-  const connected = registeredModules.filter(m => ["access", documentModule.id, editorModule.id, commentModule.id].includes(m.of.id));
+  const connected = registeredModules
+    .filter(m => ["access", documentModule.id, editorModule.id, commentModule.id].includes(m.of.id))
+    .map(m => m.of.id === documentModule.id && options.waitDocument
+      ? { of: m.of, load: async () => { await options.waitDocument!(); return m.load(); } }
+      : m.of.id === commentModule.id && options.waitComment
+        ? { of: m.of, load: async () => { await options.waitComment!(); return m.load(); } }
+        : m);
 
   let servicesKit!: TestServicesKit;
   const waitOnWorld = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
@@ -132,7 +141,13 @@ export async function createHarness(options: HarnessOptions = {}) {
     ...options.noteMargin ? { noteMargin: options.noteMargin } : {},
   });
 
-  const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+  const guard: Module = {
+    of: guardModule,
+    load: async () => {
+      if (options.waitGuard) await options.waitGuard();
+      return import("../../../src/modules/guard/index.ts");
+    },
+  };
   const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
   if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
   device = new WiredDevice(world, modules, "me", () => {
@@ -148,6 +163,17 @@ export async function createHarness(options: HarnessOptions = {}) {
   const boot = async () => {
     await device.open();
     await world.finish(servicesKit.attach(device.orbit));
+  };
+  const bootEarly = async () => {
+    const opening = Orbit.open(device.host(), modules, device.setup());
+    await world.run(world.now + 50);
+    device.orbit = await opening;
+    const catching = device.orbit.caughtUp();
+    await world.run(world.now + 50);
+    await catching;
+    const attaching = servicesKit.attach(device.orbit);
+    await world.run(world.now + 50);
+    await attaching;
   };
   const open = async () => {
     await boot();
@@ -178,6 +204,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     openedDialogs,
     shownPlaces,
     boot,
+    bootEarly,
     open,
     getRegister,
     async reopenIn(next: NonNullable<HarnessOptions["workspace"]>) {

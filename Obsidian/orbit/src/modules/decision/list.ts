@@ -3,7 +3,7 @@ import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../c
 import { Refusal, type Draw, type Key, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, Chip, EmptyState, FootLine, dayWords, h, list, mount, Page, pair, sentence, state, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, Chip, EmptyState, FootLine, dayWords, h, list, mount, Page, pair, state, type From, type Words } from "../../ui/index.ts";
 
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
@@ -68,13 +68,10 @@ export const listView: Draw = (screen, stay) => {
         ]),
       }, page && list({
         label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
+        after: row => { const count = commentCounts.value.get(row.key) ?? 0; return count > 0 ? h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" }) : null; },
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
-        after: row => {
-          const count = commentCounts.value.get(row.key) ?? 0;
-          const text = row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null;
-          return count ? [text && sentence(text, {}), h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" })] : text;
-        },
+        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
         facts: [{ id: "when", name: ["日期", "Date"], width: 148, end: true, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
           return day ? dayWords(day, localDay(Date.now())) : null;

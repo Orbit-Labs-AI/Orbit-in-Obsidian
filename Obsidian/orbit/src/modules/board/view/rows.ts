@@ -65,16 +65,9 @@ export class Rows {
     const layout = this.board.layout.value
     const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
     const comments = this.board.commentCounts.value.get(item.key) ?? 0
-    if (!repeat && !comments && !waits) return progress
-    const parts: Child[] = []
-    if (progress) parts.push(sentence(progress, {}))
-    if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
-    if (repeat) {
-      const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
-      parts.push(h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
-    }
-    if (waits) parts.push(waits)
-    return parts
+    if (!repeat && !waits && !comments) return progress
+    const label: Words | null = repeat ? [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)] : null
+    return [progress && sentence(progress, {}), comments > 0 && h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }), label && h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })), waits]
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)

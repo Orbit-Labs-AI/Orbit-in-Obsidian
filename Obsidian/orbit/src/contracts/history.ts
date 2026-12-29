@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import {
   collection, command, contract, either, files, flag, give, list, maybe, moment, one, operation, orNull, point, service, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";

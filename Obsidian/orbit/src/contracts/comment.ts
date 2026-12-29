@@ -13,7 +13,6 @@ import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
-
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
 export type SelectionKey = Key<"selection">;
@@ -97,6 +96,7 @@ export const comments = collection({
     reactions: byPerson(one(["like", "dislike"])),
   },
   countsFor: { said: [], reactions: ["said"] },
+  oldStates: ["reactions"],
 });
 
 export type Thread = Rec<typeof threads>;

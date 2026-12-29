@@ -10,6 +10,7 @@ import { listModels, modelModule } from "../../../contracts/model.ts";
 import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
 import { watchPoint } from "../../../shared/points.ts";
+import { modelTitle } from "../../../shared/model/levels.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import {
   AlertBar, derived, fill, h, state,
@@ -58,9 +59,7 @@ export const writeKey = (about: Around["about"], on: Key, eye?: Look): Key => ab
 export function displayModel(id: string, known: ReadonlyMap<string, string>): string {
   const name = known.get(id)?.trim();
   if (name && !name.includes("/")) return name;
-  return id.slice(id.lastIndexOf("/") + 1).trim().split(/[-_\s]+/u).map(word =>
-    word.charAt(0).toUpperCase() + word.slice(1)
-  ).join(" ");
+  return modelTitle(id.trim().replace(/[_\s]+/g, "-"));
 }
 
 export interface WhoNamed {
