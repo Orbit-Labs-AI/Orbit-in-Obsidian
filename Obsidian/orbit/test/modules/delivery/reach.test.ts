@@ -6,6 +6,7 @@ import { choose, chooseAccount, createConsent, exchanges, status } from "../../.
 import type { Net } from "../../../src/contracts/services.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
+import { updateSettings } from "../../../src/kernel/index.ts";
 import { receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
