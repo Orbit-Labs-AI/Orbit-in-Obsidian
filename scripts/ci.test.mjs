@@ -30,6 +30,8 @@ import {
 } from "./ci.mjs";
 import { stageNextPackage } from "./stage-next-package.mjs";
 
+const linuxParts = Array.from({ length: 12 }, (_, i) => String(i + 1));
+
 const old = [
   "kit/tools/test/run-suites.mjs", "kit/tools/test/startup-budget.test.mjs",
   "kit/tools/test/rule-docs-pairs.test.mjs", "kit/alpha/test/input.test.cjs",
@@ -631,7 +633,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   const marker = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: "0".repeat(40) };
   const bootstrap = runRecorded(["README.md"], { phase: "fast", env: marker });
   assert.equal(bootstrap.steps[0], "checkRange:HEAD^1..HEAD");
-  const roundOutputs = ['test_groups=["1","2","3","4"]', "test_mode=full", "windows_checks=false"];
+  const roundOutputs = [`test_groups=${JSON.stringify(linuxParts)}`, "test_mode=full", "windows_checks=false"];
   assert.deepEqual(bootstrap.outputs, roundOutputs);
   const later = runRecorded([".gitignore"], { phase: "fast", env: { ...marker, PR_BASE: "before99" } });
   assert.equal(later.steps[0], "checkRange:before99..HEAD");
@@ -717,11 +719,11 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   for (const part of JSON.parse(round.outputs[0].slice("test_groups=".length))) {
     const cli = parseCli(["--phase", "group"], { ...pushEnv, CI_TEST_GROUP: part, CI_TEST_MODE: "full" });
     const { steps } = runRecorded(legacy, { ...cli, extraFiles, env: pushEnv });
-    assert.deepEqual(steps.slice(0, 2), ["npm:ci --ignore-scripts --no-audit --no-fund", `npm:test -- --share ${part}/4 --out out`]);
+    assert.deepEqual(steps.slice(0, 2), ["npm:ci --ignore-scripts --no-audit --no-fund", `npm:test -- --share ${part}/${linuxParts.length} --out out`]);
     linuxCommands.push(...steps.slice(2));
   }
   assert.deepEqual(linuxCommands.sort(), [...commands].sort());
-  assert.throws(() => parseCli(["--phase", "group:5"], pushEnv), /Unknown/);
+  assert.throws(() => parseCli(["--phase", `group:${linuxParts.length + 1}`], pushEnv), /Unknown/);
   assert.throws(() => parseCli(["--phase", "group:1"], {}), /Unknown/);
   assert.throws(() => runRecorded(legacy, { phase: "group", group: "1", env: marker }), /CI_ROUND_OUT/);
   assert.throws(() => runRecorded(legacy, { phase: "group", group: "1", mode: "changed", env: pushEnv }), /full/);
@@ -1149,8 +1151,8 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   assert.deepEqual(pushCalls, [
     "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:craft",
     "run build -- --out TMP", "run check:budgets",
-    'output:test_groups=["1","2","3","4"]', "output:test_mode=full", "output:windows_checks=false"
-  ], "a docs-only push rechecks the merged product and schedules all four shares, without a PR title");
+    `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full", "output:windows_checks=false"
+  ], "a docs-only push rechecks the merged product and schedules all Linux shares, without a PR title");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
@@ -1189,18 +1191,18 @@ test("unlocked, unlicensed and unapproved dependencies need explicit review, inc
   }
 });
 
-test("only four clean manifests for the tested revision reach the shared coverage checker", () => {
+test("only a complete set of clean Linux manifests for the tested revision reach the shared coverage checker", () => {
   const env = { CI_ROUND_DIR: "results", GITHUB_EVENT_NAME: "push" };
   const { phase } = parseCli(["--phase", "coverage"], env);
   const sha = "c".repeat(40);
-  const files = [1, 2, 3, 4].map(part => join("results", `orbit-linux-${sha}-${part}`, "round.json"));
+  const files = linuxParts.map(part => join("results", `orbit-linux-${sha}-${part}`, "round.json"));
   const run = (change = () => {}, npm = () => {}) => {
     const messages = [];
     verify("HEAD", {
       phase, env, git: () => sha + "\n", npm, log: text => messages.push(text),
       read: file => {
         const data = { commit: sha, clean: true, files: [] };
-        if (file === files[3]) change(data);
+        if (file === files.at(-1)) change(data);
         return JSON.stringify(data);
       }
     });

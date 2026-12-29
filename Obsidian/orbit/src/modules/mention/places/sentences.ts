@@ -24,7 +24,13 @@ export interface Passage {
   readonly parts: readonly Passage[];
 }
 
-const title = (words: string) => words.trim().replace(/\s+/g, " ").slice(0, 90);
+function sliceSafe(text: string, max: number): string {
+  if (text.length <= max || max <= 0) return text.slice(0, max);
+  const high = text.charCodeAt(max - 1), low = text.charCodeAt(max);
+  return text.slice(0, high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? max - 1 : max);
+}
+
+const title = (words: string) => sliceSafe(words.trim().replace(/\s+/g, " "), 90);
 
 export function paragraph(tree: MarkdownTree, file: FileKey, block: Block, language: string): Passage {
   const { from, to } = tree.locate(block).own, text = tree.text.slice(from, to);
@@ -37,7 +43,7 @@ export function paragraph(tree: MarkdownTree, file: FileKey, block: Block, langu
 }
 
 export function reference(row: Passage, vault?: string): string {
-  const label = row.title.slice(0, 48).replace(/[\\[\]`$*_~<>|]/g, "\\$&");
+  const label = sliceSafe(row.title, 48).replace(/[\\[\]`$*_~<>|]/g, "\\$&");
   const suffix = "&open=" + short(placeLink.id) + (vault ? "&vault=" + encodeURIComponent(vault) : "");
   return "[" + label + "](" + linkTo(row.place) + suffix + ")";
 }

@@ -22,7 +22,6 @@
 {"old":"store/store.late-files","to":"store.late-files"}
 {"old":"store/store.limits","to":"store.capacity-limits"}
 {"old":"store/store.log-cache","to":"store.parsed-index","why":"Separate Team and Personal caches and indexes merge into one device index for all collections."}
-{"old":"store/store.move","why":"Orbit in Obsidian reads layout 1 directly and writes the unified format without requiring a manual folder move."}
 {"old":"store/store.notes-cache","to":"store.parsed-index","why":"Separate Team and Personal caches and indexes merge into one device index for all collections."}
 {"old":"store/store.packs","to":"store.event-packs"}
 {"old":"store/store.page-settings","to":"store.note-metadata-log"}

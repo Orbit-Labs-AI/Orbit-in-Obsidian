@@ -145,12 +145,18 @@ async function start(t: TestContext, body = BODY, touch?: Pick<Screens, "host" |
   };
 }
 
+/** A window at the size of the device in the hand. */
+function deviceWindow(width: number, height: number) {
+  const { dom, ...rest } = domHost();
+  assert.ok("resize" in dom && typeof dom.resize === "function");
+  dom.resize({ width, height });
+  return rest;
+}
+
 for (const [form, width, height] of [["phone", 390, 844], ["tablet", 1180, 820]] as const) {
   test(`a finger on ${form} comments on the chosen occurrence even when tapping collapses the selection`, { tags: ["comment.write", "comment.exact-selection", "comment.marks"] }, async t => {
-    const { dom, win, host, errors, dispose } = domHost();
+    const { win, host, errors, dispose } = deviceWindow(width, height);
     t.after(dispose);
-    assert.ok("resize" in dom && typeof dom.resize === "function");
-    dom.resize({ width, height });
     const doc = win.document, note = state<OpenNote | null>({ path: NOTE, selected: false });
     const hands = state(host.hands.peek()), from = BODY.lastIndexOf("40"), to = from + 2;
     let top = 160;
@@ -208,6 +214,33 @@ for (const [form, width, height] of [["phone", 390, 844], ["tablet", 1180, 820]]
     assert.ok(!doc.querySelector("button"));
   });
 }
+
+test("a selection that fills the room leaves the Comment trigger on the side with more room, out of the words", { tags: ["comment.write", "comment.exact-selection", "comment.marks"] }, async t => {
+  const { win, host, errors, dispose } = deviceWindow(390, 844);
+  t.after(dispose);
+  const doc = win.document, note = state<OpenNote | null>({ path: NOTE, selected: false });
+  const hands = state(host.hands.peek());
+  let words = { top: 130, bottom: 800 };
+  await start(t, BODY, {
+    host: { ...host, hands }, note,
+    notes: {
+      selectionBox: () => note.peek()?.selected ? words : null,
+      picked: () => note.peek()?.selected ? { path: NOTE, text: BODY, spans: [{ from: BODY.lastIndexOf("40"), to: BODY.lastIndexOf("40") + 2 }] } : null,
+    },
+  });
+  hands.value = { form: "phone", keyboard: "screen" };
+  const select = (top: number, bottom: number) => {
+    words = { top, bottom };
+    note.value = { path: NOTE, selected: true };
+    doc.dispatchEvent(new win.Event("selectionchange"));
+    return parseFloat(doc.querySelector<HTMLElement>(".orbit-selection-action")!.style.top);
+  };
+  const above = select(130, 800);
+  assert.ok(above >= 0 && above + 44 <= words.top, "words near the bottom of the room leave the trigger above them, out of the words");
+  const below = select(60, 730);
+  assert.ok(below >= words.bottom && below + 44 <= 844, "words near the top of the room leave the trigger below them, out of the words");
+  assert.deepEqual(errors.map(String), []);
+});
 
 test("words and a block that are discussed are marked as soon as the comment is sent, and a press opens the thread", { tags: ["comment.marks"] }, async t => {
   const h = await start(t), pane = await h.pane();

@@ -98,6 +98,12 @@
     max-inline-size: 100%;
   }
 
+  .orbit-step-rows-fact-name:not([data-unseen]) {
+    flex: none;
+    max-inline-size: 50%;
+    white-space: normal;
+  }
+
   .orbit-step-rows-ties {
     flex-wrap: wrap;
     gap: 0.35em;
@@ -120,6 +126,10 @@
     .orbit-step-rows-item {
       min-block-size: var(--orbit-target);
       padding: 0.7em 0.85em;
+    }
+
+    .orbit-step-rows-fact > .orbit-editable-word {
+      min-inline-size: var(--orbit-target);
     }
 
     .orbit-step-rows-sign {

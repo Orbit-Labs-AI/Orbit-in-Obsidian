@@ -1,7 +1,6 @@
-import { checkForget, entries, forgetEntries, forgotten, keysOf, memoryLimits, restsOn, type Memory, type MemoryKey } from "../../contracts/memory.ts";
-import { Refusal, type Context, type Eye, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { canRemoveEntry, checkForget, entries, forgetEntries, forgotten, keysOf, memoryLimits, restsOn, type Memory, type MemoryKey } from "../../contracts/memory.ts";
+import { Refusal, type Eye, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { missing, tracesOf } from "./entries.ts";
-import { canForget } from "./team.ts";
 import { refuse } from "./about.ts";
 
 function cascade(eye: Look, which: readonly MemoryKey[]) {
@@ -23,8 +22,8 @@ function cascade(eye: Look, which: readonly MemoryKey[]) {
   return { chosen, goes };
 }
 
-export function forgetting(context: Context) {
-  const allowed = (row: Memory, eye: Look) => canForget(row, eye.by.person, eye.by.person === context.me && context.role() === "maintainer");
+export function forgetting() {
+  const allowed = (row: Memory, eye: Look) => canRemoveEntry(row, eye.by);
   return {
     checkForget({ entries: which }: Of<typeof checkForget.input>, eye: Eye): Of<typeof checkForget.output> {
       const { chosen, goes } = cascade(eye, which);

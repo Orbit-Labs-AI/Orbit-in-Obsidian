@@ -51,6 +51,22 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
+test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
+  const entries = { "here-orbit-ui-draft:bad": "{", "here-orbit-ui-draft:ok": '{"text":"untouched"}',
+    "other-orbit-ui-draft:notice": '{"text":"other vault"}', "here-orbit-decisions-drafts:ada2": '{"version":1}' };
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { ...entries, getItem: (key: keyof typeof entries) => entries[key] } });
+  const app = { appId: "here", vault: { configDir: ".obsidian", adapter: {} } } as unknown as Parameters<typeof legacyVault>[0];
+  const [, [, provider]] = legacyVault(app, () => ({ me: "gh-ada", team: true }));
+  const device = provider as import("../../../src/contracts/old-records.ts").OldDevice;
+  deepStrictEqual({ ...device.entries("orbit-ui-draft:") }, { "orbit-ui-draft:bad": undefined, "orbit-ui-draft:ok": { text: "untouched" } });
+  deepStrictEqual(Object.keys(device.entries("orbit-decisions-drafts:ada")), []);
+});
+
 test("the old reader never scans Orbit-Ob notes, even in a mixed vault with an old Personal store", { tags: ["transfer.import-records"] }, async () => {
   const files = new Map([
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
@@ -118,6 +134,8 @@ test("old move chains follow the original document, not the new note at its form
   const files = new Map([["A", "B", "one"], ["B", "C", "one"], ["A", "D", "two"]].map(([from, to, doc], index) =>
     [`Collaboration/log/documents/${index}.json`, JSON.stringify({ schema: 1, id: String(index), documentId: doc,
       event: "moved", path: from + ".md", to: to + ".md", by: "mira", at: `2026-09-0${index + 2}T10:00:00Z` })]));
+  const original = files.get("Collaboration/log/documents/0.json")!;
+  files.set("Collaboration/documents/0.json", JSON.stringify(JSON.parse(original), null, 2));
   const trail = trackMoves({ paths: () => files.keys(), read: async path => files.get(path) });
   const paths = [];
   for await (const path of trail.paths()) paths.push(path);
@@ -128,7 +146,7 @@ test("old move chains follow the original document, not the new note at its form
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
     progress() {}, report() {},
-    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : null,
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "A.md" ? "file:reused" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);
   equal(input.person("me"), "gh-me");
