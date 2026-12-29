@@ -33,18 +33,19 @@ function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent
     let read: unknown;
     try { read = JSON.parse(raw); } catch { read = null; }
     const op = plain(read) ? operations.find(one => one === (read as Given).op) : undefined, when = plain(read) && typeof read.at === "string" ? read.at : "", at = timeOf(when);
-    const updated = plain(read) && plain(read.values) ? read.values.updatedAt : undefined;
-    if (!plain(read) || read.schema !== 1 || typeof read.id !== "string" || !UUID.test(read.id) || !op || !Number.isFinite(at) || (op !== "delete" && !plain(read.values)) ||
+    const payload = plain(read) ? (plain(read.values) ? read.values : op === "migrate" && plain(read.record) ? read.record : null) : null;
+    const updated = payload ? payload.updatedAt : undefined;
+    if (!plain(read) || read.schema !== 1 || typeof read.id !== "string" || !UUID.test(read.id) || !op || !Number.isFinite(at) || (op !== "delete" && !payload) ||
         updated !== undefined && (typeof updated !== "string" || !Number.isFinite(timeOf(updated)))) {
       const isNewer = plain(read) && typeof read.schema === "number" && read.schema > 1;
       remarks.push({ is: "damaged", says: isNewer ? says.newer : says.line, words: raw, path, line, endLine: line });
       continue;
     }
-    const { changed, rev } = read, place = { path, line, endLine: line }, isSound = (one: unknown) => typeof one === "string" && Object.hasOwn(read.values as Given, one);
+    const { changed, rev } = read, place = { path, line, endLine: line }, isSound = (one: unknown) => typeof one === "string" && !!payload && Object.hasOwn(payload, one);
     if (op !== "delete" && (changed !== undefined && !(Array.isArray(changed) && changed.every(isSound)) || rev !== undefined && !(typeof rev === "number" && Number.isFinite(rev))))
       remarks.push({ is: "damaged", says: says.part, words: raw, ...place, id: read.id });
     events.push({
-      id: read.id, op, at, when, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, values: plain(read.values) ? read.values : {},
+      id: read.id, op, at, when, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, values: payload ?? {},
       changed: Array.isArray(changed) ? new Set(changed.filter(isSound) as string[]) : null, place, raw, sort: canonical(read), writer: file + (sides[n] === "both" ? "" : "\0" + sides[n]),
     });
   }

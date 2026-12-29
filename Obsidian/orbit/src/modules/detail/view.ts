@@ -202,7 +202,7 @@ export class PageView extends View {
         } }),
       });
       let last = base.revision;
-      page.writes(kept);
+      life.own(page.writes(kept));
       if (field.in === "title") { element.tabIndex = -1; element.setAttribute("data-first", ""); }
       if (this.#begun.peek().has(name) && !base.text) kept.edit();
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });

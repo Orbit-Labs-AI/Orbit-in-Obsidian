@@ -69,6 +69,7 @@ export default class OrbitPlugin extends Plugin {
   #editor: OfferedEditorServices | undefined;
   #diagrams: ObsidianDiagramRuntime | undefined;
   #diagramStop: (() => void) | undefined;
+  #languageStop: (() => void) | undefined;
   #closing: Promise<void> | undefined;
   #clearWarning: (() => void) | undefined;
   #pendingRestart: PromiseWithResolvers<void> | undefined;
@@ -391,6 +392,7 @@ export default class OrbitPlugin extends Plugin {
     const earlier = gate.installed().length > 0;
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
+    active.register(() => { this.#languageStop?.(); this.#languageStop = undefined; });
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     let reload: (() => Promise<void> | undefined) | undefined;
     const loaded = Promise.all([
@@ -487,6 +489,8 @@ export default class OrbitPlugin extends Plugin {
       handoff?.resolve();
     };
     const restart = () => {
+      this.#languageStop?.();
+      this.#languageStop = undefined;
       this.#clearWarning?.();
       this.#clearWarning = undefined;
       const previous = this.#window;
@@ -525,6 +529,8 @@ export default class OrbitPlugin extends Plugin {
             this.#refreshWarning(shell);
             shell.detach();
             shell.setPictures(null);
+            this.#languageStop?.();
+            this.#languageStop = undefined;
             this.#diagramStop?.();
             this.#diagramStop = undefined;
             this.running = undefined;
@@ -543,7 +549,8 @@ export default class OrbitPlugin extends Plugin {
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
         follow();
-        active.register(me.settings([uiLanguage], follow));
+        this.#languageStop?.();
+        this.#languageStop = me.settings([uiLanguage], follow);
         if (modules.some(({ of }) => of.id === guardModule.id)) {
           const guard = running.orbit.part(guardModule.id);
           if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
@@ -658,6 +665,8 @@ export default class OrbitPlugin extends Plugin {
     this.#clearWarning?.();
     this.#clearWarning = undefined;
     this.running = undefined;
+    this.#languageStop?.();
+    this.#languageStop = undefined;
     this.#diagramStop?.();
     this.#diagramStop = undefined;
     this.#diagrams?.dispose();
