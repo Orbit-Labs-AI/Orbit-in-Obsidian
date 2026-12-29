@@ -15,7 +15,7 @@ export interface Hop {
 
 export interface DesktopWeb {
   lookup(host: string, signal: AbortSignal): Promise<string[]>;
-  verify(host: string, signal: AbortSignal): Promise<string[]>;
+  verify(host: string, signal: AbortSignal, proxy: Hop["proxy"]): Promise<string[]>;
   proxy(origin: string, signal: AbortSignal): Promise<string>;
   send(hop: Hop): Promise<Reply>;
   allowed?(): readonly string[];
@@ -62,16 +62,20 @@ export async function read(reply: Reply, most: number, head = false) {
   return bytes.slice(0, count);
 }
 
-async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, route: WebRoute[], signal: AbortSignal): Promise<Reply> {
+async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, route: WebRoute[], signal: AbortSignal, online: () => boolean): Promise<Reply> {
   const { host, local, literal, url } = to;
+  const check = () => {
+    signal.throwIfAborted();
+    if (!online()) throw offline();
+  };
   const proxy = local ? undefined : proxyOf(await ports.proxy(url.origin, signal));
-  signal.throwIfAborted();
+  check();
   let answers = literal ? [host] : await ports.lookup(host, signal);
-  signal.throwIfAborted();
+  check();
   const synthetic = answers.length > 0 && answers.every(ip => range(ip) === "synthetic");
   route.push(proxy?.kind ?? (synthetic ? "verified" : "direct"));
-  if (synthetic) answers = await ports.verify(host, signal);
-  signal.throwIfAborted();
+  if (synthetic) answers = await ports.verify(host, signal, proxy);
+  check();
   if (!answers.length || !answers.every(ip => range(ip) === "public" || (local && !synthetic && range(ip) === "private"))) throw blocked();
   const address = answers.find(ip => !ip.includes(":")) ?? answers[0]!;
   const headers = { "User-Agent": "Orbit/1.0", "Accept-Encoding": "gzip, deflate, br" };
@@ -151,7 +155,7 @@ export function createWeb(options: {
           try {
             scope.throwIfAborted();
             if (!online()) throw offline();
-            pending = phone ? phoneHop(ports, to.url, route, most, kind === "head") : desktopHop(ports, to, route, scope);
+            pending = phone ? phoneHop(ports, to.url, route, most, kind === "head") : desktopHop(ports, to, route, scope, online);
             const reply = await untilStopped(pending, scope);
             connected();
             scope.throwIfAborted();
@@ -163,6 +167,7 @@ export function createWeb(options: {
             }
             const body = await untilStopped(read(reply, most, kind === "head"), scope);
             scope.throwIfAborted();
+            if (!online()) throw offline();
             const safe = Object.fromEntries(Object.entries(headers).filter(([k]) =>
               ["content-type", "etag", "last-modified", "retry-after", "x-ratelimit-remaining", "x-ratelimit-reset"].includes(k)));
             return { status, headers: safe, body, route, ...(phone ? { unchecked } : {}) };

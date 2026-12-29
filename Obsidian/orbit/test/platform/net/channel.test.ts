@@ -22,14 +22,14 @@ function fixture(web: WebPorts, maxConcurrent = 6) {
   const world = new World();
   let online = true;
   const service = createWeb({ signal, ports: web, maxConcurrent, online: () => online, later: world.later.bind(world) });
-  return { world, service, offline: (value: boolean) => { online = value; },
+  return { world, service, setOnline: (value: boolean) => { online = value; },
     get: (address = url, stop = signal) => service.fetch({ ...request, url: address }, stop) };
 }
 
 const refused = (code: string) => (e: unknown) =>
   e instanceof Refusal && e.code === code && !!e.says.en && !!e.says.zh;
 
-test("card.safe-fetch: URL and all resolver results must be public before a connection", async () => {
+test("URL and all resolver results must be public before a connection", { tags: ["host.safe-fetch"] }, async () => {
   const sent: string[] = [];
   let addresses = [ip];
   const { get } = fixture({ ...desktop, lookup: async () => addresses, send: async h => { sent.push(h.address); return answer(); } });
@@ -54,7 +54,7 @@ test("card.safe-fetch: URL and all resolver results must be public before a conn
   assert.deepEqual(sent, ["1.1.1.1", "2606:4700:4700::1111"]);
 });
 
-test("card.safe-fetch: each hop pins a checked IP and rechecks even the same host", async () => {
+test("each hop pins a checked IP and rechecks even the same host", { tags: ["host.safe-fetch"] }, async () => {
   let lookups = 0;
   const sent: Hop[] = [];
   const { get } = fixture({ ...desktop, lookup: async () => [lookups++ ? "10.0.0.1" : ip],
@@ -70,7 +70,7 @@ test("card.safe-fetch: each hop pins a checked IP and rechecks even the same hos
   }
 });
 
-test("card.safe-fetch: synthetic replies need independent public answers, including on a proxy", async () => {
+test("synthetic replies need independent public answers, including on a proxy", { tags: ["host.safe-fetch"] }, async () => {
   for (const fake of ["198.18.0.2", "198.19.255.254", "2001:2::1"]) {
     for (const route of ["DIRECT", "PROXY 127.0.0.1:7890", "SOCKS5 [::1]:7891"]) {
       const sent: Hop[] = [];
@@ -88,7 +88,7 @@ test("card.safe-fetch: synthetic replies need independent public answers, includ
   }
 });
 
-test("card.safe-fetch: only exact device exceptions can reach a LAN host; a remote site cannot redirect to it", async () => {
+test("only exact device exceptions can reach a LAN host; a remote site cannot redirect to it", { tags: ["host.safe-fetch"] }, async () => {
   const sent: string[] = [];
   const { get, service } = fixture({ ...desktop, allowed: () => ["printer.lan"],
     lookup: async h => h === "public.example" ? [ip] : ["192.168.0.7"],
@@ -101,7 +101,7 @@ test("card.safe-fetch: only exact device exceptions can reach a LAN host; a remo
   assert.deepEqual(sent, ["192.168.0.7", ip]);
 });
 
-test("card.safe-fetch: no caller headers, credentials or fragments, no page-selected proxy", async () => {
+test("no caller headers, credentials or fragments, no page-selected proxy", { tags: ["host.safe-fetch"] }, async () => {
   let proxy = "DIRECT";
   const sent: Hop[] = [];
   const { service, get } = fixture({ ...desktop, proxy: async () => proxy, send: async h => { sent.push(h); return answer(); } });
@@ -116,14 +116,14 @@ test("card.safe-fetch: no caller headers, credentials or fragments, no page-sele
   assert.equal(sent.length, 1);
 });
 
-test("card.load-policy: eight seconds includes DNS; fifteen includes the queue and response; offline sends nothing", async () => {
+test("eight seconds includes DNS; fifteen includes the queue and response; offline sends nothing", { tags: ["host.safe-fetch"] }, async () => {
   const never = new Promise<never>(() => {});
   let calls = 0;
-  const { world, get, offline } = fixture({ ...desktop, lookup: async () => { calls++; return never; } });
-  offline(false);
+  const { world, get, setOnline } = fixture({ ...desktop, lookup: async () => { calls++; return never; } });
+  setOnline(false);
   await assert.rejects(get(), refused("off"));
   assert.equal(calls, 0);
-  offline(true);
+  setOnline(true);
   const start = world.now;
   await world.finish(assert.rejects(get(), refused("too-long")));
   assert.equal(world.now - start, 8000);
@@ -135,7 +135,7 @@ test("card.load-policy: eight seconds includes DNS; fifteen includes the queue a
   assert.equal(slow.world.waiting, 0);
 });
 
-test("card.load-policy: two streams per host, bounded globally; cancelling releases waiting and active calls", async () => {
+test("two streams per host, bounded globally; cancelling releases waiting and active calls", { tags: ["host.safe-fetch"] }, async () => {
   const started: AbortSignal[] = [];
   const { world, get } = fixture({ ...desktop, send: async h => { started.push(h.signal); return new Promise(() => {}); } }, 4);
   const stop = new AbortController();
@@ -148,7 +148,7 @@ test("card.load-policy: two streams per host, bounded globally; cancelling relea
   assert.equal(world.waiting, 0);
 });
 
-test("card.safe-fetch: page heads truncate; full pages and images refuse over the limit", async () => {
+test("page heads truncate; full pages and images refuse over the limit", { tags: ["host.safe-fetch"] }, async () => {
   for (const [kind, k] of [["head", 512], ["page", 2048], ["picture", 8192]] as const) {
     const n = k * 1024;
     const { service, world } = fixture({ ...desktop, send: async () => ({ ...answer(new Uint8Array(n + 1)), headers: { "content-length": String(n + 1) } }) });
@@ -159,7 +159,7 @@ test("card.safe-fetch: page heads truncate; full pages and images refuse over th
   }
 });
 
-test("card.safe-fetch: phone requestUrl reports what it cannot check and never imports desktop sockets", async () => {
+test("phone requestUrl reports what it cannot check and never imports desktop sockets", { tags: ["host.safe-fetch"] }, async () => {
   let calls = 0;
   const { get } = fixture({ requestUrl: async input => {
     calls++;
@@ -174,7 +174,7 @@ test("card.safe-fetch: phone requestUrl reports what it cannot check and never i
   assert.match(reply.unchecked!.zh, /跳转/);
 });
 
-test("card.safe-fetch: the real head end stops split UTF-16, not lookalikes in raw text, attributes or comments", async () => {
+test("the real head end stops split UTF-16, not lookalikes in raw text, attributes or comments", { tags: ["host.safe-fetch"] }, async () => {
   const html = '\uFEFF<head><!-- <body> --><title>Why <body> matters</title><base data-tip = "> </head>">'
     + "<style>p::after {content: '<body>'}</style><script>let s = '</head>'</script></head>";
   const bytes = Buffer.from(html, "utf16le");
@@ -191,7 +191,7 @@ test("card.safe-fetch: the real head end stops split UTF-16, not lookalikes in r
   assert.ok(closed);
 });
 
-test("card.safe-fetch: phone cancellation suppresses late results without lending a live request's slot", async () => {
+test("phone cancellation suppresses late results without lending a live request's slot", { tags: ["host.safe-fetch"] }, async () => {
   let calls = 0;
   const pending = Promise.withResolvers<{ status: number; headers: Record<string, string>; arrayBuffer: ArrayBuffer }>();
   const { get, world } = fixture({ requestUrl: async () => { calls++; return pending.promise; } }, 1);
@@ -206,4 +206,14 @@ test("card.safe-fetch: phone cancellation suppresses late results without lendin
   pending.resolve({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(2) });
   assert.equal((await next).body.length, 2);
   assert.equal(calls, 2);
+});
+
+test("turning off access while DNS is pending stops the connection", { tags: ["host.safe-fetch"] }, async () => {
+  let opened = false;
+  const { get, setOnline } = fixture({ ...desktop,
+    lookup: async () => { setOnline(false); return [ip]; },
+    send: async () => { opened = true; return answer(); },
+  });
+  await assert.rejects(get(), refused("off"));
+  assert.equal(opened, false);
 });
