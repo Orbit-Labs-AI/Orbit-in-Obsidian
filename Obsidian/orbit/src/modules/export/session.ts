@@ -357,6 +357,7 @@ export class ExportSession {
     const now = this.options.now.peek(), { pdf } = this.#module, desktop = await this.#module.desktop(), folder = await desktop.pickFolder(pdf.settings.lastDir || undefined);
     if (this.#life.ended) return true;
     if (!folder) return false;
+    if (this.files.some(file => this.#module.adapter.privateNote?.(file.path))) await desktop.checkPrivatePlace?.(folder, "folder");
     await pdf.rememberSettings(now, folder);
     const { count, failed } = await pdf.exportSeparately(this.files, now, folder, { stopped: () => this.#life.ended, onProgress: (at, all) => { this.#count(at, all); } });
     if (count) this.#told(count, folder);
@@ -392,6 +393,8 @@ export class ExportSession {
     const path = await desktop.pickSavePath(this.title, pdf.settings.lastDir || undefined);
     if (this.#life.ended) return true;
     if (!path) return false;
+    const privateCopy = this.files.some(file => this.#module.adapter.privateNote?.(file.path));
+    if (privateCopy) await desktop.checkPrivatePlace?.(path, "file");
     if (this.printed.peek() !== printed || this.#work || this.format.peek() !== "pdf" || this.separate) throw new Error("The page range does not fit this document.");
     let bytes = printed.bytes;
     if (range.text) {
@@ -399,6 +402,7 @@ export class ExportSession {
       await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
     }
     if (this.#life.ended) return true;
+    if (privateCopy) await desktop.checkPrivatePlace?.(path, "file");
     await pdf.rememberSettings(now, desktop.dirnamePath(path));
     if (this.#life.ended) return true;
     printed.check?.();

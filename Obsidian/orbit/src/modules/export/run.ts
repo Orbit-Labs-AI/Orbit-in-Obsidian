@@ -142,9 +142,11 @@ async function writeWord(
   interactive: boolean,
   zh: boolean,
   checkSources: () => void,
+  privateCopy: boolean,
 ): Promise<string | null> {
   const attempt = async (path: string) => {
     checkAborted(deps.signal, zh);
+    if (privateCopy) await desktop.checkPrivatePlace?.(path, "file");
     try {
       checkSources();
       await desktop.writeFile(path, bytes);
@@ -162,6 +164,7 @@ async function writeWord(
   const name = target.split(/[\\/]/).at(-1)!.replace(/\.docx$/i, "");
   const next = await desktop.pickSavePath(name + " 2", desktop.dirnamePath(target), "docx", busy.message);
   if (!next) return null;
+  if (privateCopy) await desktop.checkPrivatePlace?.(next, "file");
   if (next === target || !await attempt(next)) throw busy;
   await deps.rememberDir?.(desktop.dirnamePath(next));
   return next;
@@ -261,9 +264,11 @@ export async function runExportOperation(
     if (!desktop) {
       throw new ExportRefusalError("no-printing", REFUSALS["no-printing"], zh);
     }
+    const privateCopy = notes.some(item => adapter.privateNote?.(item.path));
     if (separate) {
       const dir = input.destination ?? (await desktop.pickFolder(deps.lastDir || undefined));
       if (!dir) return { written: [], bytes: 0, omissions: [], warnings: [] };
+      if (privateCopy) await desktop.checkPrivatePlace?.(dir, "folder");
       const res = await pdf.exportSeparately(notes, pdf.settings, dir, {
         stopped: () => Boolean(signal?.aborted),
         onProgress: (done, total) => onProgress?.({ done, total, current: notes[done - 1]?.path ?? "", stage: "write" }),
@@ -274,6 +279,7 @@ export async function runExportOperation(
     onProgress?.({ done: 0, total: notes.length, current: notes[0]!.path, stage: "render" });
     const target = input.destination ?? (await desktop.pickSavePath(title, deps.lastDir || undefined));
     if (!target) return { written: [], bytes: 0, omissions: [], warnings: [] };
+    if (privateCopy) await desktop.checkPrivatePlace?.(target, "file");
     const opts = input.pageRange ? { pageRange: input.pageRange } : {};
     const written = await pdf.exportFile(notes, target, opts, title);
     await deps.rememberDir?.(desktop.dirnamePath(written.path));
@@ -284,10 +290,12 @@ export async function runExportOperation(
 
   const desktop = wordAdapter.isMobile ? null : await adapter.desktop();
   if (!wordAdapter.isMobile && !desktop) throw new Error("The save dialog is not available.");
+  const privateCopy = notes.some(item => adapter.privateNote?.(item.path));
   let folder;
   if (desktop && separate) {
     const dir = input.destination ?? await desktop.pickFolder(deps.lastDir || undefined);
     if (!dir) return { written: [], bytes: 0, omissions: [], warnings: [] };
+    if (privateCopy) await desktop.checkPrivatePlace?.(dir, "folder");
     folder = await desktop.folder(dir);
     await deps.rememberDir?.(folder.path);
   }
@@ -309,10 +317,12 @@ export async function runExportOperation(
     omissions.push(inspected.omissions);
     checkAborted(signal, zh);
 
+    const groupPrivate = group.some(item => adapter.privateNote?.(item.path));
     let target: string | null = null;
     if (desktop && !folder) {
       target = input.destination ?? await desktop.pickSavePath(name, deps.lastDir || undefined, "docx");
       if (!target) return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };
+      if (groupPrivate) await desktop.checkPrivatePlace?.(target, "file");
       await deps.rememberDir?.(desktop.dirnamePath(target));
     }
     checkAborted(signal, zh);
@@ -331,8 +341,8 @@ export async function runExportOperation(
     if (folder) target = folder.reserve(name, "docx");
     inspected.check();
     const saved = desktop && target
-      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh, inspected.check)
-      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination, inspected.check, notes.some(item => adapter.privateNote?.(item.path)));
+      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh, inspected.check, groupPrivate)
+      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination, inspected.check, privateCopy);
     if (!saved) {
       if (separate) throw new ExportRefusalError("cancelled", REFUSALS.cancelled, zh);
       return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };
