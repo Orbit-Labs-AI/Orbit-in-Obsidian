@@ -12,7 +12,7 @@ import { vaultHistory } from "./services.ts";
 import { tasks } from "./task.ts";
 import { runs } from "./transfer.ts";
 
-export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, arrived: 1_000_000, sources: 50 } as const;
+export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, entries: 10_000, arrived: 1_000_000, sources: 50 } as const;
 
 // What has happened: the one place where it is read
 
@@ -91,6 +91,7 @@ export const noteChanges = {
 /**
  * Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and hand: `here Projects/Delta.md`, `here/alphaino Projects/Delta.md`.
  * `began` stands only where the whole record begins, `noted` on the day up to which everything is noted. Both stand here because one change can write only one collection of a device.
+ * A day without `date` is forgotten. The device writes the whole collection anew each time, so it holds only what can't be told from the key.
  */
 export const noteDays = collection({
   id: "activity.notes", feature: "activity.personal-log", name: { zh: "笔记修改日志", en: "Changes of notes" }, place: "device", most: limits.days,
@@ -98,18 +99,18 @@ export const noteDays = collection({
   fields: {
     date: maybe(day()), began: maybe(moment()), noted: maybe(moment()),
     notes: named(shape({
-      is: one(noteChanges), first: moment(), last: moment(), times: whole(1, 1_000_000), arrived: moment(),
-      was: maybe(text(limits.path, { zh: "原来的路径", en: "Its path before" })), by: maybe(shape({ person, agent })),
-    }), limits.notes, text(limits.path + 100)),
+      is: one(noteChanges), last: moment(), arrived: moment(), first: maybe(moment()), times: maybe(whole(2, 1_000_000)),
+      was: maybe(text(limits.path, { zh: "原来的路径", en: "Its path before" })),
+    }), limits.notes, text(limits.path + 750)),
   },
 });
 
 export const noteChanged = operation({
   id: "activity.note-changes", feature: "activity.personal-log", does: "write", silent: true, agent: "never",
   name: { zh: "记下笔记的修改", en: "Note which notes have changed" },
-  what: { zh: "在这台设备上按天记下哪些笔记改过、改动从哪里来；不记内容，只保留最近 120 个使用日。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and only the last 120 days on which Obsidian was open." },
+  what: { zh: "在这台设备上按天记下哪些笔记改过、改动从哪里来；不记内容，只保留最近 120 个使用日，总共不超过 10,000 条。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and only the last 120 days on which Obsidian was open, with no more than 10,000 entries in all." },
   input: shape({
-    changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
+    changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), agent: maybe(text(80, { zh: "这台设备上的哪个 Agent", en: "Which agent on this device" })) }), limits.notes),
     noted: moment({ zh: "到什么时候为止都已记下", en: "Everything up to this moment is noted" }),
     began: maybe(moment({ zh: "带来更早的日志时：它从什么时候开始", en: "When a record from before is brought over: where it begins" })),
   }),

@@ -137,18 +137,30 @@ test("only the last days of use are kept, and the record claims to be complete f
 });
 
 test("a record from before is laid under the one of this device: the same day adds up, and it says where that one began", { ...quick, tags: ["activity.personal-log"] }, async () => {
-  const { world, files, rest, orbit, list, call } = await vault(), at = new Date(world.now - 3 * DAY).toISOString(), began = new Date(world.now - 9 * DAY).toISOString(), by = { person: "ada", agent: null };
+  const { world, files, rest, orbit, list, call } = await vault(), at = new Date(world.now - 3 * DAY).toISOString(), began = new Date(world.now - 9 * DAY).toISOString();
   files.create("Today.md", "a", typed);
   await rest();
   const today = new Date(world.now - HOUR / 2).toISOString();
   await world.finish(orbit.part("activity").start());
-  await call(orbit.me, noteChanged, { began, noted: at, changes: [{ path: "Before.md", is: "changed", from: "here", at, by }, { path: "Today.md", is: "changed", from: "here", at: today, by }] }, { press: orbit.press() });
+  await call(orbit.me, noteChanged, { began, noted: at, changes: [{ path: "Before.md", is: "changed", from: "here", at }, { path: "Today.md", is: "changed", from: "here", at: today }] }, { press: orbit.press() });
   const lines = await list();
   assert.deepEqual(told(lines), [["Created", "Today.md", "here", null, 2], ["Edited", "Before.md", "here", null, 1]]);
   assert.equal((await call(orbit.me, listActivity, {})).since, began);
-  const old = Array.from({ length: 300 }, (_, day) => ({ path: `${day}.md`, is: "changed" as const, from: "here" as const, at: new Date(world.now - day * DAY - HOUR).toISOString(), by }));
+  const old = Array.from({ length: 300 }, (_, day) => ({ path: `${day}.md`, is: "changed" as const, from: "here" as const, at: new Date(world.now - day * DAY - HOUR).toISOString() }));
   await call(orbit.me, noteChanged, { began: old.at(-1)!.at, noted: at, changes: old }, { press: orbit.press() });
   assert.ok((await list()).some(one => one.path === "Today.md"), "a long record doesn’t push out what this device has noted itself");
+});
+
+test("beyond so many entries in all the oldest days go, today stays, and nothing is claimed that is gone", { ...quick, tags: ["activity.personal-log", "activity.partial-history"] }, async () => {
+  const { world, orbit, call } = await vault(), many = 4_000;
+  const note = (day: number) => { const at = new Date(world.now).toISOString(); return call(orbit.me, noteChanged, { noted: at, changes: Array.from({ length: many }, (_, n) => ({ path: `${day}/${n}.md`, is: "changed" as const, from: "here" as const, at })) }, { press: orbit.press() }); };
+  for (let day = 0; day < 4; day++) { await note(day); if (day < 3) world.now += DAY; }
+  const kept = [...orbit.me.all(noteDays)].filter(row => row.date).map(row => [row.date, Object.keys(row.notes).length]);
+  assert.deepEqual(kept, [["2026-12-31", many], ["2027-01-01", many]]);
+  const since = (await call(orbit.me, listActivity, {})).since;
+  assert.equal(since, new Date("2026-12-31T00:00:00").toISOString());
+  await call(orbit.me, noteChanged, { noted: new Date(world.now).toISOString(), changes: [{ path: "Late.md", is: "changed", from: "outside", at: new Date(world.now - 3 * DAY).toISOString() }] }, { press: orbit.press() });
+  assert.equal((await call(orbit.me, listActivity, {})).since, since, "a late change of a day that is gone doesn’t bring that day back");
 });
 
 test("one note asked for by its key gives its own changes", { ...quick, tags: ["activity.timeline"] }, async () => {

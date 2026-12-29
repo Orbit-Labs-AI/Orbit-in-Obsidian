@@ -138,7 +138,7 @@ export class Commits implements HappenedSource {
     const lines = some.flatMap((one): Happened[] => {
       if (!("who" in one)) return [one];
       if (same.has(one) && !one.moved) return [];
-      const { at, line, path, who } = one, arrival = notes.came.get(path)?.find(({ first, last }) => within(at, first, last)), others = team && !who.own;
+      const { at, line, path, who } = one, arrival = notes.came.get(path)?.find(({ first, last }) => within(at, first ?? last, last)), others = team && !who.own;
       if (!team && arrival) return [];
       return [noteLine(path, same.has(one) ? "moved" : one.is, {
         at, line, by: team || who.own ? { person: who.person, agent: null } : null, from: others ? "others" : arrival ? "mine" : "outside", private: things.scope(path, look) === "private",

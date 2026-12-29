@@ -8,13 +8,14 @@ import { isNote, noteLine, type Things } from "./things.ts";
 type Change = Of<typeof noteChanged.input>["changes"][number];
 type Row = Rec<typeof noteDays>;
 type Note = Row["notes"][string];
-type Hand = Pick<Change, "from" | "by">;
+type Hand = Pick<Change, "from" | "agent">;
 
 /** An edit is written down once the writing has paused for so long. */
 const PAUSE = 30_000, ALARM = "activity.notes";
 /** Each hand on each note stands for itself: the person’s, each agent’s, and what came from elsewhere. */
-const keyOf = ({ from, by }: { readonly from: Change["from"]; readonly by?: Change["by"] | undefined }, path: string): string => `${from}${by?.agent ? `/${encodeURIComponent(by.agent)}` : ""} ${path}`;
+const keyOf = ({ from, agent }: { readonly from: Change["from"]; readonly agent?: string | undefined }, path: string): string => `${from}${agent ? `/${encodeURIComponent(agent)}` : ""} ${path}`;
 const pathOf = (key: string): string => key.slice(key.indexOf(" ") + 1), wayOf = (key: string): Way => key.slice(0, key.indexOf(" ")).split("/", 1)[0] as Way;
+const agentOf = (key: string): string | null => { const id = key.slice(0, key.indexOf(" ")).split("/", 2)[1]; return id ? decodeURIComponent(id) : null; };
 const startOf = (day: Day): string => new Date(`${day}T00:00:00`).toISOString();
 
 /** What is left of a note that has changed again: one that was made today stays new, and one that was made and deleted by the same hand on one day never was. */
@@ -62,10 +63,9 @@ export class NoteLog {
   }
 
   #way(origin: Origin): Hand {
-    const alone = this.#context.workspace.kind === "solo", me = this.#context.me;
-    if (origin.is === "typed") return { from: "here", by: { person: me, agent: null } };
-    if (origin.is === "orbit") return { from: "here", by: { person: origin.by.person, agent: origin.by.agent?.id ?? null } };
-    return origin.is === "other" ? { from: "outside" } : alone ? { from: "mine", by: { person: me, agent: null } } : { from: "away" };
+    if (origin.is === "typed") return { from: "here" };
+    if (origin.is === "orbit") return { from: "here", ...origin.by.agent && { agent: origin.by.agent.id } };
+    return { from: origin.is === "other" ? "outside" : this.#context.workspace.kind === "solo" ? "mine" : "away" };
   }
   #hear({ files: changed, moved }: FileChange): void {
     const now = this.#context.now(), at = new Date(now).toISOString(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
@@ -108,34 +108,50 @@ export class NoteLog {
 /**
  * Lays changes over the days on which they were made, and says in the same write from when and up to when everything is noted: a crash between the two would tell them twice.
  * A note that was moved keeps what stood under its old path, also on the days before. What is older than the days that are kept is left out, or a long record from before would push out the days of this device.
+ * Beyond so many entries in all the oldest days are forgotten, because each write costs as much as the whole record is long.
  */
 export function noteDown(tx: Tx, { changes, noted, began }: Of<typeof noteChanged.input>, now: string): void {
-  const kept = [...tx.all(noteDays)], oldest = addDays(localDay(now), 1 - limits.days), days = new Map<Day, { readonly row: Row | undefined; readonly notes: Map<string, Note | null>; set: { began?: string | null; noted?: string } }>();
-  const dayOf = (day: Day) => { let found = days.get(day); if (!found) days.set(day, found = { row: tx.get(noteDays, `day:${day}`), notes: new Map(), set: {} }); return found; };
+  type Set = { date?: Row["date"]; began?: string | null; noted?: string | null };
+  const kept = [...tx.all(noteDays)].filter(row => row.date), first = kept.map(row => row.date!).sort()[0], today = addDays(localDay(now), 1 - limits.days), days = new Map<Day, { readonly row: Row | undefined; readonly notes: Map<string, Note | null>; readonly set: Set }>();
+  // Where the beginning is forgotten, nothing is laid before the first day that is left: the record would claim to be complete from there.
+  const oldest = first && first > today && !kept.some(row => row.began) && !began ? first : today;
+  const dayOf = (day: Day) => { let found = days.get(day); if (!found) { const row = tx.get(noteDays, `day:${day}`); days.set(day, found = { row, notes: new Map(), set: row?.date ? {} : { date: day as NonNullable<Row["date"]> } }); } return found; };
   const moved = new Map(changes.flatMap(one => one.was ? [[one.was, one.path] as const] : []));
-  if (moved.size) for (const { date, notes: before } of kept) if (date) for (const [key, note] of Object.entries(before)) {
+  if (moved.size) for (const { date, notes: before } of kept) for (const [key, note] of Object.entries(before)) {
     const path = moved.get(pathOf(key));
     if (path === undefined) continue;
-    const { notes } = dayOf(date);
+    const { notes } = dayOf(date!);
     notes.set(key, null);
     notes.set(key.slice(0, key.indexOf(" ") + 1) + path, { ...note, was: note.was ?? pathOf(key) });
   }
-  for (const { path, is, from, at, was, by } of changes) {
+  for (const { path, is, from, at, was, agent } of changes) {
     if (localDay(at) < oldest) continue;
-    const { row, notes } = dayOf(localDay(at)), key = keyOf({ from, by }, path), note = notes.has(key) ? notes.get(key) ?? undefined : row?.notes[key], left = again(note?.is, is), before = note?.was ?? was;
-    notes.set(key, left && { is: left, first: note && note.first < at ? note.first : at, last: note && note.last > at ? note.last : at, times: (note?.times ?? 0) + 1, arrived: now, ...before && { was: before }, ...by && { by } });
+    const { row, notes } = dayOf(localDay(at)), key = keyOf({ from, agent }, path), note = notes.has(key) ? notes.get(key) ?? undefined : row?.notes[key], left = again(note?.is, is), before = note?.was ?? was;
+    const since = note && (note.first ?? note.last), times = (note?.times ?? Number(Boolean(note))) + 1;
+    notes.set(key, left && { is: left, last: note && note.last > at ? note.last : at, arrived: now, ...times > 1 && { times, first: since && since < at ? since : at }, ...before && { was: before } });
   }
   const start = began ? localDay(began) < oldest ? startOf(oldest) : began : kept.length ? null : noted;
   if (start) {
-    for (const row of kept) if (row.began && row.date) dayOf(row.date).set.began = null;
+    for (const row of kept) if (row.began) dayOf(row.date!).set.began = null;
     dayOf(localDay(start)).set.began = start;
   }
   if (localDay(noted) >= oldest) dayOf(localDay(noted)).set.noted = noted;
-  for (const [day, { row, notes, set }] of days) {
+
+  const after = new Map(kept.map(row => [row.date! as Day, Object.keys(row.notes).length]));
+  for (const [day, { row, notes }] of days) {
     const all = Object.entries({ ...row?.notes, ...Object.fromEntries(notes) }).filter((one): one is [string, Note] => one[1] !== null);
     if (all.length > limits.notes) for (const [key] of all.sort(([, a], [, b]) => a.last < b.last ? -1 : 1).slice(0, all.length - limits.notes)) notes.set(key, null);
+    after.set(day, Math.min(all.length, limits.notes));
+  }
+  let entries = 0;
+  for (const [n, [day, many]] of [...after].sort(([a], [b]) => a < b ? 1 : -1).entries()) if ((entries += many) > limits.entries && n) {
+    const { row, notes, set } = dayOf(day);
+    for (const key of [...Object.keys(row?.notes ?? {}), ...notes.keys()]) notes.set(key, null);
+    Object.assign(set, { date: null, began: null, noted: null });
+  }
+  for (const [day, { row, notes, set }] of days) {
     if (row) tx.change(noteDays, row.day, { ...set, notes: Object.fromEntries(notes) });
-    else tx.create(noteDays, { date: day as NonNullable<Row["date"]>, ...set.began && { began: set.began }, ...set.noted && { noted: set.noted }, notes: Object.fromEntries([...notes].filter((one): one is [string, Note] => one[1] !== null)) }, { key: `day:${day}` });
+    else if (set.date) tx.create(noteDays, { date: set.date, ...set.began && { began: set.began }, ...set.noted && { noted: set.noted }, notes: Object.fromEntries([...notes].filter((one): one is [string, Note] => one[1] !== null)) }, { key: `day:${day}` });
   }
 }
 
@@ -144,7 +160,7 @@ export function ofNotes(look: Pick<Look, "all">): { readonly made: ReadonlySet<s
   const made = new Set<string>(), came = new Map<string, Note[]>();
   for (const { notes } of look.all(noteDays)) for (const [key, note] of Object.entries(notes)) {
     const way = wayOf(key), path = pathOf(key);
-    if (note.is === "created" && note.by && !note.by.agent) made.add(path);
+    if (note.is === "created" && way === "here" && !agentOf(key)) made.add(path);
     if (way !== "here") came.set(path, [...came.get(path) ?? [], note]);
   }
   return { made, came };
@@ -159,14 +175,14 @@ export function inDays(things: Things, look: Eye, { before, until, visit, most }
     if (last && date && date < last || lines.length > most) break;
     read++;
     if (first && date && date > first) continue;
-    for (const [key, { is, last: at, first: began, times, arrived, by }] of Object.entries(notes)) {
-      const path = pathOf(key), from = wayOf(key), line = `note/${date}/${digest(key)}`;
+    for (const [key, { is, last: at, first: began, times = 1, arrived }] of Object.entries(notes)) {
+      const path = pathOf(key), from = wayOf(key), agent = agentOf(key), line = `note/${date}/${digest(key)}`;
       if (!takes(from) || only !== null && path !== only || until && at < until || before && inOrder(before, { at, line }) >= 0) continue;
       const scope = things.scope(path, look);
       if (look.by.agent && scope !== "shared") continue;
       lines.push(noteLine(path, is, {
-        line, at, from, by: by ? { person: by.person, agent: by.agent } : null, times, first: times > 1 ? began : null, private: scope === "private",
-        concerns: Boolean(by?.agent) && made.has(path), fresh: Boolean(visit && arrived > visit.at) && !(from === "here" && !by?.agent),
+        line, at, from, by: elsewhere(from) ? null : { person: look.by.person, agent }, times, first: began ?? null, private: scope === "private",
+        concerns: agent !== null && made.has(path), fresh: Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
       }));
     }
   }
