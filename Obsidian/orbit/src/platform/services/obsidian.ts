@@ -205,6 +205,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
   const filesCtrl = createObsidianFiles({
     protection: protectedFiles,
+    desktop,
     app,
     clock: time,
     emit: (sig, change) => { bridge.emit(sig, change); },
