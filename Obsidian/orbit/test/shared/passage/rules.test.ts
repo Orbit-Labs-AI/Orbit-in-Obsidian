@@ -825,11 +825,14 @@ test("trail handles batched history thinning, partial history truncation, empty 
   );
   assert.equal(calls, 2);
   assert.equal(results.get("kept")?.is, "here");
-  assert.deepEqual(results.get("lost"), {
-    is: "ended",
-    last: versionOf(trees[52]!),
-    lost: versionOf(trees[53]!),
-  });
+  const lostResult = results.get("lost");
+  assert.equal(lostResult?.is, "ended");
+  if (lostResult?.is === "ended") {
+    assert.equal(lostResult.last, versionOf(trees[52]!));
+    assert.equal(lostResult.lost, versionOf(trees[53]!));
+    assert.ok(lostResult.at);
+    assert.equal(textOf(trees[52]!, lostResult.at), "Tracked harbour gauge reading 52 crowns.");
+  }
 
   const partial = await engine.trail(
     [{ key: "partial", file: FILE, from: survivorEv, to: versionOf(trees[79]!) }],
@@ -841,11 +844,14 @@ test("trail handles batched history thinning, partial history truncation, empty 
       ],
     }],
   );
-  assert.deepEqual(partial.get("partial"), {
-    is: "ended",
-    last: versionOf(trees[1]!),
-    lost: versionOf(trees[79]!),
-  });
+  const partialResult = partial.get("partial");
+  assert.equal(partialResult?.is, "ended");
+  if (partialResult?.is === "ended") {
+    assert.equal(partialResult.last, versionOf(trees[1]!));
+    assert.equal(partialResult.lost, versionOf(trees[79]!));
+    assert.ok(partialResult.at);
+    assert.equal(textOf(trees[1]!, partialResult.at), "Intro block version 1.");
+  }
 
   const emptyTexts = await engine.trail(
     [{ key: "empty", file: FILE, from: survivorEv, to: versionOf(trees[79]!) }],

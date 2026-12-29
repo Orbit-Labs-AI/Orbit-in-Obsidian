@@ -168,23 +168,22 @@ export const PlainField = component({
   let own = { props: ui.props.peek() }, writer = begin(own);
   /** An input method composes; or the window has lost the focus meanwhile, which ends that with the bare letters in the field: they are no words before the person has come back to them. */
   let composes: "now" | "cut" | null = null;
-  const whole = () => { composes = null; writer?.whole(); };
+  const whole = () => { composes = null; writer?.whole(own); };
   ui.life.effect(() => {
     const props = ui.props.value;
     if (own.props.value === props.value) { own.props = props; return; }
-    writer?.close();
+    writer?.close(own);
     composes = null;
     revealed.value = false;
     writer = begin(own = { props });
   });
-  ui.life.own(() => writer?.close());
+  ui.life.own(() => writer?.close(own));
 
   const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
   const type = (next: string, composing = false) => {
     const { value, debounceMs } = ui.props.peek();
-    if (composing) writer?.compose();
-    if (writer) writer.type(next, debounceMs); else value.value = next;
-    if (composes === "cut" && !composing) whole();
+    if (composing) composes ??= "now"; else composes = null;
+    if (writer) writer.type(next, debounceMs, composing ? own : undefined); else value.value = next;
   };
   const revertToStored = (): boolean => {
     if (!writer?.words.edit.peek()) return false;
@@ -221,8 +220,8 @@ export const PlainField = component({
     if (ground || !wrapBox.current) return;
     ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
     let pressed: Element | null = null;
-    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else writer?.release(); };
-    const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(); pressed = null; };
+    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(own); else writer?.release(own); };
+    const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(own); pressed = null; };
     ui.life.on(ground, "pointerdown", event => { down(event.target); }, { capture: true });
     ui.life.on(ground, "keydown", event => { if (event.key === " ") down(event.target); }, { capture: true });
     for (const type of ["pointerup", "pointercancel"] as const) ui.life.on(ground.ownerDocument, type, up, { capture: true });
@@ -253,7 +252,7 @@ export const PlainField = component({
     if (locked) return;
     if (event.key === "Enter" && kind !== "code") {
       event.preventDefault();
-      whole();
+      composes = null;
       writer?.ask(true);
       return;
     }
@@ -284,9 +283,9 @@ export const PlainField = component({
     const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
     const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
     const shownChanged: ForeignEdit | undefined = changed
-      ? { ...changed, keep: () => { writer?.insist(); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
+      ? { ...changed, keep: () => { writer?.insist(own); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
       : writer?.words.overtaken.value
-        ? { who: props.changedBy, value: kind === "secret" ? "••••••" : writer.words.stored.value, keep: () => { writer?.insist(); back(); }, take: () => { writer?.giveUp(); back(); } }
+        ? { who: props.changedBy, value: kind === "secret" ? "••••••" : writer.words.stored.value, keep: () => { writer?.insist(own); back(); }, take: () => { writer?.giveUp(); back(); } }
         : undefined;
     const described = describedOf(ids, { note, locked, problem: err });
     const isNum = kind === "number" || kind === "slider";
@@ -393,7 +392,7 @@ export const PlainField = component({
           toward: "start",
           onPress: () => {
             type("");
-            writer?.release();
+            writer?.release(own);
             writer?.ask();
             inputRef.current?.focus();
           },
@@ -413,7 +412,7 @@ export const PlainField = component({
       ...ui.at(undefined, { kind }),
       ref: wrapBox,
       onFocusOut,
-      onCompositionStart: () => { composes = "now"; writer?.compose(); },
+      onCompositionStart: () => { composes = "now"; writer?.compose(own); },
       onCompositionEnd: () => { if (composes === "now") whole(); },
     },
     createElement(Field, {

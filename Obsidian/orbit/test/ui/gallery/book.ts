@@ -1,7 +1,7 @@
 import { createElement } from "preact";
 import { component, state, type State } from "../../../src/ui/component.ts";
 import { EditableWord, Native, Segmented, asWritten, s, sentence, type Option, type Words } from "../../../src/ui/index.ts";
-import { groups, stock } from "../../../src/ui/stock.ts";
+import { groups, stock } from "../stock.ts";
 import { openGallery } from "./gallery.ts";
 import { Rules } from "./rules.ts";
 import { Sample } from "./sample.ts";

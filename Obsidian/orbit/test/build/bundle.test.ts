@@ -27,6 +27,7 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
+  assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
   assert.throws(() => writePlugin(dir, first), /empty/);
 });
 
