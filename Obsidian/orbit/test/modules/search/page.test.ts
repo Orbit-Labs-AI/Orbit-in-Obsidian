@@ -60,10 +60,10 @@ const footLabel = (answer: Answer): Words => footButtons(answer)[0]!.props.label
 
 test("a complete search with only the private item-scope notice does not claim things were left out", { tags: ["search.left-out"] }, () => {
   const scopeOnly: Answer = { ...empty, complete: true, left: [{ count: null, what: null, why: "private" }] };
-  assert.deepEqual(footLabel(scopeOnly), ["已查找 38/200 篇", "38/200 notes"]);
-  assert.deepEqual(footLabel({ ...scopeOnly, left: [] }), ["已查找 38/200 篇", "38/200 notes"]);
+  assert.deepEqual(footLabel(scopeOnly), ["已查找 38/200 篇笔记", "Searched 38 of 200 notes"]);
+  assert.deepEqual(footLabel({ ...scopeOnly, left: [] }), ["已查找 38/200 篇笔记", "Searched 38 of 200 notes"]);
   for (const words of coverage(scopeOnly)) {
-    assert.doesNotMatch(words, /有遗漏|Left out/);
+    assert.doesNotMatch(words, /没有查找|left out/);
   }
 });
 
@@ -76,7 +76,7 @@ test("the popover names private items rather than private notes", { tags: ["sear
   assert.ok(!en.includes("Private things were not looked through"), en);
 });
 
-test("counts without a what name their noun in both languages, and real omissions still say Left out", { tags: ["search.left-out"] }, () => {
+test("counts without a what name their noun in both languages, and real omissions are still said", { tags: ["search.left-out"] }, () => {
   const cases = [
     { why: "names-only", zhNoun: "个附件", enOne: "attachment", enMany: "attachments" },
     { why: "unread", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
@@ -93,8 +93,8 @@ test("counts without a what name their noun in both languages, and real omission
   }
 
   const withPrivate = (left: Answer["left"]): Answer => ({ ...empty, complete: true, left: [{ count: null, what: null, why: "private" }, ...left] });
-  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
-  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
+  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
+  assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
 });
 
 test("no empty verdict while looking, and no hidden count is guessed in either language", { tags: ["search.left-out"] }, () => {  assert.match(nothing(empty)[1], /yet/i);
@@ -158,9 +158,9 @@ test("the foot line says in one button how the search was made and what it cover
   assert.deepEqual(meaningNote({ ...ready, ready: 10 }), ["EmbeddingGemma 2：语义 10/40 篇", "EmbeddingGemma 2: meaning 10/40 notes"]);
   assert.deepEqual(meaningNote({ ...ready, waits: { zh: "额度用完", en: "Out of quota" } }), ["EmbeddingGemma 2：语义 40/40 篇 · 额度用完", "EmbeddingGemma 2: meaning 40/40 notes · Out of quota"]);
   const [covered, ...others] = footButtons(empty, { form: "computer", meaning: ready });
-  assert.deepEqual(covered!.props.label, ["38/200 篇 · 有遗漏 · 字词 + 语义 · 本机", "38/200 · Left out · Words + meaning · Local"]);
+  assert.deepEqual(covered!.props.label, ["已查找 38/200 篇笔记，有内容没有查找 · 字词 + 语义 · 本机", "Searched 38 of 200 notes, some content was left out · Words + meaning · Local"]);
   assert.deepEqual(others, []);
-  assert.deepEqual(footButtons(empty, undefined)[0]!.props.label, ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
+  assert.deepEqual(footButtons(empty, undefined)[0]!.props.label, ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
 });
 
 test("Escape from the results list unfolds a folded search field and returns focus to it", { tags: ["search.find"] }, async t => {
