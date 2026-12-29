@@ -54,15 +54,14 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
       const nothing = { askedBy: null, people: [], turn: [], enough: "one", due: null, can: [] } as const;
       if (!rows.length) return {
         exists: false, approved: false, review: null, file: target.file, path, title: noteTitle(path, target.file ?? ""), fileState, state: null, round: null,
-        currentVersion, approvedVersion: null, reason: "", note: "", waiting: false, since: null, holding: null, others: [], ...nothing, ...input.withText && { approvedText: null, currentText }, revision: null,
+        currentVersion, approvedVersion: null, reason: "", note: "", waiting: false, since: null, holding: null, others: [], ...nothing, ...input.withText && { answeredText: null, currentText }, revision: null,
       };
       const now = reads.of(eye, register, rows, currentVersion), file = target.file ?? now.file;
-      const own = now.people.find(one => one.person === eye.by.person)?.decision?.version || now.approvedVersion;
-      const approvedText = input.withText && own ? await reviewedText(eye, register, file, own) : null;
+      const answered = now.answered ?? now.approvedVersion, answeredText = input.withText && answered ? await reviewedText(eye, register, file, answered) : null;
       return {
         exists: true, approved: fileState === "here" && now.state === "approved" && now.approvedVersion !== null, review: now.review, file, path, title: noteTitle(path, now.review), fileState,
         state: now.state, round: now.round, currentVersion, approvedVersion: now.approvedVersion, reason: now.reason, note: now.note, waiting: now.waiting, since: now.since,
-        holding: now.holding && summaryOf(now.holding), others: now.others.map(summaryOf), ...standingOf(now), ...input.withText && { approvedText, currentText }, revision: now.revision,
+        holding: now.holding && summaryOf(now.holding), others: now.others.map(summaryOf), ...standingOf(now), ...input.withText && { answeredText, currentText }, revision: now.revision,
       };
     },
   };

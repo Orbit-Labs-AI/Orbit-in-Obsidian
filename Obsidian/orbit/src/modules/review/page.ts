@@ -96,7 +96,7 @@ function actionsDraw(_context: Context): Draw {
         return [
           error.value && h(AlertBar, { key: "err", tone: "crit", text: error.value, onDismiss: () => { error.value = null; } }),
           info.note && sentence(["说明：{note}", "Note: {note}"], { note: [info.note, info.note] }, "side"),
-          info.state === "changed" && info.approvedText != null && info.currentText != null && reviewDiff({ before: info.approvedText, after: info.currentText }),
+          info.waiting && info.answeredText != null && info.currentText != null && info.answeredText !== info.currentText && reviewDiff({ before: info.answeredText, after: info.currentText }),
           h(ActionRow, { key: "acts", label: ["审阅操作", "Review actions"] },
             here && info.state !== "approved" && h(Button, {
               tone: "main", icon: "check", label: info.state === "changed" ? ["再次通过", "Approve again"] : ["通过", "Approve"],

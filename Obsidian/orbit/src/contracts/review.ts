@@ -275,7 +275,8 @@ export const reviewCheckOutput = shape({
   title: text(limits.title), fileState: one(reviewFileStates), state: orNull(one(reviewStates)), round: orNull(whole(1, 100_000)),
   currentVersion: orNull(versionDigest), approvedVersion: orNull(versionDigest), reason: text(limits.reason), note: text(limits.note),
   waiting: flag(), since: orNull(moment()), holding: orNull(decisionSummary), others: list(decisionSummary, limits.entries), ...howItStands,
-  approvedText: maybe(orNull(text(limits.text))), currentText: maybe(orNull(text(limits.text))), revision: orNull(text<Revision>(20_000)),
+  answeredText: maybe(orNull(text(limits.text), { zh: "调用者上次答复时的全文，没有答复过就是通过的那一版；null 表示没有保存", en: "The text that the caller answered last, else the one that was approved; null when none was kept" })), currentText: maybe(orNull(text(limits.text))),
+  revision: orNull(text<Revision>(20_000)),
 });
 export type ReviewCheckOutput = Of<typeof reviewCheckOutput>;
 

@@ -1,4 +1,4 @@
-import { evaluateReview, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
+import { compareDecisions, evaluateReview, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
@@ -12,6 +12,8 @@ export interface ReviewNow extends ReviewEvaluation {
   readonly version: string | null;
   readonly askedBy: { readonly person: string; readonly agent: string | null } | null; readonly enough: Enough; readonly due: Day | null;
   readonly can: readonly ReviewAction[]; readonly revision: Revision; readonly held: Held;
+  /** The version that the one who looks has answered last, in whatever round: what he compares with. */
+  readonly answered: string | null;
 }
 
 /** The one reading of reviews: the line in a note, the dialog, the lists, the inbox and agents say the same because all of them ask here. */
@@ -33,8 +35,10 @@ export class Reviews {
     const held = heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), request = askerOf(held), team = solo ? undefined : teamOf(held);
     const evaluation = evaluateReview(held, version, team && { team }), path = about && about.is !== "unknown" ? about.path : null;
     const can = mayDo({ person: look.by.person, solo, maintains: solo, writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
+    const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
+    const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
-      ...evaluation, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
+      ...evaluation, answered: answer?.version || null, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
       askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: held.enough, due: first.due ?? null,
       waiting: about?.is === "here" && evaluation.waiting, can: about?.is === "here" ? can : [], revision: first.$.revision,
     };
