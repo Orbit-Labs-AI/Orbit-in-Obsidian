@@ -438,6 +438,30 @@ test("a signal emitted from a read keeps the run after an await and cannot turn 
   assert.equal([...orbit.me.all(notes)].length, 1);
 });
 
+test("a read learns what its caller may do now, within the bounds of its run, and nothing about a record", { tags: ["ops.check-access"] }, async () => {
+  const others = [add, rename, accept, send], denied = { yes: false, code: "not-allowed", says: words("no") } as const;
+  const tell = operation({ ...base("tell"), id: "help.tell", does: "read", agent: "may", input: kernel.shape({}), output: kernel.list(kernel.text(40), 10) });
+  const help = drive(contract({ id: "help", name: words("help"), operations: { tell } }), () => ({ operations: {
+    tell: (_: unknown, eye: kernel.Eye) => others.map(other => {
+      const may = (eye.may as (of: kernel.Operation, input?: unknown) => kernel.May)(other, { id: "secret", title: "secret" });
+      return may.yes ? "yes" : may.code;
+    }),
+  } }));
+  let closed: kernel.Operation | undefined;
+  const inputs: unknown[] = [], guard = drive(contract({ id: "access", name: words("access"), guards: true }), () => ({ guard: {
+    may: ({ operation: of, input }: kernel.Asked) => { if (others.includes(of as never)) inputs.push(input); return of === closed ? denied : allow(); }, sees: () => true,
+  } }));
+  const { world, me, run, orbit } = await setup([help, guard], ({ operation: of }) => of === rename ? denied : allow());
+  const told = async (who: kernel.Speaker) => (await world.finish(who.call(tell, {}))).out;
+  assert.deepEqual(await told(me), ["yes", "yes", "yes", "yes"]);
+  assert.deepEqual(await told(run), ["yes", "not-allowed", "person-only", "yes"]);
+  closed = send;
+  assert.deepEqual(await told(run), ["yes", "not-allowed", "person-only", "not-allowed"]);
+  assert.ok(inputs.length && inputs.every(input => input === undefined), "a guard was given the input of a question that has none");
+  await world.finish(me.call(switchModule, { module: "desk", on: false, for: "device" }, { press: orbit.press() }));
+  assert.deepEqual(await told(run), ["off", "off", "off", "off"]);
+});
+
 for (const end of ["run", "session"]) test("a question disappears and refuses approval after its " + end + " ends", { tags: ["ops.dispatch"] }, async () => {
   const { run, world, me, make, stop, device, orbit } = await setup();
   const id = await make(), counts: number[] = [];
