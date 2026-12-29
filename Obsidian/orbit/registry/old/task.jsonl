@@ -33,7 +33,7 @@
 {"old":"work/task.default-due","to":"task.default-due","why":"A choice in Advanced now, and none at first: a deadline that nobody chose reminds and turns red."}
 {"old":"work/task.delete","to":"task.delete"}
 {"old":"work/task.description","to":"task.description"}
-{"old":"work/task.destination","why":"Nobody chooses a file for a task any more; the form shows where the task belongs instead."}
+{"old":"work/task.destination","to":"task.create","why":"The form still previews where work belongs and checks the target; storage no longer requires picking a file."}
 {"old":"work/task.document-task","to":"task.document-task"}
 {"old":"work/task.documents","to":"task.documents"}
 {"old":"work/task.documents-follow","to":"task.documents-follow"}

@@ -1,7 +1,7 @@
 import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
 import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put, type Value } from "../../../src/contracts/board.ts"
-import { finishTask, limits, statuses, steps, taskItem, taskModule, type Assignee, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { estimateWords, finishTask, limits, statuses, steps, taskItem, taskModule, type Assignee, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { begunIn } from "../../../src/modules/board/begin.ts"
 import { askedOf, fieldsOf, lookOf } from "../../../src/modules/board/looks.ts"
 import { orderOf, sortOf } from "../../../src/modules/board/view/table.ts"
@@ -13,6 +13,7 @@ import { knownIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
 import { Lanes } from "../../../src/modules/board/view/lanes.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
+import { dueOf, wordsOf } from "../../../src/modules/board/view/words.ts"
 import { older } from "../../../src/modules/board/view/trash.ts"
 import { data, reading } from "./world.ts"
 
@@ -303,4 +304,27 @@ test("the trash asks for older ones up to what the operation gives, and offers n
   const asked = [200]
   for (let next; (next = older(asked.at(-1)!, true)) !== null;) asked.push(next)
   deepEqual([asked.at(-1), Math.max(...asked) <= limits.trash, older(200, false)], [limits.trash, true, null])
+})
+
+test("work-18: estimateWords and board wordsOf format working days in both languages with singular and plural", () => {
+  deepEqual(estimateWords(1), { zh: "1 个工作日", en: "1 working day" })
+  deepEqual(estimateWords(90), { zh: "90 个工作日", en: "90 working days" })
+  deepEqual(wordsOf("estimate", 1, "2026-12-29"), ["1 个工作日", "1 working day"])
+  deepEqual(wordsOf("estimate", 90, "2026-12-29"), ["90 个工作日", "90 working days"])
+})
+
+test("dueOf shows finished/canceled date in list/cards and quiet due date in dense table, never overdue", () => {
+  const { items } = reading(data("ugly")), open = items.find(one => one.overdue)!
+  const doneItem = { ...open, status: "done" as const, row: { ...open.row, status: "done" as const }, overdue: false, finished: "2026-12-20T10:00:00Z", canceled: null }
+  const canceledItem = { ...open, status: "canceled" as const, row: { ...open.row, status: "canceled" as const }, overdue: false, finished: null, canceled: "2026-12-21T10:00:00Z" }
+  const doneDue = dueOf(doneItem, "2026-12-29"), canceledDue = dueOf(canceledItem, "2026-12-29")
+  equal(doneDue.late, false)
+  ok(doneDue.said && doneDue.said[0].endsWith("完成") && doneDue.said[1].startsWith("Finished ") && !/逾期|overdue/i.test(doneDue.said.join(" ")))
+  equal(canceledDue.late, false)
+  ok(canceledDue.said && canceledDue.said[0].endsWith("取消") && canceledDue.said[1].startsWith("Canceled ") && !/逾期|overdue/i.test(canceledDue.said.join(" ")))
+  const denseDone = dueOf(doneItem, "2026-12-29", true), denseCanceled = dueOf(canceledItem, "2026-12-29", true)
+  equal(denseDone.late, false)
+  ok(denseDone.said && !/完成|Finished|逾期|overdue/i.test(denseDone.said.join(" ")))
+  equal(denseCanceled.late, false)
+  ok(denseCanceled.said && !/取消|Canceled|逾期|overdue/i.test(denseCanceled.said.join(" ")))
 })

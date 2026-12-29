@@ -9,7 +9,7 @@ import { noneOf, wordsOf } from "./words.ts"
 
 const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], assignees: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
-  estimate: ["预计用时（天）", "Estimate (days)"], whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
+  estimate: ["预计工作日", "Estimate (working days)"], whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
   cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteTitle: ["删除“{title}”？", "Delete {title}?"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
 } as const satisfies Record<string, Words>

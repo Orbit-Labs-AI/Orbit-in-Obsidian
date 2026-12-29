@@ -40,9 +40,9 @@ export function about(board: Board, item: Item): Child {
 function cell(board: Board, item: Item, field: BoardField, dense: boolean): Child {
   if (field === "status") return stateWord(board, item)
   if (field === "waits") return about(board, item)
-  const value = field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
+  const value = field === "due" ? dueOf(item, board.today.value, dense).said : field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
   if (!value && !dense && (field === "priority" || field === "assignees" && board.alone)) return null
-  if (!edits || !board.mayField(item, edits)) return value && sentence(value, {})
+  if (!edits || (field === "due" && closed(item.row)) || !board.mayField(item, edits)) return value && sentence(value, {})
   const tone = field === "due" && item.overdue ? "crit" : field === "priority" && item.row.priority === "urgent" ? "warn" : "ink"
   return h(EditableWord, { name: fieldLabel(board, field), ...value && { value }, missing: noneOf(board, field), tone, change: { slip: slipOf(board, item, edits) } })
 }

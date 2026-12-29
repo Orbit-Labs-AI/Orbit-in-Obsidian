@@ -182,11 +182,11 @@ export function untoast(host: Host, key: string, but?: unknown) {
  * Says what has just happened: in the last line of the view, if it has a Foot line and can be seen, else in the corner of its window.
  * `host.home` is there for what happens without a view. It outlives the view that says it.
  */
-export function toast(ground: Ground, spec: ToastSpec): { close: End } {
+export function toast(ground: Ground, spec: ToastSpec): { close: End; readonly open: boolean } {
   const { host } = ground;
-  if (host.life.ended) return { close() {} };
+  if (host.life.ended) return { close() {}, open: false };
   const foot = shelvesOf(host).feet.get(ground.view), shelf = foot && !isCovered(ground) && foot.seen() ? foot.shelf : cornerOf(ground);
   if (spec.key !== undefined) untoast(host, spec.key, shelf);
   const note = shelf.add(spec);
-  return { close: () => note.shelf?.close(note) };
+  return { close: () => note.shelf?.close(note), get open() { return note.shelf !== null; } };
 }

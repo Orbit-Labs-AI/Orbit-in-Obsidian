@@ -71,10 +71,10 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
   return {
     open,
     paused: () => mode === "checking" || mode === "stopped",
-    arrived(path: string) {
+    arrived(path?: string) {
       if (mode === "team" || mode === "stopped") return;
-      const lower = path.toLowerCase();
-      if (!markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
+      const lower = path?.toLowerCase();
+      if (path && lower && !markers.some(([folder, sign]) => lower === folder.toLowerCase() ||
         lower.startsWith(folder.toLowerCase() + "/") && sign.test(path.slice(folder.length + 1).split("/", 1)[0]!))) return;
       revision++;
       if (mode !== "solo") return;

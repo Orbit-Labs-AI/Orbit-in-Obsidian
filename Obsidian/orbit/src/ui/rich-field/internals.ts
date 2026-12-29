@@ -5,10 +5,13 @@ import {
   Keymap,
   MarkdownPreviewRenderer,
   MarkdownRenderer,
+  MarkdownView,
   Notice,
   Platform,
   Scope,
   TFile,
+  editorInfoField,
+  editorLivePreviewField,
   htmlToMarkdown,
   parseLinktext,
   prepareFuzzySearch,
@@ -25,10 +28,13 @@ export {
   Keymap,
   MarkdownPreviewRenderer,
   MarkdownRenderer,
+  MarkdownView,
   Notice,
   Platform,
   Scope,
   TFile,
+  editorInfoField,
+  editorLivePreviewField,
   htmlToMarkdown,
   parseLinktext,
   prepareFuzzySearch,
@@ -103,8 +109,11 @@ interface Embed extends Component {
 export interface SuggestList {
   readonly suggestEl?: HTMLElement;
   readonly suggestions?: {
-    readonly values?: readonly unknown[];
-    readonly selectedItem?: number;
+    values?: unknown[];
+    selectedItem?: number;
+    containerEl?: HTMLElement;
+    setSuggestions?(values: unknown[]): void;
+    setSelectedItem?(index: number, event?: Event | boolean): void;
   };
 }
 

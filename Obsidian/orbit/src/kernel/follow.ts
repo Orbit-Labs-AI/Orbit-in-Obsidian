@@ -113,7 +113,7 @@ export class Follows {
           const of = "event" in follow ? follow.event.of : follow.fact.of;
           return alive.handlers.follows![key]!(freeze({
             ...changed(change), act, n: act.n, by: act.by, device: act.device, at: act.at, record: change.id, operation: act.op,
-            here: this.#origin(act), via: act.via, key: effect, ...(act.undoes ? { undoes: act.undoes } : {}),
+            here: this.#origin(act), private: this.#store.privateEvent(act), via: act.via, key: effect, ...(act.undoes ? { undoes: act.undoes } : {}),
             was: (path: string) => previous(this.#store, change, path), now: () => this.#store.lookUp.get(of, change.id),
             asOf: () => this.#store.archive.asOf(of, change.id, act.act),
           }), speaker);

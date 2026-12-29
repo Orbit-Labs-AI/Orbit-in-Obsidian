@@ -1,13 +1,17 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, each, either, flag, give, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import { createAnchor, evidence, notSelected, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
+import { waiting } from "./inbox.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
 export type SelectionKey = Key<"selection">;
 
 export const longest = 20_000;
+export const mostPassages = 20;
 
 const names = list(
   shape({ from: whole(0, longest), to: whole(0, longest), target: json(2_000) }),
@@ -20,6 +24,10 @@ const wording = text(longest, { zh: "评论的内容，Markdown", en: "The words
 export const said = shape({ text: wording, names });
 export type Said = Of<typeof said>;
 
+const splits = (text: string, at: number) => /[\uD800-\uDBFF]/.test(text[at - 1] ?? "") && /[\uDC00-\uDFFF]/.test(text[at] ?? "");
+export const namesFit = ({ text, names }: Said): boolean => names.every(({ from, to }) =>
+  Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= text.length && !splits(text, from) && !splits(text, to));
+
 export const sourceOf = <K extends string>(kind: K, sending: string): Key<K> =>
   `${kind}:${digest(JSON.stringify([sending, kind]))}` as Key<K>;
 
@@ -29,7 +37,7 @@ export const threadOf = (first: CommentKey): ThreadKey => `thread:${digest(first
 
 export const draftOf = (
   person: string,
-  at: { readonly new: string } | { readonly on: string } | { readonly reply: string } | { readonly edit: string },
+  at: { readonly new: SelectionKey } | { readonly on: string } | { readonly reply: string } | { readonly edit: string },
 ): readonly ["comment", string, string, string] => {
   const [kind, id] = Object.entries(at)[0]!;
   return ["comment", person, kind, id];
@@ -42,7 +50,7 @@ export const threads = collection({
   key: { thread: key("thread") },
   fields: {
     on: text<Key>(400),
-    anchor: maybe(key("anchor")),
+    anchors: each(key("anchor"), mostPassages),
     resolved: maybe(flag()),
     last: maybe(key("comment")),
   },
@@ -62,13 +70,24 @@ export const comments = collection({
   fields: {
     thread: maybe(key("thread")),
     after: maybe(key("comment")),
+    about: maybe(key("anchor")),
     said,
     reactions: byPerson(one(["like", "dislike"])),
   },
 });
 
+export const selections = collection({
+  id: "comment.selections",
+  feature: "comment.drafts",
+  name: { zh: "尚未发出的评论所选的原文", en: "Passages of comments that aren’t sent yet" },
+  key: { selection: key("selection") },
+  place: "device",
+  fields: { file: maybe(key("file")), reads: list(evidence, mostPassages) },
+});
+
 export type Thread = Rec<typeof threads>;
 export type Comment = Rec<typeof comments>;
+export type SelectionRow = Rec<typeof selections>;
 
 const threadKey = key("thread", { zh: "哪段讨论", en: "Which thread" });
 const commentKey = key("comment", { zh: "哪条评论", en: "Which comment" });
@@ -86,12 +105,31 @@ export const commentRefusals = {
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
   taken: { zh: "这个编号下已有另一条评论，这次没有写入；你的文字还在", en: "Another comment stands under this key. Nothing was written, and your words are still here" },
   "no-passage": { zh: "所选的原文已不在这台设备上，请重新选择", en: "The passage that was chosen isn’t on this device any more; choose it again" },
-  stale: { zh: "笔记已变，请重新读取", en: "The note has changed; read it again" },
-  unsure: { zh: "有几处可能是这段原文，请写得更明确", en: "Several places could be this passage; name it more exactly" },
-  gone: { zh: "找不到这段原文", en: "This passage can’t be found" },
-  private: { zh: "私密笔记暂时不能写评论，以免内容离开这台设备", en: "Private notes can’t have comments yet, so that nothing leaves this device" },
+  ...notSelected,
+  "other-note": { zh: "一段讨论里的原文都要在同一篇笔记里", en: "All passages of a thread stand in one note" },
+  "other-passage": { zh: "这段讨论没有指向这处原文", en: "This thread doesn’t point at that passage" },
+  "person-only": { zh: "窗口中的选择只由人来定", en: "Only a person chooses in the window" },
+  "too-many": { zh: "一段讨论最多指向 20 处原文", en: "A thread points at 20 passages at most" },
+  private: { zh: "无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。", en: "Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again." },
+  privatePassage: { zh: "私密笔记暂不支持标注原文。可以改为评论整篇笔记。", en: "Passages are not available on private notes yet. You can comment on the whole note." },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
 } as const satisfies Record<string, Name>;
+
+const chosen = [
+  shape(
+    { passages: list(passage, mostPassages) },
+    { zh: "同一篇笔记里的一处或几处原文，位置和版本来自 docmodel.get", en: "One or several passages of one note, with place and version from docmodel.get" },
+  ),
+  shape({ selection: key("selection") }, { zh: "窗口中选好的原文", en: "What was chosen in the window" }),
+] as const;
+const notChosen = {
+  "no-passage": commentRefusals["no-passage"],
+  stale: commentRefusals.stale,
+  unproven: commentRefusals.unproven,
+  "other-note": commentRefusals["other-note"],
+  "too-many": commentRefusals["too-many"],
+  private: commentRefusals.private,
+} as const;
 
 export const createComment = operation({
   id: "comment.create",
@@ -99,33 +137,19 @@ export const createComment = operation({
   does: "write",
   agent: "may",
   name: { zh: "写评论", en: "Write a comment" },
-  what: { zh: "对一段原文、整篇笔记或一个条目开始一段讨论。", en: "Starts a thread on a passage, a whole note or an item." },
+  what: { zh: "对一处或几处原文、整篇笔记或一个条目开始一段讨论。", en: "Starts a thread on one or several passages of a note, on a whole note or on an item." },
   input: shape({
     on: either(
       shape({ item: text<Key>(400, { zh: "整篇笔记或条目，例如 file:… 或 task:…", en: "The whole note or an item, such as file:… or task:…" }) }),
-      shape(
-        {
-          at: text(400, { zh: "原文的位置", en: "The place of the passage" }),
-          since: text(80, { zh: "读取时的版本", en: "The version that was read" }),
-        },
-        { zh: "原文的位置和读取时的版本，来自 docmodel.get", en: "The place of the passage and the version that was read, from docmodel.get" },
-      ),
-      shape({ selection: key("selection") }, { zh: "窗口中选好的原文", en: "What was chosen in the window" }),
+      ...chosen,
     ),
     ...words,
     comment: itsKey,
   }),
   output: shape({ thread: threadKey, comment: commentKey }),
   writes: [writes(threads, { create: true }), writes(comments, { create: true })],
-  refuses: {
-    empty: commentRefusals.empty,
-    taken: commentRefusals.taken,
-    "no-passage": commentRefusals["no-passage"],
-    stale: commentRefusals.stale,
-    unsure: commentRefusals.unsure,
-    gone: commentRefusals.gone,
-    private: commentRefusals.private,
-  },
+  with: [createAnchor],
+  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, ...notChosen },
   says: ({ text: body }, language) => language === "zh" ? `评论：“${start(body)}”` : `Comment: "${start(body)}"`,
   replaces: [
     "team/orbit-identity/operation/comment.add",
@@ -149,15 +173,59 @@ export const replyTo = operation({
   input: shape({
     thread: threadKey,
     after: maybe(key("comment", { zh: "回复哪一条；不写则接在讨论后面", en: "Which comment it answers; without it, the thread" })),
+    about: maybe(key("anchor", { zh: "说的是讨论中的哪处原文；不写则是整段讨论", en: "Which passage of the thread it speaks of; without it, the thread" })),
     ...words,
     comment: itsKey,
   }),
   output: shape({ comment: commentKey }),
   writes: [writes(comments, { create: true }), writes(threads, { fields: ["last", "resolved"], only: { resolved: [null] } })],
-  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"] },
+  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
   says: ({ text: body }, language) => language === "zh" ? `回复：“${start(body)}”` : `Reply: "${start(body)}"`,
   replaces: ["team/orbit-identity/operation/comment.reply", "personal/orbit-personal/operation/comment.reply"],
   example: { input: { thread: "thread:k7m2q9xd4p", text: "Confirmed against the latest sheet." } },
+});
+
+export const addPassage = operation({
+  id: "comment.add-passage",
+  feature: "comment.write",
+  does: "write",
+  agent: "may",
+  name: { zh: "补充原文", en: "Add a passage" },
+  what: { zh: "让讨论再指向同一篇笔记里的一处或几处原文；已有的原文不变。", en: "Lets a thread point at one or several more passages of the same note; those it has stay as they are." },
+  input: shape({ thread: threadKey, on: either(...chosen) }),
+  output: shape({ anchors: list(key("anchor"), mostPassages) }),
+  writes: [writes(threads, { fields: ["anchors"] })],
+  with: [createAnchor],
+  refuses: notChosen,
+  says: (_, language) => language === "zh" ? "给讨论补充原文" : "Add a passage to the thread",
+  example: { input: { thread: "thread:k7m2q9xd4p", on: { passages: [{ at: "file:k7m2q9xd4p/p/k3f9x2ab", since: "a1b2c3d4e5" }] } } },
+});
+
+export const setSelection = operation({
+  id: "comment.set-selection",
+  feature: "comment.drafts",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "记住所选的原文", en: "Remember the passages that were chosen" },
+  what: { zh: "由 Orbit 自己调用，只留在本机，重启后草稿仍指向当时读到的文字。", en: "Called by Orbit itself; stays on this device, so that a draft still points at the words that were read after a restart." },
+  input: shape({ selection: maybe(key("selection")), file: key("file"), reads: list(evidence, mostPassages) }),
+  output: shape({ selection: key("selection") }),
+  writes: [writes(selections, { create: true, fields: ["file", "reads"] })],
+  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"] },
+});
+
+export const forgetSelection = operation({
+  id: "comment.forget-selection",
+  feature: "comment.drafts",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "放下未使用的选区", en: "Release an unused selection" },
+  what: { zh: "只移除本机上没有草稿的选区。", en: "Remove a selection on this device only if no draft uses it." },
+  input: shape({ selection: key("selection") }),
+  writes: [writes(selections, { delete: true })],
+  refuses: { "person-only": commentRefusals["person-only"] },
 });
 
 export const resolveThread = operation({
@@ -228,17 +296,39 @@ export const commentWindowDialog = dialog({
   input: shape({
     on: maybe(text(400)),
     selected: maybe(flag()),
+    selection: maybe(key("selection")),
     thread: maybe(key("thread")),
     comment: maybe(key("comment")),
+    anchor: maybe(key("anchor")),
   }),
+});
+
+export interface NotePassage {
+  readonly thread: ThreadKey;
+  readonly anchor: AnchorKey;
+  readonly nth: number;
+  readonly of: number;
+  readonly resolved: boolean;
+  readonly shown: Shown;
+}
+export interface CommentPassages {
+  watch(file: FileKey, show: (all: readonly NotePassage[]) => void): () => void;
+}
+export const commentPassages = point<Record<string, never>, CommentPassages>({
+  id: "comment.passages",
+  feature: "comment.marks",
+  name: { zh: "笔记中被评论的原文", en: "Passages of a note that have threads" },
+  eager: true,
 });
 
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
-  collections: [comments, threads],
-  operations: { createComment, openThread, openNew, reopenThread, replyTo, resolveThread },
+  collections: [comments, selections, threads],
+  reads: [passages, registeredFiles],
+  operations: { addPassage, createComment, forgetSelection, openThread, openNew, reopenThread, replyTo, resolveThread, setSelection },
+  points: [commentPassages],
   gives: [
     command(openNew, {
       icon: "message-square-plus",
@@ -253,6 +343,8 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
+    give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
+    give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
   ],
   labels: {

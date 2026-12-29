@@ -50,6 +50,7 @@ export interface FieldData {
   readonly shown?: "always" | "set";
   readonly for?: Workspace;
   readonly empty?: Name;
+  readonly unit?: { readonly one: Name; readonly many: Name };
   readonly fits?: (value: never, workspace: Workspace) => boolean;
   readonly write?: (item: never, change: never) => Act;
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
