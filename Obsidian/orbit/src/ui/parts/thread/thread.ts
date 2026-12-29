@@ -77,6 +77,7 @@ export type ThreadEntry = {
   /** Unknown for some of what an earlier version wrote. */
   readonly at?: string | undefined;
   readonly body: ThreadBody;
+  readonly fold?: ThreadBody | undefined;
   readonly anchor?: { readonly passage: string; readonly onJump?: (() => unknown) | undefined } | undefined;
   readonly steps?: ThreadSteps | undefined;
   readonly streaming?: boolean | undefined;
@@ -90,6 +91,7 @@ export type ThreadPassage = {
   readonly key: string;
   /** The words as they were read when somebody pointed at them. */
   readonly text: string;
+  readonly full?: string | undefined;
   /** What became of them since; nothing where they stand as they were. */
   readonly says?: Words | undefined;
   /** Nobody can say where it stands now. */
@@ -171,6 +173,10 @@ export const Thread = component({
     entryActions: ["条目操作", "Entry actions"],
     summaryDone: ["已收到完整回答。", "Response complete."],
     waiting: ["等待批准", "Waiting approval"],
+    showMore: ["展开更多", "Show more"],
+    showLess: ["收起", "Show less"],
+    expandQuote: ["展开原文", "Expand full text"],
+    collapseQuote: ["收起原文", "Collapse quote"],
   },
   role: "feed",
   keys: [
@@ -259,6 +265,8 @@ export const Thread = component({
   let currentAt: string | undefined = ui.props.peek().at;
   const openSteps = state<Readonly<Record<string, boolean>>>(readFolded(currentPlace));
   const openSummaries = state<Readonly<Record<string, boolean>>>({});
+  const openBodies = state<Readonly<Record<string, boolean>>>({});
+  const openPassages = state<Readonly<Record<string, boolean>>>({});
 
   const toggleStep = (id: string) => {
     const next = { ...openSteps.peek(), [id]: !openSteps.peek()[id] };
@@ -319,6 +327,8 @@ export const Thread = component({
       currentPlace = place;
       openSteps.value = readFolded(place);
       openSummaries.value = {};
+      openBodies.value = {};
+      openPassages.value = {};
       resolvedOpen.value = false;
       announcement.value = "";
       previous = [];
@@ -491,8 +501,19 @@ export const Thread = component({
           createElement("span", ui.at("step-title"), inLanguage(step.title, lang)),
           step.detail && createElement("span", ui.at("step-detail"), step.detail),
           step.duration && createElement("span", ui.at("step-dur"), step.duration))))),
-    createElement("div", ui.at("entry-body"),
-      createElement(Native, { key: entry.body.key, mount: entry.body.draw })),
+    (() => {
+      const foldable = Boolean(entry.fold);
+      const expanded = Boolean(openBodies.value[entry.id]);
+      const activeBody = foldable && !expanded ? entry.fold! : entry.body;
+      return createElement("div", ui.at("entry-body"),
+        createElement(Native, { key: activeBody.key, mount: activeBody.draw }),
+        foldable && createElement("button", {
+          ...ui.at("fold-btn"),
+          type: "button",
+          "aria-expanded": expanded,
+          onClick: () => { openBodies.value = { ...openBodies.peek(), [entry.id]: !expanded }; },
+        }, ui.say(expanded ? "showLess" : "showMore")));
+    })(),
     !author && drawEntryActions(entry.actions),
     entry.block && createElement("div", ui.at("entry-block"), entry.block),
     entry.reactions && entry.reactions.length > 0 && createElement("div", ui.at("reactions"),
@@ -505,8 +526,11 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
-    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text"), text)];
+  const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
+    const expandable = Boolean(full && full !== text);
+    const expanded = Boolean(openPassages.value[key]);
+    const shown = expandable && expanded ? full! : text;
+    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text", { expanded }), shown)];
     return createElement("li", { ...ui.at("passage", { lost }), key },
       createElement("div", ui.at("passage-line"),
         onJump
@@ -514,10 +538,16 @@ export const Thread = component({
           : createElement("div", ui.at("passage-btn", { still: true }), quote),
         !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
         onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
-      note && createElement("div", ui.at("passage-note"),
-        unfold ? createElement("button", { ...ui.at("passage-unfold"), type: "button", "aria-expanded": unfold.open, onClick: () => unfold.onToggle() },
+      (note || expandable) && createElement("div", ui.at("passage-note"),
+        expandable && createElement("button", {
+          ...ui.at("fold-btn"),
+          type: "button",
+          "aria-expanded": expanded,
+          onClick: () => { openPassages.value = { ...openPassages.peek(), [key]: !expanded }; },
+        }, ui.say(expanded ? "collapseQuote" : "expandQuote")),
+        note && (unfold ? createElement("button", { ...ui.at("passage-unfold"), type: "button", "aria-expanded": unfold.open, onClick: () => unfold.onToggle() },
           lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)), createElement(Icon, { name: unfold.open ? "chevron-down" : "chevron-right" }))
-          : lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
+          : lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note))),
         lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })),
       note && unfold?.open && createElement("div", ui.at("passage-more"), unfold.draw()));
   };

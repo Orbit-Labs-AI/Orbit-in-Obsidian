@@ -9,7 +9,7 @@ import {
   type Child, type Life, type Live, type ThreadEntry, type ThreadEntryAction,
 } from "../../../ui/index.ts";
 import { linesOf } from "../rules.ts";
-import { drawnQuote } from "../window/standing.ts";
+import { drawnQuote, foldCommentText } from "../window/standing.ts";
 import { words } from "../window/words.ts";
 import { both, type CommentEnv } from "./ground.ts";
 import type { CommentPart, ThreadGround } from "./part.ts";
@@ -85,6 +85,7 @@ export function createThreadEntries(
       const custom = part.body?.(row);
       if (custom) { body = custom; break; }
     }
+    const folded = body ? null : foldCommentText(row.said.text);
     const reactions = parts.flatMap(part => part.reactions?.(row) ?? []);
     return {
       id: row.comment,
@@ -93,6 +94,10 @@ export function createThreadEntries(
         key: row.$.revision,
         draw: (element, sub) => { fields(sub).show(element, { text: row.said.text, shape: "short", note: env.path }); },
       },
+      ...folded !== null && { fold: {
+        key: row.$.revision + ":fold",
+        draw: (element, sub) => { fields(sub).show(element, { text: folded, shape: "short", note: env.path }); },
+      } },
       author: threadGround.author(row.$.made),
       actions,
       ...(reactions.length > 0 ? { reactions } : {}),
