@@ -110,9 +110,10 @@ export const decisionRefusals = {
   "not-voting": { zh: "现在不能投票", en: "It isn't open for votes" }, "not-a-voter": { zh: "这次投票没有请你参加", en: "You aren't among the voters" },
   "one-answer": { zh: "只能选一个", en: "Only one answer is allowed" }, "no-own-words": { zh: "这次投票不能写别的答案", en: "Answers in one's own words aren't allowed here" },
   "ballots-cast": { zh: "已经有人投票。请说明只是更正，还是换了问题重新投。", en: "People have voted. Say whether this is only a correction, or a new question that everybody answers again." },
-  "too-few": { zh: "投票的人还不够，不能提前结束", en: "Too few have voted to end it early" }, tied: { zh: "平票，由平票拍板人选定", en: "It is a tie; the tie-breaker chooses" },
+  "too-few": { zh: "投票的人还不够，不能现在结束。可以改设截止时间。", en: "Too few have voted to end it now. You can set a deadline instead." }, tied: { zh: "平票，由平票拍板人选定", en: "It is a tie; the tie-breaker chooses" },
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
   "draft-first": { zh: "Agent 只能先存为草稿，开始投票要由人同意", en: "An agent makes a draft; a person agrees before the vote starts" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
+  deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
   "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
@@ -185,7 +186,7 @@ export const updateDecision = operation({
   }),
   output: written,
   writes: [writes(decisions, { fields: ["voters", "tieBreaker", "quorum", "several", "own", "majority", "question", "options", "points", "same", "background", "reason", "closes", "again", "priority", "related", "follows", "replaces"] })],
-  refuses: refuses("untitled", "same-option", "no-option", "decided", "circle", "archived", "competing"),
+  refuses: refuses("untitled", "same-option", "no-option", "decided", "circle", "archived", "competing", "not-voting", "past"),
   says: saysOf({ zh: "修改决策", en: "Change the decision" }),
   replaces: ["team/orbit-decisions/operation/decision.edit", "team/orbit-decisions/operation/decision.link", "personal/orbit-personal/operation/choice.update"],
 });
@@ -279,10 +280,11 @@ export const applyDecision = operation({
 export const reopenDecision = operation({
   id: "decision.reopen", feature: "decision.outcome", does: "write", agent: "never",
   name: { zh: "重新决定", en: "Decide again" },
-  what: { zh: "只有本人能撤回结果。上次的理由可以修改或清空，历史保留。等它的任务重新等待。", en: "Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again." },
-  input: shape({ decision: it, closes: maybe(orNull(until), f.closes.says) }),
+  what: { zh: "只有本人能撤回结果。上次的理由可以修改或清空，历史保留。等它的任务重新等待。投过票的会重新开放投票，没有投过票的回到草稿。", en: "Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again. A vote opens again; what was never voted on goes back to a draft." },
+  input: shape({ decision: it, closes: maybe(orNull(until), { zh: "新的截止时间，null 表示不设。原来的还没到时可以省略", en: "The new deadline, or null for none. It can be left out while the present one lies ahead" }) }),
   output: written,
   writes: [writes(decisions, { fields: ["points", "asked", "closes"], only: { outcome: [null] } })],
+  refuses: refuses("not-voting", "deadline", "past", "two-options", "archived", "competing", "replaced"),
   says: saysOf({ zh: "重新决定", en: "Decide again" }),
 });
 

@@ -6,7 +6,7 @@ import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, t
 import { tasks, updateTask, type Task } from "../../contracts/task.ts";
 import { screens } from "../../ui/index.ts";
 import type { Context, Stay } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
+import { addDays, localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
 import { ownerOf, poll, type Poll } from "./poll.ts";
 import { options } from "./options.ts";
@@ -24,7 +24,7 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
   if (deleted || row.archived) steps.push({ id: "restore", name: restore, after: restored, item, icon: "archive-restore", act: () => act(restoreDecision, which, [revision]) });
   if (deleted) return steps;
   if (!row.archived) {
-    if (decided || current?.state === "tie" || current?.state === "unanswered") steps.push({ id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", after: decisionStates.open, act: () => act(reopenDecision, { decision: key }, [revision]) });
+    if (decided || current?.state === "tie" || current?.state === "unanswered") steps.push({ id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", after: decisionStates.open, act: () => act(reopenDecision, { decision: key, ...current && row.asked && { closes: addDays(localDay(current.now), 3) } }, [revision]) });
     steps.push({ id: "archive", name: { zh: "归档", en: "Archive" }, item, icon: "archive", after: decisionFields.archived, rare: true, act: () => act(archiveDecision, which, [revision]) });
   }
   const frees = row.archived || decided ? [] : waiting(stay, key).filter(one => !one.archived && !closed(one));
@@ -90,7 +90,7 @@ export function page(context: Context): ItemCode {
           tone: "warn", words: { zh: "后来收到的有效选票改变了原来的决定：{words}", en: "A ballot delivered later changed the previous answer: {words}" },
           with: { words: answer(row, row.outcome).join(", ") },
         });
-        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", "closes", "reason"] : [];
+        const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", ...state === "open" ? [] : ["closes"], "reason"] : [];
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot };
         show(now);
       };

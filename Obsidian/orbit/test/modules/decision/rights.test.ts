@@ -182,7 +182,7 @@ test("whoever broke a tie takes his choice back until it is carried out; nobody 
   const { plan } = await a.call(applyDecision, input, { expect: decided.revision, dry: true });
   await a.call(applyDecision, input, { expect: decided.revision, plan: plan!.seal });
   await meet();
-  await assert.rejects(back(b, second), only("decided"));
+  await assert.rejects(back(b, second), only("not-owner"));
   assert.equal((await b.get()).state, "applied");
 });
 
@@ -236,4 +236,61 @@ test("the tie-breaker writes his choice and nothing else into a result", { tags:
       [false, true, field === "again", field === "again"], field);
   }
   assert.deepEqual([after(ann, "outcome", null), after(carol, "outcome", null)], [true, false]);
+});
+
+test("reopening a vote asks until when it runs; with a deadline or without one it can always end", { tags: ["decision.start-end", "decision.more-time"] }, async () => {
+  const { a, b, decision, world, meet, start } = await desk({ quorum: 2, closes: "2026-12-30T00:00:00.000Z" });
+  await start();
+  await world.run(Date.parse("2027-01-08T00:02:00.000Z"));
+  const ended = await a.get();
+  assert.deepEqual([ended.state, ended.poll!.extensions], ["unanswered", 3]);
+  await assert.rejects(a.call(reopenDecision, { decision }), only("deadline"));
+  await assert.rejects(a.call(reopenDecision, { decision, closes: "2027-01-02" }), only("past"));
+  assert.equal((await a.get()).revision, ended.revision);
+
+  await a.call(reopenDecision, { decision, closes: null });
+  await meet();
+  assert.deepEqual([(await a.get()).state, (await a.get()).closes], ["open", null]);
+  await a.cast(0);
+  await assert.rejects(a.end(), only("too-few"));
+  await assert.rejects(b.call(updateDecision, { decision, closes: "2027-02-01" }), only("not-owner"));
+  await assert.rejects(a.call(updateDecision, { decision, closes: "2027-01-02" }), only("past"));
+  await a.call(updateDecision, { decision, closes: "2027-02-01T00:00:00.000Z" });
+  await world.run(Date.parse("2027-02-01T00:01:00.000Z"));
+  assert.equal((await a.get()).state, "counting");
+  await assert.rejects(a.call(updateDecision, { decision, closes: "2027-03-01" }), only("not-voting"));
+  await world.run(Date.parse("2027-02-10T00:02:00.000Z"));
+  assert.equal((await a.get()).state, "unanswered");
+  await a.end(1);
+  assert.equal((await a.get()).state, "decided");
+});
+
+test("a decision made alone goes back to a draft in a team, with the deadline that still lies ahead, and people vote once it is started", { tags: ["decision.start-end", "decision.outcome"] }, async () => {
+  const { world, open, b, meet } = await desk();
+  const device = new Device(world, modules, "ann"), alone = await open("ann", device);
+  const { decisions: [own] } = (await alone.call(createDecision, { question: "Which ink?", options: [{ words: "Black" }], closes: "2027-03-01" })).out;
+  await alone.call(conclude, { decision: own!, wording: (await alone.get(own!)).wording, words: "Green", reason: "It was there" });
+  const { closes } = await alone.get(own!);
+  await device.close();
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Press" } });
+  const ann = await open("ann", device);
+  await ann.call(reopenDecision, { decision: own! });
+  const draft = await ann.get(own!);
+  assert.deepEqual([draft.state, draft.outcome, draft.closes], ["draft", null, closes]);
+  await ann.call(updateDecision, { decision: own!, options: { add: [{ words: "Green" }] } });
+  await ann.call(startVote, { decision: own! });
+  await meet(ann, b);
+  await b.cast(1, await b.get(own!));
+  assert.deepEqual([(await b.get(own!)).state, (await b.get(own!)).closes], ["open", closes]);
+});
+
+test("a deadline that was put off is not taken back over a ballot that came meanwhile", { tags: ["decision.rights", "decision.start-end"], ...guarded }, async () => {
+  const { a, b, decision, world, meet, back } = await voted({ closes: "2026-12-30T00:00:00.000Z" });
+  const { act } = await a.call(updateDecision, { decision, closes: "2027-01-05T00:00:00.000Z" });
+  await meet();
+  await world.run(Date.parse("2026-12-31T00:00:00.000Z"));
+  await b.cast(1);
+  await meet();
+  await assert.rejects(back(a, act), only("past"));
+  assert.equal((await a.get()).state, "open");
 });

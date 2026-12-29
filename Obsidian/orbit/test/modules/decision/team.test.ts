@@ -335,7 +335,12 @@ test("the team dialog names the phase, shows automatic outcomes and reserves man
   await world.run(world.now + 120_000);
   assert.equal(owner().state.words.en, "Decided");
   assert.equal(owner().lines[0]!.with?.["words"], "A");
-  assert.ok(owner().steps.some(s => s.id === "reopen"));
+  const { by, input, expect } = owner().steps.find(step => step.id === "reopen")!.act({ words: "", along: [] });
+  await a.call(by, input, { expect });
+  await world.run();
+  assert.equal(owner().state.words.en, "Voting");
+  assert.equal(owner().values["closes"], "2027-01-02");
+  assert.ok(!owner().mayNot.includes("closes"));
 });
 
 test("quorum extends three times with a counting interval, then the owner is asked", { tags: ["decision.more-time","decision.counted"] }, async () => {

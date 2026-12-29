@@ -158,9 +158,11 @@ function ruleChanges(row: Decision, { voters, ...config }: Change["rules"] = {})
   return { ...config, ...voters && { voters: { remove: row.voters, add: voters } } };
 }
 
+const ahead = ({ closes }: Decision, now: string) => !!closes && Date.parse(closes) > Date.parse(now);
+
 function ready(row: Decision, now: string) {
   if (row.options.length < 2) refuse("two-options");
-  if (row.closes && Date.parse(row.closes) <= Date.parse(now)) refuse("past");
+  if (row.closes && !ahead(row, now)) refuse("past");
   checkRules(row, true);
 }
 
@@ -259,7 +261,8 @@ export function writes(device: string, team: boolean): Writes {
     updateDecision(tx, { decision: key, set, closes, options, points, rules }) {
       const row = owned(tx, editable(tx, key, team));
       for (const earlier of set?.replaces?.add ?? []) read(tx, earlier);
-      if (team && (set?.question !== undefined || set?.reason !== undefined || options || rules || closes !== undefined) && undecided(tx, row).asked) refuse("not-voting");
+      const fixed = set?.question !== undefined || set?.reason !== undefined || options || rules;
+      if (team && (fixed || closes !== undefined) && undecided(tx, row).asked && (fixed || poll(row, tx, Date.parse(tx.now)).state !== "open")) refuse("not-voting");
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
       const patch = { ...set, ...ruleChanges(row, rules), ...options && { options: change.options }, ...(options || points) && { points: change.points }, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
@@ -267,6 +270,7 @@ export function writes(device: string, team: boolean): Writes {
       authorize(tx, next, team, { before: row, patch });
       checkRules(next, team);
       check(next, change);
+      if (row.asked && closes && !ahead(next, tx.now)) refuse("past");
       if (set?.replaces?.add) {
         const seen = new Set(next.replaces);
         for (const id of seen) {
@@ -344,11 +348,14 @@ export function writes(device: string, team: boolean): Writes {
     reopenDecision(tx, { decision, closes }) {
       const row = owned(tx, editable(tx, decision, team));
       if (team) {
-        const current = poll(active(tx, decision), tx, Date.parse(tx.now));
-        if (!["tie", "unanswered", "decided", "applied"].includes(current.state)) refuse("not-voting");
+        const { state } = poll(active(tx, decision), tx, Date.parse(tx.now));
+        if (!["tie", "unanswered", "decided", "applied"].includes(state)) refuse("not-voting");
+        if (row.asked && closes === undefined && !ahead(row, tx.now)) refuse("deadline");
       }
-      tx.change(decisions, decision, { outcome: null, ...team && { asked: tx.now, closes: until(closes) } });
-      if (team) ready(tx.need(decisions, decision), tx.now);
+      tx.change(decisions, decision, { outcome: null, ...row.asked && { asked: tx.now }, ...closes !== undefined && { closes: until(closes) } });
+      const next = tx.need(decisions, decision);
+      if (row.asked) ready(next, tx.now);
+      else if (closes && !ahead(next, tx.now)) refuse("past");
       return said(decision);
     },
     archiveDecision(tx, input) {
