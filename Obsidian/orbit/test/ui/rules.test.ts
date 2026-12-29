@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { globSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import * as ts from "typescript/ast";
@@ -185,4 +185,9 @@ test("every component is in the stock, speaks both languages, and shows each of 
     const all = [declaration.name, declaration.purpose, ...Object.values(declaration.words), ...Object.values(declaration.states), ...declaration.keys.map(key => key.does), ...examples.map(example => example.name)];
     for (const [zh, en] of all) assert.ok(/\p{Script=Han}/u.test(zh) && en.trim() && !/\p{Script=Han}/u.test(en), `${declaration.id}: ${zh} | ${en}`);
   }
+});
+
+test("each file of proofs has its test file beside it, so that no run leaves one out; only what needs the real Obsidian is run by obsidian.mjs", () => {
+  const alone = list("test/ui/proofs/*.ts").filter(file => !file.endsWith(".test.ts") && !existsSync(join(orbit, file.replace(/ts$/, "test.ts"))));
+  assert.deepEqual(alone, ["test/ui/proofs/inside.ts"]);
 });

@@ -22,11 +22,22 @@ const begin = `import * as fs from "node:fs";
   fs.writeFileSync(root + "/owned", part, { flag: "wx" });
   console.log("running", part);`;
 
-function run(t: TestContext, files: Record<string, string>, before = "", buildSource = build) {
+test("Android runs the phone walk once in its own host, without starting the desktop or tablet checks", t => {
+  const { report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": "throw Error('desktop')",
+    "test/e2e/touch.app.check.ts": `const appParts = ["phone", "tablet", "split"] as const;
+      ${begin}
+      if (part !== "phone" || process.env.ORBIT_APP_HOST !== "android") throw Error("wrong host");`,
+  }, "", build, "android");
+  assert.equal(exit, 0, output);
+  assert.deepEqual(report.checks.map((c: { part: string; state: string }) => [c.part, c.state]), [["phone", "passed"]]);
+});
+
+function run(t: TestContext, files: Record<string, string>, before = "", buildSource = build, on?: string) {
   const root = fixture(t, { "scripts/build.ts": buildSource, "package.json": '{"type":"module"}', ...files });
   const command = `import { runApps } from ${JSON.stringify(runner)};
     ${before}
-    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2 });`;
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2, on: ${JSON.stringify(on)} });`;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", command], {
     cwd: root, env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" }, encoding: "utf8", timeout: 15_000,
   });

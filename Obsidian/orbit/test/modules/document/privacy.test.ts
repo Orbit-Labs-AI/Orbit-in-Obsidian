@@ -8,6 +8,14 @@ import { Device, World } from "../../kit/world/world.ts";
 import { documentEntry, expectState, VaultDevice, VaultFiles } from "./harness.ts";
 import preview from "./preview-a9fef3178.json" with { type: "json" };
 
+test("privacy checks never clean away ambiguous separators before deciding", { tags: ["document.move-tracking"] }, () => {
+  const solo = { kind: "solo" } as const;
+  strictEqual(pagePrivacy(solo, "Notes//Page.MD"), "unknown");
+  strictEqual(pagePrivacy(solo, "Notes/\\Page.MD"), "unknown");
+  strictEqual(pagePrivacy(solo, "Notes\\Private\\Page.MD"), "private");
+  strictEqual(pagePrivacy(solo, "Notes\\Page.MD"), "shared");
+});
+
 const add = operation({
   id: "comment.add", feature: "comment.write", does: "write", agent: "may",
   name: { en: "Comment", zh: "评论" }, what: { en: "Attach a comment to a file.", zh: "为文件添加评论。" },

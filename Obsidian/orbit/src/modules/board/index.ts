@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts"
 import { boardLink, boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
 import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
@@ -19,13 +20,7 @@ export default implement(boardModule, context => {
   const cache = new BoardCache(context, ties, context.me)
   context.defer(() => cache.dispose())
   let identityNow: IdentityReads | undefined
-  const stopIdentity = context.items(identityReads, items => {
-    const item = items[0]
-    if (!item) { identityNow = undefined; return }
-    if (item.code) { identityNow = item.code; return }
-    void item.load().then(code => { if (!context.signal.aborted) identityNow = code }, () => {})
-  })
-  context.defer(stopIdentity)
+  watchPoint(context, identityReads, code => { identityNow = code })
   const info = () => ({ workspace: context.workspace.kind, me: context.me, device: context.device, identity: identityNow, say: (name: { readonly zh: string; readonly en: string }) => context.say(name) })
   /** Where the deleted tasks stood, once: only the module of the tasks reads them. What the caller may not see is left out by `Tasks`. */
   const deleted = async () => {

@@ -28,6 +28,11 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/app.ts": readFileSync(new URL("../e2e/app.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/hand.ts": readFileSync(new URL("../e2e/hand.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
+    "Obsidian/orbit-collab-core/plugins.mjs": readFileSync(new URL("../../../orbit-collab-core/plugins.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
   });
@@ -56,6 +61,7 @@ test("the npm commands fail on broken inputs and only a successful default build
   npm("build", /manifest\.json: .*exceed/);
   assert.ok(!existsSync(join(dir, "dist")));
   npm("check:docs", /broken docs/);
+  npm("measure", /No idle receipts/, "--mode", "combine");
 
   writeFileSync(join(dir, "src/orphan.ts"), "export const orphan = 1");
   const unread = npm("test:changed", null, "--base", "HEAD");

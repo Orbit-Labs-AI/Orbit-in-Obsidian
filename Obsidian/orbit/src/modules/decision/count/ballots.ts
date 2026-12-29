@@ -1,4 +1,4 @@
-import { compareMoments, parseMoment } from "./time.ts";
+import { compareMoments, parseMoment, sameStringList } from "./time.ts";
 import {
   isHumanActor,
   type BallotEvent,
@@ -64,20 +64,12 @@ export function prepareBallots(decisionId: string, ballots: readonly BallotEvent
   return { buckets };
 }
 
-function sameChoices(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
 function samePreparedAnswer(a: PreparedBallotEvent, b: PreparedBallotEvent): boolean {
   return (
     a.withdrawn === b.withdrawn &&
     a.otherText === b.otherText &&
     (a.event.wordingId ?? "") === (b.event.wordingId ?? "") &&
-    sameChoices(a.event.choices, b.event.choices)
+    sameStringList(a.event.choices, b.event.choices)
   );
 }
 
@@ -206,7 +198,7 @@ export interface TallyParams {
   readonly openForVoting: boolean;
 }
 
-function hasOptionId(options: readonly { readonly id: string }[], id: string): boolean {
+export function hasOptionId(options: readonly { readonly id: string }[], id: string): boolean {
   for (let i = 0; i < options.length; i++) {
     if (options[i]!.id === id) return true;
   }
@@ -221,17 +213,49 @@ function initCountKey(counts: Record<string, number>, id: string): void {
   }
 }
 
+function voidReasonOf(
+  voter: string,
+  event: BallotEvent,
+  wording: ResolvedWording,
+  eligibleSet: ReadonlySet<string> | null,
+  allowedOptions: ReadonlySet<string> | null,
+): VoidReason | null {
+  if (eligibleSet && !eligibleSet.has(voter)) return "eligibility";
+  const wState = wording.state;
+  if (wState.policy === "strict" && (!event.wordingId || !wording.acceptedSet.has(event.wordingId))) {
+    return "wording-changed";
+  }
+  const { choices } = event;
+  for (let i = 0; i < choices.length; i++) {
+    const c = choices[i]!;
+    if (c !== "other" && (allowedOptions ? !allowedOptions.has(c) : !hasOptionId(wState.options, c))) return "option-removed";
+  }
+  if (choices.includes("other") && !wState.allowOther) return "other-disabled";
+  if (wState.mode !== "multiple" && choices.length > 1) return "mode";
+  return null;
+}
+
+function toVoidBallot(voter: string, item: PreparedBallotEvent, reason: VoidReason, late?: LateBallotChange): VoidBallot {
+  return {
+    voter,
+    choices: item.event.choices,
+    otherText: item.otherText,
+    at: item.event.at,
+    ...(item.event.wordingId !== undefined ? { wordingId: item.event.wordingId } : {}),
+    reason,
+    ...(late ? { late } : {}),
+  };
+}
+
 export function countVotersAt(
   prepared: PreparedBallots,
   wording: ResolvedWording,
   eligible: readonly string[],
   cutoffMs: number | null,
 ): number {
-  const wState = wording.state;
   const eligibleSet = eligible.length > 0 ? new Set(eligible) : null;
-  const options = wState.options;
-  const useSet = options.length > 8;
-  const allowedSet = useSet ? new Set(options.map(o => o.id)) : null;
+  const options = wording.state.options;
+  const allowedSet = options.length > 8 ? new Set(options.map(o => o.id)) : null;
   let voters = 0;
 
   for (let i = 0; i < prepared.buckets.length; i++) {
@@ -240,24 +264,7 @@ export function countVotersAt(
     if (eligibleSet && !eligibleSet.has(bucket.voter)) continue;
     const { timely } = reduceAsOf(bucket.human, cutoffMs);
     if (timely.status !== "single" || !timely.entry || !isCastableShape(timely.entry)) continue;
-    const ev = timely.entry.event;
-    if (wState.policy === "strict" && (!ev.wordingId || !wording.acceptedSet.has(ev.wordingId))) continue;
-    const choices = ev.choices;
-    if (wState.mode !== "multiple" && choices.length > 1) continue;
-    let ok = true;
-    for (let c = 0; c < choices.length; c++) {
-      const ch = choices[c]!;
-      if (ch === "other") {
-        if (!wState.allowOther) {
-          ok = false;
-          break;
-        }
-      } else if (allowedSet ? !allowedSet.has(ch) : !hasOptionId(options, ch)) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) voters++;
+    if (voidReasonOf(bucket.voter, timely.entry.event, wording, eligibleSet, allowedSet) === null) voters++;
   }
   return voters;
 }
@@ -306,30 +313,12 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
   let voters = 0;
   let excluded = 0;
 
-  const checkOptionsRefusal = (choices: readonly string[]): VoidReason | null => {
-    for (let i = 0; i < choices.length; i++) {
-      const c = choices[i]!;
-      if (c !== "other" && (allowedOptions ? !allowedOptions.has(c) : !hasOptionId(options, c))) return "option-removed";
-    }
-    if (choices.includes("other") && !wState.allowOther) return "other-disabled";
-    if (wState.mode !== "multiple" && choices.length > 1) return "mode";
-    return null;
-  };
-
   for (let i = 0; i < prepared.buckets.length; i++) {
     const bucket = prepared.buckets[i]!;
     if (bucket.human.length === 0) {
       if (bucket.agent && bucket.agent.length > 0) {
-        const lastAgent = latestEntry(bucket.agent);
         excluded++;
-        voidOut.push({
-          voter: bucket.voter,
-          choices: lastAgent.event.choices,
-          otherText: lastAgent.otherText,
-          at: lastAgent.event.at,
-          ...(lastAgent.event.wordingId !== undefined ? { wordingId: lastAgent.event.wordingId } : {}),
-          reason: "agent",
-        });
+        voidOut.push(toVoidBallot(bucket.voter, latestEntry(bucket.agent), "agent"));
       }
       continue;
     }
@@ -358,32 +347,11 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
         };
       }
 
-      let reason: VoidReason | null = null;
-      if (eligibleSet && !eligibleSet.has(bucket.voter)) {
-        reason = "eligibility";
-      } else if (
-        wState.policy === "strict" &&
-        (!timelyCast.event.wordingId || !wording.acceptedSet.has(timelyCast.event.wordingId))
-      ) {
-        reason = "wording-changed";
-      } else {
-        reason = checkOptionsRefusal(timelyCast.event.choices);
-      }
-
+      const reason = voidReasonOf(bucket.voter, timelyCast.event, wording, eligibleSet, allowedOptions);
       if (reason) {
         excluded++;
-        voidOut.push({
-          voter: bucket.voter,
-          choices: timelyCast.event.choices,
-          otherText: timelyCast.otherText,
-          at: timelyCast.event.at,
-          ...(timelyCast.event.wordingId !== undefined ? { wordingId: timelyCast.event.wordingId } : {}),
-          reason,
-          ...(late ? { late } : {}),
-        });
-        if (reason === "wording-changed" && openForVoting) {
-          needsRevote.push(bucket.voter);
-        }
+        voidOut.push(toVoidBallot(bucket.voter, timelyCast, reason, late));
+        if (reason === "wording-changed" && openForVoting) needsRevote.push(bucket.voter);
         continue;
       }
 
@@ -415,14 +383,7 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
     if (latestCast) {
       const reason: VoidReason = eligibleSet && !eligibleSet.has(bucket.voter) ? "eligibility" : "deadline";
       excluded++;
-      voidOut.push({
-        voter: bucket.voter,
-        choices: latestCast.event.choices,
-        otherText: latestCast.otherText,
-        at: latestCast.event.at,
-        ...(latestCast.event.wordingId !== undefined ? { wordingId: latestCast.event.wordingId } : {}),
-        reason,
-      });
+      voidOut.push(toVoidBallot(bucket.voter, latestCast, reason));
       continue;
     }
 
@@ -438,30 +399,14 @@ export function computeTally(prepared: PreparedBallots, params: TallyParams): Ta
             ? "wording-changed"
             : "conflict";
       excluded++;
-      voidOut.push({
-        voter: bucket.voter,
-        choices: timely.entry.event.choices,
-        otherText: timely.entry.otherText,
-        at: timely.entry.event.at,
-        ...(timely.entry.event.wordingId !== undefined ? { wordingId: timely.entry.event.wordingId } : {}),
-        reason,
-      });
-      if (reason === "wording-changed" && openForVoting) {
-        needsRevote.push(bucket.voter);
-      }
+      voidOut.push(toVoidBallot(bucket.voter, timely.entry, reason));
+      if (reason === "wording-changed" && openForVoting) needsRevote.push(bucket.voter);
       continue;
     }
 
     if (latest.status === "conflict" && latest.entry) {
       excluded++;
-      voidOut.push({
-        voter: bucket.voter,
-        choices: latest.entry.event.choices,
-        otherText: latest.entry.otherText,
-        at: latest.entry.event.at,
-        ...(latest.entry.event.wordingId !== undefined ? { wordingId: latest.entry.event.wordingId } : {}),
-        reason: "conflict",
-      });
+      voidOut.push(toVoidBallot(bucket.voter, latest.entry, "conflict"));
       continue;
     }
 
