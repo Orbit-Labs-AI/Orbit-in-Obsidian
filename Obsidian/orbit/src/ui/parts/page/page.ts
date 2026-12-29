@@ -77,6 +77,7 @@ export const Page = component({
     at.toggleAttribute("data-finding", typing && folded());
     delete at.dataset.typing;
     if (within && !here.getClientRects().length) search.querySelector("input")!.focus();
+    if (!ui.props.peek().heading && cut()) title.current!.tabIndex = 0; else title.current!.removeAttribute("tabindex");
     const gathers = part("gathers");
     if (!gathers) return;
     delete at.dataset.gathered;
