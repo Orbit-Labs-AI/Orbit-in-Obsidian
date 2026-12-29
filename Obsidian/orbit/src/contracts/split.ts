@@ -879,6 +879,7 @@ export interface ListHears {
 }
 export interface ListHost {
   watchReveal(route: (path: string) => Promise<boolean>): () => void;
+  watchMount?(ready: () => void): () => void;
   select(pane: PaneId, paths: readonly string[]): void;
   unfold(pane: PaneId, folder: string, open: boolean): void;
 }

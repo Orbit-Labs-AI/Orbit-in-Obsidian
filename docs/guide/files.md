@@ -7,6 +7,12 @@ English | [简体中文](files.zh-CN.md)
 
 Archive a note if you have finished with it but still want to read it. Delete it only if you no longer need the file.
 
+## Find a file in split view
+
+Revealing a file in the file explorer opens the pane that contains it. Orbit expands a folded pane and switches its folder when needed. In the unified tree, Obsidian handles the reveal. If you use Iconic, its file and folder icons appear in each pane.
+
+In a team, opening the file list expands your assigned member folder and folds the others. You can turn this off in the file settings. When no folder is selected or pinned in a pane, Orbit tries your member folder for a new note if it belongs in that pane and you can write there.
+
 ## Archive or delete
 
 Open the menu of the note or folder and choose **Archive**. The preview shows where the files will go. By default, a reading log from the Books folder goes into a Books folder inside `Archive`. To use a different archive, change **Archive folder**.
