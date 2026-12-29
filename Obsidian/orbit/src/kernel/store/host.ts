@@ -95,31 +95,35 @@ export interface Host {
   };
 }
 
-const beforePublish = new WeakSet<object>();
+class WholeWrites {
+  readonly #beforePublish = new WeakSet<object>();
+  #nextPart = 0;
 
-export function markUnpublished<T>(error: T): T {
-  if (error && typeof error === "object") beforePublish.add(error);
-  return error;
+  readonly markUnpublished = <T>(error: T): T => {
+    if (error && typeof error === "object") this.#beforePublish.add(error);
+    return error;
+  };
+
+  readonly wasUnpublished = (error: unknown): boolean => {
+    const seen = new Set<object>();
+    for (let current = error; current && typeof current === "object" && !seen.has(current); current = (current as { cause?: unknown }).cause) {
+      if (this.#beforePublish.has(current)) return true;
+      seen.add(current);
+    }
+    return false;
+  };
+
+  readonly writeWhole = async (disk: Disk, path: string, text: string): Promise<void> => {
+    if (disk.writeWhole) return disk.writeWhole(path, text);
+    const cut = path.lastIndexOf("/") + 1, folder = path.slice(0, Math.max(0, cut - 1)), part = `${path.slice(0, cut)}.${path.slice(cut)}.${++this.#nextPart}.part`;
+    try {
+      await disk.write(part, text);
+      await disk.flush(part);
+    } catch (error) { throw this.markUnpublished(error); }
+    await disk.rename(part, path);
+    try { await disk.flush(folder); }
+    catch { await disk.flush(folder); }
+  };
 }
 
-export function wasUnpublished(error: unknown): boolean {
-  for (let current = error; current && typeof current === "object"; current = (current as { cause?: unknown }).cause) {
-    if (beforePublish.has(current)) return true;
-  }
-  return false;
-}
-
-let nextPart = 0;
-
-export async function writeWhole(disk: Disk, path: string, text: string): Promise<void> {
-  if (disk.writeWhole) return disk.writeWhole(path, text);
-  const cut = path.lastIndexOf("/") + 1, folder = path.slice(0, Math.max(0, cut - 1)), part = `${path.slice(0, cut)}.${path.slice(cut)}.${++nextPart}.part`;
-  try {
-    await disk.write(part, text);
-    await disk.flush(part);
-  } catch (error) {
-    throw markUnpublished(error);
-  }
-  await disk.rename(part, path);
-  try { await disk.flush(folder); } catch { await disk.flush(folder); }
-}
+export const { markUnpublished, wasUnpublished, writeWhole } = new WholeWrites();

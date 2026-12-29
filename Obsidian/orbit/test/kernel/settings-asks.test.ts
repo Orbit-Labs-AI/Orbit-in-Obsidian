@@ -41,6 +41,8 @@ const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; re
   "git.runner": { category: "sends-data", reason: "Selects which Git runner pushes and pulls vault changes." },
   "git.ask-github-first": { category: "sends-data", reason: "Sends pre-pull network requests to GitHub." },
   "card.fetch-online": { category: "sends-data", reason: "Fetches link card metadata from external websites." },
+  "cite.ask-registers": { category: "sends-data", reason: "Sends the requested reference identifier or title to a register." },
+  "cite.zotero": { category: "sends-data", reason: "Sends the requested search to a local Zotero library." },
   "card.show-in-archive": { category: "sends-data", reason: "Fetches and shows online link cards in archived notes." },
   "forge.api-address": { category: "sends-data", reason: "Directs GitHub API requests and tokens to a configured server." },
   "metrics.by-member": { category: "sends-data", reason: "Exposes per-member statistics and comparisons to the team." },

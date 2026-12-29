@@ -312,7 +312,7 @@ test("kills at every rewrite step preserve siblings, prevent false copied lock, 
   }
 });
 
-test("local-only team private logs rewrite on host.local and keeps=app waits for next-start verification", { tags: ["store.erase-private"] }, async () => {
+test("a verified local-only rewrite removes old plaintext before returning even on app storage", { tags: ["store.erase-private"] }, async () => {
   const local = new Disk();
   Object.defineProperty(local, "keeps", { value: "app" });
   const disk = new Disk();
@@ -341,7 +341,9 @@ test("local-only team private logs rewrite on host.local and keeps=app waits for
     revisions: new Map([[tasks.id + "/" + targetKey, table.revision(targetKey)]]),
   });
   assert.equal(done.rewrittenFiles, 1);
-  assert.equal(done.pendingRemovals, 1, "keeps=app without carrier holds old file until next start");
+  assert.equal(done.pendingRemovals, 0);
+  assert.ok(!rawHas(local, secret), "unredacted local bytes must not wait for sync");
+  assert.equal(orbit.store.lookUp.get(tasks, siblingKey)?.title, siblingText);
   await orbit.close();
 
   const local2 = local.fork();
@@ -350,7 +352,7 @@ test("local-only team private logs rewrite on host.local and keeps=app waits for
   try {
     await orbit2.caughtUp();
     await orbit2.store.load(tasks);
-    assert.ok(!rawHas(local2, secret), "next start removes old local file after verification");
+    assert.ok(!rawHas(local2, secret), "old local bytes stay gone after restart");
     assert.equal(orbit2.store.lookUp.get(tasks, targetKey), undefined);
     assert.equal(orbit2.store.lookUp.get(tasks, siblingKey)?.title, siblingText);
   } finally {

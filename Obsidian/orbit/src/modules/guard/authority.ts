@@ -260,7 +260,7 @@ export function applyHandover(
   }
   if (sorted.length > MAX_MAINTAINERS) {
     throw new Refusal("invalid", {
-      zh: "团队维护者人数超过上限。",
+      zh: "团队维护者人数超过限额。",
       en: "Too many team maintainers.",
     });
   }

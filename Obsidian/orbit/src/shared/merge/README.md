@@ -22,7 +22,7 @@ The carrier must save each choice as a record, even when someone confirms the ve
 
 Review moved sections by hand: a line can stay under an old heading, appear twice or return after deletion from a moved list. Adding a column and a row together can leave a short row. Choosing a whole paragraph can undo a separate sentence edit in it.
 
-Step 2 will address these three known cases:
+After merging, also check footnotes, split paragraphs and numbered lists:
 
 - If both people add the same footnote number with different definitions, both definitions can survive without a question. A reference may then point to the wrong source.
 - If one person splits a paragraph and the other deletes a sentence in it, the deleted sentence can reappear.
@@ -34,15 +34,15 @@ To add a kind, extend [`Kind`](types.ts), dispatch it in [index.ts](index.ts), d
 
 Sync merges older task notes as text. On `Orbit/Tasks.md` it [checks the generated section](../../modules/sync/conflict/tasks.ts) in all three versions before reusing it. It merges the surrounding words normally. Choosing text never changes task records. The [review banner](old/review.ts) needs a matching request, reviewers, wording and fold.
 
-The [compatibility tests](../../../test/shared/merge/legacy-cases.ts) use the dev.23 inputs with the publishing function and real choices. The following expectations differ or are no longer required. Stronger checks that still pass remain in place.
+The [compatibility tests](../../../test/shared/merge/legacy-cases.ts) apply the current merge and choice rules to inputs from earlier builds. These cases can produce different results:
 
 | Cases | Rule |
 | --- | --- |
 | Concurrent additions, formatting and task cards | Both devices use the same order and visible version, not the local one. |
-| text-merge 3 and replay tests | A retry can ask again. Check that additions survive. |
-| text-merge 4, 5, 6, 11, 17, 18, 28, 30 | Similar rows or a shared replacement need not cause a question when both edits fit. |
-| text-merge 23, 27 | The question may include a gap. Deleted parents need not return. |
-| text-merge 31–33, 37, 43–45; text-kept 1, 2, 4–8, 12–17, 20 | A fragment, rewording or repeated copy may be in a choice rather than restored to the draft. Following moves is separate work. |
-| text-numbers 4, 9, 11 | A choice uses its author's number. An unclosed fence may require a question. |
+| Retrying a merge | Orbit may ask again. Check that additions survive. |
+| Similar rows or a shared replacement | If both edits fit, Orbit can keep them without asking. |
+| Gaps and deleted parents | A choice can include a gap. A deleted parent need not return. |
+| Fragments, reworded passages and repeated text | The text can remain available as a choice without reappearing in the draft. Check moved passages separately. |
+| Numbered lists and unclosed code fences | A choice keeps the number its author wrote. An unclosed fence may require a choice. |
 
 File deletion, binary copies, copy names, cross-device task scenarios and review admission belong to the carrier. A quoted fence with a lazy continuation follows the shared parser, covered by [choices.test.ts](../../../test/shared/merge/choices.test.ts).

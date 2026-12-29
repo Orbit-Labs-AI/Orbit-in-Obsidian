@@ -29,6 +29,7 @@ export function createEraseScheduler(
   context: Context,
   kernel: KernelErase,
   runErase: (input: ScheduledEraseInput, caller: Speaker, signal: AbortSignal) => Promise<unknown>,
+  verifyDependents: (targets: readonly ReviewedTarget[]) => Promise<unknown>,
 ) {
   const createdThisSession = new Set<PendingEraseKey>();
   const alarmKey = (ticket: PendingEraseKey) => "erase:" + ticket;
@@ -128,6 +129,7 @@ export function createEraseScheduler(
       if (input.deleteActs.length && await kernel.wasUndone(input.deleteActs)) {
         throw new Refusal("stale", eraseRefusals.stale);
       }
+      await verifyDependents(input.targets);
       return { eraseAt: new Date(context.now() + input.delayMs).toISOString() };
     },
     do(tx, input, { eraseAt }) {

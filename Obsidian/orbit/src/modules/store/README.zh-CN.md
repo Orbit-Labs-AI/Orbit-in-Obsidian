@@ -11,9 +11,9 @@
 - `store.layout`（`store.layout-status`、`store.collection-readiness`）：报告当前 `Orbit/` 统一存储布局、工作区模式、检测到的旧版目录以及各记录集就绪状态。
 - `store.ensure-readme`（`store.readme`）：生成双语说明笔记 `Orbit/README.md`，且不会覆盖已有文件。
 - `store.erase-preview`（`store.erase-dialog`）：列出待核对的私密或共享目标、来自 `store.erase-dependents` 的关联记录、独占附件、本机副本数量及适用于当前环境的外部限制。
-- `store.erase`（`store.erase-private`）：仅允许本人在窗口中直接点击触发；提交私密抹除操作、清理本机映像与请求回执、按组改写本机日志文件并原样保留未改动组的 Ed25519 签名、移除不再被引用的私密附件，并运行 `store.erase-copies` 清理器。
+- `store.erase`（`store.erase-private`）：仅允许本人在窗口中直接点击触发；提交私密抹除操作、清理本机映像与请求回执、按组改写本机日志文件并原样保留未改动组的 Ed25519 签名、移除不再被引用的私密附件，并运行 `store.erase-copies` 清理器。只保存在本机的日志在验证替换文件后立即移除原件。每台设备启动或唤醒时都会重试未完成的本机清理，包括关闭期间收到的抹除操作。
 - `store.erase`（`store.erase-shared`）：只有作者或身份已核实的维护者可以彻底抹除共享任务、评论或讨论。每台设备验证抹除操作的签名，只改写自己写入的文件。Git 必须先送达带签名的抹除操作和替换文件，才能移除原文件。已有的 Git 历史保持不变。
-- `store.schedule-erase` 与 `store.cancel-erase`（`store.erase-private`）：通过调度器与唤醒事件管理本机 `store.pending-erases` 排期；撤销软删除或后续修改目标记录会自动取消对应排期。
+- `store.schedule-erase` 与 `store.cancel-erase`（`store.erase-private`）：通过调度器与唤醒事件管理本机 `store.pending-erases` 排期；撤销软删除、修改目标记录或新增未经核对的关联记录都会取消对应排期。发现新的关联记录时，无论立即抹除还是定时抹除，都须重新预览。
 - `store.erase-status`（`store.erase-status`）：报告已抹除记录数、等待同步确认后移除的本机旧日志文件、尚未改写文件的离线设备、检测到的还原旧备份以及待执行的排期抹除。
 
 ## 界面

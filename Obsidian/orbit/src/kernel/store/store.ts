@@ -22,6 +22,7 @@ interface Image { readonly print: string; readonly file: string; readonly since:
 type File = [name: string, holds: string | null, length: number, joined?: number];
 export interface Head {
   erased?: [string, ActId][];
+  copyWork?: { readonly device: string; readonly pending: ActId[] };
   pendingEraseFiles?: string[];
   v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
   personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
@@ -189,6 +190,7 @@ export class Store {
   onRewrite?: () => void;
   readonly #provenErase = new Set<ActId>();
   readonly #erasedAt = new Map<ActId, string>();
+  readonly #copyWork = new Map<ActId, Target[]>();
   readonly #deferred = new Map<ActId, [Act, boolean]>();
   readonly #sharedFiles = new Set<string>();
   readonly #neededForErase = new Set<string>();
@@ -246,6 +248,16 @@ export class Store {
 
   isErased(collection: string, id: string): boolean { return this.#order.erased.has(collection + "/" + id); }
   erasedTargets(): ReadonlySet<string> { return new Set(this.#order.erased.keys()); }
+  pendingCopyScrubs(): ReadonlyMap<ActId, readonly Target[]> { return new Map(this.#copyWork); }
+  async copiesScrubbed(act: ActId): Promise<void> {
+    if (this.#copyWork.delete(act)) await this.saveNow();
+  }
+
+  #queueCopies(id: ActId, target: Target): void {
+    let targets = this.#copyWork.get(id);
+    if (!targets) this.#copyWork.set(id, targets = []);
+    targets.push(target);
+  }
   validRedaction(original: Act, candidate: Act, rule: Rule): boolean {
     return validRedaction(original, candidate, rule, this.#order.name);
   }
@@ -472,6 +484,7 @@ export class Store {
       const key = targetKey(target);
       if (this.#order.erased.has(key)) continue;
       this.#order.erased.set(key, act.act);
+      this.#queueCopies(act.act, target);
       const table = this.#tables.get(target.in);
       table?.erase(target.id);
       this.#touch(target.in, target.id, act);
@@ -664,7 +677,14 @@ export class Store {
       this.#indexed = this.#privateIds.size;
     }
     order.seen = Seen.from(head.seen);
-    for (const [target, id] of head.erased ?? []) order.erased.set(target, id);
+    const pending = head.copyWork?.device === this.device && Array.isArray(head.copyWork.pending) ? new Set(head.copyWork.pending) : undefined;
+    for (const [target, id] of head.erased ?? []) {
+      order.erased.set(target, id);
+      if (!pending || pending.has(id)) {
+        const slash = target.indexOf("/");
+        this.#queueCopies(id, { in: target.slice(0, slash), id: target.slice(slash + 1) });
+      }
+    }
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
     for (const [name, holds, length, joined] of [...this.#base, ...head.files]) {
@@ -894,7 +914,7 @@ export class Store {
     await this.#work.do([IMAGES], "now", async () => {
       if (this.#unavailable.has(name)) throw new Refusal("failed", {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
-        zh: "无法读取本机设置。请重新打开工作空间后再修改。",
+        zh: "无法读取这台设备的设置。请重新打开工作空间后再修改。",
       });
       const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText(), undefined, table.recovery);
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
@@ -1283,7 +1303,7 @@ export class Store {
     const head: Head = {
       v: 1, owner: this.person, ...(this.log.linked && { author: this.log.linked }), device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
       ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
-      ...(order.erased.size && { erased: [...order.erased] }),
+      ...(order.erased.size && { erased: [...order.erased], copyWork: { device: this.device, pending: [...this.#copyWork.keys()] } }),
       ...(this.#deferred.size && { pendingEraseFiles: [...this.log.files].flatMap(([name, file]) =>
         [...this.#deferred.keys()].some(id => file.holds.has(id)) ? [name] : []) }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,

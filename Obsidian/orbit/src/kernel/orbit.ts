@@ -48,6 +48,8 @@ export interface KernelErase {
   readonly device: string;
   isErased(collection: string, id: string): boolean;
   erasedTargets(): ReadonlySet<string>;
+  pendingCopyScrubs(): ReadonlyMap<ActId, readonly EraseTarget[]>;
+  copiesScrubbed(act: ActId): Promise<void>;
   erase(input: Omit<ErasePlan, "req" | "sum">, from?: Speaker, signal?: AbortSignal): Promise<EraseResult>;
   redactOwn(signal?: AbortSignal): Promise<RedactResult>;
   validRedaction(original: Act, candidate: Act, rule: RedactRule): boolean;
@@ -75,19 +77,19 @@ export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
 export interface Offered { readonly id: string; readonly name: Words; readonly what: Words; readonly agent: "may" | "asks"; readonly does: Operation["does"]; readonly input: JsonSchema; readonly output: JsonSchema }
-export interface SettingConflict<T = Json> {
+export interface SettingConflict<T = Json, S = Stamp> {
   readonly value: T;
   readonly locked: boolean;
-  readonly wrote: Stamp;
+  readonly wrote: S;
 }
-export interface Explained<T = Json> {
+export interface Explained<T = Json, S = Stamp> {
   readonly value: T;
   readonly from: "normal" | "team" | "person" | "device";
   readonly locked: boolean;
-  readonly wrote: Stamp | null;
+  readonly wrote: S | null;
   readonly team?: T;
   readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
-  readonly conflicts?: readonly SettingConflict<T>[];
+  readonly conflicts?: readonly SettingConflict<T, S>[];
   readonly held?: true;
 }
 export interface Watch extends Look, Archive {
@@ -158,7 +160,7 @@ type StartContext<C> = C extends { words: object; settings: infer S } ? Context 
 export const implement = <C extends Contract>(_: C, code: (context: StartContext<C>, caller: Speaker) => HandlersOf<C> | Promise<HandlersOf<C>>): (context: Context, caller: Speaker) => Promise<Handlers> =>
   async (context, caller) => await code(context as StartContext<C>, caller) as Handlers;
 
-interface Kept { readonly soloPerson?: string; readonly follows: KeptFollows; readonly sound: string[]; readonly active?: Pick<Stamp, "act" | "device" | "n"> }
+interface Kept { readonly proposals?: ReturnType<Gate["keepProposals"]>; readonly soloPerson?: string; readonly follows: KeptFollows; readonly sound: string[]; readonly active?: Pick<Stamp, "act" | "device" | "n"> }
 type Reader = (value: any, act?: Act, local?: boolean, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, force?: boolean): void; stop(): void; current?: [unknown, Act | undefined, boolean, unknown] }
 
@@ -248,7 +250,7 @@ export class Orbit {
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     const rights = new Set(modules.filter(m => m.of.guards === true).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
-      this.#gate?.onChange();
+      this.#gate?.onChange(act);
       if (!local) this.#follows.news(act, past);
       if (act.do.some(c => c.in === settings.id || c.in === deviceSettings.id)) {
         this.#trackSettingsAct(act, !!local);
@@ -292,14 +294,14 @@ export class Orbit {
       if (value !== null && "for" in found && !layerAllowed(found, layer)) {
         throw new Refusal("invalid", found.for === "device"
           ? "this setting belongs only on this device"
-          : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或本机覆盖。" });
+          : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或这台设备覆盖。" });
       }
       const checked = value === null ? null : found.type.check(value, name);
       if (layer !== "device" && checked !== null && hasBlockedSharedValue(name, checked)) {
-        throw new Refusal("invalid", { en: "Secrets, executable paths, and device paths cannot be shared across devices.", zh: "密钥、可执行程序路径和本机路径不能跨设备共享。" });
+        throw new Refusal("invalid", { en: "Secrets, executable paths, and device paths cannot be shared across devices.", zh: "密钥、可执行程序路径和设备本地路径不能跨设备共享。" });
       }
       if (lock === true && "for" in found && !settingLockAllowed(found, checked)) {
-        throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为此值。" });
+        throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为这个值。" });
       }
       if (workspace.kind === "team" && layer !== "team" && checked !== null) {
         const rawLock = this.store.lookUp.get(settings, module)?.locks[name];
@@ -397,7 +399,7 @@ export class Orbit {
     await this.#follows.restore(had?.follows);
     for (const id of had?.sound ?? []) this.#sound.add(id);
     await this.store.open(head, (): Kept => ({
-      follows: this.#follows.keep(), sound: [...this.#sound], ...(this.#active && { active: this.#active }),
+      follows: this.#follows.keep(), sound: [...this.#sound], proposals: this.#gate.keepProposals(), ...(this.#active && { active: this.#active }),
       ...(this.#soloPerson && { soloPerson: this.#soloPerson }),
     }));
     for (const file of await this.host.local.list("kernel")) {
@@ -413,7 +415,7 @@ export class Orbit {
       part.failure = new Refusal("failed", `Orbit ended ${times} times while "${id}" was starting; it stays off until you start it again`, { module: id });
       await this.host.local.remove(file);
     }
-    await this.#gate.open();
+    await this.#gate.open(had?.proposals);
     const declared = new Map<string, Setting>();
     for (const part of this.#parts.values()) for (const [name, option] of options(part.of)) {
       if ("kind" in option) declared.set(name, option);
@@ -607,10 +609,10 @@ export class Orbit {
       const plan = this.#settingLoop.plan(key, { current, next, remote }, this.host.clock.now());
       if (!plan.allowed) {
         if (plan.newlyHeld) {
-          this.report("config.loop-stop", new Refusal("loop", { en: `Stopped syncing "${name}" after repeated conflicting writes.`, zh: `设置“${name}”因反复冲突写入已暂留本机。` }));
+          this.report("config.loop-stop", new Refusal("loop", { en: `Stopped syncing "${name}" after repeated conflicting writes.`, zh: `设置“${name}”因反复冲突写入已暂留在这台设备。` }));
           this.store.refresh(table.id);
         }
-        throw new Refusal("loop", { en: "This setting is held locally after repeated conflicting writes.", zh: "这项设置因反复冲突写入已暂留本机。" });
+        throw new Refusal("loop", { en: "This setting is held locally after repeated conflicting writes.", zh: "这项设置因反复冲突写入已暂留在这台设备。" });
       }
       this.#pendingAuto.set(key, { before: current, remote });
     };
@@ -1089,6 +1091,8 @@ export class Orbit {
           share: (rights, stop) => this.store.shareErase(rights, stop),
           isErased: (col, id) => this.store.isErased(col, id),
           erasedTargets: () => this.store.erasedTargets(),
+          pendingCopyScrubs: () => this.store.pendingCopyScrubs(),
+          copiesScrubbed: act => this.store.copiesScrubbed(act),
           erase: (input, fromSpeaker, stop) => {
             const turn = fromSpeaker ? this.#callers.get(fromSpeaker) : undefined;
             if (input.scope === "shared" && (turn?.via !== "window" || turn.by.agent || turn.by.person !== this.person ||

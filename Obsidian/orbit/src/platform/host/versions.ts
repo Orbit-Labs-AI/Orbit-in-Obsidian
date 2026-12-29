@@ -37,6 +37,13 @@ async function inventory(local: Local, now: number, list: boolean) {
   return { usage, versions, put, remove };
 }
 
+export function versionCapacity(local: Local, now: number, limit: number) {
+  return lock(async () => {
+    const { usage } = await inventory(local, now, false);
+    return { bytes: Math.max(0, Math.min(room, limit) - usage.used), slots: Math.max(0, 20_000 - usage.count) };
+  });
+}
+
 export async function keepVersion(local: Local, path: string, previous: Uint8Array, reason: Version["reason"], now: number, limit = room): Promise<string> {
   const bytes = previous.byteLength, snapshot = bytes <= limit ? new Blob([new Uint8Array(previous)]) : null;
   try {
@@ -44,7 +51,7 @@ export async function keepVersion(local: Local, path: string, previous: Uint8Arr
       const { usage, put, remove } = await inventory(local, now, false);
       if (!snapshot || usage.used + bytes > limit || usage.count >= 20_000) throw new Refusal("full", {
         en: "There is no room for another 30-day copy. This file has not been replaced.",
-        zh: "没有足够空间再保留一份 30 天的副本。此文件尚未替换。",
+        zh: "没有足够空间再保留一份 30 天的副本，这个文件尚未替换。",
       }, { path, needed: bytes, available: limit - usage.used });
       const id = now + "-" + crypto.randomUUID();
       const info: Version = { id, path, at: new Date(now).toISOString(), reason, bytes };

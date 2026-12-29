@@ -1,191 +1,209 @@
-import { archiveNote, deleteNote, impact, restoreNote } from "../../contracts/lifecycle.ts";
+import { actions, archiveNote, deleteNote, impact, restoreNote, result } from "../../contracts/lifecycle.ts";
 import type { Action } from "../../contracts/reference.ts";
-import { Refusal, type Of, type Screen, type Stay } from "../../kernel/index.ts";
+import { Refusal, undo, type Of, type Screen, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, h, mount, sentence, state, toast, type Child, type State, type Words,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, counted, Disclosure, fill, h, mount, pair, sentence, state, toast, type Fold, type From, type State, type Words,
 } from "../../ui/index.ts";
 
-const names: Readonly<Record<string, Words>> = {
-  task: ["任务", "tasks"], comment: ["评论", "comments"], decision: ["决策", "decisions"], review: ["审阅", "reviews"],
-  project: ["项目", "projects"], message: ["消息板", "messages"], card: ["卡片", "cards"], citation: ["引用", "citations"],
-  attachments: ["附件", "attachments"],
+type Outcome = Of<typeof result.output>;
+type Plan = Of<typeof impact.output>;
+type Item = Plan["records"][number] | (NonNullable<Plan["attachments"]>[number] & { readonly module: "attachments" });
+type Choice = Item & { readonly take: State<boolean>; readonly fresh: boolean };
+const keyOf = (item: Item) => "id" in item ? `record:${item.id}` : `attachment:${item.path}`;
+
+const kinds: Readonly<Record<string, readonly [measure: string, zh: string, en: string]>> = {
+  task: ["个", "任务", "task"], comment: ["条", "讨论", "discussion"], decision: ["个", "决策", "decision"],
+  review: ["次", "审阅", "review"], project: ["个", "项目", "project"], message: ["条", "消息", "message"],
+  card: ["张", "卡片", "card"], citation: ["条", "引用", "citation"], attachments: ["个", "附件", "attachment"],
 };
-
-type ImpactOut = Of<typeof impact.output>;
-type RecordEntry = ImpactOut["records"][number] & { readonly take: State<boolean>; readonly fresh: boolean };
-type AttachmentEntry = NonNullable<ImpactOut["attachments"]>[number] & { readonly take: State<boolean>; readonly fresh: boolean };
-
-function targetsOf(input: unknown): { readonly path?: string; readonly paths?: readonly string[] } {
-  const raw = (input ?? {}) as { readonly path?: string; readonly paths?: readonly string[] };
-  if (raw.paths?.length) return { paths: raw.paths };
-  if (raw.path) return { path: raw.path };
-  return {};
+const together = (items: readonly Words[]): Words => [items.map(([zh]) => zh).join("、"), items.map(([, en]) => en).join(", ")];
+const amount = (rows: readonly Item[]) => together([...Map.groupBy(rows, row => row.module)].map(([id, group]) => {
+  const [unit, zh, en] = kinds[id] ?? ["项", "内容", "item"];
+  return counted(group.length, unit + zh, en, en + "s");
+}));
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+function shortName(path: string) {
+  const name = nameOf(path);
+  let width = 0, end = 0;
+  for (const letter of name) {
+    width += /[\u1100-\uffff]/.test(letter) ? 2 : 1;
+    if (width > 56) return name.slice(0, end).trimEnd() + "…";
+    end += letter.length;
+  }
+  return name;
 }
 
-function summarySentence(action: Action, plan: ImpactOut): Child {
-  const totalFiles = plan.roots.reduce((sum, r) => sum + r.files, 0);
-  const first = plan.roots[0]!;
-  if (action === "restore") {
-    return plan.roots.length === 1 && !first.folder
-      ? sentence(["将 {note} 恢复到 {to}。", "Restore {note} to {to}."], { note: asWritten(first.path), to: asWritten(first.destination) })
-      : sentence(["将 {n} 项（共 {files} 个文件）恢复到原位置。", "Restore {n} items ({files} files) to their original paths."], { n: asWritten(String(plan.roots.length)), files: asWritten(String(totalFiles)) });
+const words = {
+  title: ["{action}“{name}”", "{action} “{name}”"],
+  archived: ["已归档到“{to}”。", "Archived to {to}."], deleted: ["已删除“{name}”。", "Deleted “{name}”."],
+  archivedWith: ["已归档到“{to}”，连同 {what}。", "Archived to {to} with {what}."],
+  deletedWith: ["已删除“{name}”，连同 {what}。", "Deleted “{name}” with {what}."],
+  changed: ["确认后笔记有变，操作已停止。", "The note changed after confirmation. Orbit stopped."],
+  halfArchive: ["{problem}{what}已归档。", "{problem} Archived: {what}."],
+  halfDelete: ["{problem}{what}已删除。", "{problem} Deleted: {what}."],
+  selection: ["{items}（共 {files}）", "{items} ({files})"],
+  archive: ["归档文件夹", "the archive"], original: ["原位置", "their original locations"],
+  move: ["将 {note} 移至 {to}。", "Move {note} to {to}."],
+  rename: ["已有同名笔记，{note} 将改名并移至 {to}。", "Name taken. Rename and move {note} to {to}."],
+  restore: ["将 {note} 恢复到 {to}。", "Restore {note} to {to}."],
+  remove: ["删除 {note}（{dest}）。", "Delete {note} ({dest})."],
+  system: ["系统回收站", "the system trash"], gone: ["永久删除", "permanent deletion"], vault: ["仓库的 .trash 文件夹", "the vault’s .trash folder"],
+  trash: ["删除的记录在所有设备上隐藏，但仍保留在日志和 Git 历史中。本机会保留文件副本 30 天。", "Records disappear on all devices but stay in the log and Git history. File copies stay here for 30 days."],
+  uncertain: ["按 Obsidian 的删除设置处理，无法确认是否可恢复", "Obsidian’s deletion setting; recovery is not guaranteed"],
+  uncopied: ["删除的记录会在所有设备上隐藏。本机无法为 {count} 个文件保留副本，撤销无法恢复这些文件。", "Deleted records are hidden on all devices. Files without a local copy: {count}. Undo cannot restore them."],
+  links: ["另有 {notes} 链接到这里，链接保持不变。", "Links here from {notes} will not change."],
+  unknown: ["无法核实以下内容，已保留在原处：{items}。", "Unchecked items stay in place: {items}."],
+  more: ["随它一起处理的内容", "What goes with it"],
+  along: ["连同 {what}", "With {what}"], some: ["连同 {what}，保留 {n} 项", "With {what}, {n} left out"], none: ["不包含关联内容", "Without related items"],
+  all: ["全选关联内容", "Select all linked items"], stays: ["保留在原处：{what}", "Staying here: {what}"],
+  fresh: ["新增", "New since the last preview"], alongTasks: ["随行子任务：{items}", "Included subtasks: {items}"],
+  newTasks: ["新增。随行子任务：{items}", "New. Included subtasks: {items}"],
+  waits: ["文件正被占用，正在重试。", "The file is in use. Trying again."],
+  renewed: ["内容有变化。预览已更新，新增条目已标出，请重新核对。", "Review the updated preview. New items are marked."],
+  failed: ["操作失败，请重试。", "Could not complete this action. Please try again."],
+  blocked: ["无法修改文件，请检查占用情况和写入权限。", "Check whether the file is in use or write-protected."],
+  again: ["再试一次", "Try again"], back: ["恢复 {what}", "Restore {what}"], restored: ["已恢复 {what}。", "Restored {what}."],
+  cancel: ["取消", "Cancel"], close: ["关闭", "Close"],
+} as const satisfies Record<string, Words>;
+
+function summarySentence(action: Action, { roots, goes }: Plan) {
+  const first = roots[0]!, single = roots.length === 1 && !first.folder;
+  const note = single ? asWritten(first.path) : fill(words.selection, {
+    items: counted(roots.length, "项", "item", "items"),
+    files: counted(roots.reduce((sum, root) => sum + root.files, 0), "个文件", "file", "files"),
+  });
+  if (action === "delete") return sentence(words.remove, { note, dest: goes === "system" || goes === "gone" || goes === "vault" ? words[goes] : words.uncertain });
+  const restoring = action === "restore", to = single ? asWritten(first.destination) : restoring ? words.original : words.archive;
+  return sentence(restoring ? words.restore : single && nameOf(first.path) !== nameOf(first.destination) ? words.rename : words.move, { note, to });
+}
+
+function checkbox(item: Choice) {
+  const label = "id" in item ? pair(item.title) : asWritten(item.path);
+  const note = "along" in item && item.along.length
+    ? fill(item.fresh ? words.newTasks : words.alongTasks, { items: together(item.along.map(pair)) })
+    : item.fresh ? words.fresh : undefined;
+  return h(Checkbox, {
+    key: keyOf(item), label, checked: item.take,
+    ...(note && { note }), ...(item.stays && { blocked: pair(item.stays) }),
+  });
+}
+
+function linked(choices: readonly Choice[]): Fold[] {
+  const offered = choices.filter(item => !item.stays), staying = choices.filter(item => item.stays);
+  const taken = offered.filter(item => item.take.value), rest = offered.length - taken.length;
+  const folds: Fold[] = [];
+  if (offered.length) {
+    const says = !taken.length ? words.none : fill(rest ? words.some : words.along, { what: amount(taken), n: rest });
+    folds.push({ id: "along", says, waits: offered.some(item => item.fresh), draw: () => [
+      offered.length > 1 && h(Checkbox, {
+        key: "all", label: words.all, checked: state(rest === 0), mixed: taken.length > 0 && rest > 0,
+        onChange: next => { for (const item of offered) item.take.value = next; },
+      }),
+      offered.map(checkbox),
+    ] });
   }
-  if (action === "archive") {
-    return plan.roots.length === 1 && !first.folder
-      ? sentence(["将 {note} 移至 {to}。", "Move {note} to {to}."], { note: asWritten(first.path), to: asWritten(first.destination) })
-      : sentence(["将 {n} 项（共 {files} 个文件）移至归档。", "Move {n} items ({files} files) to the archive."], { n: asWritten(String(plan.roots.length)), files: asWritten(String(totalFiles)) });
-  }
-  const destWords: Words = plan.goes === "system"
-    ? ["系统回收站", "the system trash"]
-    : plan.goes === "gone"
-      ? ["永久删除", "permanent deletion"]
-      : ["仓库的 .trash 文件夹", "the vault’s .trash folder"];
-  return plan.roots.length === 1 && !first.folder
-    ? sentence(["将 {note} 删除（{dest}）。", "Delete {note} ({dest})."], { note: asWritten(first.path), dest: destWords })
-    : sentence(["将 {n} 项（共 {files} 个文件）删除（{dest}）。", "Delete {n} items ({files} files, {dest})."], { n: asWritten(String(plan.roots.length)), files: asWritten(String(totalFiles)), dest: destWords });
+  if (staying.length) folds.push({
+    id: "stay", says: fill(words.stays, { what: amount(staying) }), waits: staying.some(item => item.fresh), draw: () => staying.map(checkbox),
+  });
+  return folds;
 }
 
 export async function show(action: Action, screen: Screen, stay: Stay) {
-  const target = targetsOf(screen.input);
-  const load = async (prevRecords?: Map<string, boolean>, prevAtts?: Map<string, boolean>) => {
-    const { out } = await stay.call(impact, { ...target, action });
-    const records: RecordEntry[] = out.records.map(row => ({
-      ...row,
-      take: state(row.stays ? false : (prevRecords?.has(row.id) ? prevRecords.get(row.id)! : true)),
-      fresh: Boolean(prevRecords && !prevRecords.has(row.id)),
-    }));
-    const attachments: AttachmentEntry[] = (out.attachments ?? []).map(row => ({
-      ...row,
-      take: state(row.stays ? false : (prevAtts?.has(row.path) ? prevAtts.get(row.path)! : true)),
-      fresh: Boolean(prevAtts && !prevAtts.has(row.path)),
-    }));
-    return { plan: out, records, attachments };
+  const input = screen.input as Of<typeof impact.input>;
+  const target = input?.paths?.length ? { paths: input.paths } : input?.path ? { path: input.path } : {};
+  const act = pair(actions.options[action]), deleting = action === "delete";
+  const read = async (before?: readonly Choice[]) => {
+    const previous = before && new Map(before.map(item => [keyOf(item), item.take.peek()]));
+    const { out: plan } = await stay.call(impact, { ...target, action });
+    const items: Item[] = [...plan.records, ...(plan.attachments ?? []).map(row => ({ ...row, module: "attachments" as const }))];
+    const choices = items.map(item => {
+      const was = previous?.get(keyOf(item));
+      return { ...item, take: state(!item.stays && (was ?? true)), fresh: !!previous && was === undefined };
+    });
+    return { plan, choices };
   };
-
-  const initial = await load();
+  const current = state(await read()), waits = state(false), renewed = state(false);
+  const stuck = state<{ readonly outcome: Outcome; readonly taken: readonly Choice[] } | null>(null);
   if (screen.signal.aborted) return;
 
-  const current = state(initial);
-  const reloaded = state(false);
-  const deleting = action === "delete";
-  const restoring = action === "restore";
-  const label: Words = deleting ? ["删除", "Delete"] : restoring ? ["恢复", "Restore"] : ["归档", "Archive"];
-
-  mount(screen, stay, ui => () => {
-    const { plan, records, attachments } = current.value;
-    const unknown = plan.unknown.map(id => names[id] ?? asWritten(id));
-    const selectableRecords = records.filter(row => !row.stays);
-    const selectableAtts = attachments.filter(row => !row.stays);
-    const totalSelectable = selectableRecords.length + selectableAtts.length;
-    const checkedCount = selectableRecords.filter(r => r.take.value).length + selectableAtts.filter(a => a.take.value).length;
-    const allChecked = state(totalSelectable > 0 && checkedCount === totalSelectable);
-    const mixed = checkedCount > 0 && checkedCount < totalSelectable;
-
-    const toggleAll = (next: boolean) => {
-      for (const row of selectableRecords) row.take.value = next;
-      for (const att of selectableAtts) att.take.value = next;
-    };
-
-    const submit = async (from: { readonly event: Event }) => {
+  mount(screen, stay, surface => {
+    const { ground } = surface, { roots } = current.peek().plan;
+    const name = roots.length === 1 ? shortName(roots[0]!.path) : "";
+    if (name) surface.title(fill(words.title, { action: act, name }));
+    const become = (ticket: string) => new Promise<Outcome>(done => {
+      stay.answer(result, { ticket }, outcome => {
+        waits.value = outcome.state === "retrying";
+        if (outcome.state !== "pending" && outcome.state !== "retrying") done(outcome);
+      });
+    });
+    const go = async ({ event }: From) => {
+      const { plan, choices } = current.peek(), keep: string[] = [], stayAtts: string[] = [];
+      const taken = choices.filter(item => item.take.peek());
+      for (const item of choices) {
+        if (item.take.peek()) continue;
+        if ("id" in item) keep.push(item.id);
+        else stayAtts.push(item.path);
+      }
+      renewed.value = false;
+      let tickets: readonly string[];
       try {
-        const keep = records.filter(item => !item.take.value).map(item => item.id);
-        const stayAtts = attachments.filter(item => !item.take.value).map(item => item.path);
-        const op = deleting ? deleteNote : restoring ? restoreNote : archiveNote;
-        await stay.call(op, {
-          ...target,
-          stamp: plan.stamp,
-          ...(keep.length ? { keep } : {}),
-          ...(stayAtts.length ? { stay: stayAtts } : {}),
-        }, { expect: plan.expect, press: screen.pressed(from.event) });
-        screen.close();
+        const op = deleting ? deleteNote : action === "restore" ? restoreNote : archiveNote;
+        const { out } = await stay.call(op, {
+          ...target, stamp: plan.stamp,
+          keep, stay: stayAtts,
+        }, { expect: plan.expect, press: screen.pressed(event) });
+        tickets = out.tickets;
       } catch (error) {
         if (error instanceof Refusal && error.code === "outdated") {
-          const prevRec = new Map(records.map(r => [r.id, r.take.value]));
-          const prevAtt = new Map(attachments.map(a => [a.path, a.take.value]));
-          current.value = await load(prevRec, prevAtt);
-          reloaded.value = true;
+          current.value = await read(choices);
+          renewed.value = true;
         } else {
-          const text: Words = error instanceof Refusal
-            ? [error.says.zh, error.says.en]
-            : ["操作失败，请重试。", "Could not complete this action. Please try again."];
-          toast(ui.ground, { text, tone: "crit" });
+          toast(ground, { tone: "crit", text: error instanceof Refusal ? pair(error.says) : words.failed });
         }
+        return;
       }
+      if (action === "restore" || tickets.length !== 1 || plan.roots[0]!.folder) { screen.close(); return; }
+      const ticket = tickets[0]!, outcome = await become(ticket);
+      if (outcome.state !== "applied") { stuck.value = { outcome, taken: taken.filter(item => "id" in item) }; return; }
+      screen.close();
+      const done = deleting ? (taken.length ? words.deletedWith : words.deleted) : (taken.length ? words.archivedWith : words.archived);
+      toast(ground, { key: ticket, text: fill(done, { name, to: outcome.destination, what: amount(taken) }) });
     };
-
-    const children: Child[] = [];
-    if (reloaded.value) {
-      children.push(h(AlertBar, {
-        tone: "warn",
-        text: ["预览之后内容有变化，已为你重新加载。新出现的条目已标出。", "Something changed since the preview. The list was reloaded and new items are marked."],
-      }));
-    }
-    if (deleting) {
-      children.push(h(AlertBar, {
-        tone: "warn",
-        text: ["删除的记录会在所有设备上隐藏，本机会为文件保留 30 天副本。", "Deleted records are hidden on all devices. This device keeps a 30-day copy of the files."],
-      }));
-    }
-    if (plan.uncopied && plan.uncopied > 0) {
-      children.push(h(AlertBar, {
-        tone: "warn",
-        text: ["有文件超过 20 MB，本机不会保留副本，只能从仓库的 .trash 文件夹找回。", "Some files exceed 20 MB and will not have a local copy; bring them back from the vault’s .trash folder."],
-      }));
-    }
-    if (unknown.length > 0) {
-      children.push(h(AlertBar, {
-        tone: "ink",
-        text: [`无法确认，保留不动：${unknown.map(w => w[0]).join("、")}。`, `Could not check these, so they stay: ${unknown.map(w => w[1]).join(", ")}.`],
-      }));
-    }
-    children.push(summarySentence(action, plan));
-    if (plan.links !== undefined && plan.links > 0) {
-      children.push(sentence(
-        ["有 {n} 篇其他笔记链接到这里，这些链接保持不变。", "{n} other notes link here; their links stay as they are."],
-        { n: asWritten(String(plan.links)) },
-        "side",
-      ));
-    }
-    if (totalSelectable > 1) {
-      children.push(h(Checkbox, {
-        label: ["全选随行内容", "Select all linked items"],
-        checked: allChecked,
-        mixed,
-        onChange: next => toggleAll(next),
-      }));
-    }
-    for (const item of records) {
-      const subWords: Words | undefined = item.along.length
-        ? [
-            `随行子任务：${item.along.map(a => a.zh).join("、")}`,
-            `Subtasks going along: ${item.along.map(a => a.en).join(", ")}`,
-          ]
-        : item.fresh
-          ? ["新出现", "New since previous view"]
-          : undefined;
-      children.push(h(Checkbox, {
-        label: [item.title.zh, item.title.en],
-        checked: item.take,
-        ...(subWords ? { note: subWords } : {}),
-        ...(item.stays ? { blocked: [item.stays.zh, item.stays.en] as Words } : {}),
-      }));
-    }
-    for (const att of attachments) {
-      children.push(h(Checkbox, {
-        label: [att.path, att.path],
-        checked: att.take,
-        ...(att.fresh ? { note: ["新出现", "New since previous view"] as Words } : {}),
-        ...(att.stays ? { blocked: [att.stays.zh, att.stays.en] as Words } : {}),
-      }));
-    }
-    children.push(h(ActionRow, {
-      label,
-      end: h(Button, {
-        label,
-        tone: deleting ? "danger" : "main",
-        onPress: submit,
-      }),
-    }, h(Button, { label: ["取消", "Cancel"], onPress: () => screen.close() })));
-    return children;
+    const again = async () => { current.value = await read(current.peek().choices); stuck.value = null; };
+    const warn = (text: Words) => h(AlertBar, { tone: "warn", text });
+    const button = (label: Words, onPress: (from: From) => void, tone: "quiet" | "main" | "danger" = "quiet") =>
+      h(Button, { key: label[1], label, onPress, tone });
+    const leave = (label: Words) => button(label, () => screen.close());
+    return () => {
+      const { plan, choices } = current.value, trouble = stuck.value;
+      if (trouble) {
+        const { outcome, taken } = trouble, what = amount(taken), problem = outcome.state === "changed" ? words.changed : words.blocked;
+        return [
+          warn(taken.length ? fill(deleting ? words.halfDelete : words.halfArchive, { problem, what }) : problem),
+          h(ActionRow, { label: act, end: [
+            taken.length > 0 && button(fill(words.back, { what }), async ({ event }) => {
+              await stay.call(undo, { act: outcome.act }, { press: screen.pressed(event) });
+              screen.close();
+              toast(ground, { key: outcome.act, text: fill(words.restored, { what }) });
+            }),
+            leave(words.close), button(words.again, again, "main"),
+          ] }),
+        ];
+      }
+      const folds = linked(choices);
+      return [
+        summarySentence(action, plan),
+        renewed.value && warn(words.renewed),
+        deleting && warn(plan.uncopied ? fill(words.uncopied, { count: plan.uncopied }) : words.trash),
+        plan.unknown.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.unknown, { items: together(plan.unknown.map(id => {
+          const kind = kinds[id];
+          return kind ? [kind[1], kind[2] + "s"] : asWritten(id);
+        })) }) }),
+        !!plan.links && sentence(words.links, { notes: counted(plan.links, "篇笔记", "other note", "other notes") }, "side"),
+        folds.length > 0 && h(Disclosure, { label: words.more, place: `lifecycle.${action}`, folds }),
+        waits.value && h(AlertBar, { text: words.waits }),
+        h(ActionRow, { label: act, end: [leave(words.cancel), button(act, go, deleting ? "danger" : "main")] }),
+      ];
+    };
   });
 }
