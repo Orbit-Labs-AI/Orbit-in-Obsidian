@@ -35,7 +35,7 @@ export type Lane = {
 /** What a person has made of the columns: their widths in letters, by the ID of the column. The others share the room. */
 export type Widths = Readonly<Record<string, number>>;
 
-const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 36, TAB_ROLL_PX = 8, STEP = 1;
+const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 36, TAB_ROLL_PX = 8, STEP = 1.1429;
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
