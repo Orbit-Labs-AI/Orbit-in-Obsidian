@@ -418,8 +418,11 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       await page.until("the rows", () => document.querySelector(".orbit-page-body [data-kind=row]"))
       return page.screen.run(async () => {
         const body = document.querySelector(".orbit-table-view") ?? document.querySelector(".orbit-page-body")!
-        body.scrollTop = 1e7
-        await new Promise(done => setTimeout(done, 250))
+        for (let high = 0, turn = 0; high !== body.scrollHeight && turn < 8; turn++) {
+          high = body.scrollHeight
+          body.scrollTop = 1e7
+          await new Promise(done => setTimeout(done, 250))
+        }
         return [...document.querySelectorAll<HTMLElement>("[data-kind=rest]")].map(one => one.innerText.trim())
       })
     }
