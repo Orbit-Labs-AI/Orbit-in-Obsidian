@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { APPROVED_LICENSES as ORBIT_APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
 import { namedTests } from "../Obsidian/orbit/scripts/test-files.ts";
 import {
+  APPROVED_LICENSES,
   checkLicenses,
   PACKAGE_TEST_GROUPS,
   packageTestGroupOf,
@@ -547,6 +549,7 @@ test("policy-only changes run scripts/ci.test.mjs with zero third-party dependen
     "./ci.mjs",
     "./ci.test.mjs",
     "./repo-check.mjs",
+    "../Obsidian/orbit/scripts/licenses.ts",
     "../Obsidian/orbit/scripts/test-files.ts"
   ]) {
     const source = readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -640,6 +643,7 @@ test("CLI failures print a clean message without a stack trace", () => {
 });
 
 test("unlocked, unlicensed and unapproved dependencies need explicit review, including transitive ones", () => {
+  assert.equal(APPROVED_LICENSES, ORBIT_APPROVED_LICENSES);
   const manifests = [["package.json", { name: "orbit", license: "MIT", devDependencies: { tool: "1" } }]];
   const packages = { "node_modules/tool": { license: "Apache-2.0" } };
   checkLicenses(manifests, { packages });
