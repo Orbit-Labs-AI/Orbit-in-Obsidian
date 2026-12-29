@@ -5,7 +5,7 @@ import {
 } from "../../contracts/split.ts";
 import {
   digest, Refusal, shape,
-  type Act, type Change, type Context, type Difference, type Eye, type Look, type Rec, type Tx,
+  type Act, type Change, type Context, type Difference, type Eye, type Look, type Rec, type Stamp, type Tx,
 } from "../../kernel/index.ts";
 import { defaultPanes } from "./panes.ts";
 import { CONFLICT_MARKER, lineToGlobRule } from "./rules.ts";
@@ -19,13 +19,13 @@ export const sharedKey = (path: string) => "split:" + digest(path);
 export const isKey = (id: string) => /^split:[0-9a-z]{20}$/.test(id);
 
 export function cleanPath(raw: string): string {
-  let s = raw.trim();
+  let s = raw.replaceAll("\\", "/").trim();
   for (;;) {
-    const next = s.replace(/^(?:record|audit):\s*/i, "").replace(/^!+\s*/, "");
+    const next = s.replace(/^(?:(?:record|audit):|!+|\/+)\s*/i, "");
     if (next === s) break;
     s = next;
   }
-  return s.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").trim();
+  return s.replace(/\/+$/g, "").trim();
 }
 
 export type LegacyPattern = GlobRule & { readonly original?: string | undefined };
@@ -84,7 +84,7 @@ function mergeFolders(existing: readonly FolderEntry[], incoming: readonly Folde
   return [...existing, ...incoming.filter(f => !seen.has(f.path.toLowerCase()))];
 }
 
-function mergePatterns(existing: readonly GlobRule[], incoming: readonly GlobRule[], prepend = false): GlobRule[] {
+export function mergePatterns(existing: readonly GlobRule[], incoming: readonly GlobRule[], prepend = false): GlobRule[] {
   const seen = new Set(existing.map(ruleKey));
   const added = incoming.filter(r => {
     const k = ruleKey(r);
@@ -95,7 +95,7 @@ function mergePatterns(existing: readonly GlobRule[], incoming: readonly GlobRul
   return prepend ? [...added, ...existing] : [...existing, ...added];
 }
 
-function mergeLines(existing: readonly string[], incoming: readonly string[]): string[] {
+export function mergeLines(existing: readonly string[], incoming: readonly string[]): string[] {
   const seen = new Set(existing);
   return [...existing, ...incoming.filter(line => !seen.has(line))];
 }
@@ -149,6 +149,7 @@ function hasEffectiveDelta(base: DeviceRulesValue, delta: LocalDelta): boolean {
 interface StagedLocal {
   readonly id: number;
   readonly keysByCol: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly beforeAct: ReadonlyMap<string, string | undefined>;
   readonly fingerprint: string;
   readonly delta: LocalDelta;
 }
@@ -253,7 +254,7 @@ export class ShareGate {
       if (!live) continue;
       if (!isKey(row.path)) return true;
       if (row.file && !this.isShared(row.file)) return true;
-      if (row.prior?.origin && !isKey(row.prior.origin)) return true;
+      if (row.prior?.origin && (!isKey(row.prior.origin) || (() => { const f = look.get(places, row.prior!.origin!)?.file; return f !== undefined && !this.isShared(f); })())) return true;
       if (row.$.open.some(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string" && !this.isShared(o.value))) return true;
     }
     const paneRow = look.get(panes, "default");
@@ -333,21 +334,22 @@ export class ShareGate {
     for (const item of items) this.applyLocal(tx, item.delta);
   }
 
-  onSharedCommit(colId: string, change: Difference<string>, act: Act | undefined): void {
-    if (!this.#staged.length) return;
-    if (!act || act.by.person !== this.#context.me || act.device !== this.#context.device) return;
+  onSharedCommit(colId: string, change: Difference<string>, stamp: Stamp | undefined): void {
+    if (!this.#staged.length || !stamp || stamp.device !== this.#context.device) return;
     const touched = "all" in change ? null : new Set([...change.came, ...change.changed, ...change.went].map(String));
-    const idx = this.#staged.findIndex(entry => {
+    const matched: StagedLocal[] = [];
+    for (let i = 0; i < this.#staged.length; ) {
+      const entry = this.#staged[i]!;
       const expected = entry.keysByCol.get(colId);
-      if (!expected) return false;
-      if (!touched) return true;
-      for (const id of expected) if (!touched.has(id)) return false;
-      return true;
-    });
-    if (idx < 0) return;
-    const [matched] = this.#staged.splice(idx, 1);
-    if (!matched) return;
-    this.#pending.push({ id: matched.id, delta: matched.delta });
+      if (expected && stamp.act !== entry.beforeAct.get(colId) && (!touched || [...expected].every(id => touched.has(id)))) {
+        matched.push(entry);
+        this.#staged.splice(i, 1);
+      } else {
+        i++;
+      }
+    }
+    if (!matched.length) return;
+    for (const item of matched) this.#pending.push({ id: item.id, delta: item.delta });
     this.#onLocalPending();
     void this.#context.work.run({ keys: ["split-local"], lane: "now", from: this.#context.own }, async caller => {
       await caller.call(saveLocalRules, {});
@@ -365,13 +367,17 @@ export class ShareGate {
     for (const change of act.do) {
       const col = change.in === places.id ? places : change.in === panes.id ? panes : change.in === vaultRules.id ? vaultRules : undefined;
       if (!col) continue;
+      const parentsToCheck = new Set<string>();
       for (const parents of Object.values(change.over ?? {})) {
-        if (parents.length <= 1) continue;
-        for (const parent of parents) {
-          const prior = await eye.asOf(col as never, change.id as never, parent);
-          if (!prior || this.#recordHasPrivate(col.id, prior as unknown as Record<string, unknown>)) {
-            throw new Refusal(privateRefusal.code, privateRefusal.says);
-          }
+        if (parents.length > 1) for (const parent of parents) parentsToCheck.add(parent);
+      }
+      if (change.set.$gone === true) {
+        for (const parent of change.seen) parentsToCheck.add(parent);
+      }
+      for (const parent of parentsToCheck) {
+        const prior = await eye.asOf(col as never, change.id as never, parent);
+        if (!prior || this.#recordHasPrivate(col.id, prior as unknown as Record<string, unknown>)) {
+          throw new Refusal(privateRefusal.code, privateRefusal.says);
         }
       }
     }
@@ -379,8 +385,17 @@ export class ShareGate {
 
   blockedChange(change: Change): boolean {
     if (!this.team) return false;
-    if (change.in !== places.id && change.in !== panes.id && change.in !== vaultRules.id) return false;
-    if (Object.values(change.set).every(value => value === null || value === true)) return false;
+    const col = change.in === places.id ? places : change.in === panes.id ? panes : change.in === vaultRules.id ? vaultRules : undefined;
+    if (!col) return false;
+    if (Object.hasOwn(change.set, "$gone")) {
+      if (change.set.$gone === true && Object.entries(change.set).every(([k, v]) => k === "$gone" || v === null)) return false;
+      if (change.set.$gone === null) {
+        const live = this.#context.get(col as never, change.id as never);
+        if (!live || this.#recordHasPrivate(col.id, live as unknown as Record<string, unknown>)) return true;
+      }
+    } else if (Object.values(change.set).every(value => value === null)) {
+      return false;
+    }
     if (change.in === places.id) {
       if (!isKey(change.id)) return true;
       const prior = change.set.prior as { origin?: string } | null | undefined;
@@ -404,7 +419,7 @@ export class ShareGate {
     return false;
   }
 
-  share(tx: Tx, plan: SharePlan): void {
+  share(tx: Tx, plan: SharePlan): { readonly shared: boolean } {
     const currentDevice = this.overlay(tx.get(deviceRules, this.#context.device) ?? emptyDeviceRules);
     const sharedWrites: (() => void)[] = [];
     const keysByCol = new Map<string, Set<string>>();
@@ -485,8 +500,11 @@ export class ShareGate {
           } else {
             const resolveFields = new Set<string>(write.resolve ?? []);
             for (const rival of old.$.open) {
-              if (rival.is === "other-value" && rival.field === "file" && typeof rival.value === "string" && !this.isShared(rival.value)) {
-                resolveFields.add("file");
+              if (rival.is !== "other-value") continue;
+              if (rival.field === "file" && typeof rival.value === "string" && !this.isShared(rival.value)) resolveFields.add("file");
+              if (rival.field === "prior") {
+                const origin = (rival.value as { origin?: string } | null)?.origin;
+                if (origin && !isKey(origin) && !this.isShared(origin)) resolveFields.add("prior");
               }
             }
             const rivalsToResolve = new Set<string>();
@@ -752,13 +770,18 @@ export class ShareGate {
     }
 
     if (hasShared) {
+      const beforeAct = new Map<string, string | undefined>();
+      for (const col of [places, panes, vaultRules] as const) {
+        if (keysByCol.has(col.id)) beforeAct.set(col.id, this.#context.newest(col)?.act);
+      }
       for (const write of sharedWrites) write();
       if (hasLocal) {
-        this.#staged.push({ id: ++this.#seq, keysByCol, fingerprint, delta });
+        this.#staged.push({ id: ++this.#seq, keysByCol, beforeAct, fingerprint, delta });
         if (this.#staged.length > 32) this.#staged.splice(0, this.#staged.length - 32);
       }
     } else if (hasLocal) {
       this.applyLocal(tx, delta);
     }
+    return { shared: hasShared };
   }
 }

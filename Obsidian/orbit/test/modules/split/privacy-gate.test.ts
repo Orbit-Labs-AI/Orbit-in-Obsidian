@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import {
   createSnapshot, deviceRules, followPaths, importRules, inspectPath, markKind, moveDeviceRulesToVault,
   panes, places, restoreSnapshot, switchSection, updatePane, updateRules, vaultRules,
@@ -84,53 +85,52 @@ test("only the single share() function in share.ts writes places, panes, or vaul
   const violations: string[] = [];
   let shareWrites = 0;
 
-  for (const file of files) {
-    const text = readFileSync(join(dir, file), "utf8");
-    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-    const localNames = new Set<string>();
-    for (const stmt of sf.statements) {
-      if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.moduleSpecifier.text.endsWith("contracts/split.ts")) {
-        const bindings = stmt.importClause?.namedBindings;
-        if (bindings && ts.isNamedImports(bindings)) {
-          for (const el of bindings.elements) {
-            const orig = (el.propertyName ?? el.name).text;
-            if (sharedImported.has(orig)) localNames.add(el.name.text);
+  const api = new API();
+  try {
+    for (const file of files) {
+      const text = readFileSync(join(dir, file), "utf8");
+      const lease = api.createSourceFile(file, text);
+      try {
+        const sf = lease.sourceFile;
+        const localNames = new Set<string>();
+        for (const stmt of sf.statements) {
+          if (ts.isImportDeclaration(stmt) && ts.isStringLiteralLikeNode(stmt.moduleSpecifier) && stmt.moduleSpecifier.text.endsWith("contracts/split.ts")) {
+            const bindings = stmt.importClause?.namedBindings;
+            if (bindings && ts.isNamedImports(bindings)) {
+              for (const el of bindings.elements) {
+                const orig = (el.propertyName ?? el.name).text;
+                if (sharedImported.has(orig)) localNames.add(el.name.text);
+              }
+            }
           }
         }
+
+        const visit = (node: ts.Node, inShare: boolean) => {
+          const nextInShare = inShare || (file === "share.ts" && (ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node))
+            && node.name !== undefined && ts.isIdentifier(node.name) && node.name.text === "share");
+          if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isIdentifier(node.initializer) && localNames.has(node.initializer.text)) {
+            localNames.add(node.name.text);
+          }
+          if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && writeMethods.has(node.expression.name.text)) {
+            const first = node.arguments[0];
+            if (first && ts.isIdentifier(first) && localNames.has(first.text)) {
+              if (nextInShare) shareWrites++;
+              else violations.push(`${file}: ${node.expression.name.text}(${first.text}, ...)`);
+            }
+          }
+          node.forEachChild(child => visit(child, nextInShare));
+        };
+        visit(sf, false);
+      } finally {
+        lease.dispose();
       }
+
+      if (/\blocalOnly\b/.test(text)) violations.push(`${file}: still references localOnly`);
+      if (/\bunsafe\s*\(/.test(text)) violations.push(`${file}: still defines unsafe()`);
+      if (/\bsharing\.require\b|\brequire\s*\(\s*paths/.test(text)) violations.push(`${file}: still uses require()`);
     }
-
-    const insideShareMethod = (node: ts.Node): boolean => {
-      if (file !== "share.ts") return false;
-      let cur: ts.Node | undefined = node.parent;
-      while (cur) {
-        if ((ts.isMethodDeclaration(cur) || ts.isFunctionDeclaration(cur)) && cur.name && ts.isIdentifier(cur.name) && cur.name.text === "share") {
-          return true;
-        }
-        cur = cur.parent;
-      }
-      return false;
-    };
-
-    const visit = (node: ts.Node) => {
-      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isIdentifier(node.initializer) && localNames.has(node.initializer.text)) {
-        localNames.add(node.name.text);
-      }
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && writeMethods.has(node.expression.name.text)) {
-        const first = node.arguments[0];
-        if (first && ts.isIdentifier(first) && localNames.has(first.text)) {
-          const line = sf.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-          if (insideShareMethod(node)) shareWrites++;
-          else violations.push(`${file}:${line}: ${node.getText(sf)}`);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
-
-    if (/\blocalOnly\b/.test(text)) violations.push(`${file}: still references localOnly`);
-    if (/\bunsafe\s*\(/.test(text)) violations.push(`${file}: still defines unsafe()`);
-    if (/\bsharing\.require\b|\brequire\s*\(\s*paths/.test(text)) violations.push(`${file}: still uses require()`);
+  } finally {
+    api.close();
   }
 
   assert.deepEqual(violations, [], "Found shared-collection writes or legacy guard remnants outside share():\n" + violations.join("\n"));
@@ -259,7 +259,7 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.ok(!logText(ben.dev).includes("Private"));
     assert.ok(!logText(ben.dev).includes("Secret"));
     assert.deepEqual(ben.orbit.me.get(vaultRules, "default")?.hiddenExceptions, ["/Notes/hidden"]);
-    const dRec = ann.orbit.me.get(deviceRules, ann.dev.id)!;
+    const dRec = [...ann.orbit.me.all(deviceRules)][0]!;
     assert.ok(dRec.patterns.some(r => r.pattern.includes("Private/diary.md")));
     assert.ok(dRec.hiddenExceptions.includes("record: !Private/diary.md"));
     assert.ok(dRec.hiddenExceptions.includes("audit: /Secret/plan.md"));
@@ -323,6 +323,14 @@ test("judge B5: resolveConflict and redo cannot restore a path after it becomes 
   await p2.meet();
   p2.setFolder("Design");
   await assert.rejects(p2.world.finish(p2.ann.orbit.me.call(undo, { act: undoSet })), { code: "private-in-vault" });
+
+  const p3 = await guardPair();
+  await p3.world.finish(p3.ann.orbit.me.call(updateRules, { scope: "vault", patterns: [rule("/Notes/brief.md")] }));
+  const setAct3 = (await p3.world.finish(p3.ann.orbit.me.call(updateRules, { scope: "vault", patterns: [rule("/Design/x.md")] }))).act!;
+  const undoSet3 = (await p3.world.finish(p3.ann.orbit.me.call(undo, { act: setAct3 }))).act!;
+  await p3.meet();
+  p3.setFolder("Design");
+  await assert.rejects(p3.world.finish(p3.ann.orbit.me.call(undo, { act: undoSet3 })), { code: "private-in-vault" });
 });
 
 test("judge C1: solo user with real pagePrivacy has no refusal on Private/ or 私有/ and keeps sections across rename", { tags: ["split.move-section", "split.section-rules"] }, async () => {
@@ -393,7 +401,7 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     const activeVault = teamOpen.orbit.me.get(vaultRules, "default");
     assert.deepEqual(activeVault?.legacy?.patterns ?? [], []);
     assert.deepEqual(activeVault?.patterns ?? [], []);
-    const dRec = teamOpen.orbit.me.get(deviceRules, teamOpen.dev.id)!;
+    const dRec = [...teamOpen.orbit.me.all(deviceRules)][0]!;
     assert.deepEqual(dRec.places["Notes/personal.md"], { section: "agent", kind: "audit" });
     assert.deepEqual(dRec.paneFolders["upper"], [folder("Notes")]);
     assert.ok(dRec.patterns.some(r => r.pattern === "/Diary/2026.md"));
@@ -433,9 +441,10 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     assert.equal(livePlaces.length, 1);
     assert.match(livePlaces[0]!.path, /^split:[0-9a-z]{20}$/);
     assert.equal(livePlaces[0]!.file, "Notes/shared.md");
-    assert.deepEqual(teamOpen.orbit.me.get(deviceRules, teamOpen.dev.id)?.places["Private/secret.md"], { section: "agent" });
+    const dRec2 = [...teamOpen.orbit.me.all(deviceRules)][0]!;
+    assert.deepEqual(dRec2.places["Private/secret.md"], { section: "agent" });
     assert.deepEqual(teamOpen.orbit.me.get(panes, "default")?.panes.find(p => p.id === "upper")?.folders, [folder("Notes")]);
-    assert.deepEqual(teamOpen.orbit.me.get(deviceRules, teamOpen.dev.id)?.paneFolders["upper"], [folder("Private")]);
+    assert.deepEqual(dRec2.paneFolders["upper"], [folder("Private")]);
   }
 });
 
@@ -455,6 +464,32 @@ test("judge D4: mixed batch of 250 shared + 1 private shares the 250 and keeps t
   assert.equal([...ben.orbit.me.all(places)].filter(r => r.section === "agent").length, 250);
   assert.equal((await at(ann, "Private/secret.md")).section, "agent");
   assert.equal((await at(ben, "Private/secret.md")).section, "human");
+});
+
+test("mixed keyed updatePane, mixed own+shared switchSection, and promoting paneFolders stay leak-free and lossless", { tags: ["split.manage-panes", "split.move-section", "split.section-rules"] }, async () => {
+  const { world, ann, ben, call, meet, setFolder, at } = await guardPair({ privateFolder: "Draft", files: { "Draft/a.md": "" } });
+  await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [folder("Notes"), folder("Draft")] }, { key: "pin-mix" }));
+  await meet();
+  assert.ok(!logText(ann.dev).includes("Draft") && !logText(ben.dev).includes("Draft"));
+  assert.equal((await at(ann, "Draft/a.md")).pane, "upper");
+  assert.equal((await at(ben, "Notes/brief.md")).pane, "upper");
+
+  await world.finish(call(switchSection, { paths: ["Draft/a.md"], section: "agent" }));
+  setFolder("Other");
+  ann.policy();
+  await world.run(world.now + 500);
+  await world.finish(call(moveDeviceRulesToVault, {}));
+  await meet();
+  const upperFolders = ben.orbit.me.get(panes, "default")!.panes.find(p => p.id === "upper")!.folders.map(f => f.path);
+  assert.deepEqual(upperFolders.sort(), ["Draft", "Notes"]);
+  assert.equal((await at(ben, "Draft/a.md")).section, "agent");
+
+  await world.finish(call(switchSection, { paths: ["Private/diary.md"], section: "agent" }));
+  await world.finish(call(switchSection, { paths: ["Private/diary.md", "Notes/brief.md"], section: "human" }));
+  await meet();
+  assert.ok(!logText(ben.dev).includes("Private"));
+  assert.equal((await at(ann, "Private/diary.md")).section, "human");
+  assert.equal((await at(ben, "Notes/brief.md")).section, "human");
 });
 
 test("judge E1: .split-explorer is read once at takeover and late edits are never watched or re-imported", { tags: ["split.section-rules"] }, async () => {

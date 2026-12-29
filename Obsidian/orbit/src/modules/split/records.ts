@@ -109,13 +109,17 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
     const hasContent = row.file != null || row.section != null || row.kind != null;
     if (!hasContent && !row.prior && !row.alternatives && !row.$.open.length) continue;
 
+    const hasPrivateOrigin = gate.team && Boolean(row.prior?.origin && (!isKey(row.prior.origin) || (() => {
+      const originFile = tx.get(places, row.prior!.origin!)?.file;
+      return originFile !== undefined && !gate.isShared(originFile);
+    })()));
     const from = row.file ?? (gate.team && isKey(row.path) ? openFiles[0] : row.path);
     if (!from) {
-      if (hasOpenPrivateFile || (gate.team && !isKey(row.path))) retiredIds.add(row.path);
+      if (policy || hasOpenPrivateFile || hasPrivateOrigin || (gate.team && !isKey(row.path))) retiredIds.add(row.path);
       continue;
     }
     const to = rename(from);
-    const needsMigration = gate.team && (!isKey(row.path) || !gate.isShared(from) || !gate.isShared(to) || hasOpenPrivateFile || Boolean(row.prior?.origin && !isKey(row.prior.origin)));
+    const needsMigration = gate.team && (!isKey(row.path) || !gate.isShared(from) || !gate.isShared(to) || hasOpenPrivateFile || hasPrivateOrigin);
     if (to === from && !needsMigration) continue;
 
     if (!row.section && !row.kind) {

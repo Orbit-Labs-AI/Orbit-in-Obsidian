@@ -53,9 +53,8 @@ function changesAfter(device: Device) {
 
 test("without a sharing answer a team switch and mark are device-only, even in a keyed batch", { tags: ["split.section-rules", "split.move-section"] }, async () => {
   const { world, ann, ben, call, clean, at } = await pair(true);
-  const section = await world.finish(call(switchSection, { paths: [mine, publicNote], section: "agent", scope: "vault" }, { key: "selection" }));
-  const mark = await world.finish(call(markKind, { paths: [mine], kind: "audit" }));
-  assert.ok(section.out.localOnly && mark.out.localOnly);
+  await world.finish(call(switchSection, { paths: [mine, publicNote], section: "agent", scope: "vault" }, { key: "selection" }));
+  await world.finish(call(markKind, { paths: [mine], kind: "audit" }));
   await clean();
   assert.equal((await at(ann, mine)).kind, "audit");
   assert.equal((await at(ann, mine)).section, "agent");
@@ -66,23 +65,27 @@ test("without a sharing answer a team switch and mark are device-only, even in a
 
 for (const action of ["pane", "exact", "glob", "hidden", "import", "promotion"] as const) {
   test("no private path reaches another person via " + action, { tags: ["split.section-rules", "split.move-section"] }, async () => {
-    const { world, ann, call, clean } = await pair();
-    const save = async () => {
-      if (action === "pane") return world.finish(call(updatePane, { action: "create", folders: [folder(secret)] }));
-      if (action === "import") return world.finish(call(importRules, { scope: "vault", patterns: [rule(mine)] }));
-      if (action === "promotion") {
-        await world.finish(call(updateRules, { scope: "device", patterns: [], hiddenExceptions: ["!/" + mine] }));
-        return world.finish(call(moveDeviceRulesToVault, {}));
-      }
-      return world.finish(call(updateRules, {
+    const { world, ann, ben, call, clean, at } = await pair();
+    if (action === "pane") await world.finish(call(updatePane, { action: "create", folders: [folder(secret)] }));
+    else if (action === "import") await world.finish(call(importRules, { scope: "vault", patterns: [rule(mine)] }));
+    else if (action === "promotion") {
+      await world.finish(call(updateRules, { scope: "device", patterns: [], hiddenExceptions: ["!/" + mine] }));
+      await world.finish(call(moveDeviceRulesToVault, {}));
+    } else {
+      await world.finish(call(updateRules, {
         scope: "vault", patterns: action === "glob" ? [rule(secret + "/**")] : [],
         ...action === "hidden" && { hiddenExceptions: ["!/" + mine] },
         ...action === "exact" && { places: { [mine]: { section: "agent" } } },
       }));
-    };
-    await assert.rejects(save(), { code: "private-in-vault" });
+    }
     await clean();
-    if (action === "promotion") assert.deepEqual([...ann.orbit.me.all(deviceRules)][0]!.hiddenExceptions, ["!/" + mine]);
+    const dRec = [...ann.orbit.me.all(deviceRules)][0]!;
+    if (action === "pane") assert.ok(Object.values(dRec.paneFolders).flat().some(f => f.path === secret));
+    if (action === "exact" || action === "glob" || action === "import") {
+      assert.equal((await at(ann, mine)).section, "agent");
+      assert.equal((await at(ben, mine)).section, "human");
+    }
+    if (action === "hidden" || action === "promotion") assert.deepEqual(dRec.hiddenExceptions, ["!/" + mine]);
   });
 }
 
@@ -118,7 +121,7 @@ test("a move into an ignored folder drops the shared origin and keeps the assign
 test("an observed private origin is not written as the original spelling of a legacy rule", { tags: ["split.section-rules", "split.move-section"] }, async () => {
   const { ann, clean, move, world, call } = await pair(false, "/" + mine);
   await move(secret, "Open");
-  await assert.rejects(world.finish(call(followPaths, { scope: "vault", moves: [{ from: secret, to: "Open" }] })), { code: "private-in-vault" });
+  await world.finish(call(followPaths, { scope: "vault", moves: [{ from: secret, to: "Open" }] }));
   await clean();
   assert.ok(!JSON.stringify(ann.orbit.me.get(vaultRules, "default") ?? {}).includes(secret));
 });
@@ -205,7 +208,9 @@ test("a newly private path is retired in one shared act; a snapshot or undo cann
   assert.deepEqual(p.panes[0]!.folders, []);
   assert.deepEqual(r.hiddenExceptions, []);
   await assert.rejects(world.finish(call(undo, { act: cleared.act! })));
-  await assert.rejects(world.finish(call(restoreSnapshot, { snapshot })), { code: "private-in-vault" });
+  await world.finish(call(restoreSnapshot, { snapshot }));
   await meet();
+  assert.equal((await at(ben, publicNote)).section, "human");
+  assert.equal((await at(ann, publicNote)).section, "agent");
   assert.ok(!edits().includes("Notes"));
 });

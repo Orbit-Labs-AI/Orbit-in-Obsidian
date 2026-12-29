@@ -12,7 +12,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 import { splitMod, openSplit, memoryFiles, makeHost } from "./kit.ts";
-import { sharedKey } from "../../../src/modules/split/privacy.ts";
+import { sharedKey } from "../../../src/modules/split/share.ts";
 
 test("status, path inspection and signals agree on the current sections", { tags: ["split.api", "split.inspect-path"] }, async () => {
   const { world, orbit } = await openSplit();
@@ -48,10 +48,9 @@ test("section switching, kind marking, outermost batching, refusals, device undo
   assert.deepEqual(sw.out.updated, ["Drafts"]);
   assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Drafts/idea.md" }))).out.section, "agent");
 
-  await assert.rejects(
-    world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "agent", scope: "vault" })),
-    { code: "private-in-vault" },
-  );
+  await world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "agent", scope: "vault" }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Private/diary.md" }))).out.section, "agent");
+  await world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "human", scope: "vault" }));
   await world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "agent", scope: "device" }));
   assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Private/diary.md" }))).out.section, "agent");
 
@@ -161,11 +160,9 @@ test("moveDeviceRulesToVault and restoreSnapshot cross space+device cleanly via 
   const { world, orbit } = await openSplit();
 
   await world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "agent", scope: "device" }));
-  await assert.rejects(
-    world.finish(orbit.me.call(moveDeviceRulesToVault, {})),
-    { code: "private-in-vault" },
-  );
-  await world.finish(orbit.me.call(undoDeviceChange, {}));
+  await world.finish(orbit.me.call(moveDeviceRulesToVault, {}));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Private/diary.md" }))).out.section, "agent");
+  await world.finish(orbit.me.call(switchSection, { paths: ["Private/diary.md"], section: "human", scope: "vault" }));
 
   await world.finish(orbit.me.call(switchSection, { paths: ["Drafts/idea.md"], section: "agent", scope: "device" }));
   await world.finish(orbit.me.call(updateRules, {
@@ -227,7 +224,7 @@ test("moveDeviceRulesToVault and restoreSnapshot cross space+device cleanly via 
   assert.ok((await w2.finish(orbB.me.call(listPanes, {}))).out.panes.some(p => p.pane.section === "human"));
 });
 
-test("filesChanged updates rules on local rename, keeps carrier rename device-local, and takes over ongoing .split-explorer edits", { tags: ["split.section-rules"] }, async () => {
+test("filesChanged updates rules on local rename, keeps carrier rename device-local, and ignores late .split-explorer edits", { tags: ["split.section-rules"] }, async () => {
   const { world, orbit, mem, emitFilesChanged } = await openSplit();
   await world.finish(orbit.me.call(updateRules, {
     scope: "vault",
@@ -260,8 +257,8 @@ test("filesChanged updates rules on local rename, keeps carrier rename device-lo
     moved: [],
   });
   await world.run(world.now + 200);
-  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "AutoFolder/x.md" }))).out.section, "agent");
-  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Notes/foo.generated.md" }))).out.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "AutoFolder/x.md" }))).out.section, "human");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Notes/foo.generated.md" }))).out.section, "human");
 
   await assert.rejects(
     world.finish(orbit.me.call(updateRules, {
@@ -297,7 +294,7 @@ test("panes made offline and after a restart keep their names and folders on bot
   }
 });
 
-test("legacy startup, edits and deletion replace only legacy rules and never rewrite the file", { tags: ["split.section-rules"] }, async () => {
+test("legacy takeover reads .split-explorer once at startup and ignores late edits and deletion", { tags: ["split.section-rules"] }, async () => {
   const { world, orbit, mem, emitFilesChanged } = await openSplit({ files: {
     ".split-explorer": "/Drafts\nrecord: Notes/\nrecord: !/Notes/plan.md\n",
     "Notes/plan.md": "", "Notes/log.md": "", "Drafts/idea.md": "",
@@ -318,12 +315,12 @@ test("legacy startup, edits and deletion replace only legacy rules and never rew
   assert.equal((await inspect("Notes/plan.md")).kind, null);
   await world.finish(orbit.me.call(switchSection, { paths: ["Mine"], section: "agent" }));
   await reread("/Notes\naudit: /Notes/plan.md\n");
-  assert.equal((await inspect("Drafts/idea.md")).section, "human");
-  assert.equal((await inspect("Notes/log.md")).kind, null);
-  assert.equal((await inspect("Notes/plan.md")).kind, "audit");
-  await reread();
-  assert.equal((await inspect("Notes/plan.md")).section, "human");
+  assert.equal((await inspect("Drafts/idea.md")).section, "agent");
+  assert.equal((await inspect("Notes/log.md")).kind, "record");
   assert.equal((await inspect("Notes/plan.md")).kind, null);
+  await reread();
+  assert.equal((await inspect("Drafts/idea.md")).section, "agent");
+  assert.equal((await inspect("Notes/log.md")).kind, "record");
   assert.equal((await inspect("Mine/me.md")).section, "agent");
 });
 
@@ -557,7 +554,7 @@ test("only the two saved Split Explorer tab types have replacements and neither 
   assert.equal(splitModule.gives.some(g => (g.data as { at?: string }).at === "pane-header"), false);
 });
 
-test("deleting the old file while closed removes its assignments on reopen without erasing manual ones", { tags: ["split.section-rules"] }, async () => {
+test("deleting the old file after takeover keeps taken-over assignments on reopen", { tags: ["split.section-rules"] }, async () => {
   const world = new World(91), device = new Device(world, [splitMod]);
   const mem = memoryFiles({ ".split-explorer": "/Drafts\nrecord: /Notes\n" });
   const open = async () => {
@@ -574,8 +571,8 @@ test("deleting the old file while closed removes its assignments on reopen witho
   await world.finish(orbit.close());
   mem.map.delete(".split-explorer");
   orbit = await open();
-  assert.equal((await inspect("Drafts/a.md")).section, "human");
-  assert.equal((await inspect("Notes/a.md")).kind, null);
+  assert.equal((await inspect("Drafts/a.md")).section, "agent");
+  assert.equal((await inspect("Notes/a.md")).kind, "record");
   assert.equal((await inspect("Other/a.md")).section, "agent");
   await world.finish(orbit.close());
 });
@@ -642,7 +639,7 @@ test("the undo command keeps a concurrent identical assignment made offline by a
   }
 });
 
-test("different unchanged dot files cannot take turns replacing shared rules at restart", { tags: ["split.section-rules"] }, async () => {
+test("taken-over dot files are never re-read at restart even if modified on disk", { tags: ["split.section-rules"] }, async () => {
   const world = new World(29), hub = new Hub(world);
   const workspace = { kind: "team", name: "Team" } as const;
   const open = (person: string, text: string, device?: Device) => openSplit({
@@ -654,14 +651,13 @@ test("different unchanged dot files cannot take turns replacing shared rules at 
     for (const d of [a, b]) await world.finish(d.orbit.still());
   };
   await meet();
+  a.emitFilesChanged({ files: [], moved: [{ from: "Drafts", to: "Papers", folder: true, origin: { is: "other" } }] });
+  await world.run(world.now + 300);
+  await meet();
   b.mem.set(".split-explorer", "/Notes\n/B");
   b.emitFilesChanged({ files: [{ path: ".split-explorer", is: "changed", origin: { is: "other" } }], moved: [] });
   await world.run(world.now + 300);
   await meet();
-  a.emitFilesChanged({ files: [], moved: [{ from: "Notes", to: "Papers", folder: true, origin: { is: "other" } }] });
-  await world.run(world.now + 300);
-  await meet();
-  assert.equal((await world.finish(a.orbit.me.call(inspectPath, { path: "Papers/a.md" }))).out.section, "agent");
   const act = a.orbit.me.get(vaultRules, "default")!.$.last.act;
   for (const person of ["ann", "ben", "ann"]) {
     const d = person === "ann" ? a : b;
@@ -673,13 +669,13 @@ test("different unchanged dot files cannot take turns replacing shared rules at 
       assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, act, person);
       for (const path of ["Papers/a.md", "B/b.md", "Drafts/c.md", "Notes/new.md"]) {
         const section = (await world.finish(orbit.me.call(inspectPath, { path }))).out.section;
-        assert.equal(section, /^(Papers|B)\//.test(path) ? "agent" : "human", path);
+        assert.equal(section, path.startsWith("Papers/") ? "agent" : "human", path);
       }
     }
   }
 });
 
-test("an old writer can add, reorder and delete lines without reversing a rename", { tags: ["split.section-rules"] }, async () => {
+test("late writes to .split-explorer after takeover are ignored and cannot reverse renames", { tags: ["split.section-rules"] }, async () => {
   const file = ".split-explorer", original = "/Notes/plan.md\nrecord: /Notes/sub\n/Notes/*.test";
   const { world, orbit, mem, emitFilesChanged } = await openSplit({ files: { [file]: original } });
   const inspect = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
@@ -699,14 +695,9 @@ test("an old writer can add, reorder and delete lines without reversing a rename
   assert.equal((await inspect("Deep/Papers/item.test")).section, "agent");
   assert.equal((await inspect("Deep/Papers/sub/log.md")).kind, "record");
   assert.equal((await inspect("Notes/plan.md")).section, "human");
-  assert.equal((await inspect("B/b.md")).section, "agent");
-  await write("audit: /Notes/sub\n/B");
-  assert.equal((await inspect("Deep/Papers/plan.md")).section, "human");
-  assert.equal((await inspect("Deep/Papers/sub/log.md")).kind, "audit");
+  assert.equal((await inspect("B/b.md")).section, "human");
   await write("");
-  await write("/Notes/plan.md");
-  assert.equal((await inspect("Notes/plan.md")).section, "agent");
-  assert.equal((await inspect("Deep/Papers/plan.md")).section, "human");
+  assert.equal((await inspect("Deep/Papers/plan.md")).section, "agent");
 });
 
 test("restoring a pre-rename snapshot keeps current paths in both stores and in the pane layout", { tags: ["split.section-history"] }, async () => {

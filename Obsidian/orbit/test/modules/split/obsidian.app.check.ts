@@ -191,17 +191,19 @@ if (scenario === "legacy") {
     const team = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind);
     assert.equal(team, scenario);
     if (scenario === "team") {
-      const local = await hand.run(async language => {
+      const state = await hand.run(async language => {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
         const path = "Private/brief.md";
         const op = language === "en" ? "split.switch-section" : "split.mark-kind";
         const choice = language === "en" ? { section: "agent" } : { kind: "audit" };
-        const { out } = await orbit.me.call(orbit.named(op), { paths: [path], scope: "vault", ...choice });
-        return out.localOnly;
+        await orbit.me.call(orbit.named(op), { paths: [path], scope: "vault", ...choice });
+        const inspected = (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out;
+        const sharedCount = [...orbit.me.all(orbit.part("split").of.collections.find((c: { id: string }) => c.id === "split.places")!)].length;
+        return { section: inspected.section, kind: inspected.kind, sharedCount };
       }, language);
-      assert.equal(local, true);
-      await hand.until("the person sees where the change was saved", words => document.body.innerText.includes(words),
-        language === "en" ? "This change stays on this device" : "这次修改只保存在这台设备上");
+      if (language === "en") assert.equal(state.section, "agent");
+      else assert.equal(state.kind, "audit");
+      assert.equal(state.sharedCount, 0);
       await hand.picture(language + "-device-only");
     } else {
       await hand.run(async () => {
@@ -484,7 +486,7 @@ if (scenario === "legacy") {
     }
   });
 } else if (scenario === "ground") {
-  step("Obsidian reads the dot file at startup and follows outside edits without writing it", async () => {
+  step("Obsidian reads the dot file once at startup and ignores late edits without writing it", async () => {
     const file = join(session.vault, ".split-explorer");
     const expect = (path: string, section: string, kind: string | null) =>
       hand.until(path + " " + section + " " + kind, async (path, section, kind) => {
@@ -496,13 +498,10 @@ if (scenario === "legacy") {
     assert.equal(await readFile(file, "utf8"), seedFiles[".split-explorer"]);
     const edited = "/Notes\nrecord: /Notes\nrecord: !/Notes/plan.md\n";
     await writeFile(file, edited);
-    await expect("Drafts/legacy-agent.md", "human", null);
-    await expect("Notes/plan.md", "agent", null);
-    await expect("Notes/2026-12-28-brief.md", "agent", "record");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await expect("Drafts/legacy-agent.md", "agent", null);
+    await expect("Notes/plan.md", "human", null);
     assert.equal(await readFile(file, "utf8"), edited);
-    await writeFile(file, "");
-    await expect("Notes/2026-12-28-brief.md", "human", null);
-    assert.equal(await readFile(file, "utf8"), "");
   });
   step("the active note receives the section commands and the native picker", async () => {
     const commands = await hand.run(async () => {

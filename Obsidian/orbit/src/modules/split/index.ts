@@ -8,7 +8,7 @@ import {
 import { digest, files, filesChanged, implement, key, Refusal, resolveConflict, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { policyChanged } from "../../contracts/guard.ts";
-import { privateRefusal, type PlaceWrite } from "./share.ts";
+import { mergeLines, mergePatterns, privateRefusal, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
@@ -57,10 +57,10 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   ) => {
     let primed = false;
     const stop = context.live(col, {}, (_rows, change) => {
-      if (!primed) { primed = true; return; }
       if (col === places || col === panes || col === vaultRules) {
         gate.onSharedCommit(col.id, change, context.newest(col));
       }
+      if (!primed) { primed = true; return; }
       if (reason === "rules" || reason === "place") engine.markDirty();
       if (reason === "rules") syncDots();
       const changedKeys = "all" in change ? [] : [...change.came, ...change.changed, ...change.went].map(String);
@@ -223,7 +223,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
     const choice = tx.fresh(choiceKey);
     const planPlaces = new Map<string, PlaceWrite>();
-    const ownDevicePatch: Record<string, PlaceEntry | null> = {};
     for (const path of updated) {
       const folder = vaultFiles?.get(path)?.folder ?? false;
       const own = Boolean(devicePlaces[path]?.[field]);
@@ -246,11 +245,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
 
-      if (own && input.scope === undefined) {
-        ownDevicePatch[path] = next.section || next.kind ? next : null;
-        continue;
-      }
-
       const row = tx.get(places, id);
       const keep = row?.alternatives?.filter(r => field === "kind" ? r.section : r.kind);
       planPlaces.set(path, {
@@ -262,13 +256,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       });
     }
 
-    if (Object.keys(ownDevicePatch).length && !planPlaces.size) {
-      gate.applyLocal(tx, { places: ownDevicePatch, history: what });
-    } else {
-      gate.share(tx, { places: planPlaces, history: what });
-    }
+    const { shared } = gate.share(tx, { places: planPlaces, history: what });
     engine.markDirty();
-    return { updated };
+    return { updated: shared && team ? updated.filter(p => gate.isShared(p)) : updated };
   };
 
   async function resume(caller: Speaker) {
@@ -405,9 +395,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
               if (mine.length) privatePaneFolders[pane.id] = mine;
             }
             tx.change(deviceRules, id, {
-              patterns: [...privatePatterns, ...rec.devicePatterns],
+              patterns: mergePatterns(rec.devicePatterns, privatePatterns, true),
               places: replaceMap(old.places, { ...privatePlaces, ...rec.devicePlaces }),
-              hiddenExceptions: [...privateHidden, ...(rec.deviceHidden ?? old.hiddenExceptions)],
+              hiddenExceptions: mergeLines(privateHidden, rec.deviceHidden ?? old.hiddenExceptions),
               paneFolders: replaceMap(old.paneFolders, privatePaneFolders),
             });
           } else if (stage === "finish") {
@@ -593,10 +583,11 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
               places: promotedPlaces(engine, shared.places, shared.patterns),
             });
           }
-          for (const [paneId, folders] of Object.entries(shared.paneFolders)) {
+          const paneIds = Object.keys(shared.paneFolders);
+          for (const paneId of paneIds) {
             const existingPane = engine.readConfiguredPanes(caller).find(p => p.id === paneId);
             if (!existingPane) continue;
-            await caller.call(updatePane, { action: "update", pane: paneId as PaneConfig["id"], folders: [...existingPane.folders, ...folders] });
+            await caller.call(updatePane, { action: "update", pane: paneId as PaneConfig["id"], folders: existingPane.folders });
           }
           if (hasSharedWork) {
             await caller.call(updateRules, {
@@ -606,7 +597,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
               hiddenExceptions: kept.hiddenExceptions,
               paneFolders: kept.paneFolders,
               clearPlaces: true,
-            }, revision ? { expect: revision } : {});
+            }, revision && !paneIds.length ? { expect: revision } : {});
           }
           return { patterns: mergedPatterns.length, places: sharedPlaceCount };
         },
@@ -818,9 +809,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
               ...p, folders: p.folders.filter(f => !assigned.has(f.path.toLowerCase())),
             });
           }
-          gate.share(tx, { panes: { next, settle: pane }, replacePaneFolders: true });
+          const { shared } = gate.share(tx, { panes: { next, settle: pane }, replacePaneFolders: true });
           engine.markDirty();
-          return { panes: next };
+          return { panes: shared && team ? next.map(p => ({ ...p, folders: p.folders.filter(f => gate.isShared(f.path)) })) : next };
         },
       },
 
