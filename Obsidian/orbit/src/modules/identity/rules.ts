@@ -74,7 +74,7 @@ const readJson = (line: string): Record<string, unknown> | null => {
   }
 };
 
-const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+export const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 const enabled = (agents: readonly LocalAgent[], agent: AgentId): boolean => {
   const entries = agents.filter(one => one.id === agent);

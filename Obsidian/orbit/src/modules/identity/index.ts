@@ -44,8 +44,6 @@ export interface IdentityOptions {
   readonly draw?: Draw;
 }
 
-const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 const defaultDeviceName = (form: Card["form"], language: "zh" | "en"): string =>
   form === "phone" ? (language === "zh" ? "手机" : "Phone") : form === "tablet" ? (language === "zh" ? "平板" : "Tablet") : (language === "zh" ? "这台电脑" : "This computer");
 
@@ -143,7 +141,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         if (!raw) tx.create(known, values, { key: source });
         else {
           const patch = Object.fromEntries(Object.entries(values).filter(([field, value]) =>
-            !sameValue(raw[field as keyof typeof values], value)));
+            !rules.isSame(raw[field as keyof typeof values], value)));
           if (Object.keys(patch).length) tx.change(known, source, patch);
         }
       }
@@ -190,8 +188,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       }),
     );
     context.live(known, {}, (_, __, caller) => {
-      const own = now().get(me.key);
       if (over()) return;
+      const own = now().get(me.key);
       if (own && rules.hasLeft(own)) {
         context.emit(identityChanged, null, caller);
         if (provided) {
