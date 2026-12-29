@@ -334,7 +334,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
 
   const runModEnter = (event: KeyboardEvent, view: EditorView): boolean => {
     if (event.defaultPrevented || !runtime.isActive()) return false;
-    if (!isModEnter(event)) return false;
+    if (!isModEnter(event) || event.target !== view.contentDOM) return false;
     if (isComposingKey(event, view) || runtime.isSuggestOpen() || isVimNormalMode(view)) return false;
     const info = noteInfoOf(view.state);
     if (!info) return false;
@@ -390,20 +390,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
 
   const handleModEnter = (event: KeyboardEvent): boolean => {
     if (event.defaultPrevented || !runtime.isActive() || !isModEnter(event)) return false;
-    const target = event.target as Node | null;
-    if (target) {
-      for (const view of liveViews) {
-        if (view.dom.contains(target)) return runModEnter(event, view);
-      }
-    }
-    const targetDoc = target?.ownerDocument ?? null;
     for (const view of liveViews) {
-      const doc = view.dom.ownerDocument;
-      if (targetDoc && doc && doc !== targetDoc) continue;
-      const activeEl = doc?.activeElement as Node | null;
-      if (view.hasFocus || (activeEl && view.dom.contains(activeEl))) {
-        return runModEnter(event, view);
-      }
+      if (event.target === view.contentDOM) return runModEnter(event, view);
     }
     return false;
   };

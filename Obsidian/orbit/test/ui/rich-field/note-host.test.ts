@@ -331,6 +331,7 @@ class NotePaneHarness {
     this.view = {
       dom: this.dom as unknown as HTMLElement,
       scrollDOM: this.scrollDOM as unknown as HTMLElement,
+      contentDOM: this.scrollDOM as unknown as HTMLElement,
       get updateState() { return self.#updating ? 2 : 0; },
       get composing() {
         return self.composing;
@@ -507,6 +508,7 @@ class NotePaneHarness {
   }
 
   fireDom(type: string, event: MiniEvent): boolean {
+    event.target ??= this.scrollDOM;
     const specs = this.state.facet(viewPluginFacet) as readonly { readonly plugin: any }[];
     for (const { plugin } of specs) {
       const handler = plugin?.domEventHandlers?.[type];
@@ -696,7 +698,17 @@ test(
     assert.equal(pane.fireDom("keydown", new MiniEvent("keydown", { key: "Enter", ...modKey })), false, "Vim normal mode must block note Mod+Enter");
     pane.setVimNormal(false);
 
-    const scopeEvent = new MiniEvent("keydown", { key: "Enter", target: pane.dom, ...modKey });
+    for (const [parent, tag] of [[pane.dom, "title"], [pane.dom, "property"], [pane.scrollDOM, "textarea"]] as const) {
+      const target = pane.doc.createElement(tag);
+      parent.appendChild(target);
+      const elsewhere = new MiniEvent("keydown", { key: "Enter", target, ...modKey });
+      assert.equal(host.handleModEnter(elsewhere as unknown as KeyboardEvent), false, tag);
+      assert.equal(pane.fireDom("keydown", elsewhere), false, tag);
+      assert.equal(elsewhere.defaultPrevented, false);
+      target.remove();
+    }
+    assert.equal(runs.length, 0);
+    const scopeEvent = new MiniEvent("keydown", { key: "Enter", target: pane.scrollDOM, ...modKey });
     assert.equal(host.handleModEnter(scopeEvent as unknown as KeyboardEvent), true, "app.scope Mod+Enter must fire before Obsidian checklist hotkey");
     assert.equal(scopeEvent.defaultPrevented, true);
     assert.equal(pane.fireDom("keydown", scopeEvent), false, "already-handled scope Mod+Enter must not double-fire in CM6 domEventHandlers");
