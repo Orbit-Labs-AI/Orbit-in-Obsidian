@@ -87,12 +87,18 @@
   }
 
   .orbit-thread-passage-text {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+    white-space: pre-line;
+  }
+
+  /* Only a passage that carries more words than it shows folds; the whole text stays readable when there is no more. */
+  .orbit-thread-passage-text[data-expandable]:not([data-expanded]) {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
-    text-align: start;
-    white-space: pre-line;
   }
 
   .orbit-thread-passage-text[data-expanded] {
@@ -277,7 +283,7 @@
   .orbit-thread-entry-actions {
     flex: 1 1 0;
     align-self: center;
-    margin-inline: auto var(--orbit-hang);
+    margin-inline: auto 0;
     justify-content: flex-end;
     min-inline-size: var(--orbit-target);
     margin-block: calc((1lh - var(--orbit-target)) / 2);

@@ -101,6 +101,11 @@ function splitWhereUndoLands(change: TextChange, rest: string, next: string): Te
   return [change];
 }
 
+export interface TextSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
 export function minimalChanges(a: string, b: string): TextChange[] {
   if (a === b) return [];
   const al = a.match(/[^\n]*\n|[^\n]+/g) ?? [];
@@ -138,6 +143,39 @@ export function minimalChanges(a: string, b: string): TextChange[] {
     }
   }
   return changes.length ? changes : [smallestChange(a, b)];
+}
+
+function applied(before: string, changes: readonly TextChange[]): string {
+  let out = "", at = 0;
+  for (const change of changes) { out += before.slice(at, change.from) + change.insert; at = change.to; }
+  return out + before.slice(at);
+}
+
+/** Pure deletions that cut across a span the person typed can keep the typed line break and take an older one; move them inside the typed span when that writes the same text. */
+export function editorChanges(before: string, after: string, typed: readonly TextSpan[]): TextChange[] {
+  const base = minimalChanges(before, after);
+  if (!typed.length) return base;
+  for (let i = 0; i < base.length; i++) {
+    const edit = base[i]!;
+    if (edit.insert !== "" || edit.to <= edit.from) continue;
+    const len = edit.to - edit.from;
+    const span = typed.find(item => edit.from < item.to && edit.to > item.from && (edit.from < item.from || edit.to > item.to));
+    if (!span) continue;
+    const candidates = [
+      { from: span.from, to: span.to },
+      { from: span.from, to: span.from + len },
+      { from: span.to - len, to: span.to },
+    ];
+    for (const range of candidates) {
+      if (range.from < span.from || range.to > span.to || range.to <= range.from) continue;
+      if (i > 0 && base[i - 1]!.to > range.from) continue;
+      if (i + 1 < base.length && base[i + 1]!.from < range.to) continue;
+      const next = [...base];
+      next[i] = { ...edit, from: range.from, to: range.to };
+      if (applied(before, next) === after) { base[i] = next[i]!; break; }
+    }
+  }
+  return base;
 }
 
 export function patchRaw(raw: string, nextPlain: string): string {

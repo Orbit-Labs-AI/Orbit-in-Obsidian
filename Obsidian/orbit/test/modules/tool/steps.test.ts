@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { requestCopies } from "../../../src/contracts/agent.ts";
+import type { EraseCopyScrubber } from "../../../src/contracts/erase.ts";
 import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src/contracts/docmodel.ts";
 import { accesses, approvals, chooseSteps, createApproval, declineSteps, deleteApproval, forgetPlan, getSteps, keepPlan, limits, markAccess, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
@@ -40,7 +42,7 @@ test("a result is data, not another instruction; inherited, absent and oversized
 async function desk(team = false) {
   const part = modules.find(({ of }) => of === toolModule);
   assert.ok(part, "the installed tool module owns the change path");
-  const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
+  const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry], points: [requestCopies] });
   let context!: Context;
   const { world, device } = await start([part, drive(host, ctx => { context = ctx; return {}; })]);
   if (team) {
@@ -124,6 +126,23 @@ test("only the host can record and prune plans; the program timestamp gate also 
   await world.finish(book.trim());
   assert.equal(book.get(plan), undefined);
   assert.equal(book.all().length, limits.kept);
+});
+
+test("erasing standalone tool plans matches exact step outputs and inputs, never text containing a key", { tags: ["tool.changes", "store.erase-copies"] }, async t => {
+  const at = await desk();
+  const addPlan = (title: string, key: string) => at.world.finish(at.propose([create(title)], { key, on: null }));
+  await addPlan("private marker", "created");
+  const id = [...at.me.all(notes)][0]!.id;
+  await addPlan(id, "exact");
+  await addPlan("ref " + id, "keep");
+  const found = Promise.withResolvers<EraseCopyScrubber>();
+  const off = at.me.items(requestCopies, ([item]) => { if (item) found.resolve(item.load()); });
+  const scrubber = await at.world.finish(found.promise);
+  off();
+  const targets = [{ in: notes.id, id }];
+  assert.equal(await scrubber.count!(targets), 2);
+  assert.equal((await at.world.finish(scrubber.scrub(targets, t.signal))).scrubbed, 2);
+  assert.deepEqual(at.rows().map(row => row.steps[0]!.input), [{ title: "ref " + id }]);
 });
 
 test("the installed contribution makes reversible changes once, in order and under its agent, without a press", { tags: ["tool.changes", "agent.approval"] }, async () => {

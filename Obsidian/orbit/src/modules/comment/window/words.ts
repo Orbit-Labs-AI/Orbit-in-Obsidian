@@ -69,6 +69,8 @@ export const words = {
   showList: ["显示评论", "Show comments"],
   asksBlock: ["Agent 想知道评论针对哪一块", "Your agent asks which block the comment is about"],
   pickBlock: both(labels["pick-block"]),
+  asksBox: ["Agent 想请你写一条评论", "Your agent asks you to write a comment"],
+  openBox: ["打开撰写框", "Open the box"],
   placeGone: ["笔记已打开，但评论所指的文字已经改动", "The note is open, but the words of this comment have changed"],
   whileWriting: both(passage["while-writing"]),
   whole: ["评论整篇笔记", "Comment on the whole note"],

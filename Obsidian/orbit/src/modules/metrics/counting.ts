@@ -4,8 +4,8 @@ import { files, filesChanged, leaving, type Context, type Day, type FileChange, 
 import { addDays, localDay } from "../../shared/day.ts";
 import type { Here, HereDays } from "./here.ts";
 import { writingConsent } from "./population.ts";
-import { Scope, titleOf } from "./scope.ts";
-import { keepLargest } from "./update.ts";
+import { Scope, titleOf, type WritingPolicy } from "./scope.ts";
+import { emptyCount, keepLargest } from "./update.ts";
 import { Counter } from "./worker.ts";
 
 const writer = (origin: Origin): Observation["by"] => origin.is === "orbit" && origin.by.agent ? "agent" : origin.is;
@@ -24,7 +24,7 @@ export async function saveDays(caller: Speaker, rows: readonly Daily[], sharing:
       size = 0;
     };
     for (const { apart: privacy, ...row } of rows) {
-      if (privacy !== apart) continue;
+      if (privacy !== apart || (row.since && emptyCount(row))) continue;
       if (Object.keys(row.notes).length > limits.notes) {
         const notes = { ...row.notes }, rest = keepLargest(notes, row.rest)!;
         row.notes = notes;
@@ -52,13 +52,13 @@ export class Counting implements Here {
   history: History;
   reading: HereDays["reading"] = null;
 
-  constructor(context: Context) {
+  constructor(context: Context, policy: WritingPolicy) {
     this.#context = context;
     this.#files = context.use(files);
     this.counter = new Counter(context);
     this.history = context.has(vaultHistory) ? "unread" : "none";
     const scan = () => context.work.once("baseline", "idle", () => this.#serial(() => this.#scan()));
-    this.scope = new Scope(context, scan);
+    this.scope = new Scope(context, policy, scan);
     context.hear(filesChanged, change => this.#serial(() => this.#changed(change)));
     context.hear(leaving, (_, caller) => this.#serial(async () => {
       if (this.#scheduled) await this.#flush(caller);
@@ -165,7 +165,7 @@ export class Counting implements Here {
       this.counter.fresh = false;
     }
     this.#started = true;
-    if (first || dirty) this.#notify(null);
+    if (dirty) this.#notify(null);
     else context.emit(recounted, { from: null });
   }
 

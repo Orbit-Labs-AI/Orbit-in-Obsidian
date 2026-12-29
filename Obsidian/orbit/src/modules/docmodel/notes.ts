@@ -187,7 +187,7 @@ export class Notes {
   /** Once the text rests. */
   rested(path: string) {
     const live = this.#live.get(path), panes = this.#host.pages.panes(path)
-    if (live && panes.length) this.#meet(path, { raw: "", panes })
+    if (live && panes.length) this.#meet(path, { path, raw: "", panes })
   }
   /** A file has changed. What went into the open note before may stand in it now, with whatever was changed beside it. */
   async saved(path: string) {
@@ -225,8 +225,8 @@ export class Notes {
     job.check?.(path)
     const via = !job.quiet && job.check?.requested
     const answer = await this.#usingNote(path, () => pages.turn(path, { is: "orbit", by: job.by, module: job.module, ...(via && { via }) }, now => {
-      job.check?.(path)
-      return work(now, this.#meet(path, now))
+      job.check?.(now.path)
+      return work(now, this.#meet(now.path, now))
     }, signal))
     if (answer !== null) return answer
     const why: Why = signal.aborted ? "stopped" : pages.panes(path).length || exists(path) ? "busy" : "no-note"
@@ -410,7 +410,7 @@ export class Notes {
         permit?.()
         const confirm = () => {
           try {
-            check?.(path)
+            check?.(now.path)
             job.ask?.(tree.text, after.text)
             permit?.()
           } catch (error) {

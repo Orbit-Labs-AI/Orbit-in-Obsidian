@@ -3,7 +3,7 @@ import { GitError, openGit, type Commit, type GitRepository } from "../git/index
 import { oid, pathOf } from "../git/format.ts";
 import { historyPath } from "../../history/path.ts";
 import { backupHeads } from "../git-backup/catalogue.ts";
-import { backupBinding } from "./backup.ts";
+import type { BackupHistory } from "./backup.ts";
 import type { LineAuthor, NoteSource, SourceList, SourceState, VersionInfo, VersionText } from "../../../contracts/history.ts";
 import type { Moment } from "../../../kernel/index.ts";
 
@@ -16,6 +16,7 @@ const MAX_MS = 253_402_300_799_999;
 const EPOCH: Moment = "1970-01-01T00:00:00.000Z";
 
 export interface GitSourceOptions {
+  readonly backupHistory?: BackupHistory | undefined;
   readonly gitPath?: string;
   readonly deviceDir?: string;
 }
@@ -276,7 +277,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
 
   async function bindingFor(repo: GitRepository, signal: AbortSignal) {
     try {
-      return { binding: await backupBinding(root, repo, signal), failed: false };
+      return { binding: await options.backupHistory?.binding(root, repo, signal) ?? null, failed: false };
     } catch (error) {
       if (isAbort(error, signal)) throw abortError(signal);
       return { binding: null, failed: true };
