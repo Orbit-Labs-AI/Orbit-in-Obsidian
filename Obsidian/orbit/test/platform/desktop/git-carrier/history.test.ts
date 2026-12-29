@@ -3,8 +3,28 @@ import fs, { readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
-import { shared } from "./two.ts";
+import { clock, shared } from "./two.ts";
+import { takeLock } from "../../../../src/platform/desktop/git-carrier/lock.ts";
 import { simpleGuard } from "./simple-guard.ts";
+
+test("an earlier boot or process with a reused pid is not a live owner, but a damaged lock is explained", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t), { root } = await s.folder("A");
+  const git = join(root, ".git"), lock = join(git, ".orbit-owner");
+  const claim = () => takeLock(git, clock(), t.signal, ".orbit-owner");
+  const release = await claim();
+  const owner = JSON.parse(await readFile(lock, "utf8"));
+  assert.equal(await claim(), null);
+  await release!();
+  for (const key of ["boot", "start"]) {
+    await writeFile(lock, JSON.stringify({ ...owner, [key]: "earlier" }));
+    const acquired = await claim();
+    assert.ok(acquired);
+    await acquired();
+  }
+  await writeFile(lock, "{");
+  const a = await s.open("A");
+  assert.equal((await a.now()).cause, "owner");
+});
 
 test("one window owns a vault; the other cannot publish an undo", { tags: ["sync.second-window-lock"] }, async t => {
   const s = await shared(t), first = await s.add("A");
