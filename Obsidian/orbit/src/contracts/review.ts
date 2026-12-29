@@ -255,6 +255,7 @@ export const reviewRefusals = {
   "too-many": { zh: "请减少审阅人数。", en: "Ask fewer reviewers." },
   "past-due": { zh: "请选择今天或之后的日期。", en: "Choose today or a later date." },
   "nobody-asked": { zh: "请选择由谁审阅。", en: "Choose who should review it." },
+  "members-unavailable": { zh: "暂时无法读取成员名单，请稍后再试。", en: "The member list is unavailable. Try again in a moment." },
   "unknown-person": { zh: "找不到这位成员，或他已离开团队。", en: "This member can’t be found, or has left the team." },
   "already-asked": { zh: "这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。", en: "This note is under review already. Whoever asked can change the people and the day." },
   answered: { zh: "已经答复的人不能移除，他的意见保留到下一轮。", en: "Somebody who has answered can’t be taken off. The answer stays until the next round." },
@@ -271,7 +272,7 @@ const askFields = {
   people: maybe(list(person, limits.people, { zh: "请哪些成员审阅；Agent 不写就是请它的使用者", en: "Which members should review it; an agent that names nobody asks its own person" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
 };
-const askRefusals = ["nobody-asked", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
+const askRefusals = ["nobody-asked", "members-unavailable", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
 const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly file?: FileKey; readonly path?: string }, language: Language, nameOf: (key: string) => string): string => {
   const label = input.path ?? (input.file ? nameOf(input.file) : input.review ? nameOf(input.review) : "");
   return label ? `${verb[language]}${language === "zh" ? "：" : ": "}${label}` : verb[language];
@@ -470,7 +471,7 @@ export const handIn = operation({
     notes: maybe(list(notePath, limits.handedIn)), tasks: maybe(list(key("task"), limits.handedIn)), decisions: maybe(list(key("decision"), limits.handedIn)), people: askFields.people,
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
-  refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("unknown-person") },
+  refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("members-unavailable", "unknown-person") },
   says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
 });

@@ -155,7 +155,7 @@ test("a team review asks real members with the day and the rule, reaches Bob's i
   await assert.rejects(world.finish(orbit.as({ person: bob }, "window").call(updateReview, { path: note, due: "2027-01-20" as const }, { press: orbit.press() })), { code: "not-yours" });
 });
 
-test("while the members are not loaded yet the dialog says so and the operation does not refuse the name", {
+test("while members load the dialog says so and no unverified name is saved or called unknown", {
   tags: ["review.request", "review.ask"],
 }, async t => {
   const { world, orbit, release } = await openTeam(t, { gate: true });
@@ -163,9 +163,13 @@ test("while the members are not loaded yet the dialog says so and the operation 
   await flush(env);
   assert.match(el.textContent ?? "", /Loading team members/);
   assert.equal(el.querySelector(".orbit-picker-add"), null, "no empty team is offered while the members are loading");
-  const submitted = await drive(world, orbit.me.call(submitReview, { path: note, people: ["gh-bob"], due }, { press: orbit.press() }));
-  assert.equal(submitted.out.state, "waiting");
-  assert.deepEqual(orbit.me.get(reviews, submitted.out.review)!.asked, ["gh-bob"]);
+  const submit = (person: string) => drive(world, orbit.me.call(submitReview, { path: note, people: [person], due }, { press: orbit.press() }));
+  await assert.rejects(submit("nobody"), { code: "members-unavailable" });
+  await assert.rejects(submit("gh-bob"), { code: "members-unavailable" });
+  const agent = orbit.as({ person: "gh-ann", agent: { id: "alphaino", session: "s1", model: "local" } }, "agent");
+  const askByAgent = () => drive(world, agent.call(submitReview, { path: note, people: ["nobody"] }));
+  await assert.rejects(askByAgent(), { code: "members-unavailable" });
+  assert.equal([...orbit.me.all(reviews)].length, 0);
   release();
   await rosterOf(world, orbit);
   await settle(world, env);
@@ -176,6 +180,11 @@ test("while the members are not loaded yet the dialog says so and the operation 
   assert.ok((await options(world, env, el)).some(text => text.includes("Bob")));
   env.pressKey("Escape");
   await settle(world, env);
+  await assert.rejects(submit("nobody"), { code: "unknown-person" });
+  await assert.rejects(askByAgent(), { code: "unknown-person" });
+  assert.ok(bob);
+  const submitted = await submit(bob);
+  assert.deepEqual(orbit.me.get(reviews, submitted.out.review)!.asked, [bob]);
   await world.finish(orbit.me.call(updateMember, { person: bob, left: true }, { press: orbit.press() }));
   await settle(world, env);
   assert.equal((await options(world, env, el)).some(text => text.includes("Bob")), false, "who has left is not offered");

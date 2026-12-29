@@ -40,8 +40,9 @@ export class Reviewers {
     return wanted === undefined ? previous : wanted;
   }
   people(ids: readonly string[]): string[] {
+    if (!ids.length) return [];
     const members = this.#members();
-    if (!members) return [...new Set(ids)];
+    if (!members) refuse("members-unavailable");
     return [...new Set(ids.map(id => {
       const found = members.find(one => one.key === id || one.ids.includes(id));
       if (!found || found.left) refuse("unknown-person");
