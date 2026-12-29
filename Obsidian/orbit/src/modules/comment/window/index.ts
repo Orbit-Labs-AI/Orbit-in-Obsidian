@@ -7,7 +7,7 @@ import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
-import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
@@ -15,8 +15,8 @@ import {
 import type { TargetPrivacy } from "../../../shared/privacy.ts";
 import { matchesScope } from "../privacy.ts";
 import {
-  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, standingOf,
-  type CommentIdentity, taskBarrier,
+  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, resolveIdentity, standingOf,
+  type IdentitySource, taskBarrier,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
@@ -57,8 +57,7 @@ export interface Around {
   same(one: Key, other: Key): boolean;
   readonly device?: string | null;
   readonly trash?: TrashReads;
-  readonly myIds?: (by: By) => Iterable<string>;
-  readonly identity?: CommentIdentity;
+  readonly identity?: IdentitySource;
   readonly agentName?: (wrote: Stamp) => string | null;
 }
 
@@ -70,7 +69,7 @@ const both = ({ zh, en }: Name): Words => [zh, en];
 const writeKey = (about: Around["about"], on: Key) => about(on)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
+  { host, fields, about, same, device, privacy, trash, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
   { stay, life, title, live, watch, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
@@ -118,26 +117,35 @@ function windowOf(
     return () => { ended = true; };
   });
 
-  const task = on.peek()?.startsWith("task:") ? on.peek() as TaskKey : null;
-  const current = task && live<Task>(tasks, { where: (row: Task) => row.key === task });
-  const barrier = derived(() => task && current && taskBarrier(stay.workspace, task, current.value[0]));
-  const readOnly = () => barrier.value && stay.workspace.kind === "solo";
-  const credit = derived(() => creditFor(stay.by, device, identity, extraIds));
-  const canWrite = (row: ThreadRow) => matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
+  const taskKey = derived(() => on.value?.startsWith("task:") ? on.value as TaskKey : null);
+  const taskRow = state<Task | undefined>(undefined);
+  life.effect(() => {
+    const key = taskKey.value;
+    if (!key) { taskRow.value = undefined; return; }
+    taskRow.value = stay.get(tasks, key);
+    return stay.live(tasks, { where: (row: Task) => row.key === key }, rows => { taskRow.value = rows[0]; });
+  });
+  const barrier = derived(() => {
+    const key = taskKey.value;
+    return key ? taskBarrier(stay.workspace, key, taskRow.value) : null;
+  });
+  const readOnly = () => Boolean(barrier.value);
+  const credit = derived(() => creditFor(device, resolveIdentity(identity)));
+  const canWrite = (row: ThreadRow) => !barrier.value && matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
     return parent && row.$.private === parent.$.private && canWrite(parent) && canRestoreComment(row, stay.by, credit.value);
   };
   const note = derived(() => on.value && about(on.value));
-  const name = derived(() => note.value?.name ?? "");
+  const name = derived(() => note.value?.name ?? taskRow.value?.title ?? "");
   title(derived(() => name.value ? fill(shown.value ? words.thread : writing.value ? words.passages : words.about, { name: name.value }) : words.bare));
 
   let pressed = false;
   const show = (thread: ThreadKey | null) => { problem.value = null; pressed = false; writing.value = null; shown.value = thread; };
-  const fail = (error: unknown) => {
+  const fail = (error: unknown, deleting = false) => {
     pressed = false;
     if (error instanceof Refusal && error.code === "too-large") { problem.value = words.tooLarge; return; }
-    if (error instanceof Refusal && error.code === "changed") { problem.value = words.changedMeanwhile; return; }
+    if (error instanceof Refusal && error.code === "changed") { problem.value = deleting ? words.changedMeanwhile : words.changedLookFirst; return; }
     const { zh, en } = reasonOf(error);
     problem.value = fill(words.failed, { reason: [zh, en] });
   };
@@ -161,8 +169,9 @@ function windowOf(
   };
 
   const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
-    if (identity?.byline) {
-      const b = identity.byline(made);
+    const resolvedIdentity = resolveIdentity(identity);
+    if (resolvedIdentity?.byline) {
+      const b = resolvedIdentity.byline(made);
       return {
         author: b.agent
           ? { kind: "agent", name: b.agent.name, ...(b.agent.model ? { model: b.agent.model } : {}), ...(b.you ? {} : { behalf: b.name }) }
@@ -193,14 +202,17 @@ function windowOf(
     } catch (error) { fail(error); }
   };
 
-  const undoDelete = async (kind: "comment" | "thread", id: CommentKey | ThreadKey, act: ActId | undefined, parent: ThreadRow, pathThen: string | null, from: From) => {
+  const undoDelete = async (kind: "comment" | "thread", id: CommentKey | ThreadKey, act: ActId | undefined, parent: ThreadRow, from: From) => {
     try {
-      if (!canWrite(parent) || (pathThen !== null && (about(parent.on)?.path ?? null) !== pathThen)) {
+      if (!canWrite(parent)) {
         problem.value = words.undoUnavailable;
         toast(ground, { key: "comment-undo-refused:" + id, text: words.undoUnavailable });
         return;
       }
-      const gone = kind === "comment" ? trash?.comments().find(one => one.comment === id) : views()(id as ThreadKey).deletedThread;
+      const view = kind === "thread" ? views()(id as ThreadKey) : null;
+      const gone = kind === "comment"
+        ? trash?.comments().find(one => one.comment === id)
+        : view!.deletedThread ?? (view!.deletedBeforeReply ? view!.thread : undefined);
       if (!gone) {
         toast(ground, { key: "comment-undo-finished:" + id, text: words.nothingToUndo });
         return;
@@ -217,13 +229,13 @@ function windowOf(
       trashTick.value += 1;
     } catch (error) {
       fail(error);
-      toast(ground, { key: "comment-undo-refused:" + id, text: both(reasonOf(error)) });
+      toast(ground, { key: "comment-undo-refused:" + id, text: problem.value ?? both(reasonOf(error)) });
     }
   };
 
   const doDelete = async (kind: "comment" | "thread", threadRow: ThreadRow, commentRow?: CommentRow) => {
     problem.value = null; pressed = true;
-    const target = threadRow.on, pathThen = about(target)?.path ?? null, id = kind === "comment" ? commentRow!.comment : threadRow.thread;
+    const id = kind === "comment" ? commentRow!.comment : threadRow.thread;
     try {
       const done = kind === "comment"
         ? await stay.call(deleteComment, { comment: commentRow!.comment }, { expect: [commentRow!.$.revision, threadRow.$.revision] })
@@ -233,9 +245,9 @@ function windowOf(
       toast(ground, {
         key: "comment-delete:" + id,
         text: kind === "comment" ? words.deletedCommentToast : words.deletedThreadToast,
-        action: { label: words.undo, onPress: from => undoDelete(kind, id, done.act, threadRow, pathThen, from) },
+        action: { label: words.undo, onPress: from => undoDelete(kind, id, done.act, threadRow, from) },
       });
-    } catch (error) { fail(error); }
+    } catch (error) { fail(error, true); }
   };
 
   const path = () => note.peek()?.path ?? "";
@@ -424,7 +436,13 @@ function windowOf(
   };
   const threadPage = (thread: ThreadKey): Child => {
     const view = views()(thread), row = view.thread;
-    const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: input.embedded ? words.taskBack : words.back, onPress: () => show(null) });
+    const at = thread === wanted ? input.comment : null;
+    const backLabel = input.embedded
+      ? words.taskBack
+      : taskKey.value
+        ? (taskRow.value?.title ? fill(words.taskBackNamed, { name: taskRow.value.title }) : words.taskBackGeneric)
+        : words.back;
+    const back = on.value && h(Button, { key: "back", icon: "arrow-left", label: backLabel, onPress: () => show(null) });
     if (!row || (!view.visible.length && !view.deleted.length)) {
       const goneThread = view.deletedThread;
       return [
@@ -456,7 +474,11 @@ function windowOf(
     ];
     return [
       h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back, canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
-      deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }) }),
+      deleter && h(AlertBar, {
+        key: "deleted-before-reply",
+        text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }),
+        ...writable ? { exits: [{ label: words.keepThread, onPress: () => doRestore("thread", row) }] } : {},
+      }),
       !barrier.value && !writable && (scope === "unknown"
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
         : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : words.formerlyShared,
@@ -472,7 +494,7 @@ function windowOf(
           return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
-        ...readOnly() || !writable && !barrier.value ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
+        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
