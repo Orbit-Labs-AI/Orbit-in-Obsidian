@@ -28,6 +28,11 @@ test("the button names what will happen, also for an answer that is not finished
 });
 
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {
+  for (const state of ["writing", "undoing"] as const) {
+    const pending = lineOf("answered", { state });
+    assert.equal(pending.mark, "waiting");
+    assert.match(pending.says[1], state === "writing" ? /saved/ : /taken back/);
+  }
   const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
   assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
@@ -70,9 +75,11 @@ test("an answer that was kept and then placed by a press can be taken back in ev
 
 test("what Undo keeps in memory goes with the details of an old request", { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new Desk().open(), sent = await desk.ask(await desk.question()), { request } = sent.ask, by = desk.orbit.me;
-  assert.ok(await desk.soon(desk.answering.undoing(request, by)));
+  const old = await desk.soon(desk.answering.undoing(request, by));
+  assert.ok(old);
   for (let i = 0; i < 500; i++) await desk.soon(by.call(stopRequest, { request: `request:later-${i}` as never }));
   assert.equal(desk.row(request)?.answer, null);
+  await assert.rejects(desk.soon(old(desk.orbit.press())));
   assert.equal(await desk.soon(desk.answering.undoing(request, by)), null);
   assert.equal(desk.by(TEXT).length, 1);
 });

@@ -1,52 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { requestsOn } from "../../../src/contracts/agent.ts";
-import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
+import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { keptWhys } from "../../../src/contracts/answer.ts";
-import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
-import type { AnswerPlace, NewRequest } from "../../../src/contracts/mention.ts";
-import type { Module } from "../../../src/kernel/index.ts";
+import { ensureFile } from "../../../src/contracts/document.ts";
 import { placeOf, spotOf, type FileKey } from "../../../src/shared/markdown/place.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { MemoryPages, type Moment } from "../docmodel/pages.ts";
-import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
-
-const NOTE = "Projects/Delta.md";
-const LINE = "The limit is 30 days.";
-const NOW = "# Delta\n\n" + LINE + "\n\nNobody has paid yet.\n";
-const DONE = NOW.replace(LINE, LINE + "\n\n" + TEXT);
-const modules: readonly Module[] = [
-  { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
-  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-];
-
-class NoteDesk extends Desk {
-  readonly notes: MemoryPages;
-  readonly #writes = Promise.withResolvers<void>();
-  words = TEXT;
-  constructor(notes = new MemoryPages(), hasSecret = false) {
-    super({ notes, more: modules, hasSecret });
-    this.notes = notes;
-    if (!notes.files.size) notes.files.set(NOTE, NOW);
-    this.program.work = async handoff => {
-      const draft = this.begin(handoff);
-      draft.say(this.words);
-      await this.#writes.promise;
-      return this.end(draft);
-    };
-  }
-  get text() { return this.notes.panes(NOTE)[0]?.text ?? this.notes.files.get(NOTE)!; }
-  async askNote(answer: AnswerPlace = "below", words = LINE, named?: string): Promise<NewRequest> {
-    const { out: { file } } = await this.soon(this.orbit.me.call(ensureFile, { path: NOTE }));
-    const { out } = await this.soon(this.orbit.me.call(getBlocks, { file })), block = out.blocks.find(({ text }) => text.includes(words))!;
-    const sent = await this.send(this.request({ answer, about: [{ on: { to: "place", place: file + (named ?? block.at) }, seen: out.version, words, why: "here" }] }));
-    await this.pass();
-    return sent;
-  }
-  async go() { this.#writes.resolve(); await this.pass(); }
-  type(was: string, now: string) { const pane = this.notes.panes(NOTE)[0]!, from = pane.text.indexOf(was); pane.type({ from, to: from + was.length, insert: now }); }
-  count() { return this.text.split(TEXT).length - 1; }
-}
+import { no, refused, SECRET, TEXT } from "./desk.ts";
+import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
 
 test("the answer stands once below the passage, as one step of undo that leaves what was typed meanwhile", { tags: ["agent.answer-in-note", "agent.once"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
@@ -226,9 +188,9 @@ test("an answer counts as written when the file has it: one that only the open n
     await never.go();
     await never.pass(wait);
     assert.ok(never.state(asked)[0] !== "answered" && never.kept(asked)?.text === TEXT, String(wait));
-    if (wait > 10_000) assert.deepEqual([never.state(asked), never.kept(asked)?.state, never.kept(asked)?.why], [["failed", "unclear"], "kept", "unclear"]);
+    if (wait > 10_000) assert.deepEqual([never.state(asked), never.kept(asked)?.state, never.kept(asked)?.why], [["failed", "unclear"], "writing", "unclear"]);
     await restart(never);
-    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "kept", "unclear", TEXT]);
+    assert.deepEqual([never.count(), never.kept(asked)?.state, never.kept(asked)?.why, never.kept(asked)?.text], [0, "kept", "interrupted", TEXT]);
     await never.place(asked, (await never.look(asked)).seen!);
     assert.deepEqual([never.count(), never.kept(asked)], [1, undefined]);
   }
@@ -240,7 +202,9 @@ test("a file that takes nothing leaves the request unclear and the answer kept, 
   await desk.go();
   await desk.pass(40_000);
   assert.deepEqual([pane.text, desk.notes.files.get(NOTE), desk.state(sent)], [DONE, NOW, ["failed", "unclear"]]);
-  assert.deepEqual([desk.kept(sent)?.why, desk.kept(sent)?.text, (await desk.look(sent)).seen], ["unclear", TEXT, null]);
+  assert.deepEqual([desk.kept(sent)?.state, desk.kept(sent)?.why, desk.kept(sent)?.text], ["writing", "unclear", TEXT]);
+  await assert.rejects(desk.look(sent), refused("being-written"));
+  await assert.rejects(desk.place(sent, "another"), refused("being-written"));
 });
 
 test("instead of the passage waits for the person, and replaces it only as it was seen", { tags: ["agent.answer-in-note"] }, async () => {
@@ -269,29 +233,6 @@ test("a passage or a right that is gone keeps the answer, and nothing can be pla
   assert.deepEqual([other.text, other.kept(asked)?.why, other.kept(asked)?.says?.en], [NOW, "refused", "No right"]);
 });
 
-test("a crash at any moment of the write leaves the answer once or not at all, and the click after it never doubles it", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
-  const outcomes = new Set<string>();
-  for (let left = 0; left < 60; left++) {
-    const desk = await new NoteDesk().open(), sent = await desk.askNote();
-    desk.device.fuse.left = left;
-    await desk.go();
-    if (!desk.device.fuse.dead) { outcomes.add("done"); break; }
-    desk.device.cut("power");
-    await desk.open();
-    await desk.pass();
-    const before = desk.count(), kept = desk.kept(sent);
-    assert.ok(before <= 1);
-    if (before) assert.equal(kept, undefined, `after ${left}`);
-    if (kept) {
-      assert.equal(kept.state, "kept");
-      await desk.place(sent, (await desk.look(sent)).seen!);
-      assert.equal(desk.count(), 1, `after ${left}`);
-    }
-    outcomes.add(before ? "written" : kept ? "kept" : "nothing");
-  }
-  assert.deepEqual([...outcomes].sort(), ["done", "kept", "nothing", "written"]);
-});
-
 test("after a crash in the write and an edit since, nobody claims to know: nothing is written again", { tags: ["agent.once"] }, async () => {
   for (const moment of ["decided", "replaced"] satisfies Moment[]) {
     const desk = await new NoteDesk().open(), sent = await desk.askNote();
@@ -302,10 +243,11 @@ test("after a crash in the write and an edit since, nobody claims to know: nothi
     desk.notes.outside(NOTE, desk.text.replace("Nobody", "Somebody"));
     await desk.open();
     await desk.pass();
-    const { seen, why } = await desk.look(sent);
-    if (seen) await desk.place(sent, seen).catch(error => assert.ok(refused("uncertain")(error), String(error)));
-    assert.ok(desk.count() <= 1, moment);
-    if (written) assert.equal(why, "unclear");
+    if (written) {
+      assert.equal(desk.became(sent)?.why, "unclear");
+      await assert.rejects(desk.look(sent), refused("being-written"));
+    } else await desk.place(sent, (await desk.look(sent)).seen!);
+    assert.equal(desk.count(), 1, moment);
   }
 });
 
@@ -325,6 +267,19 @@ test("one press takes the answer back out of the note and leaves what was typed 
   await desk.soon(undo!(desk.orbit.press()));
   assert.equal(pane.text, NOW.replace("Nobody", "Somebody"));
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});
+
+test("a tracked edit above the question leaves Undo at the very end of the note", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), before = "# Delta\n\nTwelve boats.\n\n" + LINE;
+  desk.notes.files.set(NOTE, before);
+  desk.notes.open(NOTE);
+  const sent = await desk.askNote();
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  assert.ok(undo);
+  desk.type("Twelve boats.", "Two boats.");
+  await desk.soon(undo(desk.orbit.press()));
+  assert.equal(desk.text, before.replace("Twelve boats.", "Two boats."));
 });
 
 test("an answer that somebody has worked on since stays: a press is refused in words, and Undo is offered no more", { tags: ["agent.answer-in-note"] }, async () => {
