@@ -54,7 +54,7 @@ export function external(context:Context,pending:Pending,lib:Library,notes:Writi
           const mine=lib.privacy(path,turn)!=="shared";
           if (mine&&!turn.readPrivate()) continue;
           try {
-            const raw=await lib.readForCite(path,turn);
+            const raw=await lib.readVisible(path,turn);
             if(raw===undefined) continue;
             const data=parseFile(raw);
             if (!mine && lib.privacy(path,turn)!=="shared") continue;
@@ -108,7 +108,7 @@ export function external(context:Context,pending:Pending,lib:Library,notes:Writi
       } else if (of) rows=rows.filter(r=>of.references.includes(r.key));
       if(!rows.length) failed("none");
       const vault=context.use(files,turn);
-      const seen=replace && vault.get(path)?await lib.readForCite(path,turn):null;
+      const seen=replace && vault.get(path)?await lib.readVisible(path,turn):null;
       if (seen===undefined || lib.privacy(path,turn)!=="shared" || !await vault.write(path,seen,serialize(rows.map(info),/\.bib$/i.test(path)))) failed("exists");
       return {path,count:rows.length};
     }}

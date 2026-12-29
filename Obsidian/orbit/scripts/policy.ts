@@ -33,7 +33,6 @@ const vaultReaders: Readonly<Record<string, readonly string[]>> = {
 };
 
 export function forbiddenRead(file: string, method: string, reader: string | undefined) {
-  if (file === "src/modules/cite/records.ts" && reader === "readForCite" && method === "vault.read") return false;
   if (file === "src/modules/lifecycle/index.ts" && reader === "proof" && method === "vault.read") return false;
   if (file === "src/modules/lifecycle/lists.ts" && reader === "readSharedListFile" && method === "vault.read") return false;
   if (file === "src/platform/services/links.ts" && reader === "readFileText"

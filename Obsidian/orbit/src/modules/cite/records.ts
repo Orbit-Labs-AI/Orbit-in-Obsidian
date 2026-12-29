@@ -1,6 +1,6 @@
 import { createReference, deleteReference, factNames, references, styleSetting, updateReference, type citeModule, type ReferenceFacts } from "../../contracts/cite.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { digest, files, filesChanged, Refusal, type Context, type Implementation, type Key, type Look, type Patch, type Rec, type Values } from "../../kernel/index.ts";
+import { digest, files, filesChanged, Refusal, type Context, type Files, type Implementation, type Key, type Look, type Patch, type Rec, type Values } from "../../kernel/index.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
 import { compact } from "./files.ts";
 import { authors, entry, folded, ids, labels, legal, pickLabel, read, same, yearTitle, type Work } from "./text.ts";
@@ -49,6 +49,12 @@ function requireRef(eye:Look,key:Key<"reference">) {
   if (!r||r.into) throw new Refusal("no-reference",updateReference.refuses!["no-reference"]!);
   return r;
 }
+export async function readForCite(source:Pick<Files,"read"|"get">,path:string,scope:()=> "private"|"shared"|"unknown") {
+  const before=scope(), info=source.get(path);
+  if(before==="unknown" || !info || info.folder || info.path!==path || !/\.(md|bib|json)$/i.test(path)) return;
+  const data=await source.read(path);
+  if(scope()===before && source.get(path)?.changed===info.changed) return data;
+}
 export function library(context:Context,pending:Pending) {
   let register:FileRegister|undefined, epoch=0;
   const seen:Seen=new Map(),vault=context.has(files)?context.use(files):undefined;
@@ -70,12 +76,8 @@ export function library(context:Context,pending:Pending) {
     const scope=privacy(path,eye);
     return scope==="shared"||scope==="private"&&eye.readPrivate();
   };
-  async function readForCite(path:string,eye:Look) {
-    const scope=privacy(path,eye);
-    const info=vault?.get(path);
-    if(!vault || !info || info.folder || info.path!==path || !/\.(md|bib|json)$/i.test(path) || !visible(eye,path)) return;
-    const data=await vault.read(path);
-    if(scope===privacy(path,eye) && visible(eye,path) && vault.get(path)?.changed===info.changed) return data;
+  function readVisible(path:string,eye:Look) {
+    if (vault) return readForCite(vault,path,()=>visible(eye,path)?privacy(path,eye):"unknown");
   }
   async function index(eye:Look) {
     if(!vault) return;
@@ -83,7 +85,7 @@ export function library(context:Context,pending:Pending) {
     for(const {path,folder} of vault.all()) {
       if (++i%64===0) await context.work.breathe();
       if (folder || !/\.md$/i.test(path) || seen.has(path) || !visible(eye,path)) continue;
-      const at=epoch, data=await readForCite(path,eye);
+      const at=epoch, data=await readVisible(path,eye);
       if (data===undefined || at!==epoch) continue;
       const counts=new Map<string,number>();
       if (data.includes("[^")) for(const mark of read(data).marks) if(!mark.inline) counts.set(mark.label,(counts.get(mark.label)??0)+1);
@@ -160,6 +162,6 @@ export function library(context:Context,pending:Pending) {
       return {reference:keep,label:a.label};
     }
   };
-  return {operations,privacy,requireRef,readForCite};
+  return {operations,privacy,requireRef,readVisible};
 }
 export type Library=ReturnType<typeof library>;

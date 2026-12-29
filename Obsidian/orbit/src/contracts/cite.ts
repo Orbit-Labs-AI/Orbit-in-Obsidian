@@ -343,8 +343,9 @@ export const updateBibliography = operation({
     path: text(1_100), version: version(), written: whole(0, limits.inNote, { zh: "写了几条", en: "How many entries were written" }),
     left: list(labelText, 1_000, { zh: "自己改过、没有动的条目", en: "Reworded entries that were left alone" }), back, saved,
   }),
-  says: ({ file, style: which }, language, nameOf) => {
-    const note = file.startsWith("file:") ? nameOf(file) : file, as = which ? citeStyles[which][language] : "";
+  says: ({ file, path, style: which }, language, nameOf) => {
+    const target = file ?? path ?? (language === "zh" ? "当前笔记" : "the current note");
+    const note = target.startsWith("file:") ? nameOf(target) : target, as = which ? citeStyles[which][language] : "";
     return language === "zh" ? `整理“${note}”的参考文献${as && `（${as}）`}` : `Tidy the bibliography of "${note}"${as && ` (${as})`}`;
   },
   refuses: { "no-note": noNote, changed: moved, busy, none: { zh: "这篇笔记没有引用。", en: "This note cites nothing." } },
@@ -480,7 +481,7 @@ export const folderStyles = setting({
 
 export const headingSetting = setting({
   id: "cite.heading", feature: "cite.bibliography", type: { ...text(100), placeholder: {"zh":"参考文献","en":"References"} }, normal: "", for: "team", level: "advanced", agent: "may", at: "writing/citations", order: 20,
-  name: {"zh":"参考文献标题","en":"Bibliography heading"},
+  name: {"zh":"参考文献小标题","en":"Bibliography heading"},
   what: {"zh":"留空时，根据笔记语言自动选择标题。","en":"Leave blank to choose a heading based on the note language."},
   words: [{"zh":"文献 标题 书目","en":"references title heading"}],
   says: {"none":{"zh":"标题{随笔记语言变化}。","en":"The heading {follows the note language}."},"some":{"zh":"参考文献标题为{<text>}。","en":"The bibliography heading is {<text>}."}},
@@ -533,10 +534,10 @@ export const citeModule = contract({
   events: [referenceCreated, referenceWarned],
   settings: [askRegisters, referenceFiles, folderStyles, headingSetting, styleSetting, zoteroSetting],
   gives: [
-    printed, citing, checking, citeDialog, citeInsert, citeMarks,
+    checking, citeDialog, citeInsert, citeMarks, citing,
     command(openReferences, { icon: "library" }),
     command(openCite, { icon: "quote", needs: "note" }),
-    referenceDialog, referencesView,
+    printed, referenceDialog, referencesView,
     command(updateBibliography, { id: "cite.tidy", name: { zh: "整理当前笔记的参考文献", en: "Tidy the bibliography of this note" }, input: {}, icon: "list-ordered", needs: "note" }),
     citeTyping, zoteroState,
   ],
