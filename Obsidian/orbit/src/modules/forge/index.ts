@@ -8,14 +8,17 @@ import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
 import { doings } from "./once.ts";
+import { others } from "./asked.ts";
 import { account, Session } from "./session.ts";
 
 export default implement(forgeModule, ctx => {
-  const session = new Session(ctx), observers = new Set<() => void>();
+  const session = new Session(ctx), observers = new Set<() => void>(), extra = others(ctx, session);
   ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
+    alarms: extra.alarms,
     operations: {
       ...doings,
+      ...extra.operations,
       async openGitHub(input, eye) {
         const ui = ctx.use(screens), open = () => ui.open(github, input);
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
@@ -59,6 +62,7 @@ export default implement(forgeModule, ctx => {
       },
     },
     gives: {
+      ...extra.gives,
       "forge.entry": { change: session.change },
       "forge.github": view(ctx, session),
       "forge.item": detail(ctx, session),

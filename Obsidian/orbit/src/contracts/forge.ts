@@ -1,11 +1,13 @@
 import { itemKind, items } from "./detail.ts";
 import { documentModule } from "./document.ts";
+import { happened } from "./activity.ts";
 import {
   attempts, checkRequests, clearCopies, copiesCleared, createComment, createIssue, facts, getAccount, getHead, getPull, getRepository, hostAddress, keepAttempt,
-  mergePull, news, pulls, react, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews, updateItem, watchByItself,
+  mergePull, news, pulls, react, rememberCheck, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews, updateItem, watchByItself,
 } from "./forge-act.ts";
+import { waiting } from "./inbox.ts";
 import { checkNote, listPublished, openPublish, publications, publishNote, recordPublication } from "./forge-publish.ts";
-import { clipboard, net, secrets } from "./services.ts";
+import { clipboard, net, secrets, surroundings } from "./services.ts";
 import { projects, projectModule } from "./project.ts";
 import { createTask, updateTask, tasks, taskModule, ties } from "./task.ts";
 import { collection, command, contract, either, give, key, moment, view, way, operation, point, signal, writes, type Gesture, type Speaker, flag, list, maybe, one, shape, text, whole, type Of } from "../kernel/index.ts";
@@ -117,7 +119,6 @@ export const toBuild = {
   list: { operations: { getRepository } },
   words: { operations: { createComment, createIssue, reviewPull } },
   state: { operations: { mergePull, react, resolveThread, updateItem } },
-  others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
   connection: { operations: { clearCopies, getAccount }, settings: [hostAddress, signInWith], signals: [copiesCleared] },
   publish: { needs: [documentModule], collections: [publications], operations: { checkNote, listPublished, publishNote, recordPublication } },
   window: {
@@ -131,15 +132,18 @@ export const toBuild = {
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
-  needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection], signals: [changed],
-  operations: { rotate, copyLink, keepAttempt, keepCopies, linkItem, openGitHub, readGitHub, settleAttempt }, points: [gitHubEntry],
+  alarms: true, uses: [surroundings],
+  needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection, news, pulls, requests], signals: [changed], settings: [tellNews, watchByItself],
+  operations: { rotate, checkRequests, copyLink, getHead, keepAttempt, keepCopies, linkItem, openGitHub, readGitHub, rememberCheck, settleAttempt }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
     github,
+    give(happened, { id: "forge.happened", feature: "forge.alerts", data: { tells: tellNews } }),
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
+    give(waiting, { id: "forge.waiting", feature: "forge.alerts", data: {} }),
   ],
 });
