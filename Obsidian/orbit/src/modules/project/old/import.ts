@@ -3,6 +3,7 @@ import { oldProjectWriter, projectLimits, projects, type ProjectKey } from "../.
 import { digest, type Look } from "../../../kernel/index.ts";
 import { folderKey, whyNoProject } from "../../../shared/home.ts";
 import { folderId } from "../folders.ts";
+import { targetFolder, validBranch } from "../destination.ts";
 import { fold, inTurns } from "../../../shared/old.ts";
 import { mentionedId, personalSteps, projectFiles, projectSteps, sources, teamSteps, type OldProject, type OldProjects } from "./index.ts";
 
@@ -72,12 +73,28 @@ export function oldProjects(look: Look): OldKind<typeof projects> {
             } }, ...hidden && { private: true } });
           } else kept[folderId(path, kept)] = path;
         }
-        readings.push({ key: destination, record: { ...record, from, values: { ...record.values, folders: kept },
+        const repos = new Map<string, string>(), refs: Record<string, string> = {}, paths: Record<string, string> = {};
+        for (const address of repositories) {
+          const repo = address.slice("github.com/".length), id = repo.toLowerCase();
+          const branch = branches[address], target = destinations[address];
+          const supported = address.startsWith("github.com/") && !repos.has(id) && repos.size < projectLimits.repositories;
+          if (supported) {
+            repos.set(id, repo);
+            if (branch && validBranch(branch)) refs[id] = branch;
+            if (target && targetFolder(target)) paths[id] = target;
+          }
+          if (!supported || branch && !validBranch(branch) || target && !targetFolder(target)) {
+            readings.push({ remark: { is: "later", id: key, path: record.place, words: JSON.stringify({ address, branch, target }),
+              says: { zh: "这个仓库或发布设置无法自动导入，原值已保留。", en: "This repository or publishing setting could not be imported automatically. Its original value is kept here." } } });
+          }
+        }
+        readings.push({ key: destination, record: { ...record, from, values: {
+          ...record.values, folders: kept, repositories: [...repos.values()], branches: refs, targets: paths,
+        },
           ...(destination !== key && { bound: key }),
           ...(!synthetic && { edition: record.from === sources.team ? "team" as const : "personal" as const }),
           ...(from === sources.texts && { marks: { name: mark, formerNames: mark } }),
-        }, later: { repositories, ...(Object.keys(branches).length && { branches }),
-          ...(Object.keys(destinations).length && { targets: destinations }) } });
+        } });
       }
       const lookup = (text: string) => {
         const key = result.keyOf(named(text));

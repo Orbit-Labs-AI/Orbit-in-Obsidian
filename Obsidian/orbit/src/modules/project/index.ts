@@ -1,6 +1,7 @@
 import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
+import { changeDestinations, destinations, removedDestinations } from "./destination.ts";
 import { bindings } from "./folders.ts";
 import { projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
@@ -57,11 +58,14 @@ export default implement(projectModule, context => {
 
   return { gives: { "project.item": page(context, asked), "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
-    connectProject(tx, { project, folders: patch }) {
-      folders.connect(tx, check(tx, project, "connect"), patch ?? {});
+    connectProject(tx, { project, folders: patch, branches, targets }) {
+      const row = check(tx, project, "connect");
+      if (patch) folders.connect(tx, row, patch);
+      if (branches || targets) changeDestinations(tx, row, branches, targets);
       return { project };
     },
     getHome: ({ path }, eye) => folders.home(path, eye),
+    getDestination: destinations(context, folders),
     moveFolder: folders.move,
     createProject(tx, { name, again, about, note, files, repositories, folders: paths }) {
       checkRepositories(repositories);
@@ -71,7 +75,10 @@ export default implement(projectModule, context => {
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
       checkRepositories(set.repositories?.add);
-      const { name, ...fields } = set;
+      const { name, ...rest } = set;
+      const removed = removedDestinations(row, set.repositories);
+      if (removed) check(tx, project, "connect");
+      const fields = { ...rest, ...removed };
       if (name === undefined || name.trim() === row.name) tx.change(projects, project, fields);
       else {
         checkName(tx, name, project);

@@ -52,7 +52,7 @@ const rule = <K extends string>(id: K, agent: "may" | "asks", roles: readonly st
 export const projectRights = {
   create: rule("project.create", "may", ["member"]),
   update: rule("project.update", "may", editable),
-  connect: rule("project.connect", "may", ["maintains"]),
+  connect: rule("project.connect", "asks", ["maintains"]),
   people: rule("project.set-people", "may", ends),
   archive: rule("project.archive", "may", editable),
   unarchive: rule("project.restore", "may", editable, "archived"),
@@ -99,7 +99,7 @@ export const updateProject = operation({
   what: { zh: "修改名称、说明、说明笔记、其他笔记和供查看的 GitHub 仓库。改名后，以前的名称仍能找到它。", en: "Changes its name, its description, notes and repositories to read on GitHub. After a new name the old one still finds it." },
   input: shape({ project: which, set: patch(projects, ["name", "about", "note", "files", "repositories"], { zh: "只写要改的", en: "Only what changes" }) }),
   output: written,
-  writes: [writes(projects, { fields: ["name", "formerNames", "about", "note", "files", "repositories"] })],
+  writes: [writes(projects, { fields: ["name", "formerNames", "about", "note", "files", "repositories", "branches", "targets"] })],
   refuses: { "name-taken": taken },
   says: says({ zh: "修改项目", en: "Change the project" }),
 });
@@ -176,20 +176,26 @@ export const getHome = operation({
 
 export const connectProject = operation({
   ...authority("connect"), feature: "project.binding", does: "write",
-  name: { zh: "设置项目文件夹", en: "Set project folders" },
-  what: { zh: "决定哪些文件夹中的笔记属于项目。团队中只有维护者可以设置。移出文件夹不会删除文件夹或笔记。", en: "Decides which folders belong to the project. In a team only maintainers can change them. Removing a folder leaves it and its notes in place." },
+  name: { zh: "设置项目文件夹和发布位置", en: "Set project folders and publishing destinations" },
+  what: { zh: "将文件夹归入项目，或为已有的仓库指定发布分支和文件夹。填 null 恢复默认值。移出文件夹不删除笔记。团队空间中仅维护者可设置。", en: "Assigns folders to the project or sets a branch and publishing folder for an existing repository. Use null to restore the default. Removing a folder keeps its notes. Only maintainers can do this in a team." },
   input: shape({
     project: which, folders: maybe(shape({ add: maybe(list(folder, projectLimits.folders)), remove: maybe(list(folder, projectLimits.folders)) })),
+    branches: maybe(named(orNull(text(250)), projectLimits.repositories, perRepository, projects.fields.branches.says)),
+    targets: maybe(named(orNull(folder), projectLimits.repositories, perRepository, projects.fields.targets.says)),
   }),
   output: written,
-  writes: [writes(projects, { fields: ["folders"] })],
+  writes: [writes(projects, { fields: ["folders", "branches", "targets"] })],
   refuses: folderRefusals,
-  says({ project, folders }, language, nameOf) {
+  says({ project, folders, branches, targets }, language, nameOf) {
     const isZh = language === "zh", all = (paths: readonly string[]) => paths.map(path => isZh ? path ? `“${path}”` : "整个仓库" : path ? `"${path}"` : "the whole vault").join(isZh ? "、" : ", ");
     const { add = [], remove = [] } = folders ?? {}, name = nameOf(project);
+    const setting = (label: string, values: Readonly<Record<string, string | null>> = {}) =>
+      Object.entries(values).map(([repo, value]) => `${name} · ${repo} · ${label}: ${value ?? (isZh ? "默认" : "default")}`);
     return [
       ...add.length ? [isZh ? `把文件夹${all(add)}归入项目“${name}”` : `Add ${all(add)} to the project "${name}"`] : [],
       ...remove.length ? [isZh ? `把文件夹${all(remove)}移出项目“${name}”，文件夹和笔记不变` : `Take ${all(remove)} out of the project "${name}"; folders and notes stay`] : [],
+      ...setting(isZh ? "发布分支" : "Branch", branches),
+      ...setting(isZh ? "发布文件夹" : "Publishing folder", targets),
     ].join(isZh ? "；" : "; ") || (isZh ? `项目“${name}”没有变化` : `Nothing changes in the project "${name}"`);
   },
   replaces: ["team/orbit-projects/operation/projects.set", "personal/orbit-projects/operation/projects.set"],
@@ -233,9 +239,13 @@ export const getDestination = operation({
   }),
   refuses: {
     ...noFolder, "no-destination": { zh: "它不属于任何项目，或者项目还没有仓库", en: "It belongs to no project, or its project has no repository" },
-    unconfirmed: { zh: "文件夹、分支或发布位置由非维护者改过，先由维护者确认", en: "Somebody who is no maintainer changed folder, branch or target; a maintainer has to confirm it first" },
+    unconfirmed: { zh: "项目文件夹、仓库、分支或发布路径尚未核实。请维护者确认发布位置。", en: "The project folder, repository, branch or publishing path is unverified. A maintainer must confirm the destination." },
   },
 });
+
+export type Destination = Of<typeof getDestination.output>;
+export const sameDestination = (a: Destination, b: Destination) =>
+  a.project === b.project && a.repository.toLowerCase() === b.repository.toLowerCase() && a.branch === b.branch && a.path === b.path;
 
 const on = itemKind("project"), f = projects.fields;
 const keyed = <T>(made: (file: Key<"file">) => T) => ({ act: (path: string) => act(ensureFile, { path }, []), made: ({ file }: Of<typeof ensureFile.output>) => made(file) });
@@ -270,14 +280,13 @@ export const toBuild = {
     operations: { listSuggestions, makeProject, openProject },
     gives: [way("menu", openProject, { id: "project.open-here", at: "file", group: "open", icon: "folder" }), way("menu", makeProject, { id: "project.make-here", at: "file", group: "change", icon: "folder-plus" })],
   },
-  destination: { operations: { getDestination } },
 } as const;
 
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   needs: [detailModule], collections: [projects],
   operations: {
-    archiveProject, connectProject, createProject, deleteProject, getProject, getHome, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
+    archiveProject, connectProject, createProject, deleteProject, getProject, getHome, getDestination, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
     listProjects, moveFolder, restoreProject, setPeople, updateProject,
   },
   events: [created, deleted, restored, updated],

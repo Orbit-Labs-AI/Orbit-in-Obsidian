@@ -25,7 +25,7 @@ export function rolesOf(row: Project, wrote: Stamp | null, person: string, who: 
 }
 export const lets = (action: Action, roles: ReadonlySet<string>): boolean => projectRights[action].roles.some(role => roles.has(role));
 
-export const maintainerRequired = { zh: "只有维护者可以设置项目文件夹", en: "Only a maintainer can set project folders." };
+export const maintainerRequired = { zh: "只有维护者可以设置项目文件夹和发布位置", en: "Only a maintainer can set project folders and publishing destinations." };
 const refused: May = { yes: false, code: "not-allowed", says: { zh: "无法更改这个项目", en: "You cannot change this project." } };
 
 function allowed(row: Project, action: Action, roles: ReadonlySet<string>, deleted: boolean): May {
