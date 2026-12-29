@@ -4,21 +4,28 @@ import { answerLength, instructions } from "../../../src/contracts/alphaino.ts";
 import { agentEntry, contract, deviceSettings, implement, Refusal, settings, undo, updateSettings, type AgentEntry, type Module } from "../../../src/kernel/index.ts";
 import { explained } from "../../../src/modules/config/stay.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
+import { stubIdentityModule, verifiedGit } from "../guard/team-fixtures.ts";
 
 const { private: _private, ...former } = instructions;
 const annText = "Ann-only prose: 先写结论", benText = "Ben-only prose: use a table";
 
-async function open(person: string, previous?: Device, options: { old?: true; otherMachine?: true; agent?: Module } = {}) {
+async function open(person: string, previous?: Device, options: { old?: true; otherMachine?: true; agent?: Module; signed?: true } = {}) {
   const of = contract({ id: "alphaino", settings: [options.old ? former : instructions, answerLength] });
   const modules: Module[] = [{ of, load: async () => ({ default: implement(of, () => ({})) }) }];
   if (options.agent) modules.push(options.agent);
-  const device = new Device(previous?.world ?? new World(), modules, person, { privacy: { tell() {} } });
-  device.setup = () => ({ person, workspace: { kind: "team", name: "Lab" } });
+  const world = previous?.world ?? (options.signed ? await SigningWorld.withPeople(40, ["ann", "ben"]) : new World());
+  const signed = world instanceof SigningWorld;
+  if (signed) modules.push(stubIdentityModule(world), { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") });
+  const device = new Device(world, modules, person, { privacy: { tell() {} }, ...signed && { keys: world.keys(person) } });
+  device.setup = () => ({ person, workspace: { kind: "team", name: "Lab" }, ...signed && { services: [verifiedGit("ann")] } });
   if (previous) {
     device.disk = previous.disk;
     if (!options.otherMachine) device.local = previous.local;
   }
   await device.open();
+  if (signed) for (const part of ["identity", "guard"]) await world.finish(device.orbit.part(part).start());
   return device;
 }
 
@@ -38,7 +45,7 @@ function noInstructions(device: Device) {
 }
 
 test("a colleague on the team disk gets the ordinary default but not my instructions", async () => {
-  const ann = await open("ann");
+  const ann = await open("ann", undefined, { signed: true });
   await update(ann, { [answerLength.id]: "short" }, "team");
   await update(ann, { [instructions.id]: annText });
   await ann.close();

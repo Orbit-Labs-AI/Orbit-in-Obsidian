@@ -115,7 +115,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
   function writerOf(stamp: Stamp | null): Writer | null {
     if (stamp?.old) return null;
     const by = authorOf(stamp), person = stamp && by && who(by.person, stamp, "writer");
-    return person ? { person, maintained: person === context.me && localRights(context, { person }).maintains || isTeam && keepers()?.maintained(stamp!) === true } : null;
+    return person ? { person, maintained: person === context.me && localRights(context, { ...by, person }).maintains || isTeam && keepers()?.maintained(stamp!) === true } : null;
   }
   function wordOf({ row, path }: Located): Word {
     const wrote = (field: "edits" | "owners" | "editors", member?: string) => context.wrote(places, row.place, field, member);

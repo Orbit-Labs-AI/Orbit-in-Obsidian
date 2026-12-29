@@ -4425,6 +4425,15 @@
       ],
       "sections": [
         {
+          "id": "team-setup",
+          "en": "Start team setup",
+          "zh": "开始团队设置",
+          "for": "maintainer",
+          "from": [],
+          "owns": [],
+          "says": "Who starts a team that has no roster yet, and what makes Orbit refuse it."
+        },
+        {
           "id": "way",
           "en": "Choose how the vault is shared",
           "zh": "选择怎样共享仓库",
