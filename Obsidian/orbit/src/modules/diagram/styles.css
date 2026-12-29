@@ -12,17 +12,19 @@ body.orbit-diagrams {
 body.orbit-diagrams .mermaid { line-height: 1.5; }
 
 body.orbit-diagrams-theme :is(.mermaid, .orbit-diagrams-stage) > svg { filter: none; }
-body.orbit-diagrams-theme .cm-embed-block > .mermaid { margin: 0; }
+/* A picture stands on the page as an image does, without a box around it. */
 body.orbit-diagrams-theme .markdown-rendered .mermaid,
 body.orbit-diagrams-theme .orbit-diagrams-frame {
   position: relative;
   box-sizing: border-box;
   margin: 1.25em 0;
-  padding: 14px;
-  border: 1px solid var(--orbit-diagram-edge);
-  border-radius: 12px;
-  background: var(--orbit-diagram-bg);
+  padding: 4px 0;
+  border: 0;
+  background: none;
 }
+
+body.orbit-diagrams-theme .cm-embed-block > :is(.mermaid, .orbit-diagrams-frame) { margin: 0; padding: 10px 0; }
+body.orbit-diagrams-full :is(.mermaid, .orbit-diagrams-frame) > svg { cursor: zoom-in; }
 
 body.orbit-diagrams-fit .markdown-rendered .mermaid > svg,
 body.orbit-diagrams-fit .orbit-diagrams-frame > svg {
@@ -66,8 +68,8 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
 }
 
 body button.orbit-diagrams-icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -76,30 +78,38 @@ body button.orbit-diagrams-icon-btn {
   color: var(--orbit-diagram-muted);
 }
 
-body button.orbit-diagrams-icon-btn svg { width: 16px; height: 16px; }
-body button.orbit-diagrams-icon-btn.mod-small { width: 24px; height: 24px; }
-body button.orbit-diagrams-icon-btn.mod-small svg { width: 14px; height: 14px; }
+body button.orbit-diagrams-icon-btn svg { width: 15px; height: 15px; }
 body button.orbit-diagrams-icon-btn:hover:not(:disabled) { background: var(--orbit-diagram-hover); color: var(--orbit-diagram-ink); }
 body button.orbit-diagrams-icon-btn:active:not(:disabled) { background: var(--orbit-diagram-active); }
 
-.orbit-diagrams-tools,
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
+.orbit-diagrams-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
   z-index: 2;
   display: flex;
-  gap: 2px;
   padding: 2px;
   border-radius: 8px;
   opacity: 0;
-  background: color-mix(in srgb, var(--orbit-diagram-bg) 90%, transparent);
+  pointer-events: none;
+  background: var(--orbit-diagram-bg);
   box-shadow: 0 0 0 1px var(--orbit-diagram-edge), 0 1px 4px rgb(0 0 0 / .08);
   transition: opacity 100ms ease;
 }
 
-.orbit-diagrams-tools { position: absolute; top: 6px; right: 6px; }
-.mermaid:is(:hover, :focus-within) > .orbit-diagrams-tools,
-.orbit-diagrams-frame:is(:hover, :focus-within) > .orbit-diagrams-tools,
-.is-mobile .orbit-diagrams-tools { opacity: 1; }
-.cm-embed-block .orbit-diagrams-tools { right: 38px; }
+/* The place at the very corner is that of Obsidian's sign for the source. */
+.cm-embed-block .orbit-diagrams-tools { right: 40px; }
+:is(.mermaid, .orbit-diagrams-frame) > .orbit-diagrams-tools:focus-within { opacity: 1; pointer-events: auto; }
+
+@media (hover: hover) {
+  :is(.mermaid, .orbit-diagrams-frame):hover > .orbit-diagrams-tools { opacity: 1; pointer-events: auto; }
+}
+
+/* A finger presses the picture itself; without the large view there is only this. */
+@media (hover: none) {
+  body:not(.orbit-diagrams-full) :is(.mermaid, .orbit-diagrams-frame) > .orbit-diagrams-tools { opacity: 1; pointer-events: auto; }
+  body button.orbit-diagrams-icon-btn { width: 44px; height: 44px; }
+}
 
 @layer orbit.parts {
   .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-diagram-fullview) {
@@ -119,7 +129,7 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
 
   .orbit-diagram-fullview {
     position: relative;
-    flex: 1 1 min(68vh, 580px);
+    flex: 1 1 100vh;
     min-block-size: 240px;
     inline-size: 100%;
     overflow: hidden;
@@ -154,9 +164,8 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
     align-items: center;
     padding: 4px;
     border-radius: var(--orbit-round, 10px);
-    background: color-mix(in srgb, var(--orbit-ground, var(--background-primary)) 86%, transparent);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 2px 12px rgb(0 0 0 / 0.12);
+    background: var(--orbit-ground, var(--background-primary));
+    box-shadow: 0 0 0 1px var(--orbit-line), 0 2px 12px rgb(0 0 0 / 0.12);
     opacity: 0;
     pointer-events: none;
     transition: opacity 150ms ease;
@@ -171,7 +180,13 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
     container-type: normal;
   }
 
-  .orbit-diagrams-zoombar .orbit-unfolding-action:nth-of-type(5) {
+  /* The scale keeps its width while it counts, so nothing beside it moves. */
+  .orbit-diagrams-zoombar .orbit-button {
+    min-inline-size: 5.5ch;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-diagrams-zoombar .orbit-unfolding-action:nth-last-of-type(2) {
     margin-inline-start: 6px;
   }
 
@@ -287,70 +302,18 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-task.pele-crit > re
 
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-note .pele-label { fill: var(--orbit-diagram-ink); }
 
-body.orbit-diagrams-pele .mermaid {
-  position: relative;
-  --pele-zoom-top: 8px;
-  --pele-zoom-right: 40px;
-}
-
+body.orbit-diagrams-pele .mermaid { position: relative; --pele-zoom-top: 6px; --pele-zoom-right: 44px; }
+body.orbit-diagrams-pele .cm-embed-block .mermaid { --pele-zoom-right: 78px; }
 body.orbit-diagrams-pele .mermaid > svg.pele { display: block; margin-inline: auto; }
-body.orbit-diagrams-pele .mermaid > .orbit-diagrams-tools { top: 8px; right: 8px; }
-body.orbit-diagrams-pele .mermaid:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) { opacity: 1; pointer-events: auto; }
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
-  flex-direction: row;
-  gap: 0;
-  backdrop-filter: blur(4px);
-  color: var(--orbit-diagram-muted);
-  pointer-events: none;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  color: inherit;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):hover {
-  background: var(--orbit-diagram-hover);
-  color: var(--orbit-diagram-ink);
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):active {
-  background: var(--orbit-diagram-active);
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:focus-visible {
-  outline: 2px solid var(--orbit-diagram-focus);
-  outline-offset: 1px;
-  box-shadow: none;
-}
-
-body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button svg { width: 14px; height: 14px; }
-body.orbit-diagrams-pele.orbit-diagrams-full .mermaid { --pele-zoom-right: 68px; }
-body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid { --pele-zoom-right: 72px; }
-body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid > .orbit-diagrams-tools { right: 40px; }
-body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-embed-block .mermaid { --pele-zoom-right: 100px; }
 
 .orbit-folder-map { position: relative; }
 .orbit-folder-map-body.is-pending { position: absolute; inset: 0 0 auto 0; visibility: hidden; pointer-events: none; }
-
-@media (hover: none) {
-  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools),
-  .orbit-diagrams-frame > .orbit-diagrams-tools { opacity: .92; pointer-events: auto; }
-  body button.orbit-diagrams-icon-btn,
-  body button.orbit-diagrams-icon-btn.mod-small,
-  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button { width: 44px; height: 44px; }
-}
 
 @media print {
   .orbit-diagrams-tools,
   body.orbit-diagrams-pele .mermaid > .pele-zoom { display: none; }
   body.orbit-diagrams-theme .markdown-rendered .mermaid,
-  body.orbit-diagrams-theme .orbit-diagrams-frame { border-color: #d9d9d9; break-inside: avoid; }
+  body.orbit-diagrams-theme .orbit-diagrams-frame { break-inside: avoid; }
 }
 
 .orbit-diagram-fullview .orbit-sr-only {

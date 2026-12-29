@@ -50,7 +50,7 @@ export type DialogSpec<V extends Values> = {
   readonly secret?: readonly (keyof V & string)[];
   /** What the member knows a field by, where no control with a label writes into it: a conflict has to say which one it is about. */
   readonly names?: { readonly [K in keyof V]?: Words };
-  readonly width?: "small" | "medium" | "large";
+  readonly width?: "small" | "medium" | "large" | "full";
   readonly onClose?: (reason: Reason) => void;
   /** Asked before a person leaves it, also by the way back: true keeps it open, and `go` leaves it later. */
   readonly holds?: (go: () => void) => boolean;

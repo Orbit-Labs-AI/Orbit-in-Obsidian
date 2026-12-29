@@ -18,6 +18,8 @@ import { isPeleEngine, peleCacheKey, probePele, watchPeleGlobal, wrapPeleGlobal,
 import { ByteLruCache, hashDiagramKey, isolateSvgIds } from "../shared/diagram/svg.ts";
 import { copySvgElementAsPng, svgElementToPngBytes } from "./services/image-copy.ts";
 
+/** A hand that has moved this far was selecting or dragging, not pressing. */
+const MOVED_PX = 4;
 const BODY_CLASSES = ["orbit-diagrams", "orbit-diagrams-theme", "orbit-diagrams-fit", "orbit-diagrams-pele", "orbit-diagrams-full"] as const;
 const WORDS = {
   zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "智能体", mapError: "无法绘制文件夹示意图，笔记内容未改变。" },
@@ -77,7 +79,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
 
   const svgLru = new ByteLruCache<PeleRenderResult>(), palettes = new WeakMap<Document, { readonly epoch: number; readonly palette: HeatmapPalette; readonly key: string }>();
-  const measurers = new WeakMap<Document, ReturnType<typeof makeCanvasMeasurer>>(), fontsWatched = new WeakSet<Document>(), handles = new WeakMap<HTMLElement, ManagedHandle>();
+  const measurers = new WeakMap<Document, ReturnType<typeof makeCanvasMeasurer>>(), fontsWatched = new WeakSet<Document>(), handles = new WeakMap<HTMLElement, ManagedHandle>(), pressable = new WeakSet<HTMLElement>();
   const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>(), lazyObservers = new Map<Window, IntersectionObserver>(), domObservers = new Map<Document, MutationObserver>();
   const heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>(), eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
 
@@ -146,14 +148,30 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       btn.setAttribute("aria-label", label);
     }
   };
+  /** A press on the picture shows it large; a link in it, words that were selected and a hand that has moved keep what they do. */
+  const openByPress = (div: HTMLElement) => {
+    if (pressable.has(div)) return;
+    pressable.add(div);
+    let from: { readonly x: number; readonly y: number } | null = null;
+    div.addEventListener("pointerdown", ({ clientX: x, clientY: y }) => { from = { x, y }; });
+    div.addEventListener("click", event => {
+      const { target, clientX, clientY, button, defaultPrevented } = event, svg = div.querySelector(":scope > svg") as SVGSVGElement | null, picked = winOf(div).getSelection?.();
+      if (!settings.fullSizeButton || !fullViewHandler || defaultPrevented || button || !svg?.contains(target as Node) || (target as Element).closest("a")) return;
+      if (picked && !picked.isCollapsed || from && Math.hypot(clientX - from.x, clientY - from.y) > MOVED_PX) return;
+      event.stopPropagation();
+      fullViewHandler(svg);
+    });
+  };
   const refreshAllTools = () => { for (const doc of documents()) for (const el of doc.body?.querySelectorAll?.(".mermaid, .orbit-diagrams-frame") ?? []) syncTools(el as HTMLElement, Boolean(el.querySelector(":scope > svg"))); };
   const decorate = (div: HTMLElement) => {
     if (unloaded) return;
-    const zoom = div.querySelector?.(":scope > .pele-zoom");
-    if (zoom) { zoom.removeAttribute("style"); for (const b of zoom.querySelectorAll(":scope > button")) b.removeAttribute("style"); }
-    syncTools(div, Boolean(div.querySelector(":scope > svg")));
+    const drawn = Boolean(div.querySelector(":scope > svg"));
+    syncTools(div, drawn);
+    if (drawn) openByPress(div);
   };
-  const mountOptions = (opts: Record<string, unknown> = {}): Record<string, unknown> => {
+  /** One zoom for a picture: Orbit's large view has it, and Obsidian's own signs come back where that view is switched off. */
+  const mountOptions = (given: Record<string, unknown> = {}): Record<string, unknown> => {
+    const opts = settings.fullSizeButton ? { ...given, zoom: false } : given;
     if (!settings.orbitTheme) return opts;
     const cfg = (opts["config"] as Record<string, unknown> | undefined) ?? {}, seq = (cfg["sequence"] as Record<string, unknown> | undefined) ?? {};
     return { ...opts, fontSize: opts["fontSize"] ?? 14, config: { ...cfg, sequence: { mirrorActors: false, ...seq } } };
@@ -203,7 +221,8 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     domObservers.set(doc, obs);
   };
 
-  const deferrable = (el: HTMLElement) => Boolean(el.isConnected && winOf(el).IntersectionObserver && el.closest?.(".workspace-leaf-content .markdown-preview-view,.workspace-leaf-content .cm-editor") && !el.closest?.(".hover-popover,.canvas-node,.print,.orbit-folder-map-body.is-pending,.orbit-diagrams-temp"));
+  /** A picture waits only where somebody scrolls: the window of a print has the same elements, but nobody ever looks at it. */
+  const deferrable = (el: HTMLElement) => Boolean(el.isConnected && winOf(el).IntersectionObserver && documents().includes(el.ownerDocument) && el.closest?.(".workspace-leaf-content .markdown-preview-view,.workspace-leaf-content .cm-editor") && !el.closest?.(".hover-popover,.canvas-node,.print,.orbit-folder-map-body.is-pending,.orbit-diagrams-temp"));
   const undefer = (h: ManagedHandle) => {
     if (deferred.get(h.el) === h) {
       deferred.delete(h.el);
@@ -233,7 +252,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     readonly el: HTMLElement; readonly #reqHead: boolean; readonly #onRender?: (r: PeleRenderResult) => void;
     readonly #signal?: AbortSignal; #onAbort: (() => void) | null = null;
     source: string; result: PeleRenderResult | undefined; error: unknown;
-    #id = `orbit-heatmap-${++hmSeq}`; #drawn: { readonly width: number; readonly key: string } | null = null; #obs: ResizeObserver | null = null; #dead = false;
+    #id = `orbit-diagrams-heat-${++hmSeq}`; #drawn: { readonly width: number; readonly key: string } | null = null; #obs: ResizeObserver | null = null; #dead = false;
 
     constructor(el: HTMLElement, source: string, reqHead: boolean, onRender?: (r: PeleRenderResult) => void, signal?: AbortSignal) {
       this.el = el; this.source = source; this.#reqHead = reqHead; if (onRender) this.#onRender = onRender;
@@ -477,8 +496,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       const themeChanged = next.orbitTheme !== settings.orbitTheme, fullChanged = next.fullSizeButton !== settings.fullSizeButton;
       settings = { ...next };
       for (const doc of documents()) markBody(doc);
-      if (fullChanged) refreshAllTools();
-      if (themeChanged) { styleVersion += 1; this.redrawAll(false); }
+      if (themeChanged || fullChanged) { styleVersion += 1; this.redrawAll(false); }
     },
     followLanguage(language?: Language) {
       const next: Language = language ?? readLanguage();
