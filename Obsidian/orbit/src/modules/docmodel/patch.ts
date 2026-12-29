@@ -1,11 +1,11 @@
 import { Edits } from "../../shared/markdown/edits.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
-import { between, climbQuotes, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
+import { between, climbQuotes, limitOf, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
 import type { Place, Spot } from "../../shared/markdown/place.ts"
 import { cellByColumn, columnOf } from "../../shared/markdown/table.ts"
 import { areSafeChanges, splitsCharacter } from "../../shared/markdown/text.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
-import { dress, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
+import { dress, hash, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
@@ -112,6 +112,8 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
 
 function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
   const edit = asked.do === "words" ? { ...asked, find: unix(asked.find), text: unix(asked.text) } : "text" in asked ? { ...asked, text: unix(asked.text) } : asked
+  const limit = limitOf(edit.at)
+  if (limit && (edit.do === "replace" || edit.do === "remove")) throw new Refused({ edit: index, why: "cut" })
   const target = (at: Place, exact: boolean) => (at.includes("/") ? targetOf(tree, resolve, at, index, exact) : null)
   const beside = (after: MarkdownTree, moves: Edits, at: { block: Block; where: Where } | null): { at: Place; where: Where } => {
     if (!at) return { at: HERE as string as Place, where: "end" }
@@ -174,6 +176,10 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
     const [hit, more] = hits
     if (!edit.find || !hit || more) throw new Refused({ edit: index, why: "words", now: { at: placeOf(tree, HERE, spot), text: tree.text.slice(shownSpan.from, shownSpan.to) } })
     const { from, wanted, written, prefix, named } = hit
+    if (limit) {
+      const start = spanOf(tree, spot).from, end = start + limit.length
+      if (from + wanted.length > end || hash(tree.text.slice(start, end)) !== limit.proof) throw new Refused({ edit: index, why: "cut" })
+    }
     if (splitsCharacter(tree.text, from) || splitsCharacter(tree.text, from + wanted.length)) throw new Refused({ edit: index, why: "broken" })
     const change = { from, to: from + wanted.length, insert: written }
     return {
