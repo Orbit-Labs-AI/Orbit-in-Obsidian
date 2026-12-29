@@ -133,7 +133,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
         await adapter.syncOnce();
         return;
       case "pull":
-        await adapter.pull({ note: spec.note, goal: step.goal, rememberedRevision });
+        await adapter.pull({ note: step.goal.vaultWide ? "" : spec.note, goal: step.goal, rememberedRevision });
         return;
       case "cutoff":
         checks.cutOffReachedRemote = await adapter.cutOff();
@@ -182,6 +182,37 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "waitAutoSync":
         await adapter.waitAutoSync();
         return;
+      case "appendNote":
+        await adapter.appendNote(step.path, step.text);
+        return;
+      case "createNote":
+        await adapter.createNote(step.path, step.content);
+        return;
+      case "renameNote":
+        await adapter.renameNote(step.from, step.to);
+        return;
+      case "moveFolder":
+        await adapter.moveFolder(step.from, step.to);
+        return;
+      case "deleteNote":
+        await adapter.deleteNote(step.path);
+        return;
+      case "createTask":
+        await adapter.createTask(step.title);
+        return;
+      case "createDecision":
+        await adapter.createDecision(step.question, step.options);
+        return;
+      case "commentText":
+        await adapter.postComment(step.note, step.anchor, step.text);
+        return;
+      case "markLidClosed":
+        if (step.side === "here") checks.hereLidClosed = true;
+        else checks.miniLidClosed = true;
+        return;
+      case "lookVault":
+        looks[step.moment] = await adapter.lookVault(step.readPaths);
+        return;
     }
   };
 
@@ -195,7 +226,8 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       await adapter.syncOnce();
       say(entry.journey, "started");
     }
-    for (const step of spec.steps[order.side]) {
+    const steps = spec.buildSteps ? spec.buildSteps(entry)[order.side] : spec.steps[order.side];
+    for (const step of steps) {
       await execute(step);
     }
     const gaps = adapter.unproven();
@@ -209,6 +241,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       machine: machineTag(order.run),
       ownApp: await adapter.ownsApp(),
       adapter: order.adapter,
+      ...(entry.orderSeed ? { orderSeed: entry.orderSeed } : {}),
       looks,
       ...(Object.keys(checks).length ? { checks } : {}),
       ...(gaps.length ? { unproven: gaps } : {}),
