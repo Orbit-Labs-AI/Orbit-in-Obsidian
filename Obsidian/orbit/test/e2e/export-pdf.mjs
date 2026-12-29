@@ -8,7 +8,7 @@ import { createEnv, destroyEnv } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../scripts/build.ts";
 
-const PERSONAL_ROOT = process.env.ORBIT_PERSONAL_ROOT || "/Users/example/.cache/orbit-test/wt/personal/Obsidian/orbit-personal";
+const PERSONAL_ROOT = process.env.ORBIT_PERSONAL_ROOT || path.resolve(import.meta.dirname, "../../../orbit-personal");
 const OUT_DIR = process.env.EXPORT_E2E_OUT || "";
 const RADICALS = /[\u2E80-\u2FDF]/;
 const T3 = "```";
