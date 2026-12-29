@@ -557,10 +557,10 @@ export const boardModule = contract({
   points: [kinds, boardLayouts, boardPage],
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
-    give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
-    touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban" }),
     way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban" }),
+    give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
+    touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,
     boardMain,
     give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),

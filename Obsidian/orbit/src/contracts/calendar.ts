@@ -243,7 +243,7 @@ export const calendarModule = contract({
   uses: [files, saveAs, surroundings], reads: [projects],
   operations: { announce, exportCalendar, listDated, listReminders, markRead, openCalendar, openReminders }, collections: [announced, readReminders], points: [dated],
   alarms: true, signals: [reminded], settings: [holidays, reminderCount, remind],
-  gives: [calendarMain, calendarCommand, calendarLink, exportCommand, exportDialog, myReminders, reminderStatus],
+  gives: [exportCommand, exportDialog, calendarLink, calendarMain, calendarCommand, myReminders, reminderStatus],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",
