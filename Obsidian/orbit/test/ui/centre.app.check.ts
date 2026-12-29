@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../e2e/app.ts";
 import { Hand, pastFirstPage } from "../e2e/hand.ts";
+import { PageSweep } from "../e2e/package/sweep.ts";
 import {
   CENTRE_SIZES,
   checkBaseline,
@@ -177,13 +178,15 @@ const ensureGuideActive = async () => {
   await hand.until("Guide.md is active", () => (window as any).app.workspace.getActiveFile()?.path === "Guide.md");
 };
 
+const sweep = process.env.ORBIT_PACKAGE_SWEEP ? new PageSweep(session, hand) : undefined;
 const measureSelector = async (
+  page: string,
   selectors: readonly string[],
   kind: CentreKind,
   width: number,
   height: number,
 ): Promise<CentreMeasure> => {
-  return await hand.run(
+  const measured = await hand.run(
     (payload: { selectors: readonly string[]; kind: CentreKind; width: number; height: number; fnSource: string }) => {
       let target: HTMLElement | null = null;
       for (const sel of payload.selectors) {
@@ -207,6 +210,22 @@ const measureSelector = async (
     },
     { selectors, kind, width, height, fnSource: MEASURE_SOURCE },
   );
+  if (sweep) {
+    const mobile = width === 390;
+    const resize = async (next: number) => {
+      await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: next, height, deviceScaleFactor: 2, mobile });
+      await rest();
+    };
+    try {
+      for (const next of mobile ? [390, 360] : [1440, 1180, 820]) {
+        await resize(next);
+        await sweep.inspect(page, selectors, next, mobile);
+      }
+    } finally {
+      await resize(width);
+    }
+  }
+  return measured;
 };
 
 const measured: MeasuredSurface[] = [];
@@ -223,7 +242,7 @@ try {
     page: "first-page",
     size: "1100x800",
     owner: "ui",
-    measure: await measureSelector([".orbit-dialog"], "dialog", 1100, 800),
+    measure: await measureSelector("first-page", [".orbit-dialog"], "dialog", 1100, 800),
   });
   await pastFirstPage(hand);
 
@@ -311,7 +330,7 @@ try {
         page,
         size: sz.name,
         owner,
-        measure: await measureSelector(measureSels, "dialog", sz.width, sz.height),
+        measure: await measureSelector(page, measureSels, "dialog", sz.width, sz.height),
       });
     };
 
@@ -341,7 +360,7 @@ try {
         page,
         size: sz.name,
         owner,
-        measure: await measureSelector(measureSels, "page", sz.width, sz.height),
+        measure: await measureSelector(page, measureSels, "page", sz.width, sz.height),
       });
     };
 
@@ -454,7 +473,7 @@ try {
       page: "settings",
       size: sz.name,
       owner: "ui",
-      measure: await measureSelector([".modal-container .vertical-tab-content", ".modal-container .modal-content"], "page", sz.width, sz.height),
+      measure: await measureSelector("settings", [".modal-container .vertical-tab-content", ".modal-container .modal-content"], "page", sz.width, sz.height),
     });
 
     const activeSettingsPages: string[] = await hand.run(() => {
@@ -484,7 +503,7 @@ try {
         page: "settings/" + pageId,
         size: sz.name,
         owner: SETTINGS_OWNERS[pageId] ?? "ui",
-        measure: await measureSelector([".modal-container .vertical-tab-content", ".modal-container .modal-content"], "page", sz.width, sz.height),
+        measure: await measureSelector("settings/" + pageId, [".modal-container .vertical-tab-content", ".modal-container .modal-content"], "page", sz.width, sz.height),
       });
     }
 
@@ -504,7 +523,7 @@ try {
       page: "first-page",
       size: "390x844",
       owner: "ui",
-      measure: await measureSelector([".orbit-dialog"], "dialog", 390, 844),
+      measure: await measureSelector("first-page", [".orbit-dialog"], "dialog", 390, 844),
     });
     await pastFirstPage(hand);
   } else {
@@ -516,6 +535,8 @@ try {
     readFileSync(new URL("./centre-baseline.json", import.meta.url), "utf8"),
   ) as BaselineEntry[];
   const appBaseline = baselineAll.filter(entry => !entry.page.startsWith("gallery/"));
+  for (const skip of skipped) console.log("SKIP " + skip.page + " " + skip.size + ": " + skip.reason);
+  sweep?.verify();
   const diff = checkBaseline(measured, appBaseline);
   assert.ok(
     diff.regressions.length === 0 && diff.improvements.length === 0,
@@ -526,6 +547,9 @@ try {
     + String(measured.filter(m => m.measure.excesses.length > 0).length) + " baselined over limit, "
     + String(skipped.length) + " unwired/skipped)",
   );
+} catch (error) {
+  await hand.failure("app pages", error);
+  throw error;
 } finally {
   await session.close();
 }
