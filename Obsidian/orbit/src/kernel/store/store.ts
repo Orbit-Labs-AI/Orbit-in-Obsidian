@@ -89,7 +89,7 @@ class Live {
 const asideLines = (reason: string) => /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
 
 export class Store {
-  declare onAside: ((count: number) => void) | undefined;
+  readonly #onAside: ((count: number) => void) | undefined;
   #aside = 0;
   readonly #host: Host;
   readonly #work: Work;
@@ -180,10 +180,11 @@ export class Store {
   readonly #lives = new Map<string, Set<Live>>();
   #more: () => unknown = () => undefined;
 
-  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News) {
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, onAside?: (count: number) => void) {
     this.#host = host;
     this.#work = work;
     this.#news = news;
+    this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()));
   }
@@ -241,8 +242,13 @@ export class Store {
       if (this.#late || this.#retry.size) await this.#rebuild();
       this.#began = this.ready = true;
       this.#tell();
-      const count = this.onAside && [...this.log.unread].reduce((total, [, reason]) => total + asideLines(reason).length, 0);
-      if (count !== undefined && this.#aside !== count) this.onAside?.(this.#aside = count);
+      if (this.#onAside) {
+        const count = this.log.reported.reduce((total, [, reason]) => total + asideLines(reason).length, 0);
+        if (count !== this.#aside) {
+          this.#aside = count;
+          void this.#work.watch("store.aside", () => this.#onAside?.(count));
+        }
+      }
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
     });
   }
@@ -586,6 +592,6 @@ export class Store {
     const held = this.#held(), seen = this.#order.seen;
     const lost = [...seen.runs(), ...this.log.origins.runs()].filter(run => !held.covers(...run)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
     const missing = [...new Set([...seen.gaps(), ...this.#missing, ...this.#order.waiting.keys(), ...lost])];
-    return { unread: [...this.log.unread], missing, unwritten: this.log.waiting };
+    return { unread: this.log.reported, missing, unwritten: this.log.waiting };
   }
 }

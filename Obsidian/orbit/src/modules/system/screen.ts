@@ -5,6 +5,7 @@ import type { DeviceLog } from "./log.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const { step, level } = diagnosticFields.fields;
+const recovered = { zh: "记录已恢复，可以正常查看了。", en: "Orbit can read the records again." };
 
 function copy(screen: Screen, stay: Stay) {
   const copied = state(false);
@@ -26,16 +27,16 @@ export function showProblems(screen: Screen, stay: Stay, log: DeviceLog) {
       sentence([`Orbit 暂时读不了日志中的 ${count.value} 条记录。`, `Orbit set aside ${count.value} unreadable log ${count.value === 1 ? "entry" : "entries"}.`], {}),
       sentence(["你做过的修改还在，部分内容可能暂时看不到。记录恢复后，提示会自动消失。", "Your work is still there. Some changes may not appear until the records can be read again. This warning will then disappear."], {}),
       sentence(["反馈时可以附上诊断记录，里面没有笔记内容和个人信息。", "You can include diagnostics in a report. They contain no note text or personal details."], {}, "side"),
-    ) : sentence(["记录已恢复，可以正常查看了。", "Orbit can read the records again."], {});
+    ) : sentence(pair(recovered), {});
   });
 }
 
 function describe(row: DiagnosticRow, stay: Stay, id: number) {
-  const what = step.options[row.step], kind = level.options[row.level];
-  const name = stay.say(what), amount = row.count === undefined ? "" : ` (${row.count})`;
+  const what = row.step === "store.aside" && row.level === "resolved" ? recovered : step.options[row.step];
+  const kind = level.options[row.level], amount = row.count ? ` (${row.count})` : "";
   const time = new Date(row.at).toISOString().slice(0, 19).replace("T", " ") + " UTC";
   const more = [time, stay.say(kind), row.ms === undefined ? "" : `${row.ms} ms`].filter(Boolean).join(" · ");
-  return { id: String(id), name: name + amount, more, search: [row.step, row.level, ...pair(what), ...pair(kind), more].join(" ").toLowerCase() };
+  return { id: String(id), name: stay.say(what) + amount, more, search: [row.step, row.level, ...pair(what), ...pair(kind), more].join(" ").toLowerCase() };
 }
 
 export function showLog(screen: Screen, stay: Stay, log: DeviceLog) {

@@ -171,8 +171,7 @@ export class Orbit {
       }
       if (!local && act.by.person === person && !act.by.agent && ["window", "note"].includes(act.via) &&
           (!this.#active || this.#active.n < act.n || this.#active.n === act.n && this.#active.act < act.act)) this.#active = { n: act.n, act: act.act, device: act.device };
-    });
-    this.store.onAside = onAside;
+    }, onAside);
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);

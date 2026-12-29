@@ -65,6 +65,12 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，并一同提交根目录的包清单和锁文件。
 
+## 本机诊断
+
+如果 Orbit 暂时读不了某条记录，**维护**会说明哪些内容可能暂时看不到。记录恢复后，提示就会消失。要搜索记录，请打开**维护** > **高级**里的**本机日志**。**复制以便反馈**会复制全部近期记录，不限于搜索结果。
+
+每件事由发起它的模块发送一次 [`diagnostic`](src/contracts/system.ts) 事件。日志只保留预先定义的步骤和类型、耗时、数量与本机时间。事件里不要放消息正文、路径、姓名或凭据。本机按月保存，最多保留三组，每组最多 500 条。`system.recent` 最多返回 500 条记录，最近的排在前面，可以按功能、步骤、类型和时间筛选。`system.stats` 统计保留、待保存和因写满而跳过的条数。`system.flush` 保存待写入的记录。只有本人点击或按键才能调用 `system.copy-report`。
+
 ## 使用数据服务器
 
 [`server/telemetry/`](server/telemetry/pulse.ts) 是在维护者的机器上单独运行的程序，从不属于插件。两者只共用 `src/shared/usage.ts`，即每条消息在两端都要通过的同一个检查。它需要 macOS、Node.js 26 和一块专门存放消息的磁盘，并且只监听 `127.0.0.1`。

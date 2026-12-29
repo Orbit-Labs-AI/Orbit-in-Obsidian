@@ -31,6 +31,7 @@ export class Log {
   get #limit(): number { return Math.min(LIMIT, this.#host.carrier?.most ?? LIMIT); }
   readonly files = new Map<string, File>();
   readonly unread = new Map<string, string>();
+  get reported() { return [...this.unread]; }
   readonly #queue: { draft: Pending; signal: AbortSignal | undefined; done(act: Act): void; fail(error: unknown): void }[] = [];
   readonly #joined = new Set<string>();
   readonly changed = new Set<string>();

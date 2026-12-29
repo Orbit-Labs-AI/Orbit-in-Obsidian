@@ -5,13 +5,13 @@ import { copyReport, diagnostic, flush, logLimit, recent, recordHealth, stats, s
 import { contract, implement, offer, settingsParts, statusItems, type Context, type Item, type Lines, type Line, type Setup } from "../../../../src/kernel/index.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 
-async function start() {
+async function start(form: "computer" | "phone" = "computer") {
   let from!: Context, publish: ((count: number) => void) | undefined, copied = "";
   const world = new World();
   const of = contract({ id: "source", name: systemModule.name });
   class Here extends Device {
     override setup(): Setup {
-      return { ...super.setup(), language: "en", environment: { device: "computer" }, services: [
+      return { ...super.setup(), language: "en", environment: { device: form }, services: [
         offer(recordHealth, { watch(show) { publish = show; show(0); return () => { publish = undefined; }; } }),
         offer(clipboard, { async write({ text }) { copied = text; } }),
       ] };
@@ -91,6 +91,26 @@ test("a failed save remains pending; flush retries, quit drains the last event",
   await device.close();
   const reopened = await device.open();
   deepStrictEqual((await world.finish(reopened.me.call(recent, {}))).out.map(row => row.step), ["diagram.heatmap", "project.request"]);
+  await device.close();
+});
+
+test("a phone has no status item but the review button follows the same record warning in settings", { tags: ["system.health-indicator"] }, async () => {
+  const { device, world, orbit, count } = await start("phone");
+  const life = new AbortController(), stay = orbit.stay(orbit.me, life.signal);
+  let signs = -1, shown = -1;
+  stay.items(statusItems, items => { signs = items.length; });
+  stay.items(settingsParts, items => {
+    const stop = items.find(item => item.id === "system.state")!.code!(stay, lines => { shown = lines.length; });
+    if (stop) stay.leaving(stop);
+  });
+  count()!(1);
+  await world.run();
+  equal(signs, 0);
+  equal(shown, 1);
+  count()!(0);
+  await world.run();
+  equal(shown, 0);
+  life.abort();
   await device.close();
 });
 

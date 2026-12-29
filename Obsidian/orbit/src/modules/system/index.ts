@@ -1,5 +1,5 @@
 import { clipboard } from "../../contracts/services.ts";
-import { diagnostic, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
+import { diagnostic, diagnosticFields, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
 import { implement, leaving } from "../../kernel/index.ts";
 import { DeviceLog } from "./log.ts";
 
@@ -25,11 +25,11 @@ export default implement(systemModule, context => {
     },
     gives: {
       "system.status": (stay, show) => {
-        const stop = log.watch(() => show({ words: log.aside ? stay.say({ zh: "Orbit 有记录暂时读不了", en: "Orbit: unread records" }) : "", tone: "quiet" }));
+        const stop = log.watch(() => show({ words: log.aside ? stay.say({ zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
         stay.signal.addEventListener("abort", stop, { once: true });
       },
       "system.state": (_, show) => log.watch(() => show(log.aside ? [{
-        kind: "item", id: "system.unread", icon: "activity", name: { zh: "有些记录暂时读不了", en: "Some records could not be read" }, acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
+        kind: "item", id: "system.unread", icon: "activity", name: diagnosticFields.fields.step.options["store.aside"], acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
       }] : [])),
       "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, acts: [{ opens: logDialog, name: { zh: "打开日志", en: "Open log" } }] }]),
       "system.problems": async (screen, stay) => { (await import("./screen.ts")).showProblems(screen, stay, log); },
