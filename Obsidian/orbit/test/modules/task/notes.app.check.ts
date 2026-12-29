@@ -5,7 +5,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const source = "Book.md", copy = "Orbit/Tasks.md";
-const original = "\ufeff# Book\r\n\r\n- [ ] Check the map\r\n\t- [ ] 核对图例\r\n\r\nKeep this.\r\n";
+const original = "\ufeff# Book\r\n\r\n- [ ] Check the map\r\n\t- [ ] 核对图例\r\n\r\nKeep this.\r\n\r\n| Animal | Count |\r\n| --- | --- |\r\n| Wren | 3 |\r\n\r\n```text\r\n- [ ] Example only\r\n```\r\n";
 const session = await openOrbitApp({ name: "task-notes", deadlineMs: 58_000, seedFiles: { [source]: original } });
 const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "tasks-"));
@@ -52,8 +52,8 @@ await walk(session, hand, "task notes", ready, [
     const { rows } = await call("task.checkboxes", { file });
     assert.equal(rows.length, 2);
     await hand.run(() => (window as any).app.workspace.activeEditor.editor.replaceRange("Unsaved ", { line: 5, ch: 0 }));
-    await call("task.update-checkbox", { file, at: rows[1].at, ticked: true });
-    assert.equal(await readFile(join(session.vault, source), "utf8"), original.replace("[ ] 核对", "[x] 核对").replace("Keep", "Unsaved Keep"));
+    await call("task.update-checkbox", { file, at: rows[1].at, ticked: true, words: "核对图例和比例尺" });
+    assert.equal(await readFile(join(session.vault, source), "utf8"), original.replace("[ ] 核对图例", "[x] 核对图例和比例尺").replace("Keep", "Unsaved Keep"));
     const promoted = await call("task.promote-checkbox", { file, at: rows[0].at, due: "2027-01-04" });
     assert.equal(promoted.line, "written");
     assert.equal((await call("task.open-source", { task: promoted.task })).state, "here");
