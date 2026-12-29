@@ -175,6 +175,14 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
   {
     "edition": "both",
     "plugin": "orbit-split-explorer",
+    "key": "newestFirst",
+    "to": "split.newest-first",
+    "for": "person",
+    "fromOld": "Copy stored boolean newestFirst directly (defaults to true)."
+  },
+  {
+    "edition": "both",
+    "plugin": "orbit-split-explorer",
     "key": "showHidden",
     "to": "split.show-hidden",
     "for": "device",
