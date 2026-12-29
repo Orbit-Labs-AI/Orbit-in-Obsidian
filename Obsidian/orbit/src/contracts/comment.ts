@@ -1,7 +1,7 @@
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, named, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import type { Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import type { FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
@@ -95,6 +95,56 @@ export const selections = collection({
 
 export type Thread = Rec<typeof threads>;
 export type Comment = Rec<typeof comments>;
+
+const compareStamp = (a: Stamp, b: Stamp): number =>
+  a.n - b.n || (a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
+
+export const orderByMade = (a: Comment, b: Comment): number =>
+  compareStamp(a.$.made, b.$.made) || (a.comment < b.comment ? -1 : a.comment > b.comment ? 1 : 0);
+
+export type CommentRead = Pick<Look, "get" | "all" | "deletedOf" | "wrote">;
+
+export function readThread(look: CommentRead, threadId: ThreadKey) {
+  const row = look.get(threads, threadId);
+  const here = (one: Comment) => one.thread === threadId;
+  return projectThread(look, row, [...look.all(comments)].filter(here), [...look.deletedOf(comments)].filter(here));
+}
+
+function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
+  const covered = new Set(Object.values(row.covered).flat());
+  if (!covered.size) return false;
+  for (const one of live) if (one.thread === row.thread && !covered.has(one.comment)) return false;
+  return true;
+}
+
+export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined, visible: Comment[], deleted: Comment[] = []) {
+  visible.sort(orderByMade);
+  deleted.sort(orderByMade);
+  const hidden = row && hiddenBy(row, visible);
+  const last = visible.at(-1)?.comment ?? null;
+  const deletion = row && !hidden
+    ? Object.keys(row.covered).map(device => look.wrote(threads, row.thread, "covered", device))
+      .filter((one): one is Stamp => !!one).sort(compareStamp).at(-1)
+    : null;
+  return {
+    thread: row && !hidden ? { ...row, last } : undefined,
+    deletedThread: hidden ? row : undefined,
+    deletedBeforeReply: deletion ?? null,
+    visible, deleted, last,
+  };
+}
+
+type CommentLookup = Pick<Look, "get" | "all">;
+
+export function visibleThread(look: CommentLookup, id: ThreadKey): Thread | undefined {
+  const row = look.get(threads, id);
+  return row && Object.keys(row.covered).length && hiddenBy(row, look.all(comments)) ? undefined : row;
+}
+
+export function visibleComment(look: CommentLookup, id: CommentKey): Comment | undefined {
+  const row = look.get(comments, id);
+  return row?.thread && !visibleThread(look, row.thread) ? undefined : row;
+}
 export type SelectionRow = Rec<typeof selections>;
 
 const threadKey = key("thread", { zh: "哪段讨论", en: "Which thread" });

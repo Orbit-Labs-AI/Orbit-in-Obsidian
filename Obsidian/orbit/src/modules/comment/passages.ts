@@ -1,6 +1,5 @@
-import { projectThread } from "./rules.ts";
 import { drafts } from "../../contracts/editor.ts";
-import { comments, threads, type NotePassage, type SelectionRow, type Thread } from "../../contracts/comment.ts";
+import { comments, projectThread, threads, type NotePassage, type SelectionRow, type Thread } from "../../contracts/comment.ts";
 import type { AnchorKey, Anchors, Evidence, Shown } from "../../contracts/anchor.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { By, Key, Look, Stop, Watch } from "../../kernel/index.ts";

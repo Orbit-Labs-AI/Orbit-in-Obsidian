@@ -1,7 +1,8 @@
-import { commentOf, comments, draftOf, namesFit, sourceOf, threadOf, threads, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
-import type { By, Fate, Key, Look, Open, Stamp } from "../../kernel/index.ts";
+import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 
+export { projectThread, readThread, type CommentRead } from "../../contracts/comment.ts";
 export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
@@ -156,43 +157,6 @@ export function mayChange(
 
 export function canRestoreComment(row: Comment, by: By, credit: AuthorCredit): boolean {
   return !checkDeleteRight(row, by, credit) || !checkDeleteRight({ $: { made: row.$.last } }, by, credit);
-}
-
-const compareStamp = (a: Stamp, b: Stamp): number =>
-  a.n - b.n || (a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
-
-export const orderByMade = (a: Comment, b: Comment): number =>
-  compareStamp(a.$.made, b.$.made) || (a.comment < b.comment ? -1 : a.comment > b.comment ? 1 : 0);
-
-export type CommentRead = Pick<Look, "get" | "all" | "deletedOf" | "wrote">;
-
-export function readThread(look: CommentRead, threadId: ThreadKey) {
-  const row = look.get(threads, threadId);
-  const here = (one: Comment) => one.thread === threadId;
-  return projectThread(look, row, [...look.all(comments)].filter(here), [...look.deletedOf(comments)].filter(here));
-}
-
-export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined, visible: Comment[], deleted: Comment[] = []) {
-  visible.sort(orderByMade);
-  deleted.sort(orderByMade);
-  const covered = new Set(Object.values(row?.covered ?? {}).flat());
-  const hidden = covered.size > 0 && visible.every(one => covered.has(one.comment));
-  const last = visible.at(-1)?.comment ?? null;
-  const deletion = row && !hidden && covered.size
-    ? Object.keys(row.covered).map(device => look.wrote(threads, row.thread, "covered", device))
-      .filter((one): one is Stamp => !!one).sort(compareStamp).at(-1)
-    : null;
-  return {
-    thread: row && !hidden ? { ...row, last } : undefined,
-    deletedThread: hidden ? row : undefined,
-    deletedBeforeReply: deletion ?? null,
-    visible, deleted, last,
-  };
-}
-
-export function visibleThread(look: CommentRead, id: ThreadKey): Thread | undefined {
-  const row = look.get(threads, id);
-  return row && Object.keys(row.covered).length && readThread(look, id).deletedThread ? undefined : row;
 }
 
 export type Standing =
