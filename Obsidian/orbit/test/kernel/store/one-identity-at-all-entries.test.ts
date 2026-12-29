@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { open, keysOf, newKeys } from "./adapter.ts";
 
-test("window, CLI and tool validate the same task; a signed author is checked on demand even in a pack", async () => {
+test("window, CLI and tool validate the same task; a signed author is checked on demand even in a pack", { tags: ["ops.audit-writes"] }, async () => {
   const pair = await newKeys();
   let current = true;
   const keys = keysOf(pair, (id, act) => current && id === pair.id && act.by.person === "ann" ? { open: pair.open } : undefined);

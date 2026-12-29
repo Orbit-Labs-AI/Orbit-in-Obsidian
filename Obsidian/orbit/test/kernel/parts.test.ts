@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { part } from "../kit/world/platform/parts.ts";
 
-test("a heavy part sleeps in main.js as compressed text and runs on first need, once", async context => {
+test("a heavy part sleeps in main.js as compressed text and runs on first need, once", { tags: ["runtime.staged-startup"] }, async context => {
   const filler = Array.from({ length: 20_000 }, (_, i) => `exports.f${i} = function (a, b) { return a * ${i % 97} + b.length + ${JSON.stringify(`text ${i * 7919}`)}.length; };`).join("\n");
   const code = `globalThis.partRuns = (globalThis.partRuns ?? 0) + 1;\n${filler}\nexports.answer = () => 42;`;
   const packed = deflateRawSync(code, { level: 9 }).toString("base64"), load = part<{ answer(): number }>(packed);

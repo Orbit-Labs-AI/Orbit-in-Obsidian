@@ -158,7 +158,7 @@ function naming(id: string, services: readonly Service[], seen: (context: Contex
   return { module, operations };
 }
 
-test("each optional service can be absent alone with bilingual missing text while the rest work", async () => {
+test("each optional service can be absent alone with bilingual missing text while the rest work", { tags: ["runtime.missing-provider"] }, async () => {
   const optional: readonly ServiceKey[] = ["clipboard", "saveAs", "printing", "processes", "workers", "secrets"];
   for (const absent of optional) {
     const world = new World(21);
@@ -178,7 +178,7 @@ test("each optional service can be absent alone with bilingual missing text whil
   }
 });
 
-test("a module gets the services that it names in uses and is refused every other one", async () => {
+test("a module gets the services that it names in uses and is refused every other one", { tags: ["host.offline-default"] }, async () => {
   const world = new World(22);
   const mac = new Device(world, []);
   const kit = createTestServices({ clock: mac.clock });

@@ -65,7 +65,7 @@ test("jobs on one key take turns, all others run beside them, and no order of ke
   }
 });
 
-test("a storm of changes is one look and one picture", async () => {
+test("a storm of changes is one look and one picture", { tags: ["jobs.frame-batch", "events.changed-paths"] }, async () => {
   const world = new World(4), hub = new Hub(world), [mac, mini] = [new Device(world, modules), new Device(world, modules)] as const;
   await mac.open(); await mini.open();
   await world.finish(Promise.all(Array.from({ length: 500 }, (_, i) => mac.orbit.me.call(createTask, { title: `T${i}` }))));
@@ -84,7 +84,7 @@ test("a storm of changes is one look and one picture", async () => {
   end.abort();
 });
 
-test("a view is asked to draw only when its answer changed", async () => {
+test("a view is asked to draw only when its answer changed", { tags: ["jobs.frame-batch"] }, async () => {
   const world = new World(5), mac = new Device(world, modules), orbit = await mac.open(), end = new AbortController(), stay = orbit.stay(orbit.me, end.signal);
   await world.finish(orbit.part("tasks").start());
   const before = orbit.count()["lives"];

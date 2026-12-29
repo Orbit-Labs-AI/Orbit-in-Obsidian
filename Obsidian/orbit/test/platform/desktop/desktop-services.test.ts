@@ -15,7 +15,7 @@ function isAlive(pid: number): boolean {
   }
 }
 
-test("desktop processes counts starts, enforces concurrency and output limits, streams open, and kills process trees on unload", async () => {
+test("desktop processes counts starts, enforces concurrency and output limits, streams open, and kills process trees on unload", { tags: ["jobs.git-budget"] }, async () => {
   const life = new AbortController();
   const proc = createDesktopProcesses({ signal: life.signal, maxConcurrent: 2, maxOutputBytes: 4096 });
 

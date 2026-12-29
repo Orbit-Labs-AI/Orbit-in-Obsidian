@@ -3,7 +3,7 @@ import { hash } from "./disk.ts";
 import assert from "node:assert/strict";
 import { logRoot, open, defective } from "./adapter.ts";
 
-test("only whole groups survive damaged, unknown, hand-edited, empty and future files", async () => {
+test("only whole groups survive damaged, unknown, hand-edited, empty and future files", { tags: ["store.held-records"] }, async () => {
   const a = await open(1);
   const { act } = await a.create("first");
   const file = a.file(act!);

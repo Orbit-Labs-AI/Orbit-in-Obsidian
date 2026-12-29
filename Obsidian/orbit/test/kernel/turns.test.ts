@@ -119,7 +119,7 @@ test("opening another window joins the same image until its last owner closes it
   assert.equal(mac.disk.watchers, 0);
 });
 
-test("a missing dependency stops startup, even when the dependant was fixed", async () => {
+test("a missing dependency stops startup, even when the dependant was fixed", { tags: ["runtime.missing-provider"] }, async () => {
   const words = { en: "Missing", zh: "缺少" }, ghost = contract({ id: "ghost", words });
   const child = contract({ id: "child", fixed: true, words, needs: [ghost] });
   const mac = new Device(new World(), [{ of: child, load: async () => ({ default: implement(child, () => ({})) }) }]);

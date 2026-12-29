@@ -173,7 +173,7 @@ test("when the borrowed font preference stops working the rest of the host still
   }
 });
 
-test("test programs share the same open limit as real programs", async () => {
+test("test programs share the same open limit as real programs", { tags: ["jobs.git-budget"] }, async () => {
   const life = new AbortController();
   const fake = createFakeProcesses({ maxConcurrent: 1, signal: life.signal });
   const handles = [0, 1].map(() => fake.service.open({ program: "echo", args: [] }, life.signal));

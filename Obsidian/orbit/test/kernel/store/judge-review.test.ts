@@ -70,7 +70,7 @@ test("what arrives while records are being read from the log is in the records",
   assert.deepEqual([titles(c), titles(restarted)], [titles(fresh), titles(fresh)]);
 });
 
-test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", async () => {
+test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");
   await a.create("two");

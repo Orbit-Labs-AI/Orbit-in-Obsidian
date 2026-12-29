@@ -55,7 +55,7 @@ test("signals cannot bounce forever, including across an await, and a saved call
   await mac.close();
 });
 
-test("a live row, a signal and scheduled work keep the original act across an await", async () => {
+test("a live row, a signal and scheduled work keep the original act across an await", { tags: ["events.workspace-stream"] }, async () => {
   const world = new World(), of = contract({ id: "chain", words, reads: [tasks] });
   let deliveries = 0;
   const calls: string[] = [];

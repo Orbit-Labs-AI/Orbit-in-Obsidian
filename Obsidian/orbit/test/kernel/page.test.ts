@@ -23,7 +23,7 @@ const wanted = async ({ store }: Orbit): Promise<string[]> => {
   return taskPage(rows, texts);
 };
 
-for (const kind of ["git", "sync", "cloud"] as const) test(`tasks can be read without Orbit: the page tells the records again on every device, however its merges garble it (${kind})`, async context => {
+for (const kind of ["git", "sync", "cloud"] as const) test(`tasks can be read without Orbit: the page tells the records again on every device, however its merges garble it (${kind})`, { tags: ["store.projection-warning"] }, async context => {
   let garbled = 0, written = 0;
   for (let seed = FROM; seed < FROM + SEEDS; seed++) {
     const world = new World(seed), hub = new Hub(world, garble), devices = ["ada", "ben"].map(person => new Device(world, modules, person)), ids: string[] = [];
@@ -59,7 +59,7 @@ for (const kind of ["git", "sync", "cloud"] as const) test(`tasks can be read wi
   context.diagnostic(`${SEEDS} lives, ${garbled} garbled pages`);
 });
 
-test("what a person types into the page without Orbit stays in it, and a note with checkboxes is left alone", async () => {
+test("what a person types into the page without Orbit stays in it, and a note with checkboxes is left alone", { tags: ["store.projection-warning"] }, async () => {
   const world = new World(1), mac = new Device(world, modules), note = "- [ ] buy milk\n- [x] 📅 2026-12-29 call Ada\n";
   mac.disk.put("Diary.md", note);
   const orbit = await mac.open();

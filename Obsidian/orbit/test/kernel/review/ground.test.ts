@@ -50,7 +50,7 @@ const three = async () => {
   return a.files().filter(file => decode(file).some(act => act.op === createTask.id));
 };
 
-test("a file that couldn't be read for a moment while records were loaded is read again at the next news", async () => {
+test("a file that couldn't be read for a moment while records were loaded is read again at the next news", { tags: ["store.busy-retry"] }, async () => {
   const files = await three(), b = await open(2, {}, false);
   await b.receive(files);
   let refuse = true;
@@ -62,7 +62,7 @@ test("a file that couldn't be read for a moment while records were loaded is rea
   assert.deepEqual(b.tasks().map(row => row.title).sort(), ["four", "one", "three", "two"]);
 });
 
-for (const delay of [0, 3000]) test(`a locked file returns without news and retrying stops after recovery (locked for ${delay} ms)`, async () => {
+for (const delay of [0, 3000]) test(`a locked file returns without news and retrying stops after recovery (locked for ${delay} ms)`, { tags: ["store.busy-retry"] }, async () => {
   const files = await three(), b = await open(2, {}, false);
   await b.receive(files);
   let attempts = 0;

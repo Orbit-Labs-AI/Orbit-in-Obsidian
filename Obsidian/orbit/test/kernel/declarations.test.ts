@@ -163,7 +163,7 @@ test("review requests notify the reviewer, respect their switch and expire on ti
   await mac.close();
 });
 
-test("a solo choice follows the files, not the random person on each device", async () => {
+test("a solo choice follows the files, not the random person on each device", { tags: ["store.account-state"] }, async () => {
   const world = new World(), mac = new Device(world, [later], "desktop"), phone = new Device(world, [later], "phone");
   const desktop = await mac.open();
   await world.finish(desktop.me.call(updateSettings, { for: "person", set: { [showRead.id]: true } }));
@@ -191,7 +191,7 @@ test("a solo choice follows the files, not the random person on each device", as
   await colleague.close();
 });
 
-test("the linked solo person alone keeps personal settings after sign-in", async () => {
+test("the linked solo person alone keeps personal settings after sign-in", { tags: ["store.account-state"] }, async () => {
   const world = new World(), mac = new Device(world, [later], "me");
   await mac.open();
   await world.finish(mac.orbit.me.call(updateSettings, { for: "person", set: { [showRead.id]: true } }));
@@ -204,7 +204,7 @@ test("the linked solo person alone keeps personal settings after sign-in", async
   }
 });
 
-test("two solo devices setting the same preference before meeting keep both authors and converge", async () => {
+test("two solo devices setting the same preference before meeting keep both authors and converge", { tags: ["store.account-state"] }, async () => {
   const world = new World(), hub = new Hub(world);
   const mac = new Device(world, [later], "desktop"), phone = new Device(world, [later], "phone");
   for (const device of [mac, phone]) {

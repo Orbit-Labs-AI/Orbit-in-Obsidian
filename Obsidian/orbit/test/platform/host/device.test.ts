@@ -17,7 +17,7 @@ test("the vault's local author survives restarts and name changes, never coming 
   assert.equal((await person(projection(), undefined, "zh")).name, "我");
 });
 
-test("desktop moves on one volume keep the image; a new path and inode require confirmation", async () => {
+test("desktop moves on one volume keep the image; a new path and inode require confirmation", { tags: ["store.device-id"] }, async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string, number: string) => register(registry, { folder, number }, ["dev"], signal);
   const first = await open("old", "vol:1");
@@ -135,7 +135,7 @@ test("a second vault cannot take over a running device or use a stale confirmati
   assert.equal(await second.offer?.accept(), false);
 });
 
-test("the profile learns the new device before reopening after a copied writer", async () => {
+test("the profile learns the new device before reopening after a copied writer", { tags: ["store.device-id"] }, async () => {
   const local = projection(), reported: string[] = [];
   const first = await device(local, async (id, why) => {
     assert.equal((await device(local)).id, id);
@@ -147,7 +147,7 @@ test("the profile learns the new device before reopening after a copied writer",
   assert.deepEqual(reported, ["copied:" + first.id]);
 });
 
-test("device keys survive structured clone, stay private and sign only the named purpose", async () => {
+test("device keys survive structured clone, stay private and sign only the named purpose", { tags: ["store.device-id"] }, async () => {
   const data = new Map<string, unknown>();
   const local: Local = {
     async read(keys) { return new Map(keys.map(key => [key, structuredClone(data.get(key))])); },

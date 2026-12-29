@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { open } from "./adapter.ts";
 
-test("health reports missing acts when files written in the current session are deleted from the vault", async () => {
+test("health reports missing acts when files written in the current session are deleted from the vault", { tags: ["store.intentional-removals", "store.held-records"] }, async () => {
   const a = await open(1);
   try {
     const made = await a.create("written in this session");

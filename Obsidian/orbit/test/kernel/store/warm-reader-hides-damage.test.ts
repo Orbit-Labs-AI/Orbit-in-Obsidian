@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { open } from "./adapter.ts";
 
-test("a damaged file already in the catalog is reported as unreadable on a warm reader too", async () => {
+test("a damaged file already in the catalog is reported as unreadable on a warm reader too", { tags: ["store.held-records"] }, async () => {
   const a = await open(1);
   const { act } = await a.create("first");
   const [name] = a.file(act!);

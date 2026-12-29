@@ -1,8 +1,8 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"jobs.contain-failures","zh":"隔离后台回调故障","en":"Contain scheduled callback failures","what":"Report failed background or frame callbacks without stopping unrelated scheduled work. Ignore alarm startup cancelled by switching a module off.","level":"advanced"},
-  {"id":"jobs.frame-batch","zh":"合并同帧重绘并分片让步","en":"Batch frame redraws and yield long work","what":"Coalesce keyed redraws per animation frame, separate reads from writes and yield long slices so typing stays responsive.","level":"advanced"},
-  {"id":"jobs.git-budget","zh":"限制 Git 并发额度","en":"Limit concurrent Git jobs","what":"Bound concurrent background and startup Git processes within a shared queue whose slots callers can release or cancel.","solo":"changed: active only when Git sync, backup or history is enabled","level":"advanced"},
-  {"id":"jobs.visible-work","zh":"按标签页可见性安排后台工作","en":"Defer work for hidden tabs","what":"Delay rendering until a tab is visible and reattach work when a tab moves between windows.","level":"advanced"},
+  {"id":"jobs.contain-failures","zh":"隔离后台回调故障","en":"Contain scheduled callback failures","what":"Report failed background or frame callbacks without stopping unrelated scheduled work. Ignore alarm startup cancelled by switching a module off.","level":"advanced","platforms":"all"},
+  {"id":"jobs.frame-batch","zh":"合并同帧重绘并分片让步","en":"Batch frame redraws and yield long work","what":"Coalesce keyed redraws per animation frame, separate reads from writes and yield long slices so typing stays responsive.","level":"advanced","platforms":"all"},
+  {"id":"jobs.git-budget","zh":"限制 Git 并发额度","en":"Limit concurrent Git jobs","what":"Bound concurrent background and startup Git processes within a shared queue whose slots callers can release or cancel.","solo":"changed: active only when Git sync, backup or history is enabled","level":"advanced","platforms":{"mobile":"no: Git child processes run only on desktop; mobile vaults sync via Obsidian Sync or shared folders"}},
+  {"id":"jobs.visible-work","zh":"按标签页可见性安排后台工作","en":"Defer work for hidden tabs","what":"Delay rendering until a tab is visible and reattach work when a tab moves between windows.","level":"advanced","platforms":"all"},
 ] as const satisfies readonly Feature<"jobs">[];

@@ -16,7 +16,7 @@ const counted = (disk: Disk): Disk & { readonly reads: string[]; characters: num
 };
 const middle = (times: number[]): number => times.sort((a, b) => a - b)[times.length >> 1]!;
 
-test("ten thousand tasks: a cold start reads the local image and only what is new; every click is cheap", async context => {
+test("ten thousand tasks: a cold start reads the local image and only what is new; every click is cheap", { tags: ["store.parsed-index", "store.device-caches", "store.view-snapshots", "store.task-history-pack"] }, async context => {
   const root = await mkdtemp(join(tmpdir(), "orbit-cold-")), open = new Set<Orbit>();
   const rows = ({ store }: Orbit): string => digest(JSON.stringify([...store.table(tasks).all()].sort((a, b) => a.id < b.id ? -1 : 1)));
   try {
