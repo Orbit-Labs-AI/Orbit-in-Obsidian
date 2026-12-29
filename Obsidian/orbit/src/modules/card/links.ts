@@ -1,59 +1,60 @@
 import { parse } from "../../shared/markdown/parser.ts";
-import type { MarkdownTree } from "../../shared/markdown/tree.ts";
+import { end as lineEnd, Input, type Line } from "../../shared/markdown/source.ts";
+import type { Inline, MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { GitHubItemKind } from "../../contracts/card.ts";
 
 export const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
-const LINE_PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
-const PREFIX_RE = new RegExp(`^${LINE_PREFIX}`), LINK_LINE = new RegExp(String.raw`^${LINE_PREFIX}(<?)(https?:\/\/[^\s<>]+)(>?)\s*$`);
-const PLAIN_URL = /^https?:\/\/[^\s<>"]+$/i, GH_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
+const LINE_PREFIX = /^(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)/;
+const PLAIN_URL = /^https?:\/\/[^\s<>"]+$/i;
+const GH_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
 const GH_RESERVED = new Set("about account apps codespaces collections customer-stories dashboard enterprise events explore features issues login logout marketplace new notifications orgs organizations pricing pulls search security settings signup site solutions sponsors stars team topics trending users".split(" "));
-const BLOCKED_HOSTS = new Set(["localhost", "metadata.google.internal", "metadata.goog", "ip6-localhost", "ip6-loopback"]);
-const LOCAL_SUFFIX = /(^|\.)(localhost|local|lan|internal|home\.arpa|onion|localdomain)$/i;
-const FIXED_HOSTS = new Set(["cdn.syndication.twimg.com", "publish.x.com", "api.github.com"]);
 const LITERAL_BLOCKS = new Set(["code", "formula", "comment", "properties", "html", "linkDefinition"]);
-const DEFAULT_ARCHIVES = ["archive", "归档"];
 
 export interface GitHubTarget { readonly kind: GitHubItemKind; readonly owner: string; readonly repo: string; readonly number?: number; readonly sha?: string }
 export interface ParsedLink { readonly url: string; readonly start: number; readonly end: number; readonly bare: boolean; readonly label: string | null; readonly name: string | null; readonly width: number | null; readonly title: string | null; readonly id: string | null }
 export interface LinkEdit { readonly from: number; readonly to: number; readonly insert: string; readonly url: string }
 export interface FoundCardLink { readonly line: number; readonly from: number; readonly to: number; readonly link: ParsedLink }
-export interface PathOpts { readonly skipArchive?: boolean; readonly archiveFolder?: string; readonly excludedFolders?: readonly string[] }
+export interface PathOpts { readonly skipArchive?: boolean; readonly archiveFolder?: string; readonly excludedFolders?: readonly string[]; readonly isIgnored?: (path: string) => boolean }
 
 const tryUrl = (raw: unknown, base?: string): URL | null => { try { return base ? new URL(String(raw), base) : new URL(String(raw)); } catch { return null; } };
+const normPath = (raw: string): string => raw.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 export const cleanText = (raw: unknown, maxLen: number): string => String(raw ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim().slice(0, maxLen);
 export const postIdOf = (url: string): string | null => POST_URL.exec(String(url).trim())?.[1] ?? null;
-export const cleanHandle = (raw: unknown): string => { const s = String(raw ?? "").trim().replace(/^@/, ""); return /^[A-Za-z0-9_]{1,30}$/.test(s) ? s : ""; };
+export const cleanHandle = (raw: unknown): string => /^[A-Za-z0-9_]{1,30}$/.exec(String(raw ?? "").trim().replace(/^@/, ""))?.[0] ?? "";
 export const escapeLabel = (str: string): string => String(str).replace(/[\\[\]`*|]/g, "\\$&");
 export const linkMarkdown = (label: string, url: string, title?: string): string => `[${label}](${/[\s()<>]/.test(url) ? `<${url}>` : url}${title ? ` "${title}"` : ""})`;
 export const ghSuffix = (t: GitHubTarget, full = false): string => t.kind === "repo" ? "" : t.kind === "commit" ? `@${full ? t.sha! : t.sha!.slice(0, 7)}` : `#${t.number!}`;
+export const safeUrl = (value: unknown, hosts?: readonly string[]): string | null => { const u = tryUrl(value); return !u ? null : hosts ? (u.protocol === "https:" && hosts.includes(u.hostname) ? u.href : null) : (u.protocol === "https:" || u.protocol === "http:" ? u.href : null); };
+export const strictHttpsHost = (href: string): string => { const u = tryUrl(href); return u && u.protocol === "https:" && !u.username && !u.password && !u.port ? u.hostname.toLowerCase().replace(/\.$/, "") : ""; };
+export const fetchable = (href: string): boolean => Boolean(strictHttpsHost(href));
+export const isSafeExternalUrl = (raw: string, base?: string): string => { const u = String(raw ?? "").trim() ? tryUrl(String(raw).trim(), base) : null; return u && (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password ? u.href : ""; };
 
 export function ghTarget(href: string): GitHubTarget | null {
   const u = tryUrl(href);
   if (!u || u.protocol !== "https:" || !/^(?:www\.)?github\.com$/i.test(u.hostname)) return null;
-  const parts = u.pathname.split("/").filter(Boolean), owner = parts[0] ?? "", repo = (parts[1] ?? "").replace(/\.git$/i, ""), kind = parts[2], ref = parts[3] ?? "";
+  const [owner = "", rawRepo = "", kind, ref = "", ...rest] = u.pathname.split("/").filter(Boolean);
+  const repo = rawRepo.replace(/\.git$/i, "");
   if (!GH_NAME.test(owner) || !GH_NAME.test(repo) || GH_RESERVED.has(owner.toLowerCase())) return null;
   if (!kind) return { kind: "repo", owner, repo };
-  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref) && (kind === "pull" || parts.length === 4)) return { kind: kind === "pull" ? "pr" : "issue", owner, repo, number: Number(ref) };
-  return kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref) && parts.length === 4 ? { kind: "commit", owner, repo, sha: ref.toLowerCase() } : null;
+  if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref) && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pr" : "issue", owner, repo, number: Number(ref) };
+  return kind === "commit" && /^[0-9a-f]{7,40}$/i.test(ref) && !rest.length ? { kind: "commit", owner, repo, sha: ref.toLowerCase() } : null;
 }
-
 export function shortText(href: string): string {
   const id = postIdOf(href);
   if (id) {
-    const m = /^https?:\/\/[^/]+\/(?:#!\/)?([^/]+)\/status/i.exec(href.trim()), h = m && !/^i$/i.test(m[1] ?? "") ? cleanHandle(m[1]) : "";
+    const h = cleanHandle(/^https?:\/\/[^/]+\/(?:#!\/)?(?!i\/)([^/]+)\/status/i.exec(href.trim())?.[1]);
     return h ? `X @${h}` : `X #${id.slice(-6)}`;
   }
   const gh = ghTarget(href);
   if (gh) return `${gh.owner}/${gh.repo}${ghSuffix(gh)}`;
   const u = tryUrl(href);
   if (!u) return href;
-  const host = u.hostname.replace(/^www\./i, ""), seg = u.pathname.split("/").filter(Boolean).pop() ?? "";
-  let decoded = seg;
-  try { decoded = decodeURIComponent(seg); } catch {}
-  const tail = cleanText(decoded, 60);
+  let seg = u.pathname.split("/").filter(Boolean).pop() ?? "";
+  try { seg = decodeURIComponent(seg); } catch {}
+  const tail = cleanText(seg, 60);
+  const host = u.hostname.replace(/^www\./i, "");
   return tail ? `${host} · ${tail}` : host;
 }
-
 export function splitWidth(label: string): { readonly name: string; readonly width: number | null } {
   const m = /\|(\d{2,4})$/.exec(label);
   if (!m) return { name: label, width: null };
@@ -61,25 +62,28 @@ export function splitWidth(label: string): { readonly name: string; readonly wid
   for (let i = m.index - 1; i >= 0 && label[i] === "\\"; i--) slashes++;
   return slashes % 2 ? { name: label, width: null } : { name: label.slice(0, m.index), width: Number(m[1]) };
 }
-const withoutWidth = (name: string): string => { const p = splitWidth(name).name; return p === name ? name : `${p}\\${name.slice(p.length)}`; };
-
-export function parseLinkLine(text: string): ParsedLink | null {
-  const bare = LINK_LINE.exec(text);
-  if (bare) {
-    if ((bare[2] === "<") !== (bare[4] === ">")) return null;
-    const start = bare[1]!.length, url = bare[3]!;
-    return { url, start, end: start + bare[2]!.length + url.length + bare[4]!.length, bare: true, label: null, name: null, width: null, title: null, id: postIdOf(url) };
-  }
-  const start = PREFIX_RE.exec(text)?.[1]?.length ?? 0, tail = text.slice(start);
-  if (!tail.startsWith("[")) return null;
-  const tree = parse(tail), block = tree.roots[0], part = block ? tree.inline(block)[0] : null;
-  if (!part || part.kind !== "link" || part.embed || part.from !== 0 || tail.slice(part.to).trim() || !PLAIN_URL.test(part.address)) return null;
+const withoutWidth = (name: string): string => { const plain = splitWidth(name).name; return plain === name ? name : `${plain}\\${name.slice(plain.length)}`; };
+function standaloneLink(lineText: string, part: Inline, lineFrom: number): ParsedLink | null {
+  if ((part.kind !== "link" && part.kind !== "address") || (part.kind === "link" && part.embed) || !PLAIN_URL.test(part.address)) return null;
+  const rawStart = part.from - lineFrom, rawEnd = part.to - lineFrom;
+  if (rawStart < 0 || rawEnd > lineText.length) return null;
+  const open = part.kind === "address" && rawStart > 0 && lineText[rawStart - 1] === "<";
+  if (part.kind === "address" && open !== (lineText[rawEnd] === ">")) return null;
+  const start = open ? rawStart - 1 : rawStart, end = open ? rawEnd + 1 : rawEnd;
+  if (start !== (LINE_PREFIX.exec(lineText)?.[1]?.length ?? 0) || lineText.slice(end).trim()) return null;
+  if (part.kind === "address") return { url: part.address, start, end, bare: true, label: null, name: null, width: null, title: null, id: postIdOf(part.address) };
   const { name, width } = splitWidth(part.label);
-  return { url: part.address, start, end: start + part.to, bare: false, label: part.label, name, width, title: part.title, id: postIdOf(part.address) };
+  return { url: part.address, start, end, bare: false, label: part.label, name, width, title: part.title, id: postIdOf(part.address) };
 }
-
-export const isCard = (link: ParsedLink | null, named = false): boolean =>
-  Boolean(link && link.title !== "nocard" && (link.title === "card" || (link.id && (link.bare || named))));
+export function parseLinkLine(text: string): ParsedLink | null {
+  const prefix = LINE_PREFIX.exec(text)?.[1] ?? "", tail = text.slice(prefix.length);
+  if (!tail || !/https?:\/\//i.test(tail)) return null;
+  const tree = parse(tail), block = tree.roots[0];
+  const part = block?.kind === "paragraph" ? tree.inline(block).find(p => p.kind === "link" || p.kind === "address") : undefined;
+  const link = part ? standaloneLink(tail, part, 0) : null;
+  return link ? { ...link, start: prefix.length + link.start, end: prefix.length + link.end } : null;
+}
+export const isCard = (link: ParsedLink | null, named = false): boolean => Boolean(link && link.title !== "nocard" && (link.title === "card" || (link.id && (link.bare || named))));
 export function matchLinkLine(text: string, named = false): ParsedLink | null {
   if (typeof text !== "string" || text.length < 12 || !/https?:\/\//i.test(text) || !/\/status|card/i.test(text)) return null;
   const link = parseLinkLine(text);
@@ -92,7 +96,6 @@ export function switchLink(text: string, on: boolean, named = false, short: (url
   const title = on ? "card" : link.id && (link.bare || named) ? "nocard" : "";
   return { from: link.start, to: link.end, insert: linkMarkdown(label, link.url, title), url: link.url };
 }
-
 export function resizeLink(text: string, width: number | null, short: (url: string) => string = shortText): LinkEdit | null {
   const link = parseLinkLine(text);
   if (!link) return null;
@@ -104,18 +107,15 @@ export const formatPastedUrl = (raw: string, opts: { readonly emptyLine?: boolea
   const url = String(raw ?? "").trim();
   return PLAIN_URL.test(url) && safeUrl(url) ? linkMarkdown(escapeLabel(shortText(url)), url, opts.emptyLine ? "card" : "") : null;
 };
-
-function lineBounds(text: string): { starts: number[]; ends: number[] } {
-  const starts = [0], ends: number[] = [];
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) { ends.push(i > 0 && text.charCodeAt(i - 1) === 13 ? i - 1 : i); starts.push(i + 1); }
-  ends.push(text.length);
-  return { starts, ends };
+function readLines(text: string, count?: number): Line[] {
+  const input = new Input(text, 0, 0, { blocks: 0, characters: 0, steps: 0 });
+  const rows: Line[] = [];
+  for (let row = input.at(0); row && (count === undefined || rows.length < count); row = input.at(rows.length)) rows.push(row);
+  return rows;
 }
-
-export function protectedLines(textOrTree: string | MarkdownTree, count?: number, bounds?: { starts: number[]; ends: number[] }): Uint8Array {
-  const tree = typeof textOrTree === "string" ? parse(textOrTree) : textOrTree;
-  const { starts, ends } = bounds ?? lineBounds(tree.text), total = count !== undefined ? Math.min(count, starts.length) : starts.length;
-  const blocked = new Uint8Array(total);
+export function protectedLines(textOrTree: string | MarkdownTree, count?: number, rows?: readonly Line[]): Uint8Array {
+  const tree = typeof textOrTree === "string" ? parse(textOrTree) : textOrTree, lines = rows ?? readLines(tree.text, count);
+  const total = count !== undefined ? Math.min(count, lines.length) : lines.length, blocked = new Uint8Array(total);
   for (const block of tree.blocks()) {
     const loc = tree.locate(block);
     if (loc.line >= total) continue;
@@ -124,84 +124,47 @@ export function protectedLines(textOrTree: string | MarkdownTree, count?: number
     const addrs = new Set(tree.inline(block).filter(p => p.kind === "address").map(p => `${p.from}:${p.to}`));
     const lits = tree.literals(block).filter(s => !addrs.has(`${s.from}:${s.to}`));
     for (let i = loc.line; lits.length && i <= end; i++) {
-      if (!blocked[i] && ends[i]! > starts[i]! && lits.some(lit => lit.from <= starts[i]! && lit.to >= ends[i]!)) blocked[i] = 1;
+      if (!blocked[i] && lines[i]!.text.length && lits.some(lit => lit.from <= lines[i]!.from && lit.to >= lineEnd(lines[i]!))) blocked[i] = 1;
     }
   }
   return blocked;
 }
-
 export const insideBlock = (textOrTree: string | MarkdownTree, line: number): boolean => Boolean(protectedLines(textOrTree, line + 1)[line]);
 export function shouldSkipPath(path: string | undefined, opts: PathOpts = {}): boolean {
-  if (!path || opts.skipArchive === false) return false;
-  const norm = path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
-  const prefixes = [...(opts.archiveFolder ? [opts.archiveFolder] : DEFAULT_ARCHIVES), ...(opts.excludedFolders ?? [])]
-    .map(p => p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase()).filter(Boolean);
-  return prefixes.some(p => norm === p || norm.startsWith(`${p}/`));
+  const clean = normPath(path ?? "");
+  if (!clean) return false;
+  if (opts.isIgnored?.(clean)) return true;
+  const norm = clean.toLowerCase();
+  const excluded = opts.excludedFolders?.some(raw => {
+    const t = raw.trim();
+    if (!t) return false;
+    if (t.length > 2 && t.startsWith("/") && t.endsWith("/")) { try { return new RegExp(t.slice(1, -1), "i").test(norm); } catch { return false; } }
+    const p = normPath(t).toLowerCase();
+    return Boolean(p && (norm === p || norm.startsWith(`${p}/`)));
+  });
+  if (excluded) return true;
+  if (opts.skipArchive === false) return false;
+  const segments = norm.split("/");
+  const archives = (opts.archiveFolder ? [opts.archiveFolder] : ["archive", "归档"]).map(p => normPath(p).toLowerCase()).filter(Boolean);
+  return archives.some(f => f.includes("/") ? norm === f || norm.startsWith(`${f}/`) || norm.includes(`/${f}/`) : segments.includes(f));
 }
-
 export function findCardLinks(textOrTree: string | MarkdownTree, opts: PathOpts & { readonly named?: boolean; readonly path?: string | undefined } = {}): FoundCardLink[] {
   if (shouldSkipPath(opts.path, opts)) return [];
-  const tree = typeof textOrTree === "string" ? parse(textOrTree) : textOrTree;
-  const bounds = lineBounds(tree.text), blocked = protectedLines(tree, bounds.starts.length, bounds), found: FoundCardLink[] = [];
-  for (let i = 0; i < bounds.starts.length; i++) {
-    if (blocked[i]) continue;
-    const from = bounds.starts[i]!, link = matchLinkLine(tree.text.slice(from, bounds.ends[i]!), Boolean(opts.named));
-    if (link) found.push({ line: i, from: from + link.start, to: from + link.end, link });
+  const tree = typeof textOrTree === "string" ? parse(textOrTree) : textOrTree, rows = readLines(tree.text), blocked = protectedLines(tree, rows.length, rows);
+  const found: FoundCardLink[] = [], seen = new Set<number>();
+  for (const block of tree.blocks()) {
+    if (block.kind !== "paragraph") continue;
+    let line = tree.locate(block).line;
+    for (const part of tree.inline(block)) {
+      if (part.kind !== "link" && part.kind !== "address") continue;
+      while (line < rows.length && lineEnd(rows[line]!) < part.from) line++;
+      if (line >= rows.length || blocked[line] || seen.has(line)) continue;
+      const row = rows[line]!;
+      const link = standaloneLink(row.text, part, row.from);
+      if (!isCard(link, Boolean(opts.named))) continue;
+      seen.add(line);
+      found.push({ line, from: row.from + link!.start, to: row.from + link!.end, link: link! });
+    }
   }
-  return found;
+  return found.sort((a, b) => a.line - b.line);
 }
-
-export function safeUrl(value: unknown, hosts?: readonly string[]): string | null {
-  const u = tryUrl(value);
-  return u && (hosts ? u.protocol === "https:" && hosts.includes(u.hostname) : u.protocol === "https:" || u.protocol === "http:") ? u.href : null;
-}
-
-export function parseIPv4(host: string): readonly [number, number, number, number] | null {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (m) { const p: [number, number, number, number] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]; return p.some(n => n > 255) ? null : p; }
-  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) { const n = Number(host); if (Number.isInteger(n) && n >= 0 && n <= 0xffffffff) return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]; }
-  return null;
-}
-
-const privateIPv4 = (a: number, b: number, c = 0): boolean =>
-  a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)
-  || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99)))
-  || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113);
-
-export function parseIPv6(raw: string): readonly number[] | null {
-  let s = raw.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (!s || s.includes("%") || !s.includes(":") || s.split("::").length > 2) return null;
-  const tail: number[] = [], dot = s.lastIndexOf(":");
-  if (s.slice(dot + 1).includes(".")) {
-    const v4 = parseIPv4(s.slice(dot + 1));
-    if (!v4) return null;
-    tail.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
-    s = s.slice(0, dot) + (s[dot - 1] === ":" ? ":" : "");
-  }
-  const part = (p: string) => p ? p.split(":").map(g => /^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : -1) : [];
-  const [l, r] = s.split("::"), left = part(l ?? ""), right = r !== undefined ? part(r) : undefined;
-  const gap = right ? 8 - left.length - right.length - tail.length : 0;
-  return left.includes(-1) || right?.includes(-1) || (right ? gap < 1 : left.length + tail.length !== 8) ? null : right ? [...left, ...Array<number>(gap).fill(0), ...right, ...tail] : [...left, ...tail];
-}
-
-const isPublicIPv6 = (g: readonly number[]): boolean =>
-  (g[0]! & 0xe000) === 0x2000 && g[0] !== 0x2002 && !(g[0] === 0x2001 && (g[1] === 0 || (g[1] === 2 && g[2] === 0) || (g[1]! & 0xfff0) === 0x10 || (g[1]! & 0xfff0) === 0x20 || g[1] === 0x0db8));
-export function isPublicIP(addr: string): boolean {
-  const h = String(addr ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  const v4 = parseIPv4(h);
-  if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
-  const v6 = parseIPv6(h);
-  return Boolean(v6 && isPublicIPv6(v6));
-}
-
-const isPublicHost = (hostname: string): boolean => {
-  const h = hostname.toLowerCase().replace(/\.$/, "");
-  return parseIPv4(h) || h.includes(":") ? isPublicIP(h) : h.includes(".") && !BLOCKED_HOSTS.has(h) && !LOCAL_SUFFIX.test(h);
-};
-export const strictHttpsHost = (href: string): string => { const u = tryUrl(href); return u && u.protocol === "https:" && !u.username && !u.password && !u.port ? u.hostname : ""; };
-export const fetchable = (href: string): boolean => { const h = strictHttpsHost(href); return Boolean(h && isPublicHost(h)); };
-export const isFixedHostUrl = (href: string): boolean => FIXED_HOSTS.has(strictHttpsHost(href));
-export const isSafeExternalUrl = (raw: string, base?: string): string => {
-  const trimmed = String(raw ?? "").trim(), u = trimmed ? tryUrl(trimmed, base) : null;
-  return u && (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password && isPublicHost(u.hostname) ? u.href : "";
-};
