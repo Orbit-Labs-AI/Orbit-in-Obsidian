@@ -282,6 +282,13 @@ test("ui.safe-markdown: nested, reference and multiline media keep the label but
   assert.equal(shown("![leaf][park]\n\n[park]: maps/leaf.png"), "![leaf][park]\n\n[park]: maps/leaf.png");
 });
 
+test("ui.safe-markdown: an explicit image destination wins over a label that looks like a vault embed", { tags: ["ui.safe-markdown"] }, () => {
+  const web = "https://images.invalid/shore.png";
+  assert.equal(shown("![[Shore]](" + web + ")"), "[Shore]");
+  assert.ok(!escapeHtmlOutsideCode("![[Shore]][photo]\n\n[photo]: " + web).startsWith("!["));
+  assert.equal(escapeHtmlOutsideCode("![[Shore.png|Map]]"), "![[Shore.png|Map]]");
+});
+
 test("ui.safe-markdown: code, math and ordinary text retain their own delimiters and line endings", { tags: ["ui.safe-markdown"] }, () => {
   assert.equal(shown("One $a < b$\r\n\r\n> \x60<i>\x60 and <em>"), "One $a \\lt  b$\r\n\r\n> \x60<i>\x60 and &lt;em>");
   assert.equal(shown("Before ![[Map.png]] and ![map](maps/(one).png) after"), "Before ![[Map.png]] and ![map](maps/(one).png) after");

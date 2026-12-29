@@ -251,11 +251,6 @@ function cleanInline(text: string, references: References, policy: EscapePolicy)
       else put(at, at + 1, "&lt;");
     } else if (c === "!" && text[at + 1] === "[") {
       const open = at + 1;
-      const wiki = text[open + 1] === "[" && spans.wikiEnd(open);
-      if (wiki && !/[<\u2028\u2029]|!\[/.test(text.slice(open + 2, wiki - 2))) {
-        at = wiki - 1;
-        continue;
-      }
       const after = spans.brackets.get(open);
       if (after) {
         const tail = spans.linkAfter(after);
@@ -273,6 +268,10 @@ function cleanInline(text: string, references: References, policy: EscapePolicy)
           continue;
         }
         if (remote === false && !references.get(alt)) continue;
+        if (tail.end === after && text[open + 1] === "[" && spans.wikiEnd(open) === after && !/[<\u2028\u2029]|!\[/.test(text.slice(open + 2, after - 2))) {
+          at = after - 1;
+          continue;
+        }
       }
       put(at, open, "!" + SAFE_BREAK);
     }
