@@ -49,11 +49,11 @@ export function readerHandlers(context: Context, _caller: Speaker): Implementati
         });
       },
       "system.guide": (_, show) => show([{
-        kind: "item",
+        kind: "row",
         id: "system.guide-open",
-        icon: readerPart.icon,
         name: readerPart.name,
-        acts: [{ by: openGuide, input: {}, icon: "book-open", name: openGuide.name }],
+        what: { zh: "说明 Orbit 各项功能的用法，可以离线阅读和搜索。", en: "Explains how to use each feature of Orbit. It can be read and searched offline." },
+        control: { words: { zh: "打开", en: "Open" }, act: { by: openGuide, input: {}, name: openGuide.name } },
       }]),
     },
   };

@@ -1,4 +1,4 @@
-import { automationDialog, automations, automationsPart, isOn, runs, skips, startOf, type Automation, type Run } from "../../contracts/flow.ts";
+import { automationDialog, automations, isOn, runs, skips, startOf, type Automation, type Run } from "../../contracts/flow.ts";
 import type { Line, Lines, Words } from "../../kernel/index.ts";
 
 const SHOWN = 90;
@@ -16,18 +16,17 @@ export function stateOf(one: Automation, me: string, last?: Pick<Run, "state" | 
 }
 
 export function linesOf(all: readonly Automation[], me: string, ran: readonly Run[]): readonly Line[] {
-  const add = { opens: automationDialog, input: {}, name: { zh: "添加自动化", en: "Add an automation" }, icon: "plus" };
-  if (!all.length) return [{
-    kind: "says", id: "flow.none", says: { zh: "某件事发生时，AlphainO 可以自动处理。{add}", en: "AlphainO can act by itself when something happens. {add}" },
-    places: { add: { words: { zh: "添加第一条", en: "Add the first one" }, act: add } },
-  }];
   return [
+    {
+      kind: "row", id: "flow.add", name: { zh: "自动化", en: "Automations" },
+      what: { zh: "选择一件事和一段要求；这件事发生时，AlphainO 按要求自动处理。每条自动化可以单独修改或停用。", en: "Choose an event and write a request; AlphainO carries it out whenever that event happens. Each automation can be changed or turned off on its own." },
+      control: { words: { zh: "添加", en: "Add" }, act: { opens: automationDialog, input: {}, name: { zh: "添加自动化", en: "Add an automation" } } },
+    },
     ...all.map((one): Line => ({
-      kind: "item", id: one.automation, icon: automationsPart.icon, name: sentenceOf(one),
+      kind: "item", id: one.automation, name: sentenceOf(one),
       beside: stateOf(one, me, ran.filter(run => run.automation === one.automation).toSorted((a, b) => a.at < b.at ? 1 : -1)[0]),
       acts: [{ opens: automationDialog, input: { automation: one.automation }, name: { zh: "修改", en: "Change" }, icon: "pencil" }],
     })),
-    { kind: "act", id: "flow.add", act: add },
   ];
 }
 

@@ -48,12 +48,12 @@ step("opening Guide from General in Settings closes Settings, shows top 3 pages 
     await orbit.me.call(orbit.named("config.open"), { page: "general" });
   });
   await hand.until("General settings page shows Guide entry", () =>
-    [...document.querySelectorAll<HTMLElement>(".modal.mod-settings button, .modal.mod-settings [role='button']")]
-      .some(el => /Open the guide|打开指南/.test(el.innerText.trim() || el.getAttribute("aria-label") || "")));
+    [...document.querySelectorAll<HTMLElement>(".modal.mod-settings .orbit-setting-row")]
+      .some(row => row.querySelector(".orbit-setting-row-name")?.textContent === "Guide" && row.querySelector("button")));
 
   assert.deepEqual(await hand.run(() => (window as any).__orbitGuideUnpackCounts?.()), { meta: 0, body: 0 }, "General keeps the Guide packed");
   const began = Date.now();
-  await hand.press("Open the guide in General settings", "Open the guide");
+  await hand.pressRow("Guide");
   await hand.until("Guide home renders with Start here", () =>
     !document.querySelector(".modal.mod-settings")
     && Boolean(document.querySelector(".orbit-view .orbit-page"))
@@ -191,13 +191,13 @@ step("How this works appears beside Export in Settings and opens export#page", a
 
   await hand.until("How this works button appears beside Export group heading", () =>
     [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")]
-      .some(btn => btn.textContent?.trim() === "How this works"));
+      .some(btn => btn.getAttribute("aria-label") === "How this works"));
 
   const helpButtons = await hand.run(() =>
     [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")].map(btn => {
       const group = btn.closest(".setting-group");
       const title = group?.querySelector(".orbit-settings-heading-title") ?? group?.querySelector(".setting-item-heading .setting-item-name");
-      return { text: btn.textContent?.trim() ?? "", group: title?.textContent?.trim() ?? "" };
+      return { text: btn.getAttribute("aria-label") ?? "", group: title?.textContent?.trim() ?? "" };
     }));
   assert.ok(helpButtons.some(b => b.group === "Export"), `Export heading shows How this works: ${JSON.stringify(helpButtons)}`);
   assert.ok(helpButtons.some(b => b.group === "Comments"), `Comments heading shows How this works: ${JSON.stringify(helpButtons)}`);

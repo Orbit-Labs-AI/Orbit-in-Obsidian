@@ -88,7 +88,7 @@ const configModule = { of: config, load: async () => ({ default: implement(confi
   operations: {
     open: async () => {}, beginStart: () => ({ show: false, again: false, settings: [] }), finishStart: () => {},
     shareObsidian: shareObsidianHandler, saveAppearanceState: saveAppearanceStateHandler, revertAppearance: revertAppearanceHandler,
-  }, gives: { "config.shared": () => {}, "config.revert-appearance": () => {} },
+  }, gives: { "config.shared": () => {} },
 })) }) };
 async function pair(t, maintained = stamp => stamp.by?.person === "lin") {
   const world = new World(21), hub = new Hub(world);
