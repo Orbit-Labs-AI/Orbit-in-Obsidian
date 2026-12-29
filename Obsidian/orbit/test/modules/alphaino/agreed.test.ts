@@ -103,6 +103,12 @@ test("what the agent may no longer read when the worker before has gone isn't se
   strictEqual(lab.workers.started.length, 1);
   match(reasons.changed.en, /may read have changed/);
 });
+for (const who of ["agent", "person"] as const) test(`a rule against the ${who} that comes while the run waits for the worker before starts no other worker`, { tags: ["agent.once"] }, async () => {
+  const rules = new Rules(), { lab, request } = await waiting(rules);
+  rules.denies = forbids(sendQuestion, who);
+  await endsAs(lab, request, "rule");
+  strictEqual(lab.workers.started.length, 1);
+});
 test("a reply that comes while the run waits for the worker before isn't sent unseen", { tags: ["agent.offer"] }, async () => {
   const { lab, request, thread } = await waiting();
   await lab.soon(lab.orbit.me.call(replyTo, { thread, text: LATE }), 50);

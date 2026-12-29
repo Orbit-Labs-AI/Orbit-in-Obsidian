@@ -104,7 +104,7 @@ export class Program implements Driver {
         if (!(error instanceof Refusal)) this.#report(error);
         return error instanceof Refusal ? "changed" : "unavailable";
       });
-      if (why) now?.stop(why); else if (leaving === event.exchangeId && !signal.aborted) answer.take(event);
+      if (why) now?.stop(why); else if (leaving === event.exchangeId) answer.take(event);
     };
     const take = (event: Taken): void => {
       if (event.kind === "send") return void send(event);

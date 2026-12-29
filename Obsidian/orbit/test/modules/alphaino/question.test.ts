@@ -37,6 +37,7 @@ test("the terms cover what the person named and every line of the threads, but n
   const before = of(source({}), talk(old));
   strictEqual(of(source({}), talk(own, old)), before);
   strictEqual(of({ ...talk(old), why: "around" }, source({}), source({ id: "S4", why: "around", address: "task:next" })), before);
+  strictEqual(of(source({}), talk(old), source({ address: "file:salaries", why: "chosen", private: true })), before, "what is private and left out");
   for (const lines of [[old, "[comment:late] bob (2026-12-29T09:00:00.000Z):\nTen."], [old.replace("Nine", "Ten")], [own], [own + " Really?", old], [old, "[comment:other] bob (2026-12-29T09:00:00.000Z):\nHow many pay?"]])
     notStrictEqual(of(source({}), talk(...lines)), before, lines.join(" | "));
   notStrictEqual(of(source({ revision: "r2" }), talk(old)), before);
