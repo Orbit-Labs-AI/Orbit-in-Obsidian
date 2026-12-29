@@ -252,7 +252,7 @@ interface Writer {
 
 interface FileBackend extends Pick<Files, "all" | "get" | "read" | "bytes"> {
   write(path: string, seen: string | null, text: string, writer: Writer): Promise<boolean>;
-  move(from: string, to: string, writer: Writer): Promise<boolean>;
+  move(from: string, to: string, writer: Writer, links?: "stay"): Promise<boolean>;
   trash(path: string, writer: Writer): Promise<void>;
 }
 
@@ -281,11 +281,12 @@ export function fileAccess(options: { readonly signal: AbortSignal; readonly per
           const clean = module === "docmodel" && seen === null ? validPath(path) : writableFile(path);
           return change([clean], () => backend.write(clean, seen, text, writer));
         },
-        async move(from, to) {
+        async move(from, to, options) {
           const source = validPath(from);
           const target = validPath(to);
           if (source === target) return false;
-          return change([source, target], () => backend.move(source, target, writer));
+          const links = options?.links;
+          return change([source, target], () => backend.move(source, target, writer, links));
         },
         async trash(path) {
           const clean = validPath(path);
@@ -529,7 +530,7 @@ export function createObsidianFiles(options: {
         retire?.();
       }
     },
-    async move(cleanFrom, cleanTo, writer) {
+    async move(cleanFrom, cleanTo, writer, links) {
       const source = app.vault.getAbstractFileByPath(cleanFrom);
       if (!source) return false;
       if (app.vault.getAbstractFileByPath(cleanTo) || await app.vault.adapter.exists(cleanTo)) return false;
@@ -540,7 +541,10 @@ export function createObsidianFiles(options: {
       protection.check(cleanTo);
       if (source.path !== cleanFrom) return false;
       const retire = mark(writer, cleanTo, "moved");
-      try { await app.fileManager.renameFile(source, cleanTo); }
+      try {
+        if (links === "stay") await app.vault.rename(source, cleanTo);
+        else await app.fileManager.renameFile(source, cleanTo);
+      }
       finally { retire(); }
       const info = toFileInfo(source);
       if (info) updateRenameIndex(cleanFrom, info.path, info.folder, info);
