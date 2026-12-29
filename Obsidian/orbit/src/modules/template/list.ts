@@ -3,7 +3,8 @@ import { folderSetting, templateHost, type TemplateHost } from "../../contracts/
 import { files, Refusal, type Context, type Eye, type Files } from "../../kernel/index.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
-import { parseTemplate, type ParsedTemplate } from "./read.ts";
+import { parseTemplate } from "./read.ts";
+import type { IncludeLoader } from "./templater.ts";
 
 const NO_TEMPLATE = { zh: "没有这个模板。", en: "There is no such template." };
 const SEVERAL = { zh: "有几个同名模板，请写路径。", en: "Several templates have this name; give the path." };
@@ -45,7 +46,7 @@ export function resolveTemplateFolder(context: Context): string | null {
   return null;
 }
 
-function readRegister(context: Context): FileRegister | undefined {
+export function readRegister(context: Context): FileRegister | undefined {
   let reg: FileRegister | undefined;
   const stop = context.items(fileRegister, items => {
     reg = items[0]?.code;
@@ -80,8 +81,14 @@ export interface LoadedTemplate {
   readonly name: string;
   readonly raw: string;
   readonly version: string;
-  readonly parsed: ParsedTemplate;
-  readonly includes: ReadonlyMap<string, string>;
+  readonly loadInclude: IncludeLoader;
+  readonly sources: ReadonlyMap<string, boolean>;
+}
+
+interface IncludedNote {
+  readonly path: string;
+  readonly text: string;
+  readonly shared: boolean;
 }
 
 async function preloadIncludes(
@@ -90,7 +97,7 @@ async function preloadIncludes(
   eye: Eye,
   folder: string | null,
   raw: string,
-  loaded: Map<string, string>,
+  loaded: Map<string, IncludedNote>,
   depth: number,
 ): Promise<void> {
   if (depth >= 5) return;
@@ -100,9 +107,10 @@ async function preloadIncludes(
     if (!target || loaded.has(target)) continue;
     const candidate = findSingleTemplatePath(context, store, eye, folder, target);
     if (!candidate) continue;
+    const shared = readRegister(context)?.privacy(candidate, eye) === "shared";
     const text = await store.read(candidate).catch(() => null);
     if (text === null) continue;
-    loaded.set(target, text);
+    loaded.set(target, { path: candidate, text, shared });
     await preloadIncludes(context, store, eye, folder, text, loaded, depth + 1);
   }
 }
@@ -151,16 +159,22 @@ export async function loadTemplate(context: Context, eye: Eye, which: string): P
   const path = resolveTemplatePath(context, store, eye, which);
   const raw = await store.read(path).catch(() => { throw new Refusal("no-template", NO_TEMPLATE); });
   const folder = resolveTemplateFolder(context);
-  const includes = new Map<string, string>();
+  const includes = new Map<string, IncludedNote>();
   await preloadIncludes(context, store, eye, folder, raw, includes, 0);
-  const parsed = parseTemplate(raw, target => includes.get(target) ?? null);
+  const sources = new Map<string, boolean>();
+  const loadInclude: IncludeLoader = target => {
+    const note = includes.get(target);
+    if (!note) return null;
+    sources.set(note.path, note.shared && sources.get(note.path) !== false);
+    return note.text;
+  };
   return {
     path,
     name: templateBaseName(path),
     raw,
     version: hash(raw, 10),
-    parsed,
-    includes,
+    loadInclude,
+    sources,
   };
 }
 
