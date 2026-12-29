@@ -18,6 +18,7 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   assert.equal(await history.head(t.signal), tip);
   const [recent, earlier] = await all(history.commits(tip, null, t.signal));
   assert.equal(recent!.author.local, true);
+  assert.equal((await history.self(t.signal))?.email, recent!.author.email);
   assert.equal(earlier!.author.name, "Bob");
   assert.ok(!earlier!.author.local && !earlier!.author.person);
   assert.equal(recent!.changes[0]!.was, "old.md");
