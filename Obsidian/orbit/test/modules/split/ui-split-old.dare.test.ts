@@ -5,7 +5,6 @@ import type { App } from "obsidian";
 import { deviceState, listHistory, listPanes, scopePane, snapshots, splitHost, splitModule } from "../../../src/contracts/split.ts";
 import { moves, takeOver } from "../../../src/contracts/split-moves.ts";
 import { files, offer, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
-import { openPanes } from "../../../src/platform/services/explorer-parts.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -73,7 +72,7 @@ function legacy(t: TestContext) {
       },
     },
   } as unknown as App;
-  const host = createObsidianSplitHost(app, { desktop: false, onScreen: openPanes() });
+  const host = createObsidianSplitHost(app, { desktop: false });
   const open = async () => {
     const orbit = await world.finish(Orbit.open(dev.host(), modules, {
       ...dev.setup(), services: [offer(files, notes.provider), offer(splitHost, { ...host, topFolders: () => ["Desk", "Port", "记录"] })],
