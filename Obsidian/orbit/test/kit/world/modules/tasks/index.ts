@@ -21,9 +21,9 @@ export default implement(taskPart, context => {
   if (context.setting("page") === "yes") keepPage(context, { path: "Tasks.md", of: tasks, write: async rows => taskPage(rows, await context.texts(tasks, rows.filter(task => task.body.length).map(task => task.id), "body")) });
   return {
   operations: {
-    createTask: { do(tx, { people, ...values }) {
+    createTask: { do(tx, { people, private: mine = false, ...values }) {
       if (values.parent) tx.need(tasks, values.parent);
-      return { id: tx.create(tasks, { ...values, status: "open", people: people ?? [] }) };
+      return { id: tx.create(tasks, { ...values, status: "open", people: people ?? [] }, { private: mine }) };
     } },
     changeTask: { do(tx, { id, people, waitsFor, ...patch }) {
       const before = tx.need(tasks, id);
