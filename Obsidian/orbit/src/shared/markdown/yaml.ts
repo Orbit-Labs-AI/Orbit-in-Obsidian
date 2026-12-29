@@ -631,7 +631,7 @@ function literal(value: YamlScalar): string {
 
 function listText(values: YamlScalar[], old: Entry | undefined, indent: string, eol: string, flow: boolean) {
   const available = new Map<string, Item[]>();
-  for (const item of old?.items.toReversed() ?? []) {
+  for (const item of old?.items.slice().reverse() ?? []) {
     const group = available.get(item.id) ?? [];
     group.push(item);
     available.set(item.id, group);
