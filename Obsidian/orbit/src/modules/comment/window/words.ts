@@ -19,6 +19,7 @@ export const words = {
   reply: both(labels["send-reply"]),
   replyReopen: both(labels["send-reopen"]),
   resolve: both(labels.resolve),
+  resolveAll: both(labels["resolve-all"]),
   reopen: both(labels.reopen),
   resolveAnyway: both(labels["resolve-again"]),
   bare: both(commentModule.name),

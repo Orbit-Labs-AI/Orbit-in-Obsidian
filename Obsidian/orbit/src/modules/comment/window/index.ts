@@ -14,7 +14,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
   return () => [
     env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }),
     input.missingComment && !shown.value && h(AlertBar, { key: "missing-comment", text: words.missingComment }),
-    page() ?? (on.value && note.page(on.value)),
+    env.item.value?.is !== "missing" && (page() ?? (on.value && note.page(on.value))),
   ];
 }
 
