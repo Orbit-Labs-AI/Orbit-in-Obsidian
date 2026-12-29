@@ -120,6 +120,15 @@ describe("link cards rendered on a showcase page in Chrome", () => {
             }
 
             const docOverflow = document.documentElement.scrollWidth > vpWidth + 1;
+            const canvas = (scheme: string) => {
+              const probe = document.createElement("div");
+              probe.style.colorScheme = "only " + scheme;
+              probe.style.backgroundColor = "Canvas";
+              document.body.append(probe);
+              const color = getComputedStyle(probe).backgroundColor;
+              probe.remove();
+              return color;
+            };
             const lightSchemeBg = getComputedStyle(document.querySelector('[data-demo="scheme-light"] .orbit-card')!).backgroundColor;
             const darkSchemeBg = getComputedStyle(document.querySelector('[data-demo="scheme-dark"] .orbit-card')!).backgroundColor;
             const xssGlobal = (window as unknown as { __xss?: unknown }).__xss;
@@ -140,6 +149,8 @@ describe("link cards rendered on a showcase page in Chrome", () => {
               badLinks,
               lightSchemeBg,
               darkSchemeBg,
+              lightCanvas: canvas("light"),
+              darkCanvas: canvas("dark"),
               xssGlobal,
               hostileText,
               hostileAnchors,
@@ -157,8 +168,9 @@ describe("link cards rendered on a showcase page in Chrome", () => {
           assert.deepEqual(audit.innerBorders, []);
           assert.deepEqual(audit.badImgs, []);
           assert.deepEqual(audit.badLinks, []);
-          assert.equal(audit.lightSchemeBg, "rgb(255, 255, 255)");
-          assert.equal(audit.darkSchemeBg, "rgb(20, 23, 26)");
+          assert.notEqual(audit.lightSchemeBg, audit.darkSchemeBg);
+          assert.equal(audit.lightSchemeBg, audit.lightCanvas);
+          assert.equal(audit.darkSchemeBg, audit.darkCanvas);
           assert.equal(audit.xssGlobal, undefined);
           assert.ok(audit.hostileText.includes("<script>window.__xss=1</script>"));
           assert.ok(audit.hostileText.includes("<img src=x onerror=alert(1)>Safe"));

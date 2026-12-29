@@ -15,8 +15,10 @@
   .orbit-card-edge.is-tablet::after {
     content: "";
     position: absolute;
-    inset-block: 25%;
+    inset-block: 0;
+    margin-block: auto;
     inset-inline-end: 3px;
+    block-size: 16px;
     inline-size: 3px;
     background: var(--orbit-soft);
     border-radius: 2px;
@@ -60,64 +62,27 @@
     --orbit-card-avatar: 32px;
   }
 
-  .orbit-card-box[data-scheme="light"],
-  .orbit-card-box[data-scheme="light"] .orbit-root {
-    --background-primary: #ffffff;
-    --background-secondary: #f6f8fa;
-    --background-modifier-border: #d0d7de;
-    --background-modifier-hover: rgba(31, 35, 40, 0.05);
-    --text-normal: #1f2328;
-    --text-muted: #59636e;
-    --orbit-ground: #ffffff;
-    --orbit-near: #f6f8fa;
-    --orbit-ink: #1f2328;
-    --orbit-soft: #59636e;
-    --orbit-line: #d0d7de;
-    --orbit-here: #1d6a8a;
-    --orbit-link: #1d6a8a;
-    --orbit-good: #1a7f37;
-    --orbit-crit: #cf222e;
-    --orbit-warn: #9a6700;
-    --orbit-card-ground: #ffffff;
-    --orbit-card-near: #f6f8fa;
-    --orbit-card-ink: #1f2328;
-    --orbit-card-soft: #59636e;
-    --orbit-card-line: #d0d7de;
-    --orbit-card-here: #1d6a8a;
-    --orbit-card-link: #1d6a8a;
-    --orbit-card-good: #1a7f37;
-    --orbit-card-crit: #cf222e;
-    --orbit-card-warn: #9a6700;
-  }
+  .orbit-card-box[data-scheme="light"] { color-scheme: only light; }
+  .orbit-card-box[data-scheme="dark"] { color-scheme: only dark; }
 
-  .orbit-card-box[data-scheme="dark"],
-  .orbit-card-box[data-scheme="dark"] .orbit-root {
-    --background-primary: #14171a;
-    --background-secondary: #1d2227;
-    --background-modifier-border: #32383f;
-    --background-modifier-hover: rgba(231, 233, 234, 0.08);
-    --text-normal: #e7e9ea;
-    --text-muted: #8b949e;
-    --orbit-ground: #14171a;
-    --orbit-near: #1d2227;
-    --orbit-ink: #e7e9ea;
-    --orbit-soft: #8b949e;
-    --orbit-line: #32383f;
-    --orbit-here: #6cb8d6;
-    --orbit-link: #6cb8d6;
-    --orbit-good: #56d364;
-    --orbit-crit: #ff7b72;
-    --orbit-warn: #e3b341;
-    --orbit-card-ground: #14171a;
-    --orbit-card-near: #1d2227;
-    --orbit-card-ink: #e7e9ea;
-    --orbit-card-soft: #8b949e;
-    --orbit-card-line: #32383f;
-    --orbit-card-here: #6cb8d6;
-    --orbit-card-link: #6cb8d6;
-    --orbit-card-good: #56d364;
-    --orbit-card-crit: #ff7b72;
-    --orbit-card-warn: #e3b341;
+  .orbit-card-box:is([data-scheme="light"], [data-scheme="dark"]),
+  .orbit-card-box:is([data-scheme="light"], [data-scheme="dark"]) .orbit-root {
+    --background-primary: Canvas;
+    --background-secondary: color-mix(in srgb, CanvasText 5%, Canvas);
+    --background-modifier-border: color-mix(in srgb, CanvasText 20%, Canvas);
+    --background-modifier-hover: color-mix(in srgb, CanvasText 8%, transparent);
+    --text-normal: CanvasText;
+    --text-muted: color-mix(in srgb, CanvasText 68%, Canvas);
+    --orbit-ground: var(--background-primary);
+    --orbit-near: var(--background-secondary);
+    --orbit-ink: var(--text-normal);
+    --orbit-soft: var(--text-muted);
+    --orbit-line: var(--background-modifier-border);
+    --orbit-here: color-mix(in srgb, var(--interactive-accent) 48%, CanvasText);
+    --orbit-link: color-mix(in srgb, var(--link-color) 48%, CanvasText);
+    --orbit-good: color-mix(in srgb, var(--text-success) 48%, CanvasText);
+    --orbit-crit: color-mix(in srgb, var(--text-error) 48%, CanvasText);
+    --orbit-warn: color-mix(in srgb, var(--text-warning) 40%, CanvasText);
   }
 
   .orbit-card {
