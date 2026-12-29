@@ -5,7 +5,7 @@ import { archiveDecision, conclude, createDecision, decisionModule, getDecision,
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { documentModule } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
-import { approveReview, reviewModule, submitReview } from "../../../src/contracts/review.ts"
+import { approveReview, reviewModule, submitReview, versionOf } from "../../../src/contracts/review.ts"
 import { projects } from "../../../src/contracts/project.ts"
 import { createTask, tasks } from "../../../src/contracts/task.ts"
 import { files, offer, Refusal, type FileInfo, type Files, type Module, type Orbit } from "../../../src/kernel/index.ts"
@@ -19,13 +19,14 @@ import { createDom } from "../../../../orbit-testkit/dom.mjs"
 import { signal as preactSignal } from "@preact/signals"
 import { addDays, localDay } from "../../../src/shared/day.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const decisionMod: Module = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") }
 const reviewMod: Module = { of: reviewModule, load: () => import("../../../src/modules/review/index.ts") }
 const docMod: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }
 const beside: readonly Module[] = [
+  anchor,
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ]
@@ -123,7 +124,7 @@ test("board.kinds in solo mode lists choices without voter fields and lists revi
   ok(typeof revItems[0]!.can === "string" && (revItems[0]!.can as string).length > 0)
   strictEqual("turn" in revItems[0]!, false)
 
-  await world.finish(me.call(approveReview, { path: "Notes/Spec.md" }, { press: orbit.press() }))
+  await world.finish(me.call(approveReview, { path: "Notes/Spec.md", version: versionOf("# Spec\nBody text\n") }, { press: orbit.press() }))
   const revApproved = (await world.finish(me.call(listBoard, { of: "review" }))).out
   const approvedItems = revApproved.rows.filter(r => r.kind === "item").map(r => r.item as Record<string, unknown>)
   strictEqual(approvedItems.length, 1)

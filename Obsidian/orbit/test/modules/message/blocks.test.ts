@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import type { Here } from "../../../src/contracts/component.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule, openItem } from "../../../src/contracts/detail.ts";
@@ -17,6 +18,7 @@ import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 const feature = "message.block";
 
 const extraModules: readonly Module[] = [
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
