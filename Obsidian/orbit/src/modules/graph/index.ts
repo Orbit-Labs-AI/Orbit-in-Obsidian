@@ -1,15 +1,37 @@
-import { explainTask, graphModule } from "../../contracts/graph.ts";
+import { items as detailItems, type ItemCode, type ItemData } from "../../contracts/detail.ts";
+import { fileRegister, type FileRegister } from "../../contracts/document.ts";
+import { canvasDialog, explainTask, graphModule, mapLayout, planeLayout } from "../../contracts/graph.ts";
 import { projects as projectRecords, type ProjectKey } from "../../contracts/project.ts";
 import { deletedPlaces, nameOfAssignee, tasks as taskRecords, TieSources, type DeletedPlace, type Task, type TaskKey } from "../../contracts/task.ts";
-import { implement, Refusal, type Eye } from "../../kernel/index.ts";
+import { implement, Refusal, type Eye, type Item } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { heldOf, identities } from "../../shared/held.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { taskReading } from "../../shared/tasks.ts";
+import { screens } from "../../ui/index.ts";
 import { check, explain, nextTasks, stepsTo } from "./answers.ts";
+import { drawCanvasDialog } from "./canvas/dialog.ts";
+import { exportToCanvas } from "./canvas/export.ts";
 import { mountMap } from "./map/view.ts";
+import { readPlaces, writePlaces } from "./plane/places.ts";
+import { mountPlane } from "./plane/view.ts";
 
 export default implement(graphModule, context => {
   const ties = new TieSources(context);
+  const register = watchPoint(context, fileRegister);
+  let itemProviders: readonly Item<ItemData, ItemCode>[] = [];
+  context.defer(context.items(detailItems, items => { itemProviders = items; }));
+
+  const getRegister = async (): Promise<FileRegister | undefined> => {
+    await register.ready;
+    return register.now;
+  };
+
+  const getItemCode = async (kind: string): Promise<ItemCode | undefined> => {
+    const found = itemProviders.find(one => one.data.kind === kind);
+    return found ? found.load() : undefined;
+  };
+
   const deleted = async () => {
     const { promise, resolve, reject } = Promise.withResolvers<readonly DeletedPlace[]>(),
       stop = context.answer(deletedPlaces, {}, ({ places }) => resolve(places), reject);
@@ -58,9 +80,21 @@ export default implement(graphModule, context => {
         const { index, projectOf } = await reading(eye);
         return check(index, { project, projectOf });
       },
+      listPlaces: (_input, eye) => readPlaces(eye),
+      moveCards: (tx, { cards }) => writePlaces(tx, cards),
+      createCanvas: {
+        run: (input, turn) => exportToCanvas({
+          context,
+          getRegister,
+          getItemCode,
+          stayForItem: () => context.has(screens) ? context.use(screens).stay(context.signal) : undefined,
+        }, input, turn),
+      },
     },
     gives: {
-      "graph.map": mountMap,
+      [mapLayout.id]: mountMap,
+      [planeLayout.id]: mountPlane,
+      [canvasDialog.id]: drawCanvasDialog,
     },
   };
 });
