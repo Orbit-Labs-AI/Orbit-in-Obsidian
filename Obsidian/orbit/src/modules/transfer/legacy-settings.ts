@@ -255,7 +255,7 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
   const knownLogin = input.login ? cleanLogin(input.login) : "";
   const lastLoginValue = oldStorageValue(input.local["orbit-projects-last-login"]);
   const lastLogin = typeof lastLoginValue === "string" ? cleanLogin(lastLoginValue) : "";
-  const exactLogin = knownLogin && knownLogin !== "me" ? knownLogin : lastLogin;
+  const exactLogin = knownLogin && knownLogin !== "me" ? knownLogin : input.team ? "" : lastLogin;
   const accountEntry = (prefix: string, unkeyed?: string): Json | undefined => {
     if (exactLogin) {
       const wanted = (prefix + exactLogin).toLowerCase();
