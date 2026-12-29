@@ -1,6 +1,7 @@
 import { computed, signal, untracked } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { openNotes } from "../../contracts/detail.ts";
+import type { GuideSurface } from "../../contracts/system-guide.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { createGuideHelp } from "../guide-help.ts";
@@ -19,7 +20,7 @@ import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
-import { fill, pair, type Words } from "../words.ts";
+import { fill, inLanguage, pair, type Words } from "../words.ts";
 import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
@@ -67,6 +68,10 @@ export class Shell extends Component {
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
   readonly #waiting = signal(0);
+  /** Whether the ribbon can be seen with the inbox in it: then the number stands there, for every page and note, and no page repeats it. */
+  readonly #inboxInRibbon = signal(false);
+  readonly #surfaceHears = new Set<(change: GuideSurface) => void>();
+  #surface: { readonly kind: GuideSurface["kind"]; readonly id: string; readonly module: string } | null = null;
   /** The places that are there for this person; null until the kernel has said it. */
   readonly #places = computed(() => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running);
@@ -123,6 +128,7 @@ export class Shell extends Component {
     );
     this.#pluginHost = obsidianHost(plugin.app, {
       language, leaving: this.#ending.signal, guide,
+      dialogSurface: change => { this.#tellSurfaces({ kind: "dialog", id: change.id, module: "", open: change.open }); },
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error) && !isQuiet(error)) console.error(error);
@@ -249,6 +255,8 @@ export class Shell extends Component {
           this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
       },
       lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
+      watchSurfaces: hear => { this.#surfaceHears.add(hear); return () => { this.#surfaceHears.delete(hear); }; },
+      noticeSurface: (kind, id, open) => { shell.notice(kind, id, open); },
       dragSelection: (label, press, move) => session.life.own(dragSelection(this.#plugin.app, session.host, label, press, move)),
       noteTop: setup => noteTop(this.#plugin.app, session.host, session.life, setup),
       noteMargin: setup => session.life.ended ? () => {} : session.life.own(this.#margins.keep(setup)),
@@ -321,14 +329,22 @@ export class Shell extends Component {
     });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.host.language.value, this.#belongs(declared) === true); };
     life.effect(names);
-    app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
+    app.workspace.onLayoutReady(() => { if (!life.ended) { names(); this.#syncSurface(true); } });
     this.registerEvent(app.workspace.on("layout-change", names));
-    const moved = () => { this.#layout.value += 1; };
+    const moved = () => { this.#layout.value += 1; this.#syncSurface(); };
     this.registerEvent(app.workspace.on("layout-change", moved));
     this.registerEvent(app.workspace.on("active-leaf-change", moved));
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });
+    life.effect(() => {
+      void [this.#ways.value, this.#offers.value, this.#layout.value, this.host.language.value];
+      const count = this.#waiting.value, says = this.#waitingFor(inboxView.id), sign = app.workspace.containerEl.ownerDocument.querySelector<HTMLElement>('.side-dock-ribbon-action[data-orbit-way="inbox.ribbon"]');
+      this.#inboxInRibbon.value = Boolean(sign?.isShown());
+      if (!sign) return;
+      if (says) { sign.dataset.orbitCount = count > 99 ? "99+" : String(count); sign.setAttribute("aria-description", inLanguage(says, this.host.language.value)); }
+      else { delete sign.dataset.orbitCount; sign.removeAttribute("aria-description"); }
+    });
     life.on(window as Win, "unhandledrejection", event => {
       if (!(event.reason instanceof Refusal)) return;
       event.preventDefault();
@@ -352,9 +368,33 @@ export class Shell extends Component {
   }
   override onunload() {
     this.#unloading = true;
+    this.#surfaceHears.clear();
+    this.#surface = null;
     this.#picturesWait.resolve(null);
     this.#attached?.abort();
     this.#session.life.end(); this.#ending.abort();
+  }
+
+  #tellSurfaces(change: GuideSurface) {
+    for (const hear of [...this.#surfaceHears]) { try { hear(change); } catch (error) { this.#pluginHost.report(error); } }
+  }
+
+  /** Tells whoever watches the surfaces about one that is not a view or dialog. */
+  notice(kind: GuideSurface["kind"], id: string, open: boolean) {
+    this.#tellSurfaces({ kind, id, module: "", open });
+  }
+
+  #syncSurface(silent = false) {
+    const view = this.#plugin.app.workspace.activeLeaf?.view;
+    const type = view && typeof view.getViewType === "function" ? view.getViewType() : null;
+    const declared = type ? [...this.#declared.values()].find(one => one.what.to === views && (typeOf(one) === type || (one.what.data as ViewData).type === type)) : undefined;
+    const next = declared && this.#belongs(declared) ? { kind: "view" as const, id: declared.what.id, module: declared.module } : null;
+    const before = this.#surface;
+    if (before?.kind === next?.kind && before?.id === next?.id && before?.module === next?.module) return;
+    this.#surface = next;
+    if (silent) return;
+    if (before) this.#tellSurfaces({ ...before, open: false });
+    if (next) this.#tellSurfaces({ ...next, open: true });
   }
 
   setPictures(pictures: LastPictures | null) {
@@ -413,6 +453,7 @@ export class Shell extends Component {
     this.#ways.value = [];
     this.#broken.value = new Set();
     if (endSession && !this.#pluginHost.life.ended) this.#session = this.#makeSession();
+    this.#syncSurface();
   }
 
   /** Shows a declared view or dialog, or brings it forward if it is open already. */
@@ -449,7 +490,7 @@ export class Shell extends Component {
       const lines = all.map((one, order): Line => {
         const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
         return {
-          id: `places.${what.id}`, label: pair(what.name), icon: current && what.id !== inboxView.id ? "check" : what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && { count: this.#waiting.value ?? 0 },
+          id: `places.${what.id}`, label: pair(what.name), icon: what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && !this.#inboxInRibbon.value && { count: this.#waiting.value },
           section: side ? "change" : "open", order,
           onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
         };
@@ -486,8 +527,9 @@ export class Shell extends Component {
           });
         },
       }) }),
-      onClose: () => ending.abort(),
+      onClose: () => { ending.abort(); if (layer) this.#tellSurfaces({ kind: "dialog", id: what.id, module: declared.module, open: false }); },
     });
+    if (layer) this.#tellSurfaces({ kind: "dialog", id: what.id, module: declared.module, open: true });
   }
 
   /** Obsidian takes a block back only when what registered it unloads, so each has an owner of its own. It draws the open notes anew by itself. */

@@ -13,7 +13,6 @@ export const words = {
   all: ["全部", "All"],
   toMe: ["写给我的", "To me"],
   toMyAgents: ["写给我的 Agent 的", "To my agents"],
-  fromMe: ["我写的", "From me"],
   unreadOnly: ["未读", "Unread"],
   waitingOnly: ["等待回复", "Waiting for a reply"],
   updatesGroup: ["版本更新", "Orbit updates"],

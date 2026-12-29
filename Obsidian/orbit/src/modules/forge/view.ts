@@ -310,7 +310,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     });
     const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
       id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) },
-      icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      icon: id ? "book-marked" : "folder", current: row.key === project.value?.key && id === repo.value, section: "open", order,
       onPress: () => { selected.value = row.key; repo.value = id; },
     })));
 
@@ -405,7 +405,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           facts: [
             ...(!team && rows.every(own) ? [] : [{ id: "author", name: words.author, width: 104, draw: (item: Item) => own(item) ? null : item.author ? "@" + item.author : words.unknown }]),
             { id: "status", name: words.status, width: 152, draw: item => rowStatus(item, team) },
-            { id: "when", name: words.updates, width: 88, end: true, draw: item => h(Time, { at: item.updated }) },
+            { id: "when", name: words.updates, width: 120, end: true, draw: item => h(Time, { at: item.updated }) },
           ],
           actions: item => actions(ctx, stay, name, item, session.host).map(({ id, icon, name: actionName, run }) => ({
             id, icon, label: [actionName.zh, actionName.en], onPress: ({ event }) => run(event),

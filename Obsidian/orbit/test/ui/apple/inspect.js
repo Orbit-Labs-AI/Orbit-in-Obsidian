@@ -97,25 +97,15 @@ export async function check(row, page) {
   }
   const root = document.querySelector(".orbit-dialog") ?? document.body;
   const controls = [...root.querySelectorAll("button, input, textarea, [role=button], select")].filter(el => el.getClientRects().length);
-  const knownHit = hit => {
-    const t = hit.target?.selector ?? "", r = hit.related?.selector ?? "";
-    if (hit.code === "target-too-small" && (t.includes("div.orbit-list-cell>span.orbit-editable-word") || t.includes("span.orbit-list-fact>span.orbit-editable-word"))) return "ui-131";
-    if (hit.code === "control-overlap" && ((t.includes("orbit-path-step") && r.includes("span.orbit-editable-word")) || (r.includes("orbit-path-step") && t.includes("span.orbit-editable-word")) || (t.includes("span.orbit-list-fact>span.orbit-editable-word") && r.includes("div.orbit-list-cell>span.orbit-editable-word")) || (r.includes("span.orbit-list-fact>span.orbit-editable-word") && t.includes("div.orbit-list-cell>span.orbit-editable-word")))) return "ui-131";
-    if (hit.code === "control-overlap" && ((t.includes("orbit-stem-sign>button.orbit-unfolding-action") && r.includes("orbit-list-under>button.orbit-unfolding-action")) || (r.includes("orbit-stem-sign>button.orbit-unfolding-action") && t.includes("orbit-list-under>button.orbit-unfolding-action")))) return "ui-142";
-    return null;
-  };
   const findings = inspect(root, orbitInspectOptions({ mode: "touch", maxFindings: 50, maxPerCode: 15 }));
-  const known = [];
   for (const item of findings) {
     if (item.severity !== "error") continue;
-    const tag = knownHit(item);
-    if (tag) known.push(tag + ": " + item.message);
-    else errors.push(item.message);
+    errors.push(item.message);
   }
   if (document.documentElement.scrollWidth > innerWidth + 1) errors.push("Horizontal page overflow");
   return {
     width: innerWidth, height: innerHeight, theme: document.body.classList.contains("theme-dark") ? "dark" : "light",
-    controls: controls.length, errors, known, findings, diagnostics, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
+    controls: controls.length, errors, findings, diagnostics, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
     support: { has: CSS.supports("selector(:has(*))"), container: CSS.supports("container-type", "inline-size"),
       backdrop: CSS.supports("backdrop-filter", "blur(1px)"), overscroll: CSS.supports("overscroll-behavior", "contain"),
       dialog: typeof HTMLDialogElement === "function", dateFormat: new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(new Date(Date.UTC(2027, 0, 5))),

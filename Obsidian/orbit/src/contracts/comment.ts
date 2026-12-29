@@ -500,9 +500,9 @@ export const oldThreadsWriter = oldWriter(threads, "comment.legacy-records");
 
 export interface BelowComment { readonly on: CommentKey }
 /** What one can do with a comment, shown beside its name. */
-export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; run(press: Gesture | undefined): Promise<void> }
+export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; /** It answers nothing that waits: it stands with the comment's own acts and comes when one points at it. */ readonly quiet?: true; run(press: Gesture | undefined): Promise<void> }
 export interface BelowCode {
-  readonly draw: Draw;
+  readonly draw?: Draw;
   /** `on`: the comments that are shown; it is asked again when others are. */
   acts?(stay: Stay, on: readonly CommentKey[], show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
 }
@@ -932,7 +932,7 @@ export const commentModule = contract({
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 160, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },
