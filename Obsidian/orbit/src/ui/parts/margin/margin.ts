@@ -179,10 +179,12 @@ export const Margin = component({
     all[all.indexOf(on) + way]?.focus();
     event.preventDefault();
   };
-  life.effect(() => {
-    const handle = stands.value && !asMarks.value && near.value ? grip.current : null;
-    if (!handle) return;
-    return drag(ground, life, handle, () => {
+  let held: HTMLElement | null = null, letGo: End | null = null;
+  ui.drawn(() => {
+    if (held === grip.current) return;
+    letGo?.();
+    const handle = held = grip.current;
+    letGo = handle && drag(ground, life, handle, () => {
       const from = width.peek(), way = ground.win.peek().getComputedStyle(handle).direction === "rtl" ? 1 : -1;
       return { move: dx => { pulled.value = clamp(from + way * dx, LEAST_WIDTH, MOST_WIDTH); }, drop: () => { const to = pulled.peek(); if (to !== null) ui.props.peek().onWidth(Math.round(to)); pulled.value = null; }, cancel: () => { pulled.value = null; } };
     });
@@ -197,7 +199,7 @@ export const Margin = component({
     const side = (pane.value.width - text.value) / 2;
     return side - width.value - Math.min(48, Math.max(GUTTER, (side - width.value) / 2));
   };
-  const mark = ({ id, mark }: MarginCard, stop: boolean) => createElement("div", { ...ui.at("seat"), key: id, "data-card": id },
+  const mark = ({ id, mark }: MarginCard, stop: boolean) => createElement("div", { ...ui.at("seat"), key: `mark:${id}`, "data-card": id },
     createElement("button", { ...ui.at("mark", { tone: mark.tone }), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-label": ui.say(mark.name), onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) }, createElement("span", ui.at("pill"), mark.text)));
   const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-label": ui.say(mark.name) } },
     isOpen ? draw() : createElement("button", { ...ui.at("brief"), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-expanded": "false", onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },

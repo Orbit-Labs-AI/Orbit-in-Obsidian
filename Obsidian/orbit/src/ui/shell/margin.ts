@@ -2,7 +2,6 @@ import { BlockType, ViewPlugin, type EditorView, type ViewUpdate } from "@codemi
 import { createElement } from "preact";
 import { Refusal } from "../../kernel/index.ts";
 import { MarkdownView, type App } from "obsidian";
-import { FileText } from "../../shared/markdown/text.ts";
 import { state, type Ground, type Live } from "../component.ts";
 import type { Host, MarginOwner, NoteMargin } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
@@ -47,6 +46,9 @@ class EditorLines implements MarginLines {
   }
 }
 
+interface Drawn { readonly el: HTMLElement; readonly height: number; readonly shown: boolean; readonly start: { readonly line: number }; readonly end: { readonly line: number } }
+interface Row { readonly el: HTMLElement; readonly shown: boolean; readonly top: number; readonly from: number; readonly to: number }
+
 class ReadingLines implements MarginLines {
   readonly places = new Places();
   readonly #view: MarkdownView;
@@ -55,21 +57,32 @@ class ReadingLines implements MarginLines {
   readonly scroller: HTMLElement;
   readonly text: HTMLElement;
   #waits: (() => () => void) | null = null;
+  #rows: readonly Row[] | null = null;
   constructor(view: MarkdownView, scroller: HTMLElement, sections: Sections, life: Life) {
     this.#view = view; this.scroller = scroller; this.#sections = sections; this.#life = life;
     this.text = scroller.querySelector<HTMLElement>(".markdown-preview-sizer") ?? scroller;
   }
   width() { return textWidth(this.scroller); }
+  /** Obsidian draws only the sections near the window and keeps the height of all others. */
+  #table(): readonly Row[] {
+    let top = this.text.offsetTop + parseFloat(this.text.ownerDocument.defaultView!.getComputedStyle(this.text).paddingTop);
+    return (this.#view.previewMode as unknown as { readonly renderer: { readonly sections: readonly Drawn[] } }).renderer.sections.flatMap(({ el, height, shown, start, end }) => {
+      const row = { el, shown, top, from: start.line, to: end.line };
+      if (shown) top += height;
+      return el.matches(".mod-header, .mod-footer") ? [] : [row];
+    });
+  }
   topOf(at: number) {
-    const top = this.#sections.topOf(at, this.text, this.#view.getViewData());
-    return top === null ? null : top - this.scroller.getBoundingClientRect().top + this.scroller.scrollTop;
+    const text = this.#view.getViewData(), line = this.#sections.lineOf(at, text), found = (this.#rows ??= this.#table()).find(({ from, to }) => from <= line && line <= to);
+    if (!found?.shown) return null;
+    return found.el.isConnected ? this.#sections.rowOf(at, found.el, text) - this.scroller.getBoundingClientRect().top + this.scroller.scrollTop : found.top;
   }
   soon(read: () => () => void) {
     const waits = this.#waits;
     this.#waits = read;
-    if (!waits) this.#life.frame(() => { const now = this.#waits; this.#waits = null; now?.()(); });
+    if (!waits) this.#life.frame(() => { const now = this.#waits; this.#waits = null; this.#rows = null; now?.()(); });
   }
-  onMoved(run: () => void) { return this.#life.observe(this.text, { childList: true, subtree: true, attributeFilter: ["class"] }, run); }
+  onMoved(run: () => void) { return this.#life.observe(this.text, { childList: true }, run); }
 }
 
 /** The strip beside the text of every open note, and what tells it that lines have moved. */
@@ -112,7 +125,6 @@ export class Margins {
       if (!now || at === undefined) return;
       const top = at === null ? 0 : now.topOf(at);
       if (top !== null) now.scroller.scrollTo({ top: top - now.scroller.clientHeight / 3 });
-      else if (at !== null) view.setEphemeralState({ line: new FileText(view.getViewData()).text.slice(0, at).split("\n").length - 1 });
     } });
     look();
     const mounted = mount(this.#host, box, () => createElement(Margin, { content: owner.content, lines, room, inUse, onOpen: (card, from) => owner.onOpen(card, from), onWidth: width => owner.onWidth(width) }));

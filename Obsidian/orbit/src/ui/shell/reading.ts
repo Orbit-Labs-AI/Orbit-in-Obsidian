@@ -23,36 +23,36 @@ export class Sections {
     return this.#read = { raw, text, tree: parse(text), lines: [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)] };
   }
 
-  /** Where in the window the row stands that shows this character; null while its section is not drawn or folded away. */
-  topOf(at: number, sizer: Element, now: string): number | null {
-    const { raw, text, tree, lines } = this.#reading(now);
-    for (const element of sizer.children) {
-      const info = this.#asked.get(element)?.getSectionInfo(element as HTMLElement);
-      if (!info || info.text !== raw) continue;
-      const section = { from: lines[info.lineStart]!, to: (lines[info.lineEnd + 1] ?? text.length + 1) - 1 };
-      if (at < section.from || at > section.to) continue;
-      const box = element.getBoundingClientRect();
-      if (!box.height) return null;
-      const nodes: Text[] = [], walker = element.ownerDocument.createTreeWalker(element, 4);
-      let drawing = "";
-      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) if (!node.parentElement!.closest(NOT_OF_THE_NOTE)) { nodes.push(node); drawing += node.data; }
-      let known = this.#known.get(element);
-      if (known?.tree !== tree || known.drawing !== drawing) this.#known.set(element, known = { tree, drawing, drawn: drawnFrom(tree, section, drawing) });
-      let left = known.drawn.toDrawn(at, Math.min(at + 1, section.to))?.from;
-      if (left === undefined) return box.top;
-      for (const node of nodes) {
-        if (left < node.data.length) {
-          const range = element.ownerDocument.createRange();
-          range.setStart(node, left);
-          range.setEnd(node, left + 1);
-          const row = range.getBoundingClientRect();
-          return row.height ? row.top : box.top;
-        }
-        left -= node.data.length;
+  lineOf(at: number, now: string): number {
+    const { lines } = this.#reading(now);
+    let low = 0, high = lines.length - 1;
+    while (low < high) { const middle = low + high + 1 >> 1; if (lines[middle]! <= at) low = middle; else high = middle - 1; }
+    return low;
+  }
+
+  /** Where in the window the row stands that shows this character, in a section that is drawn. */
+  rowOf(at: number, element: Element, now: string): number {
+    const { raw, text, tree, lines } = this.#reading(now), box = element.getBoundingClientRect(), info = this.#asked.get(element)?.getSectionInfo(element as HTMLElement);
+    if (!info || info.text !== raw) return box.top;
+    const section = { from: lines[info.lineStart]!, to: (lines[info.lineEnd + 1] ?? text.length + 1) - 1 };
+    const nodes: Text[] = [], walker = element.ownerDocument.createTreeWalker(element, 4);
+    let drawing = "";
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) if (!node.parentElement!.closest(NOT_OF_THE_NOTE)) { nodes.push(node); drawing += node.data; }
+    let known = this.#known.get(element);
+    if (known?.tree !== tree || known.drawing !== drawing) this.#known.set(element, known = { tree, drawing, drawn: drawnFrom(tree, section, drawing) });
+    let left = known.drawn.toDrawn(at, Math.min(at + 1, section.to))?.from;
+    if (left === undefined) return box.top;
+    for (const node of nodes) {
+      if (left < node.data.length) {
+        const range = element.ownerDocument.createRange();
+        range.setStart(node, left);
+        range.setEnd(node, left + 1);
+        const row = range.getBoundingClientRect();
+        return row.height ? row.top : box.top;
       }
-      return box.top;
+      left -= node.data.length;
     }
-    return null;
+    return box.top;
   }
 
   #sectionsIn(range: Range): readonly HTMLElement[] {

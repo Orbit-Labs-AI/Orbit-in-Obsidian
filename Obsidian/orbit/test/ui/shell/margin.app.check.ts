@@ -52,6 +52,8 @@ const scrolling = () => hand.run(async () => {
 
 const reading = scenario === "reading";
 step("cards stand at their words beside a text that does not move for them", async () => {
+  await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:strip.begin"); });
+  await hand.until("the module runs", () => (window as any).strip);
   await size(1500);
   await hand.run(async (reading: boolean) => {
     const { app } = window as any, leaf = app.workspace.getLeaf("tab");
@@ -143,4 +145,4 @@ step("they go with the note into the other view and into a window of their own, 
   await still();
   assert.equal(await hand.run(() => document.querySelectorAll(".orbit-margin").length), 0);
 });
-await walk(session, hand, "margin", () => hand.until("the module runs", () => (window as any).strip && (window as any).app.workspace.layoutReady), steps);
+await walk(session, hand, "margin", () => hand.until("the kernel runs", () => (window as any).app?.commands?.commands["orbit:strip.begin"]), steps);
