@@ -39,7 +39,29 @@ test("shots: collectShots copies validated PNGs from each side directory and kee
   }
 });
 
-test("shots: collectShots refuses invalid names, non-PNG bytes and missing side directories", async () => {
+test("shots: a missing side directory, a null report or a missing shot is skipped while the finished side still copies", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-kit-shots-"));
+  try {
+    const here = join(dir, "here");
+    await mkdir(here, { recursive: true });
+    await writeFile(join(here, "paragraphs-after-here.png"), PNG);
+    const target = join(dir, "shots");
+    const saved = await collectShots(
+      { here },
+      [
+        null,
+        { side: "mini", shots: ["paragraphs-after-mini.png"] },
+        { side: "here", shots: ["paragraphs-after-here.png", "missing.png"] },
+      ],
+      target
+    );
+    assert.deepEqual(saved.map(file => file.slice(target.length + 1)), ["paragraphs-after-here.png"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("shots: collectShots refuses invalid names and non-PNG bytes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-kit-shots-"));
   try {
     const here = join(dir, "here");
@@ -49,7 +71,6 @@ test("shots: collectShots refuses invalid names, non-PNG bytes and missing side 
     const target = join(dir, "shots");
     await assert.rejects(collectShots({ here }, [{ side: "here", shots: ["bad name.png"] }], target), /Invalid shot name/);
     await assert.rejects(collectShots({ here }, [{ side: "here", shots: ["not-a-png.png"] }], target), /Invalid shot: not-a-png.png/);
-    await assert.rejects(collectShots({}, [{ side: "mini", shots: ["ok.png"] }], target), /no returned ORBIT_GATE_OUT for mini/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

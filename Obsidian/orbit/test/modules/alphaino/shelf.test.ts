@@ -360,7 +360,7 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   await wait();
 
@@ -416,7 +416,7 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
   const mounted2 = mount(host, { el: box2, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongAfter = drawAlong(around, chatSig, modelSig);
-    return () => alongAfter.chips([]);
+    return () => [alongAfter.clip(), alongAfter.chips([])];
   });
   t.after(() => mounted2.end());
   await wait(40);
@@ -454,7 +454,7 @@ test("scan, locked, too large and unreadable files each say so before Send and a
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait();
@@ -631,7 +631,7 @@ test("vault attachment probe filters unreadable handles out of sendable and show
   const mounted = mount(host, { el: box, signal: stay.signal, input: undefined, title() {}, close() {}, pressed: ui.pressed }, stay, surface => {
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects, probe };
     alongHandle = drawAlong(around, chatSig, modelSig);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait(40);
@@ -657,7 +657,7 @@ test("exceeding limits.along attachments shows attachLimit warning and rejects e
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait();
@@ -690,7 +690,7 @@ test("concurrent button, drop and paste ingestions serialize without dropping ea
     const around: Around = { context, surface, screens: ui, fields: undefined as never, box: state(null), subjects: subjectsOf(context, () => ui) };
     alongHandle = drawAlong(around, chatSig, modelSig);
     alongHandle.hear(composer, surface.life);
-    return () => alongHandle.chips([]);
+    return () => [alongHandle.clip(), alongHandle.chips([])];
   });
   t.after(() => mounted.end());
   await wait();

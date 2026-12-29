@@ -341,6 +341,31 @@ export const list: readonly Proof[] = [
     await screen.rest(250);
     assert.deepEqual((await screen.run(look)).boxes, ["1", "1", "1", "1"]);
   } },
+  { name: "the acts of a row stand at its right edge, clear of its name and its middle, and nothing moves when they come", async run({ screen }) {
+    for (const width of [1100, 700, 380]) {
+      await screen.size(width, 700);
+      await screen.run((width: number) => {
+        orbit.clear();
+        const pressed: string[] = [], act = (id: string) => ({ id, icon: "trash-2", label: ["删除", "Delete"] as const, onPress: () => { pressed.push(id); } });
+        orbit.stand("acts", () => orbit.list<number>({
+          label: ["草稿", "Drafts"], empty: ["空", "Empty"], place: "acts", rows: [1, 2, 3], id: row => String(row), name: row => "A draft with a name that is far longer than the room of its row could ever hold " + row,
+          facts: [{ id: "when", name: ["时间", "When"], width: 90, end: true, draw: () => "today" }], actions: row => Array.from({ length: row }, (_, index) => act(row + "-" + index)), onOpen: row => { pressed.push("open " + row); },
+        }), "width:" + (width - 40) + "px");
+        Object.assign(window, { held: { pressed } });
+      }, width);
+      await screen.rest(60);
+      const boxes = () => [...document.querySelectorAll<HTMLElement>("#acts .orbit-list-line")].map(row => {
+        const at = (selector: string) => row.querySelector(selector)!.getBoundingClientRect(), line = row.getBoundingClientRect(), acts = at(".orbit-list-actions"), words = at(".orbit-list-words"), fact = at(".orbit-list-fact, .orbit-list-cell");
+        return { words: [Math.round(words.left), Math.round(words.right)], fact: Math.round(fact.right), acts: [Math.round(acts.left), Math.round(acts.right)], end: Math.round(line.right), middle: line.left + line.width / 2 };
+      });
+      const rest = await screen.run(boxes);
+      for (const row of rest) assert.ok(row.acts[0]! >= row.words[1]! && row.acts[0]! >= row.fact && row.acts[0]! > row.middle && Math.abs(row.acts[1]! - row.end) <= 1, width + ": " + JSON.stringify(row));
+      assert.equal(new Set(rest.map(row => row.fact)).size, 1, "facts end at one edge, however many acts a row has");
+      for (const index of [0, 1, 2]) await screen.click(await screen.at("#acts .orbit-list-line", index));
+      assert.deepEqual(await screen.run(boxes), rest);
+      assert.deepEqual(await screen.run(() => (window as unknown as { held: { pressed: string[] } }).held.pressed), ["open 1", "open 2", "open 3"]);
+    }
+  } },
   { name: "checkboxes of notes keep the edge of a list whose rows can be chosen", async run({ screen }) {
     await screen.run(() => {
       const { createElement, Checkbox, state } = orbit, rows = ["a", "b"], chosen = state<ReadonlySet<string>>(new Set()), checked = state(false);
