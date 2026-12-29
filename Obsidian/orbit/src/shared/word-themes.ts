@@ -1,7 +1,8 @@
-import type { StillLanguage } from "../../../shared/still.ts";
-import type { StillPaper, StillPaperSize, StillTheme } from "../../../shared/still-theme.ts";
-import { pingFang, songti } from "./fonts.ts";
-import { mmToTwip } from "./sanitize.ts";
+import type { StillLanguage } from "./still.ts";
+import type { StillPaper, StillPaperSize, StillTheme } from "./still-theme.ts";
+const songti = { primary: "Songti SC", fallback: "SimSun" };
+const pingFang = { primary: "PingFang SC", fallback: "Microsoft YaHei" };
+const mmToTwip = (mm: number) => Math.round((mm / 25.4) * 1440);
 
 type PaperPatch = Partial<Omit<StillPaper, "marginsMm">> & { readonly marginsMm?: Partial<StillPaper["marginsMm"]> };
 

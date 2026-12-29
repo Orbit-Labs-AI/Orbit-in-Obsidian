@@ -1,5 +1,6 @@
+import type { DocxApi } from "./context.ts";
 import type * as DocxModule from "docx";
-import type { Still } from "../../../shared/still.ts";
+import type { Still } from "../../shared/still.ts";
 import type { BuildContext } from "./context.ts";
 import { makeBookmarkName } from "./sanitize.ts";
 
@@ -42,7 +43,7 @@ export function preIndexBookmarks(blocks: readonly Still[], ctx: BuildContext) {
 }
 
 export function bookmarked(
-  docx: typeof DocxModule,
+  docx: DocxApi,
   id: string | undefined,
   children: DocxModule.ParagraphChild[],
 ): DocxModule.ParagraphChild[] {

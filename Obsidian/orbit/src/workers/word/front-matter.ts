@@ -1,5 +1,6 @@
+import type { DocxApi } from "./context.ts";
 import type * as DocxModule from "docx";
-import { stillTextToPlain, type Still, type StillDocument } from "../../../shared/still.ts";
+import { stillTextToPlain, type Still, type StillDocument } from "../../shared/still.ts";
 import type { BuildContext } from "./context.ts";
 import { visualWidth } from "./measure.ts";
 import { normalizeHex, sanitizeXmlText } from "./sanitize.ts";
@@ -104,7 +105,7 @@ function balanceTitleLines(
   return lines.length > 0 ? lines : [cleaned];
 }
 
-function makeMultilineRuns(docx: typeof DocxModule, lines: readonly string[]): DocxModule.TextRun[] {
+function makeMultilineRuns(docx: DocxApi, lines: readonly string[]): DocxModule.TextRun[] {
   return lines.map(
     (line, idx) =>
       new docx.TextRun({
@@ -270,7 +271,7 @@ function collectTocHeadings(blocks: readonly Still[], maxLevel: number, ctx: Bui
 }
 
 function buildCleanTocSdt(
-  docx: typeof DocxModule,
+  docx: DocxApi,
   title: string,
   maxLevel: number,
   entries: readonly TocHeadingEntry[],

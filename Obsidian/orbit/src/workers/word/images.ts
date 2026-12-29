@@ -1,4 +1,4 @@
-import type { StillImageData, StillRasterKind } from "../../../shared/still.ts";
+import type { StillImageData, StillRasterKind } from "../../shared/still.ts";
 
 export type ClampedSize = {
   readonly widthPx: number;

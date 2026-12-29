@@ -17,6 +17,7 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { forgeModule } from "../contracts/forge.ts";
+import { gitModule } from "../contracts/git.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { historyModule } from "../contracts/history.ts";
@@ -69,6 +70,7 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
+  { of: gitModule, load: () => import("./git/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: historyModule, load: () => import("./history/index.ts") },
