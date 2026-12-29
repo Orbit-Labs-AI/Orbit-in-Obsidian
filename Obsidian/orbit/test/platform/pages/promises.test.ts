@@ -5,7 +5,8 @@ import { ChangeSet, Transaction, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { OriginTracker } from "../../../src/platform/services/index.ts";
-import { createObsidianPages, deviceClashes, type ObsidianPagesController, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
+import { pageChanged, type PageChange } from "../../../src/contracts/services.ts";
+import { createObsidianPages, deviceClashes, type ObsidianPagesController, pages, plain, type Origin, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
 import { MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 

@@ -1,7 +1,8 @@
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import { hash } from "../../shared/markdown/units.ts";
-import type { Origin, PageChange } from "./contract.ts";
+import type { PageChange } from "../../contracts/services.ts";
+import type { Origin } from "./contract.ts";
 
 interface PendingChange {
   readonly before: string | null;
@@ -18,7 +19,10 @@ function sameOrigin(a: Origin, b: Origin): boolean {
 }
 
 function mergeBurstOrigin(current: Origin, incoming: Origin): Origin {
-  if (current.is === "typed" && incoming.is === "typed") return current;
+  if (current.is === "typed" && incoming.is === "typed") {
+    if (current.pasted || incoming.pasted) return { is: "typed", pasted: true };
+    return current.history ? incoming : current;
+  }
   if (current.is === "typed" || incoming.is === "typed") {
     return incoming.is === "carrier" || current.is === "carrier" ? { is: "carrier" } : { is: "other" };
   }
