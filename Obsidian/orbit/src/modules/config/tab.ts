@@ -18,7 +18,7 @@ import type {
 import { derived, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
-import { featureRows, switchable } from "./switches.ts";
+import { featureRows, switchable, switchOn } from "./switches.ts";
 import { drawSearch, type Search } from "./search.ts";
 import {
   aliasesOf,
@@ -178,16 +178,17 @@ function buildGroupRows(
 }
 
 /** What stands on a page in the place of the settings of a feature that is off. */
-function offRow({ id, name }: ModuleState, options: BuildTabOptions, rows: Rows): TabRow {
+function offRow(one: ModuleState, options: BuildTabOptions, rows: Rows): TabRow {
+  const { id, name } = one, start = switchOn(options.modules, one);
   const lines: Lines = (_, show) => show([{
     kind: "todo", id,
     says: { zh: `“${name.zh}”已停用，它的设置在启用后出现。笔记和记录都还在。`, en: `${name.en} is off; its settings appear when it is on. Notes and records are still there.` },
-    act: { by: switchModule, input: { module: id, on: true, for: "device" }, name: { zh: "启用", en: "Switch on" } },
+    act: { by: switchModule, input: { module: start.module, on: true, for: "device" }, name: start.name },
   }]);
   const part: SettingsPartItem = { id: `off:${id}`, module: id, data: { id: `off:${id}`, at: "features", order: 0 }, code: lines, load: async () => lines };
   return {
     id: `off:${id}`, name: "", desc: "", aliases: [], searchable: false, shown: () => true,
-    draw: rows.draw(`off:${id}`, [options.stay], () => drawPartRow(options.host, options.stay, part)),
+    draw: rows.draw(`off:${id}`, [options.stay, start.module], () => drawPartRow(options.host, options.stay, part)),
   };
 }
 
