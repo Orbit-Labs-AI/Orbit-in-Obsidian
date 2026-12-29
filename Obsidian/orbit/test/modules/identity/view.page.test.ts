@@ -257,8 +257,24 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await enter(page, w.undo);
     await page.until("no Cem", () => ![...document.querySelectorAll<HTMLElement>("#view [role=row]")].some(row => row.innerText.includes("Cem")));
 
+    await screen.run(() => identity.press("Mac", "add", { members: [{ name: "Dana" }, { name: "Bob", username: "bob" }] }));
+    const row = (name: string) => screen.run(name => {
+      document.querySelector("[data-row]")?.removeAttribute("data-row");
+      const row = [...document.querySelectorAll<HTMLElement>("#view [role=row]")].find(row => row.innerText.includes(name))!;
+      row.dataset.row = "";
+    }, name);
+    await page.until("Dana", () => document.querySelector("#view")!.textContent!.includes("Dana"));
+    await row("Dana");
+    await screen.move(await screen.at("[data-row]"));
+    await screen.click(await screen.at("[data-row] button.orbit-unfolding-action"));
+    await enter(page, w.rename);
+    await page.until("the slip of the row", () => document.activeElement?.matches(".orbit-popover input"));
+    await screen.run(() => { (document.activeElement as HTMLInputElement).select(); });
+    await screen.type("Dana Lee");
+    await screen.key("Enter");
+    await page.until("the new name, with a way back", (undo: string) => document.querySelector("#view")!.textContent!.includes("Dana Lee") && document.body.innerText.includes(undo) && document.querySelector(".orbit-popover") === null, w.undo);
+
     await screen.run(async () => {
-      await identity.press("Mac", "add", { members: [{ name: "Bob", username: "bob" }] });
       await identity.bring("iPad");
       await identity.press("Mac", "change", { person: "gh-bob", name: "Robert" });
       await identity.press("iPad", "change", { person: "gh-bob", name: "Bobby" });
