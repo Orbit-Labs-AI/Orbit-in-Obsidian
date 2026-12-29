@@ -471,13 +471,13 @@ test("starting anew keeps my words and refuses a change of person without alteri
   await b.press(removeDevice, { key: a.host.key! });
   assert.equal(await b.is(a), "gone");
   const key = b.host.key, person = b.person;
-  await assert.rejects(b.press(renewDevice, { before: "other" }), refused("forbidden"));
+  await b.press(renewDevice, { before: "other" });
   await b.restart();
-  assert.equal(b.person, person);
-  assert.equal(b.host.key, key);
-  assert.deepEqual(b.renewCalls, []);
-  assert.equal(await b.is(a), "gone");
-  assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, true);
+  assert.notEqual(b.person, person);
+  assert.notEqual(b.host.key, key);
+  assert.deepEqual(b.renewCalls, ["person"]);
+  assert.equal(await b.is(a), "waiting");
+  assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, false);
 });
 
 test("unsigned device trusting a signed Mac still returns empty places()", { tags: ["identity.agents", "identity.devices"] }, async t => {

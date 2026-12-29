@@ -2,7 +2,15 @@ import {
   command, contract, flag, give, list, maybe, moment, one, operation, orNull, service, setting, shape, signal, statusItems, text, view, whole,
   type AnyOperation, type Name, type Of, type Service,
 } from "../kernel/index.ts";
+import {
+  conflictAuthority, conflictCollections, conflictDialog, conflictEvents, conflictHistory, conflictNotes, conflictWaiting,
+  conflictWays, keepConflictReceipt, listConflicts, oldConflictWriter, readConflict, recordConflict, resolveFileConflict,
+  showConflicts, type JoinConflicts,
+} from "./conflict.ts";
+import { docmodelModule } from "./docmodel.ts";
+import { registeredFiles } from "./document.ts";
 import { guardReasons, type Guard } from "./guard.ts";
+import { guardTeamReasons } from "./guard-team.ts";
 import { surroundings } from "./services.ts";
 
 export interface Piece { readonly path: string; readonly bytes: number; readonly sum: string }
@@ -41,13 +49,16 @@ export interface Carrier {
 
 export interface CarrierPort {
   brought(files: readonly { readonly path: string; readonly gone?: true; readonly author?: string }[], whole: boolean): void;
-  clashed?(path: string, base: Uint8Array | null, ours: Uint8Array, theirs: Uint8Array): void;
+  readonly join?: JoinConflicts;
   proven?(): void;
   state?(now: CarrierState): void;
 }
 
 export const heldReasons = {
   ...guardReasons,
+  unsigned: guardTeamReasons.unsigned,
+  "move-blocked": { zh: "新名称暂时不能同步，旧名称和相关修改都保留在原处。请检查改名涉及的文件。", en: "A new name cannot travel yet. The old name and related edits stay in place. Check the files in this move." },
+  "kept-copy": { zh: "本机原文件保存在此副本中。请打开并核对，内容不会发出。", en: "Open this copy to review the original local file. It stays on this device." },
   "too-large": { zh: "超过 50 MB，无法随仓库同步", en: "It is larger than 50 MB, more than this carrier takes" },
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
@@ -161,7 +172,7 @@ export const syncStatus = operation({
     by: list(one("git", "obsidian-sync"), 2),
     phase: one(phases), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
     file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),
-    held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER),
+    held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER), conflicts: maybe(whole(0, Number.MAX_SAFE_INTEGER)),
   }),
   refuses: { missing: { zh: "找不到这个文件", en: "There is no such file." } },
   replaces: ["team/orbit-sync/operation/sync.status"],
@@ -222,9 +233,16 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   signals: [syncChanged],
-  operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus, takeHeld },
+  needs: [docmodelModule], reads: [registeredFiles], collections: conflictCollections, events: conflictEvents,
+  operations: {
+    syncChoose, followAgain, syncHeld, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
+    keepBranch, keepConflictReceipt, listConflicts, syncNow, openSync, readConflict, recordConflict, resolveFileConflict,
+    showConflicts, syncStatus, takeHeld,
+  },
   gives: [
+    conflictNotes, conflictWaiting, conflictAuthority, conflictDialog, ...conflictWays, conflictHistory,
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
-    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
+    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }),
+    command(showConflicts, { input: {} }), syncItem,
   ],
 });

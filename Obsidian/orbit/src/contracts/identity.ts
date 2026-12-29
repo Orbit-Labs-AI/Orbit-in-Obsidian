@@ -24,15 +24,26 @@ export interface Signed {
   readonly signature: string;
 }
 
+export interface FormerDevice {
+  readonly id: DeviceId;
+  readonly key: KeyText;
+  readonly person?: PersonId | undefined;
+  readonly retired?: true | undefined;
+}
+
+export type RenewWhy = "removed" | "person" | { readonly person: PersonId };
+
 export interface ThisDevice {
   readonly id: DeviceId;
   readonly previous?: KeyText | undefined;
+  readonly former?: readonly FormerDevice[] | undefined;
+  readonly others?: readonly KnownPerson[] | undefined;
   readonly key: KeyText | null;
   readonly name?: string;
   readonly form?: "computer" | "phone" | "tablet";
   readonly called?: string;
   sign(purpose: SigningPurpose, line: string): Promise<Signed>;
-  renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
+  renew(why: RenewWhy): Promise<void>;
 }
 
 const person = text(80), deviceId = text(64), keyText = text(60), agentId = text(40);
@@ -98,7 +109,6 @@ const source = text<Source>(200, {
 });
 const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" });
 
-export const personChangeUnavailable = { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" };
 
 export const identityRefusals = {
   "person-only": { zh: "只有你本人可以停止信任这台设备。", en: "Only you can stop trusting this device." },
@@ -109,6 +119,13 @@ export const identityRefusals = {
   over: { zh: "Orbit 正要在这台设备上重新开始，请稍后再试", en: "Orbit is about to start anew on this device. Try again in a moment" },
   "look-again": { zh: "你的另一台设备说它已经不是你的了，请先看一看", en: "Another device of yours says that it isn’t yours any more. Look at that first" },
 } as const;
+
+export const knownPerson = shape({
+  id: person,
+  name: orNull(text(80)),
+  lastDay: text(20),
+});
+export type KnownPerson = Of<typeof knownPerson>;
 
 export const here = shape({
   device: deviceId,
@@ -122,6 +139,7 @@ export const here = shape({
   stoppedKeys: list(keyText, 100),
   restoredConflict: flag(),
   waiting: whole(0, 1000),
+  others: list(knownPerson, 50),
 });
 export type Here = Of<typeof here>;
 
@@ -259,15 +277,16 @@ export const renewDevice = operation({
   does: "write",
   agent: "never",
   name: { zh: "这台设备重新开始", en: "Start this device anew" },
-  what: { zh: "为同一个人换一把签名密钥和核对码，其他设备需要重新确认。", en: "Get a new signing key and comparison code for the same person. Other devices must confirm again." },
+  what: { zh: "得到新的签名密钥和核对码，其他设备要重新确认。用于被移除之后，或这台设备换人使用时。", en: "It gets a new signing key and comparison code, and other devices have to say yes again. For after a removal, or when somebody else uses this device from now on." },
   input: shape({
     before: one({
       me: { zh: "以前在这里写的是我", en: "I wrote here until now" },
       other: { zh: "以前在这里写的是别人", en: "Somebody else wrote here until now" },
     }),
+    person: maybe(person),
   }),
   writes: [editList],
-  refuses: { over: identityRefusals.over, forbidden: personChangeUnavailable },
+  refuses: { over: identityRefusals.over, unknown: { zh: "这台设备上找不到这位作者。", en: "That person is not in this device’s list." } },
   says: (_, language) => language === "zh" ? "让这台设备重新开始" : "Start this device anew",
 });
 
@@ -439,9 +458,11 @@ export const identityChanged = signal<null>({
 export interface IdentityHost {
   readonly id: DeviceId;
   readonly previous?: KeyText | undefined;
+  readonly former?: readonly FormerDevice[] | undefined;
+  readonly others?: readonly KnownPerson[] | undefined;
   readonly key: KeyText | null;
   sign(purpose: "identity", line: string): Promise<Signed>;
-  renew(why: "removed" | "person"): Promise<void>;
+  renew(why: RenewWhy): Promise<void>;
 }
 
 export type FirstCard = Pick<Card, "name" | "form" | "called">;

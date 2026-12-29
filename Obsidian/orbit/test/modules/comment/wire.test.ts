@@ -54,6 +54,7 @@ import {
   type Setup,
 } from "../../../src/kernel/index.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
@@ -583,6 +584,8 @@ test("a team can start a discussion only after the register classifies the path 
   await h.open();
   t.after(() => h.dispose());
   const { me } = h.device.orbit, register = await h.getRegister();
+  h.device.orbit.setRole("maintainer");
+  await unconfirmedList(h.world, h.device.orbit);
   const choose = (folder: string | null) => h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
   await assert.rejects(h.world.finish(me.call(openNew, {})), (error: unknown) => {
     assert.ok(error instanceof Refusal && error.reason === "private");
@@ -1283,7 +1286,7 @@ test("closing Orbit drops an early comment window request without opening a dial
   assert.equal(h.openedDialogs.length, 0);
 });
 
-test("late guard still fails closed on unset team privateFolder, shared agents, headless, and missing notes without hanging", { tags: ["comment.write", "comment.agent-read"] }, async t => {
+test("late guard still fails closed on unconfirmed team protection, shared agents, headless, and missing notes without hanging", { tags: ["comment.write", "comment.agent-read"] }, async t => {
   const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
   let entry!: AgentEntry;
   const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
@@ -1291,14 +1294,19 @@ test("late guard still fails closed on unset team privateFolder, shared agents, 
     return {};
   }) }) };
   const teamGate = Promise.withResolvers<void>();
+  let delayed = false;
   const h = await createHarness({
     seed: 96,
     withGuard: true,
     workspace: { kind: "team", name: "Crew" },
     extra: [client],
     initialNote: { path: NOTE_A, selected: false },
-    waitGuard: () => teamGate.promise,
+    waitGuard: () => delayed ? teamGate.promise : Promise.resolve(),
   });
+  await h.boot();
+  await unconfirmedList(h.world, h.device.orbit);
+  await h.device.close();
+  delayed = true;
   h.services.files.put(NOTE_A, NOTE_BODY);
   h.services.files.put("Private/Chart.md", NOTE_BODY);
   h.services.files.flush();

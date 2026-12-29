@@ -1,6 +1,7 @@
 import { gunzipSync } from "fflate";
 
 declare const ORBIT_WORKERS: Record<string, string>;
+
 export function unpack(packed: string) {
   const raw = atob(packed), bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);

@@ -18,6 +18,19 @@ export async function differences(repo: GitRepository, base: string, head: strin
   return changes;
 }
 
+export function caseRenames(apart: ReadonlyMap<string, string | null>, there: ReadonlyMap<string, string>, known: readonly Rename[]) {
+  const paired = new Set(known.flatMap(({ from, to }) => [from, to]));
+  const targets = new Map<string, string>();
+  for (const [path, before] of apart) if (!before && there.has(path) && !paired.has(path)) targets.set(path.normalize("NFC").toLowerCase(), path);
+  const pairs: Rename[] = [];
+  for (const [from, seen] of apart) {
+    if (!seen || there.has(from) || paired.has(from)) continue;
+    const to = targets.get(from.normalize("NFC").toLowerCase());
+    if (to && to !== from) pairs.push({ from, to, seen });
+  }
+  return pairs;
+}
+
 export function noteRenames(apart: ReadonlyMap<string, string | null>, there: ReadonlyMap<string, string>, renames: Map<string, string>): Rename[] {
   const sources = new Map<string, string | null>(), targets = new Map<string, string | null>();
   const add = (index: Map<string, string | null>, oid: string, path: string) => index.set(oid, index.has(oid) ? null : path);
