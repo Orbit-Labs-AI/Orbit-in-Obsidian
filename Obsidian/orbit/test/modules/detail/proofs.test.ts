@@ -59,8 +59,8 @@ describe("detail feature proofs in Chrome", { concurrency: 2 }, () => {
         assignees: [{ to: "person", person: "ada" }],
       }));
       await open(parent!);
-      await press("Add");
-      await press("Subtasks", -1);
+      await press("Subtasks");
+      await press("Add a subtask");
       await until(screen, "subtask input focused", () => document.activeElement?.matches("input, textarea") === true);
       await screen.type("Check mooring lines");
       await screen.key("Enter");
@@ -90,8 +90,8 @@ describe("detail feature proofs in Chrome", { concurrency: 2 }, () => {
       const { screen, press, open } = await openBench(t, "");
       const [parent] = await screen.run(() => detail.make({ title: "Solo boat log" }));
       await open(parent!);
-      await press("Add");
-      await press("Subtasks", -1);
+      await press("Subtasks");
+      await press("Add a subtask");
       await until(screen, "solo subtask input focused", () => document.activeElement?.matches("input, textarea") === true);
       await screen.type("Pack signal lamp");
       await screen.key("Enter");
