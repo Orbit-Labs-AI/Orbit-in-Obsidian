@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- **New team chat** shares new questions and complete answers under each member’s name. Repeated sends appear once. Only the owner can resolve conflicts. Existing private chats, instructions, drafts and attachments stay private. Orbit filters provider keys and OAuth tokens out of prompts and keeps interrupted or credential-bearing replies out of team chats.
+
 - Memory now shows current entries, a timeline and sources. Save a selection privately, correct or undo what an agent remembered, and review an entry before sharing it.
 - [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
 
@@ -32,6 +34,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
 - Private chat summaries now cite the selected memories instead of relying on automatic matches. Shared questions exclude those selections.
 - When a colleague’s device reaches its daily request limit, the receipt names the colleague and tells you to try again after local midnight.

@@ -7,6 +7,7 @@ import { checkServer, choose, chooseAccount, createConsent, createServer, delete
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { StandInServer } from "../../kit/model-server.ts";
@@ -21,7 +22,8 @@ export const ownKey = "own-server-sample-key-not-real";
 /** This device with the real modules `auth` and `model`, and a model server of the person's own that stands at `address`. */
 export async function openOwn(t: TestContext, { device = "computer" as "computer" | "phone" | "tablet", keychain = true, server = new StandInServer(), more = [] as readonly Module[] } = {}) {
   const all = [...real, ...more], world = new World(11), here = new Device(world, all), end = new AbortController(), fake = createFakeWorkers({ signal: end.signal });
-  t.after(() => { end.abort(); });
+  const access = new DeviceAccess();
+  t.after(() => { access.dispose(); end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => server.answer(request, signal) }), raw = new Map<string, string>(), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const kept: Secrets = { async get(name) { return raw.get(name); }, async set(name, value) { if (value === null) raw.delete(name); else raw.set(name, value); } };
   fake.register("alphaino", listsModels);
@@ -31,7 +33,8 @@ export async function openOwn(t: TestContext, { device = "computer" as "computer
   };
   const settle = async () => { for (let turn = 0; turn < 12; turn++) { await world.run(); await new Promise(setImmediate); } };
   const begin = async () => {
-    here.orbit = await world.finish(Orbit.open(here.host(), all, { ...here.setup(), environment: { device: device === "tablet" ? "phone" : device }, services: [offer(net, web.service), ...keychain ? [offer(secrets, kept)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
+    here.orbit = await world.finish(Orbit.open(here.host(), all, { ...here.setup(), environment: { device: device === "tablet" ? "phone" : device }, services: [offer(net, access.net(web.service)), ...keychain ? [offer(secrets, access.secrets({ for: () => kept }))] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
+    access.attach(here.orbit);
     await world.finish(here.orbit.caughtUp());
     delete got.door;
     const stops = [here.orbit.me.items(modelDoor, ([item]) => { if (item) void item.load().then(door => { got.door = door; }); }), here.orbit.me.items(keyEntry, ([item]) => { if (item) void item.load().then(entry => { got.entry = entry; }); })];
@@ -78,7 +81,7 @@ export async function openOwn(t: TestContext, { device = "computer" as "computer
   const remove = (server: `server:${string}`) => world.finish(here.orbit.me.call(deleteServer, { server }, { press: here.orbit.press(), expect: here.orbit.me.get(servers, server)!.$.revision }));
   const agent = () => here.orbit.as({ person: here.orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
   const monthly = (dollars: number) => press(updateSettings, { for: "device", set: { "model.month-limit": dollars } });
-  return { add, agent, agree, ask, begin, fake, got, here, monthly, press, question, raw, remove, rows, server, settle, until, use, web, world };
+  return { access, add, agent, agree, ask, begin, fake, got, here, monthly, press, question, raw, remove, rows, server, settle, until, use, web, world };
 }
 export type OpenedOwn = Awaited<ReturnType<typeof openOwn>>;
 export const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;

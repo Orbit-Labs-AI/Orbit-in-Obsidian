@@ -8,10 +8,12 @@ AlphainO is the agent that comes inside Orbit. It works on your computer and pho
 
 Before asking AlphainO, set the model and spending limit in [Choose models and limit the cost](models.md), then tell AlphainO how to answer.
 
+Keep API keys and subscription credentials in your local sign-in settings, never in a message.
+
 Open **Find in settings** from the command palette, go to **Agents**, and look under **Answers**:
 
 - Set **Length of answers** to **As needed**, **Short**, or **Thorough**. This is guidance for AlphainO; what you ask for in a question comes first.
-- Write **Instructions for AlphainO** to give rules it reads before every question.
+- Write **Instructions for AlphainO** for private chats.
 
 AlphainO reads the latest version of what you asked about right before the request leaves, and continues from saved state if Orbit restarts while it is working. If a run reads a private record, Orbit keeps that answer out of shared places until you decide yourself.
 
@@ -30,6 +32,6 @@ If Orbit cannot tell whether an answer finished writing after an interruption, p
 
 ## Find a chat again, also on another device
 
-Orbit stores every chat, turn, and reading record as a private record in `Orbit-Ob/private/log/`, separate from shared records. Chats are ordered by their latest exchange and matched by title. You must stop active work before deleting a chat; restoring a deleted chat brings back its questions and answers.
+Find chats by title, ordered by the latest exchange. You can rename, delete and restore private chats. Stop active work before deleting one. Restoring a chat brings back its questions and answers.
 
 Anyone who can read the vault or its history can read copies of private files. Before sharing either, check that both `Orbit-Ob/private/` and the older `Orbit/private/` are excluded and that no copies remain in the history.

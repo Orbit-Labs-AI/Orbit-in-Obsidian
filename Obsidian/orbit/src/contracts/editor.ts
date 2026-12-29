@@ -3,6 +3,7 @@ import {
   command,
   contract,
   day,
+  digest,
   flag,
   give,
   list,
@@ -39,6 +40,20 @@ export interface PickedItem {
   readonly text: string;
   readonly from: number;
   readonly to: number;
+}
+
+const MAX_KEY_LENGTH = 200;
+const MAX_PREVIEW_LENGTH = 240;
+
+export function draftKeyToId(key: DraftKey): string {
+  const raw = JSON.stringify(key);
+  if (raw.length <= MAX_KEY_LENGTH) return raw;
+  const prefix = key[0].slice(0, 40);
+  return `${prefix}:${digest(raw)}`;
+}
+
+export function draftPreview(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH);
 }
 
 export interface DraftBase {
@@ -661,6 +676,7 @@ export const setDraft = operation({
   what: { zh: "把撰写框中的未发送文字、主动选取和基准状态保存到这台设备。", en: "Save unsent composer text, explicit picks and editing base on this device." },
   input: shape({
     draft: text(240, { zh: "草稿键", en: "Draft key" }),
+    onlyNew: maybe(flag({ zh: "仅在不存在草稿时保存", en: "Save only when there is no draft" })),
     replace: maybe(text(240, { zh: "仅在已满时替换的最久未编辑且已关闭的草稿键", en: "Oldest closed draft to replace only at capacity" })),
     module: text(60, { zh: "所属模块", en: "Owning module" }),
     parts: maybe(list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16)),

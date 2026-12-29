@@ -15,7 +15,7 @@ Agents make reversible changes straight away and ask once only when a decision i
 
 ### Allow the changes (`tool.allow-steps`)
 
-Called only by Orbit itself, to ask the person for the changes that are ticked.
+Called only by Orbit itself, to ask the person for the selected changes.
 
 | Property | Value |
 | --- | --- |
@@ -46,7 +46,7 @@ No output.
 
 ### Choose the changes (`tool.choose-steps`)
 
-A change that isn’t ticked isn’t made, nor is one that needs it.
+A change that is not selected is not made, nor is one that depends on it.
 
 | Property | Value |
 | --- | --- |
@@ -59,7 +59,7 @@ A change that isn’t ticked isn’t made, nor is one that needs it.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `plan` | `key(plan)` | Yes | Which set of changes |
-| `steps` | `array<integer (1..50)> (<= 50)` | Yes | The numbers of those that are ticked |
+| `steps` | `array<integer (1..50)> (<= 50)` | Yes | The numbers of the selected changes |
 
 #### Answer
 

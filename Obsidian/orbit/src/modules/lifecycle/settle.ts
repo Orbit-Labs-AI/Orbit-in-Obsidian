@@ -1,6 +1,7 @@
 import { ensureFile, fileKey, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { archiveFolder, archiveOf, inArchive, kept, limits, moves, outcomes, retryMove, settle } from "../../contracts/lifecycle.ts";
-import { files, Refusal, type Of, type Tx } from "../../kernel/index.ts";
+import { approvedReturn } from "./back.ts";
+import { files, Refusal, type Context, type Of, type Tx } from "../../kernel/index.ts";
 import { candidatePage, candidates, providers, stampFor, stopped, type Candidate, type Check } from "./finds.ts";
 
 const changed = () => new Refusal("outdated", settle.refuses.outdated);
@@ -82,9 +83,11 @@ export function settleItems(check: Check) {
   };
 }
 
-export function retry(tx: Tx, { ticket }: Of<typeof retryMove.input>) {
+export function retry(context: Context, tx: Tx, { ticket }: Of<typeof retryMove.input>) {
   const move = tx.visible.get(moves, ticket), result = tx.visible.get(outcomes, ticket);
-  if (!move || move.$.made.by?.person !== tx.by.person || !move.$.made.device) {
+  const confirmed = move?.$.made.old && move.action === "archive" && result?.returning?.length &&
+    tx.by.person === context.me && approvedReturn(context, tx.wrote(outcomes, ticket, "returning"));
+  if (!move || !confirmed && (move.$.made.by?.person !== tx.by.person || !move.$.made.device)) {
     throw new Refusal("not-allowed", { en: "Only the person who began this move can try it again.", zh: "只有发起这次移动的人可以重试。" });
   }
   if (move.$.open.length || !result || !stopped(result.state)) throw changed();
