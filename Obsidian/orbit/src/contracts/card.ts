@@ -300,6 +300,7 @@ const cardOutput = shape({
   state: one(["ok", "gone", "refused", "connect", "offline", "press", "error"]), refId: orNull(text(300)),
   stale: maybe(flag()), reason: maybe(one(refusalReasons)), message: maybe(text(300)), card: maybe(json()),
 });
+const notInNote = { zh: "Agent 只能加载所指笔记里已有的链接。", en: "An agent can load only a link that stands in the note it names." };
 export const listCards = operation({
   id: "card.list", feature: "card.link-rule", does: "read", agent: "may",
   name: { zh: "列出正文中的链接卡片", en: "List the link cards of a text" },
@@ -319,14 +320,14 @@ export const getCard = operation({
   id: "card.get", feature: "card.load-policy", does: "reach", agent: "may",
   name: { zh: "获取链接卡片", en: "Load link card" },
   what: { zh: "按需抓取或从本机缓存读取一张链接卡片的纯数据。", en: "Load plain facts for one link card from device cache or the web on demand." },
-  input: cardInput, output: cardOutput, example: { input: { url: "https://example.com/guide", titled: true } },
+  input: cardInput, output: cardOutput, refuses: { "not-in-note": notInNote }, example: { input: { url: "https://example.com/guide", titled: true, path: "Reading/Links.md" } },
   says: ({ url }, language) => (language === "zh" ? `加载链接卡片：${url}` : `Load link card: ${url}`),
 });
 export const fetchCard = operation({
   id: "card.fetch", feature: "card.load-policy", does: "reach", agent: "may", uses: [web],
   name: { zh: "联网加载链接卡片", en: "Fetch link card online" },
   what: { zh: "通过公开网页通道联网获取一张链接卡片的最新数据。", en: "Fetch fresh link card data over the public web channel." },
-  input: cardInput, output: cardOutput, example: { input: { url: "https://example.com/guide", titled: true } },
+  input: cardInput, output: cardOutput, refuses: { "not-in-note": notInNote }, example: { input: { url: "https://example.com/guide", titled: true, path: "Reading/Links.md" } },
   says: ({ url }, language) => (language === "zh" ? `联网加载链接卡片：${url}` : `Fetch link card online: ${url}`),
 });
 export const setCache = operation({
@@ -357,6 +358,11 @@ export const checkCards = operation({
   input: shape({ note: maybe(cardNote, { zh: "哪篇笔记；不写就只看设置和网络", en: "The note; without it only the settings and the network are looked at" }) }),
   output: shape({ findings: list(shape({ id: text(80), fine: flag(), says: said, fix: maybe(shape({ operation: text(100), input: json(), name: said })) }), 50) }),
   example: { input: { note: "Reading/Links.md" } },
+});
+export const copyLink = operation({
+  id: "card.copy-link", feature: "card.menu", does: "read", agent: "never", uses: [clipboard],
+  name: { zh: "复制链接卡片的网址", en: "Copy the address of a link card" }, what: { zh: "把链接卡片指向的网址放进剪贴板。", en: "Puts the address that a link card leads to on the clipboard." },
+  input: shape({ url: text(4_000, { zh: "链接地址", en: "Link address" }) }), example: { input: { url: "https://example.com/guide" } },
 });
 export const loadCard = operation({
   id: "card.load", feature: "card.load-policy", does: "reach", agent: "never", uses: [web],
@@ -433,7 +439,7 @@ export const updateCard = operation({
     : as === "card" ? "Show a link as a link card" : as === "link" ? "Show a link card as a plain link" : as ? "Switch between link card and plain link" : width === null ? "Give a link card its default width" : "Change the width of a link card",
 });
 const toggled = { input: { as: "other" }, needs: "link", icon: "panel-top", name: { zh: "把链接变成链接卡片或变回链接", en: "Turn a link into a card or back" } } as const;
-export const keptPart = settingsPart({ id: "card.kept", feature: "card.cache", name: { zh: "这台设备保存的链接卡片", en: "Link cards kept on this device" }, icon: "hard-drive", at: "writing/card-load", order: 50 });
+export const keptPart = settingsPart({ id: "card.kept", feature: "card.cache", name: { zh: "这台设备保存的链接卡片", en: "Link cards kept on this device" }, icon: "hard-drive", at: "writing/card-load", order: 50, replaces: ["team/orbit-tweet-card/view/settings:orbit-tweet-card"] });
 export const lookDialog = dialog({ id: "card.look", feature: "card.look", name: { zh: "链接卡片的样子", en: "How link cards look" }, icon: "panel-top", size: "medium" });
 export const menuCommand = command(openMenu, { needs: "link", icon: "ellipsis", replaces: ["team/orbit-tweet-card/command/line-card-menu"] });
 export const refreshCommand = command(refreshCards, { needs: "note", icon: "refresh-cw", replaces: ["personal/orbit-tweet-card/command/refresh-cards", "team/orbit-tweet-card/command/refresh-cards"] });
@@ -443,7 +449,7 @@ export const toggleInMenu = way("menu", updateCard, { ...toggled, at: "editor", 
 export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
-  collections: [cardCache, cardFailures], operations: { deleteCache, fetchCard, getCard, listCards, setCache, statusCard }, uses: [clipboard],
+  collections: [cardCache, cardFailures], operations: { deleteCache, fetchCard, getCard, listCards, setCache, statusCard },
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,
