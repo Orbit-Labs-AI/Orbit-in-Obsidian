@@ -16,7 +16,7 @@ Orbit decides whether a vault is a personal workspace or a team space from the r
 
 ## Let people in
 
-An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and choose **Show members**; on the Members page press **Copy invitation link** and send it to the colleague. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
+An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and switch to **Members**; there, press **Copy invitation link** and send it to the colleague. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
 
 Members can be listed before they join: on the Members page press **Add a name**, type a name and optionally a GitHub username. A name is only for showing and choosing and gives no rights. People who joined themselves change their own names; only that person or a maintainer marks that somebody has left the team, and that mark stops no device.
 

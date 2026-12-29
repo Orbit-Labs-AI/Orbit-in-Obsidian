@@ -105,7 +105,7 @@ After migration has finished, sync is settled, active devices are compatible, an
 
 Follow the full sequence in [Keep the team space healthy](guide/lead-care.md#when-somebody-leaves); partial steps leave access paths open:
 
-1. Open **Identity and devices**, choose **Show members**, and mark the person with **Has left the team**. This mark by itself does not stop their devices.
+1. Open **Identity and devices**, switch to **Members**, and mark the person with **Has left the team**. This mark by itself does not stop their devices.
 2. Under **Identity and devices**, press **Remove** on each of their devices. Removal stops the device here at once and on every other device that trusts yours after syncing. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; open Orbit on those peers and remove it there too if they do not sync promptly. Everything the member wrote stays, and a device removal cannot be undone even by restoring the person's name.
 3. Revoke GitHub repository access on GitHub for every removed account so it cannot clone, pull, or push again. Also revoke any shared deploy keys or GitHub personal access tokens that were shared with that machine or person.
 4. Reassign their open tasks, review what happens to notes they owned, and transfer maintainer duties before removing their maintainer role. Only the single verified **Super administrator** uses **Hand over maintainers** to remove maintainers or **Transfer authority** to change super administrator.

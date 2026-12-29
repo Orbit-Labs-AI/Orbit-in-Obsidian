@@ -195,7 +195,7 @@ At the end of this walkthrough, two members share a Git-backed team vault with c
    You should see Orbit recognize the vault as a team workspace automatically and report **Synced** once the first Git pass completes.
 2. Under **Sync and backup**, check **Additional private folder** if your team keeps another local-only folder beyond `private/` and `Orbit-Ob/private/`.
    You should see Orbit confirm that private folders remain excluded from Git commits on every computer.
-3. Run **Open identity and devices** from the command palette, open **Show members**, press **Copy invitation link**, and send it to the other member (who has cloned the same Git repository).
+3. Run **Open identity and devices** from the command palette, switch to **Members**, press **Copy invitation link**, and send it to the other member (who has cloned the same Git repository).
    You should see the invitation link copied without granting repository access by itself; that member opens it inside the same vault to display matching verification codes.
 
 <!-- PLATE: people-access -->
