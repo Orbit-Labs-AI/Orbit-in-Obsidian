@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
@@ -57,6 +58,29 @@ test("the real config module applies delivered app settings through the host por
   assert.equal(data.get(".custom/snippets/team.css"), "body {}");
   controller.abort();
   await assert.rejects(files.read(".custom/app.json"), { name: "AbortError" });
+});
+
+test("the team has one member root for Identity and Split View and one template for weekly folders", { tags: ["config.member-folders", "identity.member-folders"] }, async t => {
+  const { world, orbit, opened } = await open("ada", "team");
+  t.after(() => world.finish(orbit.close()));
+  const old = (plugin: string, key: string) => {
+    const match = lookupOldSetting("team", plugin, key);
+    assert.ok(match?.kind === "mapped" && match.entry.for === "team");
+    return match.entry.to;
+  };
+  const root = old("orbit-identity", "memberRoot"), weekly = old("orbit-identity", "weeklyFolder");
+  assert.equal(old("orbit-split-explorer", "memberRoot"), root);
+  const paths = { [root]: "People", [weekly]: "{member}/Reports" };
+  await world.finish(orbit.me.call(updateSettings, { set: paths, for: "team" }));
+  const live = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).filter(s => s.id in paths);
+  assert.deepEqual(Object.fromEntries(live.map(s => [s.id, orbit.me.setting(s)])), paths);
+  for (const s of live) {
+    assert.equal(s.when?.workspace, "team");
+    await world.finish(orbit.me.call(orbit.named("config.open"), { page: "team", setting: s.id }));
+    await assert.rejects(world.finish(orbit.me.call(updateSettings, { set: { [s.id]: "../outside" }, for: "team" })), { code: "invalid" });
+    await assert.rejects(world.finish(orbit.me.call(updateSettings, { set: { [s.id]: paths[s.id]! }, for: "person" })), { code: "invalid" });
+  }
+  assert.deepEqual(opened, [[["team"], root], [["team"], weekly]]);
 });
 
 test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
