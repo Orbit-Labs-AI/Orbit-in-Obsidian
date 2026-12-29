@@ -309,9 +309,10 @@ describe("saved board views in Chrome on the real kernel", () => {
     const pages = (["zh", "en"] as const).flatMap(lang => ["16", "20"].map(type => ({ lang, type, theme: (lang === "zh") === (type === "16") ? "orbit-light" : "orbit-dark" })))
     await Promise.all(pages.map(({ lang, type, theme }) => stand({ data: "ugly", team: true, lang, theme, size: [1440, 900], view: { layout: "list" } }, async screen => {
       await screen.run((theme: string, type: string) => board.wear(theme, type), theme, type)
-      const key = await screen.run(() => board.seedView({ name: "本周冲刺 · Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true }))
+      const viewName = lang === "zh" ? "本周冲刺" : "Sprint"
+      const key = await screen.run((name: string) => board.seedView({ name, view: { layout: "list", filters: { priority: ["high"] } }, shared: true }), viewName)
       await screen.run((start: string) => board.show({ start }), key)
-      await until(screen, "the saved view", () => document.querySelector(".orbit-page-title")?.textContent?.includes("Sprint"))
+      await until(screen, "the saved view", (name: string) => document.querySelector(".orbit-page-title")?.textContent?.includes(name), viewName)
       for (const [width, height, touch] of [[1440, 900, false], [1100, 800, false], [760, 900, false], [510, 800, false], [360, 740, true]] as const) {
         await screen.size(width, height, touch)
         for (const layout of ["list", "columns"] as const) {
