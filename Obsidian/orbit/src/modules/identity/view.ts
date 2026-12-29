@@ -25,6 +25,7 @@ import {
   Button,
   component,
   confirm,
+  menu,
   counted,
   Disclosure,
   FailedState,
@@ -316,7 +317,7 @@ const IdentityPage = component(
             trusting(row, W.itsMine, leads ? "main" : "quiet"),
             owner && owner !== info.person ? trusting(row, W.belongsOther, "quiet", owner) : null,
             h(Button, { label: W.notMine, onPress: answer(row.source, by => stay.call(unlinkRecords, { source: row.source }, by)) }),
-            removal(row),
+            h(UnfoldingAction, { icon: "ellipsis", label: W.more, toward: "start", onPress: menu([{ id: "remove", label: W.remove, icon: "trash-2", section: "danger", onPress: removing(row) }]) }),
           ];
         case "was-mine":
         case "not-mine":

@@ -58,9 +58,13 @@ export function createThreadEntries(
       onPress: async ({ event }) => { await env.attempt(() => run(env.pressed(event))); },
     }));
 
+  const unasked = (row: Comment): Child => {
+    const asker = env.around.asker.value;
+    return asker && h(Native, { key: "unasked:" + row.comment, mount: (element: HTMLElement, own: Life) =>
+      own.own(asker.box.under(row.comment, element)) });
+  };
   const beneath = (row: Comment): Child => [
-    env.around.asker.value && h(Native, { key: "unasked:" + row.comment, mount: (element: HTMLElement, own: Life) =>
-      own.effect(() => env.around.asker.value?.box.under(row.comment, element)) }),
+    unasked(row),
     ...others.value.flatMap(({ id, code }) =>
       code
         ? h(Native, {

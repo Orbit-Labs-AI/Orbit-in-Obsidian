@@ -4055,7 +4055,8 @@
           "for": "team",
           "from": [
             "property",
-            "access"
+            "access",
+            "document"
           ],
           "owns": [
             "property.change-authors",

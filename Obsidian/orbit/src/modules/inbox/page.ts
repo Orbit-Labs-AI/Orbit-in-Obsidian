@@ -191,14 +191,18 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       }
       const steps = (source?.steps?.(one, stay) ?? []).map((step): ToolbarAction => ({ id: step.id, icon: step.icon, label: pair(step.name), onPress: ({ event }) => guarded(() => leavingFlush.track(send(step.act({ words: "", along: [] }) as Act, event)), one.entry) }));
       const deadline = !isAway() && source?.deadline?.(one, stay) ? [{ id: "deadline", icon: "calendar", label: one.due ? words.changeDue : words.setDue, onPress: pickDue(one) }] : [];
-      return [
+      const matter: ToolbarAction[] = [
         ...source?.reply ? [{ id: "reply", icon: "reply", label: words.reply, onPress: () => { replying.value = one; } }] : [],
         ...issues.actions(one),
         ...steps,
+      ];
+      return [
+        ...matter.slice(0, 1),
+        ...isAway() ? [{ id: "back", icon: "archive-restore", label: words.back, onPress: () => set([one], { away: false }) }]
+          : [{ id: "later", icon: "alarm-clock", label: words.later, onPress: later(one) }, { id: "put", icon: "archive", label: words.put, onPress: () => set([one], { away: true }) }, read],
+        ...matter.slice(1),
         ...deadline,
         ...excerptAction,
-        ...isAway() ? [{ id: "back", icon: "archive-restore", label: words.back, onPress: () => set([one], { away: false }) }]
-          : [{ id: "later", icon: "alarm-clock", label: words.later, onPress: later(one) }, read, { id: "put", icon: "archive", label: words.put, onPress: () => set([one], { away: true }) }],
       ];
     };
 

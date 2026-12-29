@@ -1,7 +1,7 @@
 import type { Ask, Found, Happened, HappenedSource, noteChanges } from "../../contracts/activity.ts";
 import { personOfLogin } from "../../contracts/identity.ts";
 import { vaultHistory, type VaultCommit, type VaultHistory } from "../../contracts/services.ts";
-import { digest, type Context, type Eye } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Eye, type Name } from "../../kernel/index.ts";
 import { inOrder, type Spot } from "./merge.ts";
 import { elsewhere, inDays, ofNotes, span } from "./notes.ts";
 import { GIT, isNote, noteLine, type Things } from "./things.ts";
@@ -19,6 +19,26 @@ const REST = 30_000, ALARM = "activity.commits";
 const WAY = 7 * 86_400_000;
 /** The first place of a moment: every line of that moment stands behind it. */
 const above = (at: string): Spot => ({ at, line: "\uffff" });
+/** What the engine calls what went wrong; its class lives in the platform, which a module doesn't import. */
+const kindOf = (error: unknown): string | null => {
+  if (!(error instanceof Error) || error.name !== "GitError") return null;
+  const { kind } = error as Error & { readonly kind?: unknown };
+  return typeof kind === "string" ? kind : null;
+};
+/** Where Git isn't set up at all. */
+const NOT_SET_UP = new Set(["not-repository", "subfolder", "no-git", "too-old"]);
+/** What a person is told instead of what the engine says. */
+const unread: Readonly<Record<string, Name>> = {
+  "not-repository": { zh: "这个仓库文件夹不是 Git 仓库", en: "The folder of this vault isn't a Git repository" },
+  subfolder: { zh: "这个仓库位于更大的 Git 仓库内", en: "This vault is inside a larger Git repository" },
+  "no-git": { zh: "找不到可用的 Git 程序", en: "No usable Git program was found" },
+  "too-old": { zh: "Git 版本太旧", en: "Git is too old" },
+  damaged: { zh: "这个 Git 仓库有损坏或缺少的对象", en: "This Git repository has damaged or missing objects" },
+  ownership: { zh: "这个文件夹属于另一个系统账号，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" },
+  locked: { zh: "另一个程序正在使用这个仓库", en: "Another program is using this repository" },
+  "no-space": { zh: "磁盘空间不足", en: "The disk is full" },
+};
+const UNREAD: Name = { zh: "读取 Git 历史时出了问题", en: "Something went wrong while reading the history of Git" };
 const decoder = new TextDecoder();
 const body = (bytes: Uint8Array | null): string => bytes ? decoder.decode(bytes).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").trim() : "";
 
@@ -103,11 +123,25 @@ export class Commits implements HappenedSource {
   };
 
   async read(look: Eye, ask: Ask): Promise<Found> {
-    const { before, until, visit, most } = ask, none: Found = { lines: [], end: true, since: null }, context = this.#context, things = this.#things;
+    const { before, until } = ask, none: Found = { lines: [], end: true, since: null }, context = this.#context, things = this.#things;
     const team = context.workspace.kind === "team", { began } = span(look), only = ask.record && things.pathOf(ask.record, look);
     if (!ask.git || !context.has(vaultHistory) || ask.record && !only) return none;
     // Alone everything since then stands in the record of this device, so Git is asked by nobody but who reads further back.
     if (!team && began && (!before || before.at > began)) return { ...none, end: until !== null && until >= began, reached: above(began) };
+    try { return await this.#from(look, ask); }
+    catch (error) {
+      this.#end();
+      if (look.signal.aborted || error instanceof Refusal) throw error;
+      const kind = kindOf(error);
+      // Alone nobody has to keep Git: where it isn't set up there is nothing older to tell, as where the service isn't there at all.
+      if (!team && kind !== null && NOT_SET_UP.has(kind)) return none;
+      throw new Refusal("unread", (kind === null ? undefined : unread[kind]) ?? UNREAD);
+    }
+  }
+
+  async #from(look: Eye, ask: Ask): Promise<Found> {
+    const { before, until, visit, most } = ask, none: Found = { lines: [], end: true, since: null }, context = this.#context, things = this.#things;
+    const team = context.workspace.kind === "team", { began } = span(look), only = ask.record && things.pathOf(ask.record, look);
     const git = context.use(vaultHistory), head = await git.head(look.signal), days = team ? inDays(things, look, ask, elsewhere, only) : none;
     if (head === null) { this.#end(); return { ...days, since: began }; }
     if (this.#reading?.head !== head || this.#reading.failed) { this.#end(); this.#reading = new Reading(head, git, path => things.tellsOf(path), this.#whose); }

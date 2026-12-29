@@ -96,6 +96,7 @@
   /* Only a passage that carries more words than it shows folds; the whole text stays readable when there is no more. */
   .orbit-thread-passage-text[data-expandable]:not([data-expanded]) {
     display: -webkit-box;
+    white-space: normal;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
