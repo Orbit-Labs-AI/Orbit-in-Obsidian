@@ -450,8 +450,7 @@ test("waiting reviews appear in inbox.waiting, clear on send-back or approval, a
   const ac = new AbortController();
   const stay = a.orbit.stay(a.me, ac.signal);
   const openSteps = source.steps!(first.entries[0]!, stay);
-  assert.equal(openSteps.length, 1);
-  assert.equal(openSteps[0]!.id, "approve");
+  assert.equal(openSteps.length, 0, "the Inbox cannot approve a version never displayed on this device");
 
   await a.call(updateEntries, { entries: [{ entry: first.entries[0]!.entry, round: first.entries[0]!.round }], set: { away: true } });
   assert.equal((await a.call(listWaiting, {})).out.entries.length, 0);

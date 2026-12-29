@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { approveReview, checkReview, keepSeen, listReviews, openReview, reviews, reviewSeen, reviewTextKeyOf, reviewTexts, reviseReview, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
+import { inboxModule, listWaiting, waiting as waitingPoint, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
@@ -111,6 +112,16 @@ test("a versionless press requires a version shown here, not a check, a list, an
   const checked = async () => (await world.finish(orbit.me.call(checkReview, { file }))).out;
   const listed = async () => (await world.finish(orbit.me.call(listReviews, {}))).out.reviews[0]!;
   const approve = () => world.finish(orbit.me.call(approveReview, { file }, { press: orbit.press() }));
+  await world.finish(orbit.part(inboxModule.id).start());
+  let source: WaitingSource | undefined;
+  orbit.me.items(waitingPoint, all => { source = all.find(one => one.id === "review.waiting")?.code; });
+  await world.run();
+  const steps = async () => {
+    const inbox = (await world.finish(orbit.me.call(listWaiting, {}))).out;
+    const row = inbox.entries.find(one => one.kind === "review")!;
+    return source!.steps!(row, orbit.me).map(step => step.id);
+  };
+  assert.deepEqual(await steps(), []);
   assert.equal((await checked()).seen, false);
   assert.equal((await listed()).seen, false);
   await assert.rejects(approve(), { code: "unseen" });
@@ -124,6 +135,7 @@ test("a versionless press requires a version shown here, not a check, a list, an
   assert.equal(reviewContext.own.get(reviewSeen, file)?.$.last.act, receipt?.$.last.act);
   assert.equal((await checked()).seen, true);
   assert.equal((await listed()).seen, true);
+  assert.deepEqual(await steps(), ["approve"]);
   assert.equal((await world.finish(openRun("own-chat").call(checkReview, { file }))).out.seen, undefined);
   assert.equal((await world.finish(orbit.as({ person: "other" }, "window").call(checkReview, { file }))).out.seen, undefined);
   const edited = "# Revised\n";
@@ -131,6 +143,7 @@ test("a versionless press requires a version shown here, not a check, a list, an
   await world.run();
   assert.equal((await listed()).seen, false);
   await assert.rejects(approve(), { code: "changed" });
+  assert.deepEqual(await steps(), []);
   await world.finish(remember(reviewContext, file, versionOf(edited)));
   assert.equal((await approve()).out.version, versionOf(edited));
 });
