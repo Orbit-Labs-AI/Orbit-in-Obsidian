@@ -52,6 +52,7 @@ export class SearchKeep {
   readonly #status: IndexStatus;
   readonly #files = new Map<string, NamedFile>();
   readonly #wanted = new Set<string>();
+  readonly #aheadWanted = new Set<string>();
   #scope: NoteScope | undefined;
   #unwatch: Stop | undefined;
   #hidden = closedBy([]);
@@ -59,7 +60,7 @@ export class SearchKeep {
   #revision = 0;
   #awake = false;
   #listed = false;
-  #reading: { file: NamedFile; stop: AbortController } | undefined;
+  #reading: { file: NamedFile; stop: AbortController; background: boolean } | undefined;
   #ahead = false;
   #forgets: Meant | undefined;
   #views = 0;
@@ -76,6 +77,7 @@ export class SearchKeep {
       started: () => {
         this.#files.clear();
         this.#wanted.clear();
+        this.#aheadWanted.clear();
         this.#status.clear();
         this.#awake = false;
         this.#listed = false;
@@ -87,7 +89,10 @@ export class SearchKeep {
           if (this.#status.update(message)) this.#home.moved(message.notes);
         } else {
           if (!this.#requests && !this.#ahead) { this.#drop(); return; }
-          for (const path of message.paths) if (this.#files.has(path)) this.#wanted.add(path);
+          for (const path of message.paths) if (this.#files.has(path)) {
+            this.#wanted.add(path);
+            if (message.ahead) this.#aheadWanted.add(path);
+          }
           this.#scheduleRead();
         }
       },
@@ -174,6 +179,7 @@ export class SearchKeep {
     this.#onReset?.();
     this.#files.clear();
     this.#wanted.clear();
+    this.#aheadWanted.clear();
     this.#status.clear();
   }
 
@@ -233,6 +239,7 @@ export class SearchKeep {
       if (files.length + gone.length + (old && file && force ? 2 : 1) > atOnce) flush();
       if (old) {
         this.#wanted.delete(path);
+        this.#aheadWanted.delete(path);
         this.#status.unread.delete(path);
         this.#files.delete(path);
         if (!file || force) gone.push(path);
@@ -321,8 +328,9 @@ export class SearchKeep {
       if (!path || !this.#awake) return;
       const file = this.#files.get(path);
       this.#wanted.delete(path);
+      const background = this.#aheadWanted.delete(path);
       if (file) {
-        const reading = this.#reading = { file, stop: new AbortController() };
+        const reading = this.#reading = { file, stop: new AbortController(), background };
         this.#line!.hostReading(true);
         try { await this.#readSharedFile(file, reading.stop.signal); }
         finally {
@@ -381,7 +389,8 @@ export class SearchKeep {
     this.#requests++;
     const cancel = () => {
       if (this.#requests > 1) return;
-      if (this.#ahead && (!this.#reading || isNote(this.#reading.file.path)) && [...this.#wanted].every(isNote)) return;
+      const background = (path: string) => isNote(path) || this.#aheadWanted.has(path);
+      if (this.#ahead && (!this.#reading || isNote(this.#reading.file.path) || this.#reading.background) && [...this.#wanted].every(background)) return;
       if (this.#wanted.size || this.#reading) this.#drop();
     };
     const unwatch = onStop(signal, cancel);

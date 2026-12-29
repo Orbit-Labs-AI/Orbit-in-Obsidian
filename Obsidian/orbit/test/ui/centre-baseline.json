@@ -4,16 +4,8 @@
     "size": "1100x800",
     "owner": "work",
     "metric": "actions",
-    "count": 11,
+    "count": 9,
     "limit": 8
-  },
-  {
-    "page": "board/columns",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
   },
   {
     "page": "board/columns",
@@ -22,102 +14,6 @@
     "metric": "columns",
     "count": 3,
     "limit": 1
-  },
-  {
-    "page": "board/columns",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 5,
-    "limit": 2
-  },
-  {
-    "page": "board/columns",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "actions",
-    "count": 10,
-    "limit": 5
-  },
-  {
-    "page": "board/list",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "actions",
-    "count": 9,
-    "limit": 8
-  },
-  {
-    "page": "board/list",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 4,
-    "limit": 2
-  },
-  {
-    "page": "board/list",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "actions",
-    "count": 10,
-    "limit": 5
-  },
-  {
-    "page": "board/table",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "actions",
-    "count": 9,
-    "limit": 8
-  },
-  {
-    "page": "board/table",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "board/table",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 4,
-    "limit": 2
-  },
-  {
-    "page": "board/table",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "actions",
-    "count": 10,
-    "limit": 5
-  },
-  {
-    "page": "board/today",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "board/today",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 5,
-    "limit": 2
-  },
-  {
-    "page": "board/today",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "actions",
-    "count": 6,
-    "limit": 5
   },
   {
     "page": "dialog/comment",
@@ -139,16 +35,8 @@
     "page": "dialog/comment",
     "size": "390x844",
     "owner": "talk",
-    "metric": "bars",
-    "count": 4,
-    "limit": 2
-  },
-  {
-    "page": "dialog/comment",
-    "size": "390x844",
-    "owner": "talk",
     "metric": "actions",
-    "count": 9,
+    "count": 8,
     "limit": 6
   },
   {
@@ -169,14 +57,6 @@
   },
   {
     "page": "dialog/export-word",
-    "size": "1100x800",
-    "owner": "content",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
-  },
-  {
-    "page": "dialog/export-word",
     "size": "390x844",
     "owner": "content",
     "metric": "lineKinds",
@@ -208,22 +88,6 @@
     "limit": 4
   },
   {
-    "page": "dialog/task-plain",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "identity",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
     "page": "identity",
     "size": "1100x800",
     "owner": "talk",
@@ -235,16 +99,8 @@
     "page": "identity",
     "size": "390x844",
     "owner": "talk",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "identity",
-    "size": "390x844",
-    "owner": "talk",
     "metric": "lineKinds",
-    "count": 8,
+    "count": 6,
     "limit": 4
   },
   {
@@ -252,7 +108,7 @@
     "size": "1100x800",
     "owner": "work",
     "metric": "bars",
-    "count": 4,
+    "count": 3,
     "limit": 2
   },
   {
@@ -260,7 +116,7 @@
     "size": "1100x800",
     "owner": "work",
     "metric": "actions",
-    "count": 10,
+    "count": 9,
     "limit": 8
   },
   {
@@ -276,7 +132,7 @@
     "size": "390x844",
     "owner": "work",
     "metric": "bars",
-    "count": 6,
+    "count": 4,
     "limit": 2
   },
   {
@@ -284,7 +140,7 @@
     "size": "390x844",
     "owner": "work",
     "metric": "actions",
-    "count": 11,
+    "count": 6,
     "limit": 5
   },
   {
@@ -318,14 +174,6 @@
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
-  },
-  {
-    "page": "settings/notify",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "accent",
-    "count": 4,
-    "limit": 2
   },
   {
     "page": "settings/notify",
