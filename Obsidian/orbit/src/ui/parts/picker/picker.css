@@ -177,6 +177,7 @@
   .orbit-picker-list-body > .orbit-picker-list-note {
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+    white-space: normal;
   }
 
   .orbit-picker-list-note,
