@@ -1,4 +1,5 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import { filesHeld } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { layoutHost } from "./contracts/layout.ts";
@@ -97,6 +98,7 @@ export default class OrbitPlugin extends Plugin {
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
+        versions: () => this.#home?.host.versions,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
@@ -108,6 +110,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
+        protection: services.protection,
         storage: () => this.#home?.host.local,
         registerEditorExtension: extension => this.registerEditorExtension(extension),
       });
@@ -150,12 +153,18 @@ export default class OrbitPlugin extends Plugin {
         }
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, pages, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
+          running.orbit.me.on(filesHeld, items => {
+            for (const group of Map.groupBy(items, item => item.why).values()) {
+              const { path, says } = group[0]!, extra = group.length - 1;
+              shell.say([`${path}${extra ? " 等 " + group.length + " 个文件" : ""}：${says.zh}`, `${path}${extra ? " and " + extra + " more" : ""}: ${says.en}`]);
+            }
+          });
           running.orbit.me.items(startsWithOrbit, () => {});
           this.services = services;
           this.pages = pages;

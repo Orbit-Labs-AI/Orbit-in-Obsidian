@@ -72,6 +72,10 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, Reading view and a restart. Add `--recovery` to check that a formula never becomes a single digit, a second pane starts without the first pane’s selection, an unsent draft can be edited and attached to a new passage, and a private note offers no change of passage. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
 
+## Sync and backup
+
+[Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
+
 ## Where code goes
 
 `src/main.ts` wires the plugin together. Each folder can import its own files. [The import rules](scripts/policy.ts) list the CodeMirror and Lezer packages provided by Obsidian. They follow the same rules as `obsidian` and stay out of the bundle. Do not re-export packages. Each folder may also import the following:

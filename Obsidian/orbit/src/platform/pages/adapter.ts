@@ -1,8 +1,10 @@
 import { Transaction, type Extension, type StateField } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { App, EventRef, MarkdownView, TAbstractFile, TFile, WorkspaceLeaf } from "obsidian";
-import type { Clock } from "../../kernel/index.ts";
+import type { Protection } from "../host/protection.ts";
+import { Refusal, type Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
+import { carriedMoves } from "./carried-moves.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
@@ -18,6 +20,7 @@ export interface ObsidianPagesController {
   readonly service: Pages;
   readonly engine: PagesEngine;
   readonly note: PagesEngine["note"];
+  readonly carriedMoves: ReturnType<typeof carriedMoves>;
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
   flush(): void;
@@ -162,11 +165,13 @@ export function probePageInternals(proto: Prototype | null | undefined): PageInt
 
 export function createObsidianPages(options: {
   readonly app: App;
+  readonly mobile: boolean;
   readonly clock: Clock;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly signal: AbortSignal;
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
+  readonly protection: Pick<Protection, "excluded" | "check" | "keep">;
   readonly keptAside: (path: string, others: readonly string[]) => void;
   readonly outlived: (path: string) => void;
   readonly join?: JoinFn;
@@ -290,6 +295,8 @@ export function createObsidianPages(options: {
     clock,
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
+    protection: options.protection,
+    requiresLanding: !options.mobile,
     ...(options.join ? { join: options.join } : {}),
     ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
     ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
@@ -300,24 +307,33 @@ export function createObsidianPages(options: {
       return file ? app.vault.read(file) : app.vault.adapter.read(path);
     },
     readBytes: async path => await app.vault.adapter.exists(path) ? new Uint8Array(await app.vault.adapter.readBinary(path)) : null,
-    writeBytes: async (path, bytes) => {
+    writeBytes: async (path, bytes, install) => {
+      origins.markCarrier(path);
+      if (install) return install();
       const { adapter } = app.vault;
       const folder = path.slice(0, path.lastIndexOf("/"));
-      origins.markCarrier(path);
       if (!bytes) await adapter.remove(path);
       else {
         if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
         await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
       }
     },
-    process: async (path, origin, work) => {
+    process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
+      options.protection.check(path);
+      const before = new Uint8Array(await app.vault.readBinary(file));
+      const saved = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before);
+      if (ownBase === undefined || plain(ownBase) !== plain(saved)) await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
       let retire: (() => void) | undefined;
       try {
         await app.vault.process(file, found => {
+          options.protection.check(path);
+          if (file.path !== path || origin.is !== "orbit" && saved !== found)
+            throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
           const wanted = work(found);
           if (wanted === null) return found;
+          if (saved !== found) throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
           if (origin.is === "orbit") retire = origins.markOrbit(file.path, origin.by, origin.module);
           return wanted;
         });
@@ -486,6 +502,7 @@ export function createObsidianPages(options: {
   const saveThroughPages = (textOf: (owner: Saves) => string) => async (owner: Saves, native: Native, args: unknown[]) => {
     const [file, data, before] = args as [TFile | undefined, string, string];
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
+    if (options.protection.excluded(file.path)) return await native.apply(owner, args);
     owner.lastSavedData = before;
     const modify = async () => {
       if (isGone(file)) return;
@@ -533,6 +550,7 @@ export function createObsidianPages(options: {
     wrap<InternalMarkdownView>(proto, "loadFileInternal", async (view, native, args) => {
       const [file, clear] = args as [TFile | undefined, boolean];
       if (!isVaultFile(file) || !isMarkdownPath(file.path)) return await native.apply(view, args);
+      if (options.protection.excluded(file.path)) return await native.apply(view, args);
       if (!clear) return view.file === file ? await noticed(file.path) : await native.apply(view, args);
       leaving.add(view);
       try {
@@ -622,7 +640,8 @@ export function createObsidianPages(options: {
   return {
     service: engine.service,
     engine,
-    note: (path, isSeen, bytes) => engine.note(path, isSeen, bytes),
+    note: engine.note.bind(engine),
+    carriedMoves: carriedMoves({ engine, vault: app.vault, origins }),
     extension,
     internals,
     flush: () => engine.flushChanges(),
