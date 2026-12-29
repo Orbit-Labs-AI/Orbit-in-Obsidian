@@ -9,20 +9,24 @@ import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
 
 const alice = { host: "github.com", login: "alice", connection: 1 };
 const path = "/repos/" + repo, comments = path + "/issues/1/comments";
-function start() {
+function start(unlock?: Promise<void>) {
   const world = new World(), stop = new AbortController(), fake = new FakeGitHub();
   const scheduler = new Work(new Device(world, []).clock, (_, error) => { throw error; });
-  const work = scheduler.jobs("forge:", stop.signal, () => signal => ({ signal } as Speaker), () => async () => assert.fail());
+  const changes: string[] = [];
+  const work = scheduler.jobs("forge:", stop.signal, () => signal => ({
+    signal, call: async (op: { id: string }) => { changes.push(op.id); },
+  } as unknown as Speaker), () => async () => assert.fail());
   let revision = 1, sync = () => {};
   const session = new Session({
     work, signal: stop.signal, now: () => world.now, me: "ada", device: "here",
     get: () => ({ revision }), live: (_: unknown, __: unknown, changed: () => void) => { sync = changed; },
     use: (service: unknown) => service === net ? fake.controller.service : service === secrets ? {
-      get: async () => JSON.stringify([1, "alice", "synthetic-first-entry"]), set: async () => {},
+      get: async () => { await unlock; return JSON.stringify([1, "alice", "synthetic-first-entry"]); },
+      set: async (_: string, value: string | null) => { if (value === null) changes.push("forget"); },
     } : assert.fail(),
     emit: () => {},
   } as unknown as Context);
-  return { session, fake, world, stop, scheduler, rotate() { revision++; sync(); } };
+  return { session, fake, world, stop, scheduler, changes, rotate() { revision++; sync(); } };
 }
 
 test("a line is pinned to the confirmed host, login and connection before and after opening", async () => {
@@ -88,6 +92,41 @@ test("the stand-in supports pull state, feedback, people and git objects as GitH
   assert.match(await get("/issues/1"), /bob/);
   assert.match(await get("/issues/1/reactions"), /heart/);
   assert.match(await get("/git/ref/heads/story"), new RegExp(String(commit.sha)));
+});
+
+test("a connection replaced while unlocking never reaches the stand-in", async () => {
+  const held = Promise.withResolvers<void>();
+  const { session, rotate, fake } = start(held.promise);
+  const line = session.lineOf(alice);
+  rotate();
+  held.resolve();
+  await assert.rejects(line, { code: "account" });
+  assert.equal(fake.requests.length, 0);
+});
+
+test("a token rejected inside a line forgets both the key and the device copies", async () => {
+  const { session, fake, stop, changes, world } = start();
+  const line = await session.lineOf(alice);
+  await session.read(repo);
+  assert.equal(session.copies?.length, 1);
+  changes.length = 0;
+  fake.intercept = () => response(401);
+  assert.deepEqual(await line.get(path + "/issues", stop.signal), { is: "refused", why: "account" });
+  await world.run();
+  assert.equal(session.copies?.length, 0);
+  assert.deepEqual(changes.sort(), ["forge.keep-copies", "forget"]);
+});
+
+test("one limit protects both reads and acts and resets exactly when due", async () => {
+  const { session, fake, stop, world } = start(), line = await session.lineOf(alice);
+  fake.intercept = () => response(429, {}, { "retry-after": "20" });
+  assert.equal((await session.read(repo)).problem, "limited");
+  const until = world.now + 20_000;
+  delete fake.intercept;
+  assert.deepEqual(await line.send("POST", comments, { body: "later" }, stop.signal), { is: "refused", why: "limited", until });
+  assert.equal(fake.requests.length, 1);
+  world.now = until;
+  assert.equal((await line.send("POST", comments, { body: "later" }, stop.signal)).is, "done");
 });
 
 test("a queued action rechecks its account when a network place opens", async () => {

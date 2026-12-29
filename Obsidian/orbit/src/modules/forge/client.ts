@@ -87,7 +87,7 @@ export class GitHub {
   readonly #ctx: Timing;
   readonly #net: Net;
   readonly #wire: Wire;
-  readonly #rejected: () => void;
+  readonly #rejected: () => void | Promise<void>;
   readonly #copies = new Map<string, Copy>();
   readonly #running = new Map<string, { reading: Promise<Reading>; stop: AbortController; withdrawn: Set<number> }>();
   #life = new AbortController();
@@ -95,7 +95,7 @@ export class GitHub {
   #viewer: string;
   #closed = false;
 
-  constructor(ctx: Timing, net: Net, token: string, rejected: () => void, viewer = "") {
+  constructor(ctx: Timing, net: Net, token: string, rejected: () => void | Promise<void>, viewer = "") {
     this.#viewer = viewer;
     this.#ctx = ctx;
     this.#net = net;
@@ -172,7 +172,9 @@ export class GitHub {
       const [smaller, larger] = copy.byNumber.size < kept.byNumber.size ? [copy, kept] : [kept, copy];
       for (const [number, item] of smaller.byNumber) {
         const other = larger.byNumber.get(number);
-        if (!other || (item.state === other.state && item.updated === other.updated && item.title === other.title && item.kind === other.kind)) continue;
+        if (!other || (item.state === other.state && item.updated === other.updated && item.title === other.title &&
+          item.kind === other.kind && item.checks === other.checks && item.author === other.author &&
+          JSON.stringify(item.labels) === JSON.stringify(other.labels) && JSON.stringify(item.facts) === JSON.stringify(other.facts))) continue;
         if (kept.order > copy.order) return false;
         retire.push(name);
         break;
@@ -218,10 +220,10 @@ export class GitHub {
         if (!this.#current(repo, key, copy)) return empty("failed");
         this.#keep(key, copy);
         return copy.answer;
-      }).catch((error: unknown): Reading => {
+      }).catch(async (error: unknown): Promise<Reading> => {
         if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
         const why = error instanceof Failure ? error.problem : "failed";
-        if (why === "rejected") { this.end(); this.#rejected(); }
+        if (why === "rejected") await this.#reject();
         else if (["denied", "missing", "gone", "moved"].includes(why)) this.#withdraw(repo, number, why);
         else if (saved && this.#copies.get(key) === saved) return { ...saved.answer, source: "copy", problem: why, ...this.#wait() };
         return { ...empty(why), ...this.#wait() };
@@ -230,8 +232,13 @@ export class GitHub {
     return reading;
   }
 
+  #reject() {
+    this.end();
+    return this.#rejected();
+  }
+
   line(account: Account, current: () => boolean) {
-    return this.#wire.line(account, AbortSignal.any([this.#ctx.signal, this.#life.signal]), current, () => { this.end(); this.#rejected(); });
+    return this.#wire.line(account, AbortSignal.any([this.#ctx.signal, this.#life.signal]), current, () => this.#reject());
   }
 
   #wait() { return this.#wire.limits.wait(); }

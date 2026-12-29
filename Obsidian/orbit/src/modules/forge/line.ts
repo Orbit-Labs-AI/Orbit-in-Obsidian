@@ -76,7 +76,7 @@ export class Wire {
     return { status, tag: h.etag ?? "", link: h.link, data: status === 204 || status === 304 ? null : JSON.parse(text) as unknown };
   }
 
-  line(account: Account, life: AbortSignal, current: () => boolean, reject: () => void): Line {
+  line(account: Account, life: AbortSignal, current: () => boolean, reject: () => void | Promise<void>): Line {
     const ask = async (method: Method, path: string, signal: AbortSignal, data?: Json, background = false): Promise<Reply> => {
       if (!current() || life.aborted) return no("account");
       if (!/^\/(?!\/)/.test(path) || /[\\#\s]/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return no("refused");
@@ -104,7 +104,7 @@ export class Wire {
       } catch (error) {
         if (error instanceof Failure && error.definite) {
           const why = error.problem;
-          if (why === "rejected") reject();
+          if (why === "rejected") await reject();
           if (why === "signed-out" || why === "rejected") return no("account");
           if (why === "limited") return no("limited", this.limits.wait(background ? path.startsWith("/search/") ? "search" : path === "/graphql" ? "graphql" : "core" : undefined));
           return no(why === "offline" || why === "denied" || why === "missing" || why === "gone" ? why : "refused");

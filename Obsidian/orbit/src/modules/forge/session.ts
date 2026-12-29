@@ -64,11 +64,17 @@ export class Session implements Entry {
       return revision === this.#sync();
     });
   }
+  #remember(revision: number) {
+    return this.#ctx.work.run({ lane: "now", keys: [this.#name] }, async caller => {
+      await caller.call(keepCopies, { revision });
+    });
+  }
   #start(token: string, revision: number, viewer?: string): GitHub {
-    const client = new GitHub(this.#ctx, this.#ctx.use(net), token, () => {
+    const client = new GitHub(this.#ctx, this.#ctx.use(net), token, async () => {
       if (client !== this.#client || revision !== this.#sync()) return;
       this.#stop("rejected");
-      void this.#save(revision, null).catch(() => { if (this.#revision === revision) this.#problem = "storage"; });
+      const gone = await Promise.allSettled([this.#save(revision, null), this.#remember(revision)]);
+      if (this.#revision === revision && gone.some(result => result.status === "rejected")) this.#problem = "storage";
     }, viewer);
     this.#client = client;
     return client;
@@ -125,11 +131,7 @@ export class Session implements Entry {
     if (revision !== this.#sync() || !client || !this.#login) return empty(this.#problem);
     const answer = await client.read(repo, number, mode);
     const withdrawn = answer.source === "none" && answer.problem && ["denied", "missing", "gone", "moved"].includes(answer.problem);
-    if (revision === this.#sync() && (answer.source === "live" || withdrawn || this.#problem === "rejected")) {
-      await this.#ctx.work.run({ lane: "now", keys: [this.#name] }, async caller => {
-        await caller.call(keepCopies, { revision });
-      });
-    }
+    if (revision === this.#sync() && (answer.source === "live" || withdrawn)) await this.#remember(revision);
     if (revision !== this.#sync() || client !== this.#client) return empty(this.#problem);
     const point = { repository: repo, ...(number && { number }) };
     if (answer.source === "live") this.#ctx.emit(changed, { ...point, reset: false });

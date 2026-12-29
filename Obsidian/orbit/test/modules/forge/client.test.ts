@@ -324,6 +324,23 @@ test("a cached detail does not downgrade a newer list answer when it completes o
   assert.notEqual(copy.items[0]?.state, "open");
 });
 
+test("a delayed detail cannot replace a newer label set even when the update timestamp is identical", async () => {
+  const { fake, client } = start();
+  const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  fake.intercept = async (url, _, result) => {
+    if (url.pathname.endsWith("/comments")) { held.resolve(); await release.promise; }
+    return result;
+  };
+  const late = client.read(repo, 1);
+  await held.promise;
+  fake.items[0]!.labels[0]!.name = "confirmed";
+  await client.read(repo);
+  release.resolve();
+  const result = await late;
+  assert.notEqual(result.items[0]?.labels[0], "docs");
+  assert.notEqual((await client.read(repo, 1, "copy")).items[0]?.labels[0], "docs");
+});
+
 test("a page that moved during a read cannot hide a row or replace the last whole list", async () => {
   const { client, fake } = start();
   fake.items = Array.from({ length: 101 }, (_, i) => issue(i + 1));
