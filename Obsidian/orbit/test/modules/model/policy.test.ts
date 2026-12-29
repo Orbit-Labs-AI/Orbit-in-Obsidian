@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createModelCapabilityAdapter } from "../../../src/modules/model/index.ts";
+import { createModelCapabilityAdapter } from "../../../src/modules/model/adapter.ts";
 import { createTestHost } from "./fixtures.ts";
 
 test("distinguishes supported flow, unavailable sign-in and unverified provider on desktop", () => {
@@ -59,6 +59,8 @@ test("phone form blocks OAuth sign-in, Bedrock and ambient auth while keeping ve
   const openaiSub = openai.authMethods.find(m => m.method === "oauth-subscription");
   assert.equal(openaiSub?.availability, "unavailable");
   assert.equal(openaiSub?.reason?.code, "oauth-node-only-on-phone");
+  assert.match(openaiSub!.reason!.text.en, /computer/);
+  assert.match(openaiSub!.reason!.text.zh, /电脑/);
 
   const bedrock = adapter.inspectProvider("amazon-bedrock");
   assert.ok(bedrock);

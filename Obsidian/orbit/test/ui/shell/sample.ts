@@ -20,6 +20,7 @@ export const sample = contract({
   id: "sample", name: { zh: "样例", en: "Sample" },
   operations: { look, openList, openSide, refuse, break_, create, touch },
   gives: [listView, sideView, newDialog, sampleFence,
+    way("link", openList, { id: "sample.link", replaces: ["team/sample/link/obsidian://sample-old"] }),
     command(openList, { icon: "list", replaces: ["team/orbit-old/command/open-list"] }), command(openSide), command(refuse), command(break_), command(create),
     way("ribbon", openList, { icon: "list", input: { filter: "ribbon" } }),
     way("menu", touch, { at: "file", icon: "list" }),

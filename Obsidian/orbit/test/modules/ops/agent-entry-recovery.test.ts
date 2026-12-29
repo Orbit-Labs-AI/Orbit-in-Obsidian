@@ -298,7 +298,7 @@ test("a private title from a transaction or a name cannot be shared in a comment
   const row = orbit.me.get(tasks, privId!)!;
   orbit.store.table(tasks).rows.get(privId!)!.shown = { ...row, $: { ...row.$, private: true } };
   for (const mode of ["all", "nameOf"] as const) {
-    const run = entry.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
+    const run = entry.open({ answer: { at: "own-chat" }, from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
     const { out: { leaked } } = await world.finish(run.call(peekOp, { mode, target: privId! }));
     assert.match(leaked, /SECRET SALARY 999K/);
     await assert.rejects(world.finish(run.call(createComment, { on: { item: "file:shared" }, text: leaked })), { code: "private" });
@@ -323,7 +323,7 @@ test("an external operation cannot send a private task read through a nested cal
   const { out: { tasks: [privId] } } = await world.finish(orbit.me.call(createTask, { title: "PRIVATE MERGER DEAL" }));
   const row = orbit.me.get(tasks, privId!)!;
   orbit.store.table(tasks).rows.get(privId!)!.shown = { ...row, $: { ...row.$, private: true } };
-  const run = (await host.entry(orbit, world)).open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
+  const run = (await host.entry(orbit, world)).open({ answer: { at: "own-chat" }, from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
   await assert.rejects(world.finish(run.call(exfilOp, { taskId: privId! })), { code: "private" });
 });
 
@@ -344,7 +344,7 @@ test("a private rival named by an undo cannot be shared in a comment", { tags: [
   const row = orbit.me.get(tasks, privId!)!;
   orbit.store.table(tasks).rows.get(privId!)!.shown = { ...row, $: { ...row.$, private: true } };
 
-  const run2 = entry.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
+  const run2 = entry.open({ answer: { at: "own-chat" }, from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
   const undone = await world.finish(run2.call(undo, { act: overwrite.act! }));
   assert.match(undone.plan?.says.en ?? "", /SECRET RIVAL ONE/);
   await assert.rejects(world.finish(run2.call(createComment, { on: { item: "file:public" }, text: undone.plan!.says.en })), { code: "private" });
@@ -394,7 +394,7 @@ test("everyday task, comment and configuration operations keep agent restriction
   await assert.rejects(world.finish(run.call(agree, { question: q.key }, { press: orbit.press() })), { code: "person-only" });
   await world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() }));
   const reopened = await world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone, plan: q.plan.seal }));
-  await assert.rejects(world.finish(run.call(undo, { act: reopened.act! })), { code: "person-only" });
+  await assert.rejects(world.finish(run.call(undo, { act: reopened.act! })), { code: "not-allowed" });
   const agentTask = await world.finish(run.call(createTask, { title: "Agent work" }));
   assert.equal((await world.finish(orbit.me.call(undo, { act: agentTask.act! }))).out.undone, 1);
   await assert.rejects(world.finish(run.call(undo, { act: made.act! })), { code: "person-only" });

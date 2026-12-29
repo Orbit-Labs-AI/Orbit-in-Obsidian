@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { signal } from "@preact/signals";
 import {
   checkDiagrams,
   diagramFitWidth,
+  diagramFolderSections,
   diagramFullSizeButton,
   diagramHost,
   diagramModule,
   diagramOrbitTheme,
   redrawDiagrams,
   sanitizeLegacyDiagramSettings,
+  type DiagramFolderSections,
   type DiagramHost,
 } from "../../../src/contracts/diagram.ts";
-import { Orbit, Refusal, files, offer, type Files, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, Orbit, Refusal, files, offer, type Files, type Language, type Module } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import diagramImpl from "../../../src/modules/diagram/index.ts";
 import { createDiagramChecker } from "../../../src/shared/diagram/check.ts";
 import type { FolderNode, FolderVaultLike } from "../../../src/shared/diagram/folder-map.ts";
@@ -210,5 +214,60 @@ describe("diagram block extraction, syntax checker, and kernel module contract",
     assert.deepEqual(calls, ["redraw:true"]);
     await world.finish(orbit2.close());
     assert.equal(diagramModule.id, "diagram");
+  });
+
+  test("diagram module follows Orbit language signal and diagram.folder-sections provider without retired plugins", { tags: ["diagram.language", "diagram.folders"] }, async () => {
+    const world = new World(7);
+    const language = signal<Language>("zh");
+    const langCalls: (Language | undefined)[] = [];
+    const sectionEvents: string[] = [];
+    const watchers: (() => void)[] = [];
+    const sectionsProvider: DiagramFolderSections = {
+      paneFolders: () => ({ upper: ["Product"], middle: [], agent: ["Memory"] }),
+      sectionOf: p => (p.startsWith("Memory") ? "agent" : "human"),
+      watch(listener) {
+        watchers.push(listener);
+        return () => { const i = watchers.indexOf(listener); if (i >= 0) watchers.splice(i, 1); };
+      },
+    };
+    const splitStubContract = contract({
+      id: "split-stub",
+      name: { en: "Split stub", zh: "分栏桩" },
+      gives: [give(diagramFolderSections, { id: "split-stub.sections", feature: "diagram.folders", data: {} })],
+    });
+    const mockHost: DiagramHost = {
+      applySettings() {},
+      followLanguage(next) { langCalls.push(next); return true; },
+      setFolderSections(s) { sectionEvents.push(s ? "set" : "clear"); },
+      refreshFolderMaps() { sectionEvents.push("refresh"); },
+      redrawAll() {},
+      async check() { return { path: null, engine: "pele", blocks: 0, failed: 0, results: [] }; },
+      mountHeatmap() {},
+      mountFolderMap() {},
+    };
+    const fakeScreens = { host: { language } } as unknown as Screens;
+    const mods: Module[] = [
+      { of: diagramModule, load: async () => ({ default: diagramImpl }) },
+      { of: splitStubContract, load: async () => ({ default: implement(splitStubContract, () => ({ gives: { "split-stub.sections": sectionsProvider } })) }) },
+    ];
+    const dev = new Device(world, mods);
+    const orbit = await world.finish(Orbit.open(dev.host(), mods, {
+      ...dev.setup(),
+      services: [...dev.setup().services ?? [], offer(diagramHost, mockHost), offer(screens, fakeScreens)],
+    }));
+    await world.finish(orbit.part("diagram").start());
+    await world.finish(orbit.part("split-stub").start());
+    await world.finish(orbit.still());
+
+    assert.equal(langCalls[0], "zh");
+    language.value = "en";
+    assert.equal(langCalls.at(-1), "en");
+    assert.ok(sectionEvents.includes("set"));
+    assert.equal(watchers.length, 1);
+    watchers[0]!();
+    assert.ok(sectionEvents.includes("refresh"));
+
+    await world.finish(orbit.close());
+    assert.equal(watchers.length, 0);
   });
 });

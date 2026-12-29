@@ -20,6 +20,7 @@ import {
 } from "../../../src/contracts/anchor.ts";
 import { documentModule, ensureFile, registeredFiles, updateRegister } from "../../../src/contracts/document.ts";
 import {
+  agentEntry,
   collection,
   contract,
   give,
@@ -34,6 +35,7 @@ import {
   text,
   undo,
   writes,
+  type AgentEntry,
   type Clock,
   type Module,
   type Setup,
@@ -41,9 +43,11 @@ import {
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { createNoteManager } from "../../../src/modules/anchor/notes.ts";
 import { choiceHistoryOf, digest, digestOld, pick, projectNow, shownOf, spotAt, spotSpan, stepOf, versionOf, type EngineStep } from "../../../src/modules/anchor/rules.ts";
+import { minimalChange as docMinimalChange } from "../../../src/modules/docmodel/diff.ts";
 import { Edits } from "../../../src/shared/markdown/edits.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { follow, Moves, placeOf } from "../../../src/shared/markdown/place.ts";
+import { minimalChange } from "../../../src/shared/markdown/tree.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
@@ -1326,6 +1330,74 @@ test("gone passage reports last.text as the passage as it last stood rather than
   }
 });
 
+test("a shared agent cannot read a private page through a shared passage, even when the file moves during the read", { tags: ["anchor.agent-read"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const world = new World(104), node = await startNode(world, "me", { extraModules: [client] });
+  const { me } = node.orbit, stop = new AbortController();
+  t.after(async () => { stop.abort(); await node.close(); });
+  const file = (await world.finish(me.call(ensureFile, { path: NOTE_PATH }))).out.file;
+  const board = (await world.finish(me.call(ensureFile, { path: OTHER_PATH }))).out.file;
+  const evidence = await node.anchors.read(file, node.anchors.versionOf(INITIAL_TEXT));
+  const { out: { anchor } } = await world.finish(me.call(createAnchor, evidence));
+  const run = entry.open({ from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), answer: { at: board } });
+  const answer = async () => (await world.finish(run.call(getPassage, { anchors: [anchor] }))).out;
+  assert.equal((await answer()).passages[0]?.now.is, "here");
+  const { files } = node.services, path = "Private/Spec.md", secret = "Unpublished balance";
+  const original = files.service.bytes.bind(files.service);
+  const service = files.service as { bytes: typeof original };
+  let moving = true;
+  service.bytes = async source => {
+    if (!moving || source !== NOTE_PATH) return original(source);
+    moving = false;
+    files.rename(source, path, { is: "other" });
+    files.seed(path, INITIAL_TEXT.replace("every boat", secret));
+    files.flush();
+    return original(path);
+  };
+  const during = await answer();
+  assert.equal(moving, false);
+  assert.ok(!JSON.stringify(during).includes(secret));
+  assert.notEqual(during.passages[0]?.now.is, "here");
+  await world.run();
+  const owner = (await world.finish(me.call(getPassage, { anchors: [anchor] }))).out;
+  assert.ok(JSON.stringify(owner).includes(secret));
+  const later = await answer();
+  assert.ok(!JSON.stringify(later).includes(secret));
+  assert.notEqual(later.passages[0]?.now.is, "here");
+  assert.equal(entry.drew(run), false);
+});
+
+test("a key retired by a private move cannot reveal the current version through a stale anchor request", { tags: ["anchor.choose-again", "anchor.share-step"] }, async t => {
+  const world = new World(54), node = await startNode(world, "me");
+  t.after(() => node.close());
+  const { me } = node.orbit;
+  const key = async (path: string) => (await world.finish(me.call(ensureFile, { path }))).out.file;
+  const file = await key(NOTE_PATH), since = node.anchors.versionOf(INITIAL_TEXT);
+  const from = INITIAL_TEXT.indexOf("40 crowns");
+  const evidence = await node.anchors.read(file, since, { from, to: from + "40 crowns".length });
+  const { out: { anchor } } = await world.finish(me.call(createAnchor, evidence));
+  const move = async (old: string, path: string) => {
+    node.services.files.rename(old, path, { is: "other" });
+    node.services.files.flush();
+    await world.run();
+  };
+  await move(NOTE_PATH, "Private/Tariff.md");
+  const mine = await key("Private/Tariff.md");
+  await move("Private/Tariff.md", "Notes/Tariff.md");
+  const current = await key("Notes/Tariff.md");
+  assert.notEqual(file, current);
+  assert.equal(me.get(registeredFiles, mine)?.$.private, true);
+  for (const at of [file, mine]) {
+    await assert.rejects(world.finish(me.call(moveAnchor, { anchor, to: { at, since: "stale" } })), refused("private"));
+  }
+  await assert.rejects(world.finish(me.call(setStep, { anchor })), refused("private"));
+});
+
 test("anchor.create, anchor.move, and anchor.set-step refuse with private before any write unless the note is shared (talk-16)", async () => {
   const world = new World(53);
   let evidence: Awaited<ReturnType<Anchors["read"]>>["read"];
@@ -1986,5 +2058,150 @@ test("anchor.get-passage returns a mixed batch of dated and undated migrated pas
     }
   } finally {
     await h.close();
+  }
+});
+
+test("shared minimalChange preserves UTF-16 surrogate pairs and anchor live edits follow emoji changes (talk-45)", { tags: ["anchor.follow-typing"] }, async () => {
+  assert.equal(minimalChange, docMinimalChange);
+  assert.deepEqual(minimalChange("hello 😀 world", "hello 😁 world"), { from: 6, to: 8, insert: "😁" });
+  assert.deepEqual(minimalChange("a\ud83c\udc00b", "a\ud83d\udc00b"), { from: 1, to: 3, insert: "\ud83d\udc00" });
+  assert.deepEqual(minimalChange("a😀😁b", "a😁b"), { from: 1, to: 5, insert: "😁" });
+
+  const world = new World(71);
+  const emojiBefore = "# Mood\n\nhello 😀 world and 40 crowns today.\n";
+  const emojiAfter = "# Mood\n\nhello 😁 world and 40 crowns today.\n";
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: emojiBefore, [OTHER_PATH]: OTHER_TEXT } });
+  try {
+    const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const v0 = ann.anchors.versionOf(emojiBefore);
+    const from = emojiBefore.indexOf("40 crowns");
+    const read1 = await ann.anchors.read(file, v0, { from, to: from + "40 crowns".length });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+
+    ann.anchors.see(file, emojiBefore);
+    const sameLenShift = { mapPos: (at: number) => at, get invertedDesc() { return sameLenShift; } };
+    const { version: v1 } = ann.anchors.see(file, emojiAfter, [sameLenShift]);
+    ann.services.files.put(NOTE_PATH, emojiAfter);
+    await world.run();
+
+    const report = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0];
+    assert.equal(report.now.is, "here");
+    assert.equal(report.now.version, v1);
+    assert.equal(report.now.text, "40 crowns");
+    assert.ok(report.now.target);
+  } finally {
+    await ann.close();
+  }
+});
+
+test("anchor indexes passages per file without vault-wide scans on see() and enforces one common cache cap (talk-44)", { tags: ["anchor.follow-typing"] }, async () => {
+  const baseText = "# Note\n\nThe fee is 40 crowns for every boat.\n";
+  const baseTree = parse(baseText);
+  const baseVer = versionOf(baseTree);
+  const rows: any[] = [];
+  const byKey = new Map<AnchorKey, any>();
+  for (let i = 0; i < 500; i += 1) {
+    const file = `file:bulk${i}` as FileKey;
+    const from = baseText.indexOf("40 crowns");
+    const read = pick(baseTree, { at: file, since: baseVer, span: { from, to: from + 9 } })!;
+    for (let j = 0; j < 20; j += 1) {
+      const key = `anchor:b${i}_${j}` as AnchorKey;
+      const row = { key, file, read, old: null, chosen: null, step: null, $: { revision: "r1", open: [], private: false } };
+      rows.push(row);
+      byKey.set(key, row);
+    }
+  }
+
+  let allScans = 0;
+  let liveCb: ((all: readonly any[], diff: any) => void) | undefined;
+  const mgr = createNoteManager({
+    signal: new AbortController().signal,
+    items: (_p: any, cb: any) => { cb([]); return () => {}; },
+    hear: () => {},
+    now: () => 0,
+    get: (p: any, k: any) => (p === passages ? byKey.get(k) : undefined),
+    all: (p: any) => {
+      if (p === passages) allScans += 1;
+      return p === passages ? rows : [];
+    },
+    live: (p: any, _q: any, cb: any) => {
+      if (p === passages) { liveCb = cb; cb(rows, { all: true }); }
+      return () => {};
+    },
+  } as any);
+
+  try {
+    const edited = "file:bulk0" as FileKey;
+    mgr.see(edited, baseText);
+    const afterText = baseText.replace("40 crowns", "45 crowns");
+    const pos = baseText.indexOf("40");
+    mgr.see(edited, afterText, [Edits.of([{ from: pos, to: pos + 2, insert: "45" }])]);
+    assert.equal(allScans, 0);
+    assert.equal(mgr.passagesOf(edited).length, 20);
+    assert.equal(mgr.passagesOf("file:uncommented" as FileKey).length, 0);
+    assert.ok(mgr.followedStepOf("anchor:b0_0" as AnchorKey));
+
+    byKey.delete("anchor:b0_0" as AnchorKey);
+    liveCb?.(rows.slice(1), { came: [], changed: [], went: ["anchor:b0_0"] });
+    assert.equal(mgr.passagesOf(edited).length, 19);
+    assert.equal(mgr.followedStepOf("anchor:b0_0" as AnchorKey), null);
+
+    const chunk = "# Big\n\n" + "harbour ".repeat(14_000) + "\n";
+    const firstFile = "file:cap0" as FileKey;
+    const firstSnap = mgr.see(firstFile, chunk);
+    const firstObj = await mgr.snapshotAt(firstFile, firstSnap.version);
+    assert.ok(firstObj);
+    for (let i = 1; i <= 95; i += 1) {
+      mgr.see(`file:cap${i}` as FileKey, chunk + `line ${i}\n`);
+    }
+    assert.equal(await mgr.snapshotAt(firstFile, firstSnap.version), null);
+    const newestFile = "file:cap95" as FileKey;
+    const newestVer = mgr.versionOfRaw(chunk + "line 95\n");
+    assert.ok(await mgr.snapshotAt(newestFile, newestVer));
+  } finally {
+    mgr.dispose();
+  }
+});
+
+test("agent moves an anchor without asking, person Undo restores the previous passage, and private or cross-note moves are refused", { tags: ["anchor.choose-again"] }, async () => {
+  const { ann, file, other, close } = await startPair();
+  try {
+    const since = ann.anchors.versionOf(INITIAL_TEXT);
+    const otherSince = ann.anchors.versionOf(OTHER_TEXT);
+    const spanOfWords = (words: string) => {
+      const from = INITIAL_TEXT.indexOf(words);
+      return { from, to: from + words.length };
+    };
+    const read1 = await ann.anchors.read(file, since, spanOfWords("40 crowns"));
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
+    const agent = ann.as({ person: "gh-ann", agent: { id: "alphaino" } });
+
+    const moved = await agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } });
+    assert.equal(ann.get(anchor)!.chosen?.words, "northern gate");
+    assert.ok(moved.act);
+
+    await ann.call(undo, { act: moved.act! }, { press: ann.orbit.press() });
+    assert.equal(ann.get(anchor)!.chosen, null);
+
+    await assert.rejects(
+      agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("pump team") } }),
+      refused("unseen"),
+    );
+
+    await agent(
+      moveAnchor,
+      { anchor, to: { at: file, since, span: spanOfWords("pump team") } },
+      { expect: ann.get(anchor)!.$.revision },
+    );
+    assert.equal(ann.get(anchor)!.chosen?.words, "pump team");
+    await agent(moveAnchor, { anchor });
+    assert.equal(ann.get(anchor)!.chosen, null);
+
+    await assert.rejects(
+      agent(moveAnchor, { anchor, to: { at: other, since: otherSince, span: { from: 0, to: 6 } } }),
+      refused("other-note"),
+    );
+  } finally {
+    await close();
   }
 });
