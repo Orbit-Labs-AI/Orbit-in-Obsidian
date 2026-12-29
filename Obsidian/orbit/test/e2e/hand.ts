@@ -7,7 +7,7 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
-/** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. */
+/** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
 export async function installWith(folder: string, modules: string, name = "modules", beside = false) {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
@@ -166,6 +166,7 @@ export async function otherWindow(session: OrbitAppSession, open: () => Promise<
     if (!target) continue;
     const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
     for (const method of ["Runtime.enable", "Page.enable", "Page.bringToFront"]) await cdp.send(method);
+    /** As the first window has it: without this a window that others cover draws nothing, and what slides in stands still on its way. */
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     return new Hand((method, params) => cdp.send(method, params), shots);
   }

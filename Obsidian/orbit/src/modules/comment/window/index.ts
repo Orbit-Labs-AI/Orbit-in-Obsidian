@@ -60,7 +60,6 @@ export interface Around {
   readonly trash?: TrashReads;
   readonly myIds?: (by: By) => Iterable<string>;
   readonly identity?: CommentIdentity;
-  readonly agentName?: (wrote: Stamp) => string | null;
 }
 
 type ThreadRow = Rec<typeof threads>;
@@ -71,7 +70,7 @@ const both = ({ zh, en }: Name): Words => [zh, en];
 const writeKey = (about: Around["about"], on: Key, eye?: Look) => about(on, eye)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
+  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
   { stay, life, title, live, watch, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
@@ -193,7 +192,6 @@ function windowOf(
       device,
       identity: reads,
       nameOf: id => stay.nameOf(id),
-      agentName: agentName ? () => agentName(made) : undefined,
     });
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
