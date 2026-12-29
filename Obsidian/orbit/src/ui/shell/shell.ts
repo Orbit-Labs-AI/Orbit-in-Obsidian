@@ -75,21 +75,19 @@ export class Shell extends Component {
 
   /** For the setup of the kernel: what a module gets that opens something itself. */
   get service() {
-    return offer(screens, { for: ({ signal }) => {
-      const shell = this;
-      return {
-        host: this.host,
-        get here() { return shell.here; },
-        get note() { return shell.#note(); },
-        stay: until => {
-          if (!shell.#running) throw notReady();
-          return shell.#running.stay(shell.#running.me, AbortSignal.any([until, signal]));
-        },
-        pressed: this.#pressed,
-        open: (what, input) => this.open(what, input),
-        lines: (at, about) => this.#lines(at, about),
-      };
-    } });
+    const shell = this;
+    return offer(screens, {
+      host: this.host,
+      get here() { return shell.here; },
+      get note() { return shell.#note(); },
+      stay: until => {
+        if (!shell.#running) throw notReady();
+        return shell.#running.stay(shell.#running.me, until);
+      },
+      pressed: this.#pressed,
+      open: (what, input) => this.open(what, input),
+      lines: (at, about) => this.#lines(at, about),
+    });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.host.report(error, this.here); };

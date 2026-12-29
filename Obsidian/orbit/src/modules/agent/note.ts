@@ -2,7 +2,7 @@ import type { NotePlacement, Placement } from "../../contracts/answer.ts";
 import { getBlocks, keepIntent, patchNote, type NoteEdit, type NoteRefused } from "../../contracts/docmodel.ts";
 import type { Handle } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Speaker, type Words } from "../../kernel/index.ts";
-import type { Way } from "./ways.ts";
+import type { Undo, Way } from "./ways.ts";
 
 const MOST = 200_000;
 const MOVED: ReadonlySet<string> = new Set(["changed", "unsure", "gone", "stale"]);
@@ -38,6 +38,35 @@ export async function passageAt(caller: Speaker, { place, since, parts = [] }: P
 export const isAsAsked = ({ seen, words }: Handle, passage: Passage): boolean =>
   !passage.parts.length || words === null || passage.since === seen || wordsOf(passage).trim() === words.trim();
 
+const stays: Words = { zh: "回答写入之后有过修改，因此保留原样", en: "The answer was changed after it was written, so it stays as it is" };
+const inWords = (error: unknown, moved?: Words): unknown => {
+  if (!(error instanceof Refusal)) return error;
+  const says = moved && hasMoved(error) ? moved : (patchNote.refuses as Readonly<Record<string, Words>>)[error.code];
+  return says ? new Refusal(error.code, says) : error;
+};
+
+/** The same edits in the note as it is now, if each block that is no longer certain has exactly one candidate, and that one still reads as it was written. */
+function sameBlocks(edits: readonly NoteEdit[], { detail }: Refusal, written: string): { readonly since: string; readonly edits: NoteEdit[] } | null {
+  const { version, refused = [] } = (detail ?? {}) as unknown as Partial<NoteRefused>;
+  const now = new Map(refused.flatMap(({ edit, candidates = [] }) => {
+    const [only, more] = candidates.filter(({ text }) => written.includes(text));
+    return only && !more ? [[edit, only.at] as const] : [];
+  }));
+  return version && now.size && now.size === refused.length ? { since: version, edits: edits.map((one, i) => now.has(i) ? { ...one, at: now.get(i)! } : one) } : null;
+}
+function undoing(file: string, since: string, edits: readonly NoteEdit[], written: string, key: string): Undo {
+  return async (caller, how) => {
+    const back = (since: string, edits: readonly NoteEdit[]) => caller.call(patchNote, { file, since, edits: [...edits], ..."dry" in how ? { dryRun: true } : { key } });
+    try {
+      try { return await back(since, edits); } catch (error) {
+        const again = error instanceof Refusal && sameBlocks(edits, error, written);
+        if (!again) throw error;
+        return await back(again.since, again.edits);
+      }
+    } catch (error) { throw inWords(error, stays); }
+  };
+}
+
 function editsOf({ how, parts }: NotePlacement, text: string): NoteEdit[] {
   const last = parts.at(-1);
   if (how === "instead") return parts.map(({ at }, i) => i ? { do: "remove", at } : { do: "replace", at, text });
@@ -61,12 +90,9 @@ export function noteWay(to: NotePlacement, text: string, key: string): Way | nul
     },
     async put(run) {
       try {
-        const { version: since, back: edits } = (await run.call(patchNote, input)).out;
-        return { answer, undo: (caller, how) => caller.call(patchNote, { file, since, edits, ..."dry" in how ? { dryRun: true } : { key: `${key}/undo` } }) };
-      } catch (error) {
-        const says = error instanceof Refusal && (patchNote.refuses as Readonly<Record<string, Words>>)[error.code];
-        throw says ? new Refusal((error as Refusal).code, says) : error;
-      }
+        const { version, back } = (await run.call(patchNote, input)).out;
+        return { answer, undo: undoing(file, version, back, text, `${key}/undo`) };
+      } catch (error) { throw inWords(error); }
     },
   };
 }
