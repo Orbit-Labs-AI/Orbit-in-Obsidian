@@ -494,4 +494,120 @@ export const dialog: readonly Proof[] = [
     await other.key("Escape");
     await other.rest(50);
   } },
+  { name: "when the window changes size, an unmoved dialog stays in the middle and a moved one stays whole inside", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(view);
+    await openIt(screen);
+    const centerDelta = (box: readonly [number, number, number, number], width: number) => Math.abs(box[0] + box[2] / 2 - width / 2);
+    const inside = (box: readonly [number, number, number, number], width: number, height: number) =>
+      box[0] >= 8 && box[1] >= 8 && box[0] + box[2] <= width - 8 && box[1] + box[3] <= height - 8;
+    const at1100 = await screen.run(frame);
+    assert.ok(centerDelta(at1100, 1100) <= 2, `1100: ${JSON.stringify(at1100)}`);
+    await screen.size(1440, 900);
+    await screen.rest(60);
+    const at1440 = await screen.run(frame);
+    assert.ok(centerDelta(at1440, 1440) <= 2 && inside(at1440, 1440, 900), `1440: ${JSON.stringify(at1440)}`);
+    await screen.size(760, 500);
+    await screen.rest(60);
+    const at760 = await screen.run(frame);
+    assert.ok(centerDelta(at760, 760) <= 2 && inside(at760, 760, 500), `760: ${JSON.stringify(at760)}`);
+    await screen.size(360, 640, true);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(frame), [0, 0, 360, 640]);
+    await screen.size(1440, 900, false);
+    await screen.rest(60);
+    const back1440 = await screen.run(frame);
+    assert.ok(centerDelta(back1440, 1440) <= 2 && inside(back1440, 1440, 900), `back1440: ${JSON.stringify(back1440)}`);
+    const head = { x: back1440[0] + 120, y: back1440[1] + 20 };
+    await screen.drag(head, { x: head.x + 260, y: head.y + 220 });
+    await screen.rest(40);
+    const moved = await screen.run(frame);
+    assert.ok(moved[0] > back1440[0] + 200 && moved[1] > back1440[1] + 150, `moved: ${JSON.stringify(moved)}`);
+    await screen.size(760, 420);
+    await screen.rest(60);
+    const clamped = await screen.run(frame);
+    assert.ok(inside(clamped, 760, 420), `moved clamped at 760x420: ${JSON.stringify(clamped)}`);
+    assert.ok(clamped[0] + clamped[2] / 2 > 760 / 2 + 20, `moved stays off-center right when room allows: ${JSON.stringify(clamped)}`);
+    await screen.size(1440, 900);
+    await screen.rest(60);
+    const restored = await screen.run(frame);
+    assert.deepEqual(restored.slice(0, 2), moved.slice(0, 2), `moved keeps its place when window grows again`);
+    await screen.key("Escape");
+  } },
+  { name: "what Enter does first is what the eye sees: filled button without a field, named first focus visibly, and delayed keyboard open keeps its ring", async run({ screen }) {
+    const setup = () => {
+      const { createElement: e, Button, UnfoldingAction } = orbit;
+      const ran: string[] = [];
+      const openButtons = (ground: Parameters<typeof orbit.openDialog>[0], life: Parameters<typeof orbit.openDialog>[1]) => {
+        orbit.openDialog(ground, life, {
+          key: "ready:test", title: ["Orbit 可以用了", "Orbit is ready"], width: "small", start: {},
+          draw: form => e("div", { class: "orbit" },
+            e(UnfoldingAction, { icon: "check", label: ["打开看板", "Open the board"], words: "shown", onPress: () => { ran.push("board"); form.layer.close("done"); } }),
+            e(Button, { label: ["开始使用", "Start"], tone: "main", onPress: () => { ran.push("start"); form.layer.close("done"); } })),
+        });
+      };
+      const openNamed = (ground: Parameters<typeof orbit.openDialog>[0], life: Parameters<typeof orbit.openDialog>[1]) => {
+        orbit.openDialog(ground, life, {
+          key: "named:test", title: ["任务", "Task"], width: "small", start: {},
+          heading: () => e("div", { class: "orbit-text", tabIndex: 0, "data-first": "" }, "定稿第三章"),
+          draw: () => e(Button, { label: ["完成", "Done"], tone: "main", onPress: () => { ran.push("done"); } }),
+        });
+      };
+      Object.assign(window, { ran, openButtons, openNamed });
+      orbit.stand("ready-host", (ground, life) => [
+        e(Button, { label: ["触发", "Open"], onPress: () => { openButtons(ground, life); } }),
+        e(Button, { label: ["慢开", "Slow"], onPress: () => { setTimeout(() => openButtons(ground, life), 650); } }),
+        e(Button, { label: ["命名", "Named"], onPress: () => { openNamed(ground, life); } }),
+      ], "padding:20px");
+    };
+    const focusState = () => screen.run(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const hasRing = (el: Element | null) => {
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (el.classList.contains("orbit-text") && cs.boxShadow !== "none");
+      };
+      return {
+        text: active?.textContent ?? "",
+        ring: hasRing(active),
+        anyButtonRing: [...document.querySelectorAll(".orbit-dialog button")].some(hasRing),
+      };
+    });
+    const takeRan = () => screen.run(() => (window as unknown as { ran: string[] }).ran.splice(0));
+    await screen.run(setup);
+
+    await screen.run(() => { (window as unknown as { openButtons: (g: unknown, l: unknown) => void }).openButtons(orbit.grounds.get("ready-host")!, orbit.lives.get("ready-host")!); });
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: false, anyButtonRing: false }, "programmatic open focuses filled Start without a ring");
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([await takeRan(), await screen.run(there)], [["start"], false], "first Enter runs Start, never Open the board");
+
+    await screen.click(await screen.at("#ready-host button", 0));
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: false, anyButtonRing: false }, "pointer open focuses filled Start without a ring");
+    await screen.key("Shift");
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "first key lights Start immediately");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => { document.querySelectorAll<HTMLElement>("#ready-host button")[0]!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "keyboard open lights Start immediately");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => { document.querySelectorAll<HTMLElement>("#ready-host button")[1]!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(720);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "keyboard open delayed by 650 ms still lights Start");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.click(await screen.at("#ready-host button", 2));
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "定稿第三章", ring: true, anyButtonRing: false }, "maker-named non-field first focus stays visibly ringed even on pointer open");
+    await screen.key("Escape");
+  } },
 ];

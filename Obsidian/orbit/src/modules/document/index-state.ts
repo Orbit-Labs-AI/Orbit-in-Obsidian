@@ -13,8 +13,12 @@ export function compareStamps(a: Pick<Stamp, "act" | "n">, b: Pick<Stamp, "act" 
   return a.n - b.n || (a.act < b.act ? -1 : a.act === b.act ? 0 : 1);
 }
 
+export function moreRecent(a: FileRecord, b: FileRecord): boolean {
+  return a.$.private === b.$.private ? compareStamps(a.$.last, b.$.last) > 0 : a.$.private;
+}
+
 function compareRowsForCanonical(a: FileRecord, b: FileRecord): number {
-  return compareStamps(a.$.made, b.$.made) || (a.file < b.file ? -1 : a.file === b.file ? 0 : 1);
+  return Number(a.$.private) - Number(b.$.private) || compareStamps(a.$.made, b.$.made) || (a.file < b.file ? -1 : a.file === b.file ? 0 : 1);
 }
 
 function pathKey(path: string): string {
@@ -223,7 +227,7 @@ export class RegisterIndex {
         if (b === winner) return 1;
         const ra = this.#byKey.get(a);
         const rb = this.#byKey.get(b);
-        if (ra && rb) return compareStamps(ra.$.made, rb.$.made) || (a < b ? -1 : 1);
+        if (ra && rb) return compareRowsForCanonical(ra, rb);
         if (ra) return -1;
         if (rb) return 1;
         return a < b ? -1 : a === b ? 0 : 1;
@@ -293,7 +297,7 @@ export class RegisterIndex {
       const root = this.canonical(key);
       const row = this.#byKey.get(root);
       if (!row || !row.gone || pathKey(row.path) !== matchedPath) continue;
-      if (!best || compareStamps(row.$.last, best.$.last) > 0) best = row;
+      if (!best || moreRecent(row, best)) best = row;
     }
     return best?.file;
   }

@@ -192,11 +192,14 @@ test("giving a key composes inside another module act via with, including double
   const world = new World(12);
   const device = new VaultDevice(world, [talkMod]);
   device.vault.seed("Notes/Spec.md", "Spec text");
+  device.vault.seed("私有/Salary.md", "private");
   await device.open();
   await world.finish(device.orbit.part("talktest").start());
   await world.finish(device.orbit.still());
   ok(observedRegister);
 
+  await rejects(world.finish(device.orbit.me.call(addComment, { path: "私有/Salary.md", body: "Public by mistake" })), { code: "private" });
+  strictEqual(await device.countActs(), 0);
   const preview = await world.finish(device.orbit.me.call(addComment, { path: "Notes/Spec.md", body: "First" }, { dry: true }));
   ok(preview.plan);
   strictEqual(observedRegister.keyOf("Notes/Spec.md"), undefined);
@@ -244,6 +247,137 @@ test("a burst of saves keeps the snapshot in memory until quiet and flushes when
   device.vault.renameSilent("One.md", "Two.md");
   await device.open();
   strictEqual((await device.register()).keyOf("Two.md"), out.file);
+});
+
+test("a folder segment decides privacy for every key request; unknown paths get no key or receipt", async () => {
+  for (const kind of ["solo", "team"] as const) {
+    const world = new World(44);
+    const device = new class extends VaultDevice {
+      override setup() { return { ...super.setup(), workspace: { kind, name: "" } }; }
+      override host() { return { ...super.host(), privacy: { git: async () => "excluded" as const } }; }
+    }(world);
+    const hidden = ["Orbit/A.md", "Work/.cache/A.md", ".obsidian/Private/A.md"];
+    const personal = ["私有/Salary.md", "Work/私人/Offer.md", "Ideas/pRiVaTe/Diary.md"];
+    const ordinary = ["Archive/A.md", "Work/归档/B.md", "NotPrivate/C.md"];
+    for (const path of [...hidden, ...personal, ...ordinary]) device.vault.seed(path, "local");
+    await device.open();
+    const { me } = device.orbit;
+    for (const path of [...hidden, ...(kind === "team" ? ordinary : [])]) {
+      await rejects(world.finish(me.call(ensureFile, { path }, { key: path })), { code: "private" });
+      strictEqual((await world.finish(me.became(ensureFile, path))).is, "never");
+    }
+    strictEqual(await device.countActs(), 0);
+    for (const path of [...personal, ...(kind === "solo" ? ordinary : [])]) {
+      const result = await world.finish(me.call(ensureFile, { path }, { key: path }));
+      strictEqual(me.get(registeredFiles, result.out.file)?.$.private, personal.includes(path));
+    }
+    const shared = device.disk.names("log/").map(file => device.disk.peek(file)).join("");
+    for (const path of [...personal, ...hidden]) ok(!shared.includes(path));
+    await device.close();
+  }
+});
+
+test("a rename of unknown scope waits in the device snapshot even after another rename, edits and a restart", async () => {
+  let kind: "solo" | "team" = "solo";
+  const world = new World(47), d = new class extends VaultDevice {
+    override setup() { return { ...super.setup(), workspace: { kind, name: "" } }; }
+  }(world);
+  d.vault.seed("Note.md", "words");
+  d.vault.seed("Deleted.md", "lost");
+  await d.open();
+  const key = (await world.finish(d.orbit.me.call(ensureFile, { path: "Note.md" }))).out.file;
+  const deleted = (await world.finish(d.orbit.me.call(ensureFile, { path: "Deleted.md" }))).out.file;
+  await world.run();
+  await d.close();
+  kind = "team";
+  await d.open();
+  await world.run();
+  const shared = () => d.disk.names("log/").map(file => d.disk.peek(file)).join("");
+  const before = shared();
+  d.vault.rename("Note.md", "New.md");
+  await world.run();
+  d.vault.rename("New.md", "Later.md");
+  d.vault.edit("Later.md", "edited meanwhile");
+  d.vault.remove("Deleted.md");
+  await world.run();
+  match(d.orbit.me.get(fileSnapshot, "latest")!.entries, /Later\.md/);
+  await rejects(world.finish(d.orbit.me.call(updateRegister, { deleted: ["Note.md"] })), { code: "private" });
+  for (const id of [key, deleted]) strictEqual(d.orbit.me.get(registeredFiles, id)?.gone, false);
+  strictEqual(shared(), before);
+  await d.close();
+  kind = "solo";
+  await d.open();
+  await world.run();
+  strictEqual((await d.register()).keyOf("Later.md"), key);
+  await d.close();
+});
+
+test("one folder move creates all its private keys together and returning files regain their shared keys immediately", async () => {
+  const world = new World(48), d = new VaultDevice(world);
+  await d.open();
+  const keys = new Map<string, FileKey>();
+  for (const name of ["A.md", "B.md", "C.md"]) {
+    const path = "Work/" + name;
+    d.vault.seed(path, name);
+    keys.set(path, (await world.finish(d.orbit.me.call(ensureFile, { path }))).out.file);
+  }
+  await world.run();
+  const before = await d.countActs();
+  d.vault.moveFolder("Work", "私有");
+  await world.run();
+  strictEqual(await d.countActs() - before, 2);
+  const register = await d.register();
+  for (const path of keys.keys()) ok(register.keyOf(path.replace("Work", "私有")));
+  d.vault.moveFolder("私有", "Work");
+  await world.run();
+  for (const [path, key] of keys) strictEqual(register.keyOf(path), key);
+  strictEqual(d.orbit.problems.length, 0);
+  await d.close();
+});
+
+test("changing a registered path's privacy ends the old key without ever publishing the new private path", async () => {
+  const world = new World(45), device = new VaultDevice(world);
+  device.vault.seed("Notes/Plan.md", "words");
+  await device.open();
+  const reg = await device.register(), { me } = device.orbit;
+  const first = (await world.finish(me.call(ensureFile, { path: "Notes/Plan.md" }))).out.file;
+  await world.run();
+  ok(device.vault.rename("Notes/Plan.md", "私有/Salary.md"));
+  await world.run();
+  const mine = reg.keyOf("私有/Salary.md");
+  ok(mine && mine !== first);
+  strictEqual(me.get(registeredFiles, mine)?.$.private, true);
+  strictEqual(me.get(registeredFiles, first)?.gone, true);
+  ok(device.vault.rename("私有/Salary.md", "Private/New.md"));
+  await world.run();
+  strictEqual(reg.keyOf("Private/New.md"), mine);
+  ok(device.vault.rename("Private/New.md", "Work/Public.md"));
+  await world.run();
+  strictEqual(reg.keyOf("Work/Public.md"), undefined);
+  const shared = device.disk.names("log/").map(file => device.disk.peek(file)).join("");
+  for (const path of ["私有/Salary.md", "Private/New.md", "Work/Public.md", mine]) ok(!shared.includes(path));
+  strictEqual(device.orbit.problems.length, 0);
+  await device.close();
+});
+
+test("one folder move can contain both logs, but a direct register update cannot cross the boundary", async () => {
+  const world = new World(46), d = new VaultDevice(world);
+  d.vault.seed("From/A.md", "a");
+  d.vault.seed("From/Private/B.md", "b");
+  await d.open();
+  const { me } = d.orbit, reg = await d.register();
+  const first = (await world.finish(me.call(ensureFile, { path: "From/A.md" }))).out.file;
+  const second = (await world.finish(me.call(ensureFile, { path: "From/Private/B.md" }))).out.file;
+  await world.run();
+  await rejects(world.finish(me.call(updateRegister, { moved: [{ from: "From/A.md", to: "私有/Income.md" }] })), { code: "private" });
+  d.vault.moveFolder("From", "To");
+  await world.run();
+  strictEqual(reg.keyOf("To/A.md"), first);
+  strictEqual(reg.keyOf("To/Private/B.md"), second);
+  strictEqual(d.orbit.problems.length, 0);
+  const shared = d.disk.names("log/").map(file => d.disk.peek(file)).join("");
+  for (const token of ["Income.md", "B.md", second]) ok(!shared.includes(token));
+  await d.close();
 });
 
 test("rejects invalid paths and folder paths when giving a key", async () => {
