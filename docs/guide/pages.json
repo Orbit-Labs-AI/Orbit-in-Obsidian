@@ -2279,6 +2279,7 @@
           "owns": [
             "message.board",
             "message.report",
+            "message.from-orbit",
             "message.waiting",
             "message.find",
             "message.archive"
