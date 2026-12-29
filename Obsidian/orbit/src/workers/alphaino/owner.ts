@@ -91,7 +91,8 @@ export function createWorker(host: Host) {
       close();
     } else if (session) {
       const current = session;
-      const cancelling = message.kind === "cancel" && current.requestCancellation(message.callId);
+      const cancelling = message.kind === "cancel";
+      if (cancelling) current.requestCancellation(message.callId);
       enqueue(() => current.handle(message), cancelling);
     } else {
       host.send({ kind: "refused", reason: "stale" });

@@ -13,7 +13,7 @@ import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import {
   contract, digest, give, implement, offer, pages,
-  type Guard, type Key, type Module, type Operation, type Options, type Setup,
+  type Guard, type Host, type Key, type Module, type Operation, type Options, type Setup,
 } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -27,6 +27,7 @@ export async function openHarness(options: {
   readonly shared?: boolean | "without classifier";
   readonly classify?: PrivacyClassifier["classify"];
   readonly guard?: Guard;
+  readonly privacy?: Host["privacy"];
   readonly extra?: Module[];
 } = {}) {
   const world = new World(77);
@@ -95,7 +96,7 @@ export async function openHarness(options: {
     }
   }
 
-  const device = new EdgeDevice(world, allModules, person);
+  const device = new EdgeDevice(world, allModules, person, options.privacy ? { privacy: options.privacy } : {});
   const orbit = await device.open();
   for (const mod of allModules) await world.finish(orbit.part(mod.of.id).start());
 
