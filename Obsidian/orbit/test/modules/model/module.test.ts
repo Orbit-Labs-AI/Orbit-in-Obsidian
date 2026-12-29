@@ -114,16 +114,14 @@ test("a model or level that is not offered cannot be chosen, and the old choice 
   deepStrictEqual((await ask()).choice, opus);
 });
 
-test("the two limits count at the next look, and a shared value can only tighten the month", { tags: ["model.cost-limit"] }, async () => {
+test("the two limits count at the next look, and the one for the month belongs to this device alone", { tags: ["model.cost-limit"] }, async () => {
   const { press, ask, terms } = await agreed();
   const set = (values: Record<string, number>, layer: "device" | "person") => press(updateSettings, { for: layer, set: values });
   const month = async () => (await ask()).terms?.month.limit;
   strictEqual(await month(), 20);
-  await set({ "model.month-limit": 500 }, "person");
+  await rejects(set({ "model.month-limit": 500 }, "person"), code("invalid"));
   strictEqual(await month(), 20);
-  await set({ "model.month-limit": 0 }, "person");
-  strictEqual(await month(), 20);
-  await set({ "model.month-limit": 5 }, "person");
+  await set({ "model.month-limit": 5 }, "device");
   strictEqual(await month(), 5);
   await press(spend, { used: 6_000_000 });
   strictEqual(why(await ask()), "month-limit");

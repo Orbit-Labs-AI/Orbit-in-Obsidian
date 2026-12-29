@@ -34,8 +34,6 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const undos = state<ReadonlyMap<RequestKey, TakeBack | "undone">>(new Map()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map());
   const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
 
-  /** The kernel takes no call from inside a picture that it is drawing. */
-  const drawn = Promise.resolve();
   const el: HTMLElement = screen.el, keepFocus = (): void => {
     const { activeElement, body } = el.ownerDocument;
     if (activeElement && activeElement !== body) return;
@@ -49,14 +47,14 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
       looks.value = new Map(looks.peek()).set(request, out);
     } catch (error) { if (!(error instanceof Refusal)) throw error; }
   };
-  life.effect(() => {
-    const ended = new Set(found.value.flatMap(({ request, state: is }) => isActive(is) ? [] : [request]));
-    const asked = kept.value.filter(({ request }) => ended.has(request));
-    if (asked.length) void drawn.then(() => Promise.all(asked.map(({ request }) => look(request))));
-  });
+  const afterDrawing = (work: () => unknown): void => { void Promise.resolve().then(() => life.ended ? undefined : work()); };
+  life.effect(() => { for (const { request } of kept.value) afterDrawing(() => look(request)); });
   life.effect(() => {
     for (const { request, state: is } of found.value) if (is === "answered" && !undos.peek().has(request)) {
-      void drawn.then(() => answering.undoing(request, stay)).then(undo => { if (undo && !life.ended) undos.value = new Map(undos.peek()).set(request, undo); });
+      afterDrawing(async () => {
+        const undo = await answering.undoing(request, stay);
+        if (undo && !life.ended) undos.value = new Map(undos.peek()).set(request, undo);
+      });
     }
   });
   const act = (request: RequestKey, work: (press: Gesture | undefined) => PromiseLike<unknown>) => async ({ event }: From): Promise<void> => {

@@ -649,12 +649,16 @@ export class Orbit {
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named);
         return turn => this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn }));
-      }, async (at, key, run, later) => {
-        const req = await this.store.hash([this.person, null, ["alarm", key, at]]);
-        if (signal.aborted || this.store.keys.has(req)) return;
-        if (this.#active && this.#active.device !== this.store.device && this.host.clock.now() < at + 600_000) return later();
-        await run();
-        await this.store.commit({ by: caller.by, via: "automatic", op: "runtime.rang", req, sum: req, do: [] }, signal);
+      }, named => {
+        const { by, run: scope } = source(named);
+        const life = scope ? AbortSignal.any([signal, scope.signal, scope.reads.signal]) : signal;
+        return async (at, key, run, later) => {
+          const req = await this.store.hash([by.person, by.agent?.id ?? null, ["alarm", key, at]]);
+          if (life.aborted || this.store.keys.has(req)) return;
+          if (this.#active && this.#active.device !== this.store.device && this.host.clock.now() < at + 600_000) return later();
+          await run();
+          if (!life.aborted) await this.store.commit({ by, via: "automatic", op: "runtime.rang", req, sum: req, do: [] }, life);
+        };
       }),
       has: service => this.#has(part.id, service),
       now: () => this.host.clock.now(),

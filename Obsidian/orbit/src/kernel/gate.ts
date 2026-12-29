@@ -783,7 +783,7 @@ export class Gate {
     for (const [ref, saw] of Object.entries(expect ?? {})) {
       const cut = ref.indexOf("/"), table = this.#store.table({ id: ref.slice(0, cut) } as Collection), id = ref.slice(cut + 1);
       if (!this.sees(by, table.of, id)) throw privateRead();
-      const now = table.get(id) as Record<string, unknown> | undefined;
+      const now = tx.get(table.of, id) as Record<string, unknown> | undefined;
       const changed = Object.keys(saw).filter(field => table.heads(id, field).length > 1 || !same(now?.[field] ?? null, saw[field] ?? null))
         .map(field => ({ field, saw: saw[field], now: now?.[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));
       if (changed.length) throw new Refusal("stale", `${changed.map(one => one.field).join(", ")} of ${ref} changed meanwhile`, changed);

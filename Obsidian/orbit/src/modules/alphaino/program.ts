@@ -1,7 +1,7 @@
 import { BUILT_IN, cannot, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
 import { sendQuestion } from "../../contracts/alphaino.ts";
 import { answering, type Answering } from "../../contracts/answer.ts";
-import { packContext, type ContextPacket } from "../../contracts/context.ts";
+import { packer, type ContextPacket, type Packer } from "../../contracts/context.ts";
 import { modelDoor, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
@@ -31,15 +31,19 @@ export class Program implements Driver {
   readonly #context: Context;
   readonly #door: Only<ModelDoor>;
   readonly #answers: Only<Answering>;
+  readonly #packer: Only<Packer>;
   readonly #starts = new Map<RunKey, () => Promise<unknown>>();
   #last: Promise<void> = Promise.resolve();
 
-  private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>) {
+  private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
     this.#context = context;
     this.#door = door;
     this.#answers = answers;
+    this.#packer = packer;
   }
-  static async open(context: Context): Promise<Program> { return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering)])); }
+  static async open(context: Context): Promise<Program> {
+    return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
+  }
 
   async terms({ ask }: NewRequest, as: Speaker): Promise<Terms> {
     const { wish } = ask, door = await this.#door();
@@ -69,7 +73,7 @@ export class Program implements Driver {
     await start();
   }
 
-  async #read(as: Speaker, ask: Ask): Promise<ContextPacket> { return (await as.call(packContext, { ask, limit: MOST_READ })).out; }
+  async #read(as: Speaker, ask: Ask): Promise<ContextPacket> { return (await this.#packer()).pack(as, ask, MOST_READ); }
 
   async #ask({ request, run, terms: { seal, model, thinking }, ask: { digest: revision }, signal }: Handoff, text: string, say: (whole: string) => void): Promise<Ended> {
     await this.#last;

@@ -5,7 +5,8 @@ import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { refused } from "../agent/desk.ts";
-import { Lab, piece, type Sent } from "./lab.ts";
+import { piece, type Sent } from "./door.ts";
+import { Lab } from "./lab.ts";
 
 const nothing = (): void => undefined;
 const idle = (lab: Lab, ms = 1_000) => lab.until("the worker goes", () => lab.workers.activeCount === 0 && lab.locks.size === 0, ms);
@@ -103,7 +104,7 @@ test("an answer that is cut at its longest length is kept, not published, and th
 
 test("each refusal of the door ends the request with a reason that is true", { tags: ["model.why-not", "agent.progress"] }, async () => {
   const said: Record<string, unknown> = {}, wanted: Record<Parameters<Sent["no"]>[0] & string, Why> = {
-    "month-limit": "limit", "used-up": "limit", "answer-full": "cut", refused: "model", broken: "model", changed: "changed", consent: "unavailable", offline: "unavailable", "key-refused": "unavailable",
+    "month-limit": "limit", "used-up": "limit", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model", changed: "changed", consent: "unavailable", "key-refused": "unavailable",
   } as never;
   const lab = await new Lab().open();
   for (const [i, why] of Object.keys(wanted).entries()) {

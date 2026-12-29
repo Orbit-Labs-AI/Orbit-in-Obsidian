@@ -20,7 +20,7 @@ export type Command<Input = object> =
   | ({ kind: "submit" } & Call)
   | ({ kind: "decide"; allow: boolean } & Decision)
   | { kind: "cancel"; callId: string }
-  | { kind: "close" }
+  | { kind: "close"; forget?: true }
   | HostReply<Input>
   | WorkerStreamReply;
 
