@@ -154,7 +154,7 @@ export default implement(guardModule, context => {
 
   return {
     gives: { "guard.check": {
-      get generation() { return generation; }, privacy,
+      get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||
