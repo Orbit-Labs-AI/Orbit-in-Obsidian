@@ -10,7 +10,7 @@ Type words from the task title, tags, or project. Only tasks matching every word
 
 ## Use the table
 
-Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 34 letters wide, about 544 px at default text size), and **Columns** shows one column at a time with the others as tabs above it.
+Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 37 em, about 592 px at a text size of 16 px), and **Columns** shows one column at a time with the others as tabs above it.
 
 Open **Display** to choose what appears under **Fields**. Press **Add field** to show a hidden field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. Less common fields and **Compact rows** sit under **Advanced**; **Reset display** clears your overrides for the open view.
 
@@ -18,7 +18,7 @@ Drag the line after any column header (including the title) left or right to res
 
 ## Group, sort and order by hand
 
-Use **Display** to pick how tasks group and sort. Under **Group by**, choose **Status**, **Agent**, **Project**, **Notes**, **Priority**, **Tags**, **Parent task**, or **None** (in **Columns**, **None** is unavailable). Click a group heading or the fold chevron beside a parent task to collapse or expand it; Orbit remembers what you folded on this device across **List**, **Table**, and **Columns**.
+Use **Display** to pick how tasks group and sort. Under **Group by**, choose **Status**, **Project**, **Notes**, **Priority**, **Tags**, **Parent task**, or **None** (in **Columns**, **None** is unavailable). If you work alone and have agents, you can also group by **Agent**. In a team, you can group by **Assignee**, **Acceptor**, or **Asked by**. Click a group heading or the fold chevron beside a parent task to collapse or expand it; Orbit remembers what you folded on this device across **List**, **Table**, and **Columns**.
 
 Under **Order by**, pick a field and press the arrow beside it to switch direction, or choose **Manual order**. Clicking a column header in **Table** sorts by that column (ascending, descending, then back to **Manual order**).
 
@@ -42,7 +42,7 @@ When you change a saved view, the line below the heading offers **Keep** (or **K
 Use these keys on a computer (or a tablet with a physical keyboard) when focus is on the board outside a text box:
 
 - Press `/` to focus the search box, `f` to open **Filter**, and `n` to create a new task.
-- On a focused task row, press `s` to change **Status**, `d` for **Due date**, `a` for **Agent**, or `p` for **Project**.
+- On a focused task row, press `s` to change **Status**, `d` for **Due date**, or `p` for **Project**. Press `a` for **Agent** if you work alone and have agents, or for **Assignee** in a team.
 - Press `m` to open **Move to…**. Alt+ArrowUp and Alt+ArrowDown move a row among its siblings; the first press in an automatic order switches to **Manual order** and asks you to press again. Alt+ArrowLeft moves a row out one level, and Alt+ArrowRight nests it under the previous row (or moves a focused column header right in **Table**).
 - In **Table** and **Columns**, Shift+ArrowLeft and Shift+ArrowRight resize the focused column; Shift+Enter fits the column in **Table** or resets paired column widths in **Columns**.
 - Press Mod+Z (Cmd+Z on macOS, Ctrl+Z on Windows and Linux) to undo the last change. Press Escape to leave the trash view.

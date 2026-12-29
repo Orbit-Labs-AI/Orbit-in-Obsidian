@@ -11,7 +11,7 @@ An approval covers one version of a note. In a team, the review also records who
 
 Open a shared note and choose **Submit for review** from the command palette or the file menu. You or your agent can submit the note. A new review starts at **Needs review**. A private note cannot be submitted to the team.
 
-The team command **Ask for a review** opens a dialog with fields for reviewers, a due date and a short message. In this build the list can be empty even when your team has members. Submitting a note does not save the reviewers, date or approval rule. Check **Reviewers** in the review dialog before you count on someone getting a reminder.
+The team command **Ask for a review** opens a dialog with fields for reviewers, a due date and a short message. Orbit checks the note’s `reviewer`, `reviewers`, `审阅人` and `核对人` properties and lists matching reviewers first. The list can be empty even when your team has members. Submitting a note does not save the reviewers, date or approval rule. Check **Reviewers** in the review dialog before you count on someone getting a reminder.
 
 For reviews that already have reviewers, the rule determines when the note is approved:
 
