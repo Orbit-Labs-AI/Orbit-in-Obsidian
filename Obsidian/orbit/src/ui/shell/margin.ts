@@ -82,7 +82,20 @@ class ReadingLines implements MarginLines {
     this.#waits = read;
     if (!waits) this.#life.frame(() => { const now = this.#waits; this.#waits = null; this.#rows = null; now?.()(); });
   }
-  onMoved(run: () => void) { return this.#life.observe(this.text, { childList: true }, run); }
+  /** A section that grows is not seen at the text around it, whose height Obsidian holds. */
+  onMoved(run: () => void): End {
+    const own = this.#life.child(), sizes = own.sizes(run);
+    let watched: ReadonlySet<Element> = new Set();
+    const look = () => {
+      const now = new Set(this.text.children);
+      for (const one of watched) if (!now.has(one)) sizes.delete(one);
+      for (const one of now) sizes.add(one);
+      watched = now;
+    };
+    look();
+    own.observe(this.text, { childList: true }, () => { look(); run(); });
+    return () => own.end();
+  }
 }
 
 /** The strip beside the text of every open note, and what tells it that lines have moved. */
