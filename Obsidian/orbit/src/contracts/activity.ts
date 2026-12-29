@@ -19,15 +19,15 @@ const person = text(80), agent = orNull(text(80));
 const has = {
   line: text(300, { zh: "这一条的编号", en: "The key of this line" }),
   at: moment({ zh: "什么时候，按当时那台设备的时钟", en: "When, by the clock of the device where it was done" }),
-  by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空", en: "Who did it, an agent together with the person he works for; empty if it isn’t known" }),
+  by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空", en: "Who did it, an agent together with the person they work for; empty if unknown" }),
   from: one(origins),
   event: text(100, { zh: "哪一种事，如 task.finished、comment.created；点号前是模块", en: "What kind of thing it is, such as task.finished or comment.created; the part before the dot is the module" }),
   says: shape({ zh: text(300), en: text(300) }, { zh: "发生了什么", en: "What happened" }),
   item: orNull(text<Key>(400, { zh: "哪个条目", en: "The item" })), path: orNull(text(limits.path, { zh: "哪篇笔记或哪个文件", en: "The note or file" })),
   title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目、笔记或文件夹", en: "The project, note or folder that it is in" })),
-  times: whole(1, 1_000_000, { zh: "这一条代表几次：同一天里对同一条目的连续几次，或同一人一口气改动的五篇以上笔记，这时 path 是它们共同的文件夹", en: "How many this line stands for: several in a row on one item on the same day, or five and more notes that one person or agent changed in one go; `path` is then the folder they share" }),
+  times: whole(1, 1_000_000, { zh: "这一条代表几次：同一天里对同一条目的连续几次，或同一人连续修改的五篇以上笔记，这时 path 是它们共同的文件夹", en: "How many this line stands for: several in a row on one item on the same day, or five or more notes that one person or agent changed in one go; `path` is then the folder they share" }),
   first: orNull(moment({ zh: "其中的第一次", en: "The first of them" })),
-  concerns: flag({ zh: "别人或 Agent 动了与使用者有关的东西：由他新建，或写着他的名字", en: "Somebody else or an agent did it to something of the person: he made it, or it names him" }),
+  concerns: flag({ zh: "别人或 Agent 修改了与使用者有关的内容：由本人新建，或写着本人的名字", en: "Somebody else or an agent touched something of the person's: they created it, or it names them" }),
   fresh: flag({ zh: "上次查看之后才到这台设备", en: "It has come to this device since the last visit" }),
   private: flag({ zh: "只有本人能看到", en: "Only the person can see it" }),
 };
@@ -109,7 +109,7 @@ export const noteDays = collection({
 export const noteChanged = operation({
   id: "activity.note-changes", feature: "activity.personal-log", does: "write", silent: true, agent: "never",
   name: { zh: "记下笔记的修改", en: "Note which notes have changed" },
-  what: { zh: "在这台设备上按天记下哪些笔记改过、改动从哪里来；不记内容，保留 120 天。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and nothing for longer than 120 days." },
+  what: { zh: "在这台设备上按天记下哪些笔记修改过以及修改来源；不记录内容，保留 120 天。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and nothing for longer than 120 days." },
   input: shape({
     changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
     noted: moment({ zh: "到什么时候为止都已记下", en: "Everything up to this moment is noted" }),
@@ -122,7 +122,7 @@ export const markSeen = operation({
   what: { zh: "记住这台设备上看到了哪里；之后到达的才算新的。", en: "Remembers on this device what has been seen. Only what comes later counts as new." },
   input: shape({ arrived: text(limits.arrived, { zh: "activity.list 给出的位置", en: "The position that activity.list gave" }) }),
   writes: [writes(here, { create: true, fields: ["arrived", "visited"] })],
-  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at himself counts as seen" } },
+  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at themselves counts as seen" } },
 });
 
 // Reading it
@@ -194,7 +194,7 @@ export const activityModule = contract({
     command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
   ],
   skill: {
-    zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说发生过什么；等他处理的事用 inbox.list，某天有什么安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告诉他记录从什么时候起才完整、缺了哪一部分。",
-    en: "Use activity.list when the person asks what has changed, what happened while he was away, or what an agent has done today. It says only what has happened: what waits for him is in inbox.list, what a day holds in calendar.list. If the answer has `since` or anything in `missing`, tell him from when on the record is complete, or which part of it is missing.",
+    zh: "使用者问“最近有什么变化”“我不在时发生了什么”“这个 Agent 今天做了什么”时用 activity.list。它只说明发生过什么；待处理的事项用 inbox.list，某天的安排用 calendar.list。答案里 since 有值或 missing 不为空时，要告知记录从什么时候起完整以及缺少哪一部分。",
+    en: "Use activity.list when the person asks what has changed, what happened while they were away, or what an agent has done today. It says only what has happened: what waits for them is in inbox.list, what a day holds in calendar.list. If the answer has `since` or anything in `missing`, tell them from when the record is complete or which part of it is missing.",
   },
 });

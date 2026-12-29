@@ -12,7 +12,7 @@ export const limits = { remembered: 5_000, atOnce: 500, sources: 100, title: 120
 export const systemBanners = setting({
   id: "notify.system-banners", feature: "notify.system-banners", for: "device", agent: "asks", level: "main", at: "notify/banners", order: 10, normal: "plain", when: { device: "computer" },
   type: one({ off: { zh: "不弹出横幅", en: "No banners" }, plain: { zh: "横幅不显示内容", en: "Banners without the text" }, text: { zh: "横幅显示内容", en: "Banners with the text" } }),
-  name: { zh: "系统横幅", en: "System banners" }, what: { zh: "横幅由系统弹出，锁屏时别人也可能看到。", en: "The system shows banners, and others may see them on a locked screen." },
+  name: { zh: "系统通知横幅", en: "System banners" }, what: { zh: "控制这台设备收到新通知时是否弹出操作系统横幅，以及横幅中是否显示具体内容。横幅可能在锁屏界面被旁人看到，注重隐私时可选择“不显示内容”或“不弹出”。", en: "Controls whether this device displays OS notification banners and whether banner text is shown. Because banners may appear on a locked screen, choose “Banners without text” or “No banners” for greater privacy." },
   says: { off: { zh: "有新通知时，这台设备{不弹出横幅}。", en: "For a new notification, this device {shows no banner}." }, plain: { zh: "有新通知时，这台设备{弹出横幅，不显示内容}。", en: "For a new notification, this device {shows a banner without the text}." }, text: { zh: "有新通知时，这台设备{弹出横幅，并显示内容}。", en: "For a new notification, this device {shows a banner with the text}." } },
   words: [{ zh: "横幅 弹窗 系统通知 锁屏 预览 隐私 免打扰", en: "banner popup system notification lock screen preview privacy mute" }, { zh: "没有收到横幅 横幅不弹出 锁屏能看到内容", en: "banner not showing no system notification text visible on lock screen" }],
   replaces: [
@@ -25,49 +25,49 @@ const oldKind = (kind: string, ...editions: readonly ("team" | "personal")[]) =>
   editions.map(edition => ({ key: `${edition}/orbit-notify/setting/kinds.${kind}`, read: (old: Json) => typeof old === "boolean" ? old : undefined }));
 export const mentions = setting({
   id: "notify.mentions", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 20, when: { workspace: "team" },
-  name: { zh: "有人提到你", en: "Somebody mentions you" }, what: { zh: "别人在笔记、评论或任务里写了你的名字。", en: "Somebody wrote your name in a note, a comment or a task." },
+  name: { zh: "提及通知", en: "Mentions" }, what: { zh: "当其他成员在笔记、评论或任务中通过 @ 提及你时发送通知。仅在团队工作空间中生效。", en: "Notifies you when another member mentions you in a note, comment, or task. Applies to team workspaces only." },
   says: { on: { zh: "有人提到我时，{通知我}。", en: "When somebody mentions me, {tell me}." }, off: { zh: "有人提到我时，{不通知我}。", en: "When somebody mentions me, {don't tell me}." } },
   words: [{ zh: "通知 提及 被@ 点名", en: "notification mention named at me" }, { zh: "被 @ 了没有通知", en: "mentioned but not notified" }],
   replaces: oldKind("mention", "team"),
 });
 export const tasks = setting({
   id: "notify.tasks", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 30,
-  name: { zh: "你的任务有变化", en: "One of your tasks changes" }, what: { zh: "有任务交给你，或你的任务换了日期、状态和内容。", en: "A task is given to you, or one of yours gets another date, state or text." },
+  name: { zh: "任务变化通知", en: "Task updates" }, what: { zh: "当有新任务分配给你，或你负责的任务发生状态、截止日期或内容变化时发送通知。", en: "Notifies you when a task is assigned to you or when one of your tasks changes status, due date, or content." },
   says: { on: { zh: "我的任务有变化时，{通知我}。", en: "When one of my tasks changes, {tell me}." }, off: { zh: "我的任务有变化时，{不通知我}。", en: "When one of my tasks changes, {don't tell me}." } },
   words: [{ zh: "通知 任务 指派 分配 变更", en: "notification task assigned changed" }, { zh: "任务改了没有通知", en: "task changed without notice" }],
   replaces: oldKind("task", "team"),
 });
 export const comments = setting({
   id: "notify.comments", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 40,
-  name: { zh: "有新评论", en: "There is a new comment" }, what: { zh: "你的笔记、任务或参与的讨论里有新评论。", en: "A new comment on your notes and tasks or in a discussion you take part in." },
+  name: { zh: "新评论通知", en: "New comments" }, what: { zh: "当你的笔记、任务或参与的讨论中出现新评论与回复时发送通知。", en: "Notifies you when a new comment or reply is posted on your notes, tasks, or threads you participate in." },
   says: { on: { zh: "有新评论时，{通知我}。", en: "When there is a new comment, {tell me}." }, off: { zh: "有新评论时，{不通知我}。", en: "When there is a new comment, {don't tell me}." } },
   words: [{ zh: "通知 评论 回复 讨论", en: "notification comment reply discussion" }, { zh: "有人评论了我不知道", en: "missed a comment" }],
   replaces: oldKind("comment", "team"),
 });
 export const reviews = setting({
   id: "notify.reviews", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 50,
-  name: { zh: "有笔记等你审阅", en: "A note waits for your review" }, what: { zh: "有笔记请你审阅，或到了你定下的审阅日期。", en: "You are asked to review a note, or it has reached the date you set for another look." },
+  name: { zh: "待审阅通知", en: "Review requests" }, what: { zh: "当有人请求你审阅笔记，或某篇笔记到达设定的定期审阅日期时发送通知。", en: "Notifies you when someone requests your review on a note or when a note reaches its scheduled review date." },
   says: { on: { zh: "有笔记等我审阅时，{通知我}。", en: "When a note waits for my review, {tell me}." }, off: { zh: "有笔记等我审阅时，{不通知我}。", en: "When a note waits for my review, {don't tell me}." } },
   words: [{ zh: "通知 审阅 复查 审核", en: "notification review approve recheck" }, { zh: "错过了审阅", en: "missed a review" }],
   replaces: oldKind("review", "team", "personal"),
 });
 export const decisions = setting({
   id: "notify.decisions", feature: "notify.vote-end", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 60, when: { workspace: "team" },
-  name: { zh: "有决策或投票等你", en: "A decision or vote waits for you" }, what: { zh: "有投票等你投，或有决策等你答复。", en: "A vote needs your ballot, or a decision needs your answer." },
+  name: { zh: "决策与投票通知", en: "Decisions and votes" }, what: { zh: "当有团队投票等待你参与，或决策需要你作出答复时发送通知。仅在团队工作空间中生效。", en: "Notifies you when a team vote awaits your ballot or a decision requires your response. Applies to team workspaces only." },
   says: { on: { zh: "有决策或投票等我时，{通知我}。", en: "When a decision or a vote waits for me, {tell me}." }, off: { zh: "有决策或投票等我时，{不通知我}。", en: "When a decision or a vote waits for me, {don't tell me}." } },
   words: [{ zh: "通知 决策 投票 表决", en: "notification decision vote ballot" }, { zh: "错过了投票", en: "missed a vote" }],
   replaces: oldKind("decision", "team"),
 });
 export const edits = setting({
   id: "notify.edits", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 70, when: { workspace: "team" },
-  name: { zh: "别人修改了你的笔记", en: "Somebody edits one of your notes" }, what: { zh: "你写的或关注的笔记被别人修改。", en: "A note that you wrote or follow was edited by somebody else." },
+  name: { zh: "笔记修改通知", en: "Note edits by others" }, what: { zh: "当你撰写或关注的笔记被其他成员修改时发送通知。连续修改会按合并间隔汇总，仅在团队工作空间中生效。", en: "Notifies you when another member edits a note you authored or follow. Rapid consecutive edits are grouped according to the grouping interval." },
   says: { on: { zh: "别人修改了我的笔记时，{通知我}。", en: "When somebody edits one of my notes, {tell me}." }, off: { zh: "别人修改了我的笔记时，{不通知我}。", en: "When somebody edits one of my notes, {don't tell me}." } },
   words: [{ zh: "通知 笔记修改 编辑 变动 关注", en: "notification note edited changed followed" }, { zh: "笔记被改了没有通知", en: "note changed without notice" }],
   replaces: oldKind("edit", "team"),
 });
 export const agents = setting({
   id: "notify.agents", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 80,
-  name: { zh: "Agent 做完了或需要你", en: "An agent is done or needs you" }, what: { zh: "Agent 完成请求、提出问题或等你批准。", en: "An agent finishes a request, asks something back or waits for your approval." },
+  name: { zh: "Agent 状态通知", en: "Agent status alerts" }, what: { zh: "当 Agent 完成请求、提出问题或等待操作批准时发送通知。", en: "Notifies you when an agent completes a request, asks a follow-up question, or waits for your approval." },
   says: { on: { zh: "Agent 做完了或需要我时，{通知我}。", en: "When an agent has finished or needs me, {tell me}." }, off: { zh: "Agent 做完了或需要我时，{不通知我}。", en: "When an agent has finished or needs me, {don't tell me}." } },
   words: [{ zh: "通知 Agent AI 完成 批准 进度", en: "notification agent ai finished approval progress" }, { zh: "Agent 做完了没有通知", en: "agent finished without notice" }],
   replaces: oldKind("agent", "team", "personal"),
@@ -230,7 +230,7 @@ export const checkLine = settingsPart({ id: "notify.test", feature: "notify.bann
 
 export const groupMinutes = setting({
   id: "notify.group-minutes", feature: "notify.folding", type: whole(5, 240), normal: 30, for: "person", agent: "may", level: "advanced", at: "notify/tuning", order: 10, when: { workspace: "team" },
-  name: { zh: "同类通知合并间隔", en: "Group repeated alerts for" }, what: { zh: "同一成员在设定时间内对同一篇笔记的连续修改会合并为一条通知。", en: "Combine repeated updates by the same member on one note within this many minutes into one alert." },
+  name: { zh: "同类通知合并间隔", en: "Group repeated notifications" }, what: { zh: "将同一成员在设定时间窗口内（5 至 240 分钟）对同一篇笔记的连续修改合并为一条通知，避免高频编辑产生过多提醒。", en: "Combines repeated edits by the same member on one note within this time window (5 to 240 minutes) into a single notification." },
   says: { some: { zh: "同一篇笔记在 {<n> 分钟}内的多次修改，只通知我一次。", en: "Several edits of one note within {<n> minutes} make one notification." } },
   words: [{ zh: "合并 折叠 防打扰 连续通知 刷屏", en: "group fold coalesce minutes spam repeated alerts" }, { zh: "别人改一次弹十条通知", en: "getting too many notifications for rapid edits" }],
   replaces: [{ key: "team/orbit-notify/setting/foldMinutes", read: old => typeof old === "number" ? Math.min(240, Math.max(5, Math.round(old))) : undefined }],
@@ -238,9 +238,9 @@ export const groupMinutes = setting({
 
 export const quietHours = setting({
   id: "notify.quiet-hours", feature: "notify.quiet-hours", for: "person", agent: "may", level: "advanced", at: "notify/tuning", order: 20, normal: "none",
-  type: one({ none: { zh: "不设", en: "None" }, night: { zh: "晚上 10 点到早上 8 点", en: "From 10 pm to 8 am" }, free: { zh: "晚上 7 点到早上 9 点和周末", en: "From 7 pm to 9 am and at weekends" } }),
-  name: { zh: "免打扰时段", en: "Quiet hours" }, what: { zh: "这段时间里不弹出任何提示，结束后合成一条告诉你。收件箱照常收到。", en: "Nothing pops up in this time, and afterwards one banner says what has come. The Inbox gets everything as usual." },
-  says: { none: { zh: "有事随时告诉我，{不设免打扰时段}。", en: "Tell me at any time, {without quiet hours}." }, night: { zh: "{晚上 10 点到早上 8 点}不打扰我。", en: "Don’t disturb me {from 10 pm to 8 am}." }, free: { zh: "{晚上 7 点到早上 9 点和周末}不打扰我。", en: "Don’t disturb me {from 7 pm to 9 am and at weekends}." } },
+  type: one({ none: { zh: "不设", en: "None" }, night: { zh: "晚上 10 点到早上 8 点", en: "From 10 pm to 8 am" }, free: { zh: "晚上 7 点到早上 9 点和周末", en: "From 7 pm to 9 am and on weekends" } }),
+  name: { zh: "免打扰时段", en: "Quiet hours" }, what: { zh: "在设定时段内暂停弹出系统通知横幅，时段结束后汇总为一条提示发出。收件箱仍会照常记录所有条目。", en: "Pauses system notification banners during these hours and delivers a single summary banner afterward. All items still arrive in the Inbox as usual." },
+  says: { none: { zh: "有事随时告诉我，{不设免打扰时段}。", en: "Tell me at any time, {without quiet hours}." }, night: { zh: "{晚上 10 点到早上 8 点}不打扰我。", en: "Don’t disturb me {from 10 pm to 8 am}." }, free: { zh: "{晚上 7 点到早上 9 点和周末}不打扰我。", en: "Don’t disturb me {from 7 pm to 9 am and on weekends}." } },
   words: [{ zh: "免打扰 勿扰 静音 夜间 周末 下班", en: "do not disturb quiet mute night weekend after work" }, { zh: "晚上别弹通知", en: "no notifications at night" }],
 });
 
@@ -255,7 +255,7 @@ export const notifyModule = contract({
     "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
   ] }), checkLine],
   skill: {
-    zh: "使用者没有收到横幅时，用 notify.check 查明原因，再把解决办法告诉他。不要替他发送测试横幅。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
-    en: "If a banner is missing, use notify.check and explain what can help. Only the person can send a test. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",
+    zh: "使用者没有收到横幅时，用 notify.check 查明原因，再把解决办法告诉对方。不要代为发送测试横幅。通知不会启动 Agent；要让对方知道一件事，请使用评论、消息或任务，它会进入收件箱，再由 Orbit 通知对方。",
+    en: "If a banner is missing, use notify.check and explain what can help. Only the person can send a test. A notification never starts an agent. To let somebody know something, write a comment, a message, or a task; it goes to their Inbox and Orbit notifies them.",
   },
 });

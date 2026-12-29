@@ -21,7 +21,7 @@ import { copySvgElementAsPng, svgElementToPngBytes } from "./services/image-copy
 
 const BODY_CLASSES = ["orbit-diagrams", "orbit-diagrams-theme", "orbit-diagrams-fit", "orbit-diagrams-pele", "orbit-diagrams-full"] as const;
 const WORDS = {
-  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "智能体", mapError: "无法绘制文件夹示意图，笔记内容未改变。" },
+  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "Agent", mapError: "无法绘制文件夹示意图，笔记内容未改变。" },
   en: { fullView: "Full size", copyImage: "Copy image", copied: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", mapUpper: "Upper", mapMiddle: "Middle", mapAgent: "Lower (Agent)", mapError: "The folder map could not be drawn; the note is unchanged." },
 } as const;
 

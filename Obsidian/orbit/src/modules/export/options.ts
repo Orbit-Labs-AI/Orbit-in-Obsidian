@@ -47,9 +47,9 @@ export const more: readonly Group[] = [
     { key: "zoomMode", name: ["纸上的大小", "Size on paper"], choices: { manual: ["按比例缩放", "Set a scale"], match: ["与笔记逐行一致", "Same lines as the note"] } },
     { key: "scale", name: ["缩放比例", "Scale"], unit: ["%", "%"], from: 30, to: 200, when: now => now.zoomMode === "manual" },
   ] },
-  { id: "content", title: ["内容和配色", "Content and colours"], lines: [
-    { key: "theme", name: ["配色", "Colours"], choices: { light: ["浅色", "Light"], dark: ["深色", "Dark"], app: ["与应用一致", "As in the app"] } },
-    { key: "pageBackground", name: ["使用主题的背景色", "Background colour of the theme"] },
+  { id: "content", title: ["内容和配色", "Content and colors"], lines: [
+    { key: "theme", name: ["配色", "Colors"], choices: { light: ["浅色", "Light"], dark: ["深色", "Dark"], app: ["与应用一致", "As in the app"] } },
+    { key: "pageBackground", name: ["使用主题的背景色", "Background color of the theme"] },
     { key: "includeTitle", name: ["以文件名为标题", "File name as title"] },
     { key: "showProperties", name: ["显示笔记属性", "Properties of the note"] },
     { key: "expandCallouts", name: ["展开折叠的标注", "Open folded callouts"] },
