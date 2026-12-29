@@ -71,6 +71,35 @@ const shut = async (screen: Screen) => { for (let turn = 0; turn < 3 && await sc
 const tap = async (screen: Screen, point: { x: number; y: number }) => { await screen.touch("touchStart", point); await screen.touch("touchEnd"); await screen.rest(60); };
 
 export const toasts: readonly Proof[] = [
+  { name: "only a person dismissing a toast fires closed, once for the cross or Escape", async run({ screen }) {
+    await screen.size(360, 740);
+    await screen.run(stand);
+    await screen.run(() => {
+      const w = window as unknown as Did & { say(name: string, more: object): { close(): void } };
+      const say = (name: string) => w.say(name, { key: "one", closed: () => w.did.push(name) });
+      say("withdrawn").close();
+      say("replaced");
+      say("expired");
+    });
+    await wait(screen, 60);
+    assert.deepEqual(await texts(screen), []);
+    assert.deepEqual(await did(screen), []);
+    for (const name of ["action", "escape", "cross"]) {
+      await screen.run((name: string) => {
+        const w = window as unknown as Did & { say(name: string, more: object): void };
+        w.say(name, { closed: () => w.did.push("closed:" + name) });
+      }, name);
+      await screen.rest(60);
+      if (name === "action") await press(screen, 1);
+      else if (name === "escape") {
+        await screen.run(() => { document.querySelector<HTMLElement>(".orbit-toast .orbit-button")!.focus(); });
+        await screen.key("Escape");
+      } else await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await screen.rest(60);
+      assert.deepEqual(await texts(screen), []);
+      assert.deepEqual(await did(screen), [name === "action" ? name : "closed:" + name]);
+    }
+  } },
   { name: "a finger on the count or card never presses the button underneath its edge", async run({ screen }) {
     await screen.size(360, 740);
     await screen.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });

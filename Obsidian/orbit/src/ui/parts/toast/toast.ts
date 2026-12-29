@@ -69,9 +69,11 @@ export const Toast = component({
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };
   const go = (event: FocusEvent) => { if (!within(event.relatedTarget)) shelf.hold("focus", false); };
-  const close = (note: Note) => {
+  const close = (note: Note, dismissal?: Event) => {
+    if (note.shelf !== shelf) return;
     const had = within(ground.win.peek().document.activeElement);
     shelf.close(note);
+    if (dismissal) note.spec.closed?.(dismissal);
     if (!had) return;
     shelf.hold("focus", false);
     if (back?.isConnected) back.focus({ preventScroll: true });
@@ -94,7 +96,7 @@ export const Toast = component({
   claimKeys(ground, life, event => {
     const spot = event.key === "Escape" ? spotOf(ground.win.peek().document.activeElement) : null, note = spot && shelf.notes.peek().find(({ id }) => String(id) === spot.dataset.note);
     if (!note) return false;
-    close(note);
+    close(note, event);
     return true;
   });
   /** Pressed here: their button shows by itself that it is busy. */
@@ -112,7 +114,7 @@ export const Toast = component({
         times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
-        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
+        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: ({ event }) => close(note, event) })));
   };
   /** That clicks are heard here makes every message a target for a finger, no matter what lies beside it. */
   const heard = () => {};
