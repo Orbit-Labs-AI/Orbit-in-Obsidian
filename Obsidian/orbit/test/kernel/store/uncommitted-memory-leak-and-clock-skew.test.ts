@@ -19,17 +19,41 @@ test("an unavailable disk ends the call without publishing an uncommitted result
   assert.deepEqual([a.tasks().length, seen, ended], [0, [0], "failed"]);
 });
 
-test("a readable but unconfirmed log file never publishes the act, even after a rescan", { tags: ["store.atomic-staging"] }, async () => {
+test("a completed log survives a failed folder flush because another device may already have it", { tags: ["store.atomic-staging"] }, async () => {
   const a = await open(1);
   let attempts = 0;
   a.disk.hook = (kind, path) => {
     if (kind === "flush" && path === logRoot + a.id) { attempts++; throw new Error("directory unavailable"); }
   };
-  await assert.rejects(Promise.resolve(a.create("not written")), { code: "failed" });
+  await a.create("published");
   assert.equal(attempts, 2);
   await a.receive();
-  assert.equal(a.tasks().length, 0);
-  assert.equal(a.files().length, 0);
+  assert.equal(a.tasks().length, 1);
+  assert.equal(a.files().length, 1);
+});
+
+for (const cut of ["partial", "unreadable", "different"]) test("a failed log with " + cut + " bytes does not erase another copy or reuse an uncertain act", { tags: ["store.atomic-staging"] }, async () => {
+  const a = await open(3);
+  let name = "";
+  a.disk.hook = (kind, path) => {
+    if (kind === "rename" && path.endsWith(".jsonl")) name = path;
+    if (kind === "flush" && path === "log/" + a.id) {
+      if (cut === "partial") a.disk.data.set(name, a.disk.data.get(name)!.slice(0, 5));
+      if (cut === "different") a.disk.data.set(name, "another version");
+      throw new Error("directory unavailable");
+    }
+    if (kind === "read" && path === name && cut === "unreadable") throw new Error("offline");
+  };
+  await assert.rejects(Promise.resolve(a.create("interrupted")), { code: cut === "unreadable" ? "uncertain" : "failed" });
+  assert.notEqual(name, "");
+  assert.equal(a.disk.data.has(name), cut !== "partial");
+  if (cut === "different") assert.equal(a.disk.data.get(name), "another version");
+  if (cut === "unreadable") {
+    delete a.disk.hook;
+    await a.create("next");
+    await a.receive();
+    assert.deepEqual(a.tasks().map(task => task.title).sort(), ["interrupted", "next"]);
+  }
 });
 
 test("a pack and its checkpoint retry a failed directory flush before retiring the originals", { tags: ["store.atomic-staging", "store.event-packs"] }, async () => {
@@ -55,16 +79,16 @@ test("a pack and its checkpoint retry a failed directory flush before retiring t
   assert.equal(again.tasks().length, 16);
 });
 
-test("an unconfirmed pack cannot displace the originals on a later scan", { tags: ["store.event-packs"] }, async () => {
+test("a published pack remains available after a failed directory flush", { tags: ["store.event-packs"] }, async () => {
   const a = await open(4, { sent: () => true });
   for (let i = 0; i < 16; i++) await a.create("task " + i);
-  const originals = a.files().map(([name]) => name);
   a.disk.hook = (kind, path) => {
     if (kind === "flush" && path === logRoot + a.id) throw new Error("pack not flushed");
   };
-  await assert.rejects(a.pack(), /pack not flushed/);
+  await a.pack();
   await a.receive();
-  assert.deepEqual(a.files().map(([name]) => name), originals);
+  assert.ok(a.files().some(([name]) => name.includes("/joined.")));
+  assert.equal(a.tasks().length, 16);
 });
 
 test("a file at the maximum causal number cannot lock later writes out of the space", async () => {

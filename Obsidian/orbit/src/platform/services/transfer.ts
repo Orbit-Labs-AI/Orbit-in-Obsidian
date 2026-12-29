@@ -132,10 +132,11 @@ type Manager = {
   loadPlugin(id: string, ...args: unknown[]): Promise<unknown>;
 };
 
-export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport) {
-  const { plugins, appId, hotkeyManager, internalPlugins } = app as App & {
+export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport, prepare?: () => Promise<void>) {
+  const { plugins, appId, hotkeyManager, internalPlugins, commands } = app as App & {
     appId: string;
     plugins: Manager;
+    commands?: { commands?: Record<string, unknown> };
     hotkeyManager: { load(): Promise<void> };
     internalPlugins?: { plugins: { sync?: { enabled: boolean; instance?: { vaultId?: string } } } };
   };
@@ -154,6 +155,8 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   const key = config + "/previous-plugins";
   return {
     config, installed, live, read, support, desktop: !!fs.getBasePath,
+    ...(prepare ? { prepare } : {}),
+    commands: () => Object.keys(commands?.commands ?? {}).filter(id => id.startsWith("orbit:")),
     versions: (build: string): DeviceFiles => ({
       build,
       local(name) {
@@ -179,6 +182,11 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
         policy: await adapter.exists("Tools/obsidian/sync.json"),
       };
     },
+    oldSyncActive() {
+      if (!live().includes("orbit-sync")) return false;
+      const s = plugins.plugins["orbit-sync"]?.api?.status?.();
+      return !!s && s.state !== "off";
+    },
     busy() {
       let dirty = false;
       app.workspace.iterateAllLeaves(({ view }) => {
@@ -192,7 +200,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
       if (live().includes("orbit-sync")) {
         const s = plugins.plugins["orbit-sync"]?.api?.status?.();
         if (!s || s.running || s.paused || s.unpushed || s.ahead || s.heldTotal || s.conflicts || s.skipped?.length
-          || s.holds?.some(hold => !hold.dead) || !(s.state === "synced" || (s.state === "off" && live().includes("obsidian-git")))) return "Orbit Sync";
+          || s.holds?.some(hold => !hold.dead) || !["synced", "off"].includes(s.state)) return "Orbit Sync";
       }
       return "";
     },
@@ -204,14 +212,14 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     },
     saved: () => device(async store => (await store.read([key])).get(key) as Kept | undefined),
     async save(value: Kept) {
-      if (fs.getBasePath && value.list?.includes("orbit-sync")) {
-        const { importGitTimers } = await import("../desktop/git-carrier/obsidian.ts");
-        await importGitTimers(fs.getBasePath(), config, signal);
-      }
       await device(store => store.write(new Map([[key, value]])));
     },
     async replace(path: string, before: string, after: string, check: () => void) {
       if (!fs.getBasePath) throw new Error("Atomic replacement needs desktop Obsidian");
+      if (path === config + "/community-plugins.json" && JSON.parse(before).includes("orbit-sync")) {
+        const { importGitTimers } = await import("../desktop/git-carrier/obsidian.ts");
+        await importGitTimers(fs.getBasePath(), config, signal);
+      }
       const { replaceVaultFile } = await import("../desktop/replace-file.ts");
       await device(store => keepVersion(store, path, new TextEncoder().encode(before), "takeover", Date.now()));
       await replaceVaultFile(fs.getBasePath(), path, before, after, check);

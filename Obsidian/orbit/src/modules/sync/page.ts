@@ -1,3 +1,4 @@
+import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
 import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
@@ -141,7 +142,18 @@ export const page: Draw = (screen, stay) => {
       return h(Page, {
         title,
         ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        ...status.paused ? {
+        ...status.conflicts ? {
+          act: {
+            icon: "git-compare",
+            label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
+            onPress: attempt(() => stay.call(showConflicts, {})),
+          },
+          more: [
+            ...sync && !status.holds && !status.paused ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+            ...status.paused ? [{ id: "sync.resume", label: ["继续同步", "Resume sync"] as Words, icon: "play", onPress: attempt(() => stay.call(syncResume, {})) }] : [],
+            ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
+          ],
+        } : status.paused ? {
           act: { label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
           more: [{ id: "sync.settings", ...configure }],
         } : sync && !status.holds ? {

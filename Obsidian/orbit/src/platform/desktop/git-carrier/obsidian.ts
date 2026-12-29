@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { App, FileSystemAdapter } from "obsidian";
 import type { Clock } from "../../../kernel/index.ts";
+import { readyCanvas } from "../../pages/canvas.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { fileIssue } from "./folder.ts";
@@ -59,7 +60,7 @@ export function isBlockingView(view: unknown, path: string): boolean {
     || typeof candidate.setViewData === "function"
     || typeof candidate.requestSave === "function"
     || type === "canvas";
-  if (!editable) return false;
+  if (!editable || type === "canvas" && readyCanvas(view)) return false;
   return !/\.md$/i.test(path) || type !== "markdown";
 }
 
@@ -88,6 +89,14 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
         await plugins.enablePlugin!("obsidian-git");
       },
     }),
+    openPaths: () => {
+      const paths: string[] = [];
+      workspace.iterateAllLeaves(({ view }) => {
+        const path = (view as { file?: { path?: string } }).file?.path;
+        if (path) paths.push(path);
+      });
+      return paths;
+    },
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,
@@ -96,7 +105,7 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
   const carrier = new GitCarrier(options);
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });
-    win.addEventListener("compositionend", () => carrier.closed(), { signal, capture: true });
+    for (const event of ["compositionend", "pointerup"]) win.addEventListener(event, () => carrier.closed(), { signal, capture: true });
     for (const event of ["keydown", "pointerdown", "input"]) {
       win.addEventListener(event, () => carrier.attended(false, event === "input"), { signal, passive: true });
     }

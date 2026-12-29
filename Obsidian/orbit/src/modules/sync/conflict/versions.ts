@@ -91,7 +91,7 @@ export function versions(
     h(ActionRow, {
       label: ["其他选择", "Other choices"],
       end: beside ? h(Button, { label: ["并排打开两版", "Open side by side"], blocked, onPress: beside })
-        : h(UnfoldingAction, { label: ["打开笔记", "Open note"], icon: "file-text", words: "shown", blocked, onPress: () => open(entry.path) }),
+        : h(UnfoldingAction, { label: ["打开笔记", "Open note"], icon: "file-text", toward: "start", blocked, onPress: () => open(entry.path) }),
     }, settled && review ? action("current", "main") : may("both") && action("both")),
   ];
 }
