@@ -4,6 +4,7 @@ import { reasons, type Why } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { Refusal, switchModule } from "../../../src/kernel/index.ts";
+import { whyOf } from "../../../src/modules/alphaino/talk.ts";
 import { refused } from "../agent/desk.ts";
 import { doorPart, piece, StandInDoor, type Sent } from "./door.ts";
 import { Lab, packetPart } from "./lab.ts";
@@ -112,16 +113,44 @@ test("an answer that is cut at its longest length is kept, not published, and th
   deepStrictEqual(lab.said(), []);
   const kept = lab.kept(request);
   deepStrictEqual([kept?.text, kept?.whole], ["Twelve labels, of which", false]);
-  match(reasons.cut.en, /longest length/);
+  match(reasons.cut.en, /length limit/);
+});
+
+test("what stopped the answer and one next step are visible in both languages, without guessing an unknown cause", { tags: ["agent.progress"] }, () => {
+  for (const [code, en, zh] of [
+    ["key-refused", /key.*replace/i, /密钥.*更换/],
+    ["gone", /model.*choose/i, /模型.*换/],
+    ["level", /thinking.*choose/i, /思考.*选/],
+    ["longest", /limit.*adjust/i, /上限.*调整/],
+    ["too-large", /large.*shorten/i, /过大.*缩短/],
+    ["net-off", /switched off.*turn/i, /已关闭.*开启/],
+    ["offline", /offline.*reconnect/i, /离线.*联网/],
+    ["unreachable", /not sent.*check/i, /未发出.*检查/],
+    ["stream-cut", /interrupted.*ask/i, /中断.*再问/],
+    ["denied", /denied.*check/i, /拒绝访问.*检查/],
+    ["refused", /declined.*rephrase/i, /拒绝.*换个问法/],
+    ["service", /service.*later/i, /服务.*稍后/],
+    ["payment", /payment.*credit/i, /付费.*余额/],
+    ["rate-limit", /limiting requests.*later/i, /请求频率.*稍后/],
+    ["broken", /no answer.*again/i, /没有收到回答.*再问/],
+  ] as const) {
+    const words = reasons[whyOf(code)];
+    match(words.en, en, code);
+    match(words.zh, zh, code);
+  }
+  for (const code of ["unexpected", "constructor", "__proto__"]) strictEqual(whyOf(code), "unavailable");
 });
 
 test("each refusal of the door ends the request with a reason that is true", { tags: ["model.why-not", "agent.progress"] }, async () => {
-  const said: Record<string, unknown> = {}, wanted: Record<Parameters<Sent["no"]>[0] & string, Why> = {
-    "month-limit": "limit", "used-up": "provider", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model", changed: "changed", consent: "changed", "no-account": "changed", "no-key": "changed", "key-refused": "unavailable",
-  } as never;
+  const said: Record<string, unknown> = {}, wanted = {
+    "month-limit": "limit", "used-up": "provider", "rate-limit": "rate-limit", payment: "payment", "answer-full": "cut", refused: "refused", denied: "denied",
+    stopped: "interrupted", broken: "model", unreachable: "unreachable", offline: "offline", changed: "changed", consent: "changed",
+    "no-account": "changed", "no-key": "changed", "key-refused": "key-refused", "net-off": "net-off",
+    gone: "gone", "too-large": "too-large", level: "level", longest: "longest", service: "service", "stream-cut": "stream-cut",
+  } satisfies Partial<Record<Parameters<Sent["no"]>[0], Why>>;
   const lab = await new Lab().open();
-  for (const [i, why] of Object.keys(wanted).entries()) {
-    lab.door.play = sent => sent.no(why as never);
+  for (const [i, why] of (Object.keys(wanted) as (keyof typeof wanted)[]).entries()) {
+    lab.door.play = sent => sent.no(why);
     const request = await lab.ask(await lab.question("Why?", `no-${i}`));
     await lab.ends(request, 9_000);
     said[why] = lab.state(request)[1];
