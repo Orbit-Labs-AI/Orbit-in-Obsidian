@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { accessModule, enforceRules } from "../../../src/contracts/access.ts";
 import { deletionLimit, guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import {
-  approvedBuilds, guardGit, maintainerRoster, maintainers, protectedRules, teamGuardStatus, updateProtectedPaths,
-  type GitMaintainerSnapshot, type GuardGit, type Maintainers,
+  approvedBuilds, handOverMaintainers, maintainerRoster, maintainers, protectedRules, teamGuardStatus, updateProtectedPaths,
+  type GitMaintainerSnapshot, type Maintainers,
 } from "../../../src/contracts/guard-team.ts";
-import { stubIdentityModule } from "./signed-identity.ts";
-import { offer, settings, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { fakeGuardGit, stubIdentityModule } from "./team-fixtures.ts";
+import { settings, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { SigningWorld } from "../../kit/world/platform/keys.ts";
 import { Device } from "../../kit/world/world.ts";
+import { attachRole } from "../../../src/platform/host/role.ts";
 
 class TeamDevice extends Device {
   readonly snapshot: GitMaintainerSnapshot;
@@ -36,17 +37,6 @@ class TeamDevice extends Device {
   }
 }
 
-function fakeGuardGit(snapshot: GitMaintainerSnapshot): ReturnType<typeof offer> {
-  const service: GuardGit = {
-    replayMaintainers: async () => snapshot,
-    signerStatus: async () => ({ state: "off", pinned: null, required: false, candidates: [], untrustedKeys: [], signing: { key: "", unavailable: true, retryAt: null } }),
-    verifyTeamFile: async path => ({ path, headBlob: "a".repeat(40), sha256: "1".repeat(64), trusted: !path.startsWith("Config/"), unverifiable: false, reason: path.startsWith("Config/") ? "untrusted" : "ok", author: "gh-alice" }),
-    syncPreCommitHook: async () => ({ status: "skipped" }),
-    checkBinaryAttributes: async () => [],
-    sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
-  };
-  return offer(guardGit, service);
-}
 
 test("a synced act from a member cannot replace a verified Git roster", { tags: ["guard.maintainer-chain"] }, async () => {
   const world = await SigningWorld.withPeople(9101, ["gh-alice", "gh-bob"]);
@@ -226,4 +216,108 @@ test("a member cannot weaken protected paths, approve a build or change team set
     await aliceDev.close();
     await bobDev.close();
   }
+});
+
+
+async function signedTeam(t: TestContext, seed: number, people: readonly string[], maintainersInGit: readonly string[]) {
+  const world = await SigningWorld.withPeople(seed, [...people]), hub = new Hub(world);
+  const snapshot: GitMaintainerSnapshot = { verified: true, genesis: "a".repeat(40), maintainers: [...maintainersInGit], diverged: false, terms: [] };
+  const mods: readonly Module[] = [stubIdentityModule(world), { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }];
+  const stop = new AbortController();
+  const seats: { person: string; device: TeamDevice; orbit: Awaited<ReturnType<TeamDevice["open"]>>; roles: () => Maintainers }[] = [];
+  for (const person of people) {
+    const device = new TeamDevice(world, mods, person, snapshot);
+    const orbit = await device.open();
+    t.after(() => device.close());
+    await world.finish(orbit.part("identity").start());
+    await world.finish(orbit.part("guard").start());
+    attachRole(orbit, stop.signal);
+    await world.finish(orbit.still());
+    let roles!: Maintainers;
+    orbit.me.items(maintainers, items => { roles = items[0]!.code!; });
+    await world.run();
+    seats.push({ person, device, orbit, roles: () => roles });
+  }
+  t.after(() => stop.abort());
+  const send = async (from: (typeof seats)[number], to: (typeof seats)[number]) => {
+    await world.finish(hub.meet(from.device, "sync"));
+    await world.finish(hub.meet(to.device, "sync"));
+    await world.finish(to.orbit.still());
+  };
+  const handOver = (seat: (typeof seats)[number], input: { add?: string[]; remove?: string[]; successor?: string }) =>
+    world.finish(seat.orbit.me.call(handOverMaintainers, input, { press: seat.orbit.press() }));
+  return { world, seats, send, handOver };
+}
+
+test("a handover by the verified Git administrator takes over from the Git list, and its successor can hand over again", { tags: ["guard.maintainer-chain"] }, async t => {
+  const { seats: [alice, bob], send, handOver } = await signedTeam(t, 9103, ["gh-alice", "gh-bob"], ["gh-alice"]);
+  await handOver(alice!, { add: ["gh-bob"], successor: "gh-bob" });
+  assert.equal(alice!.roles().administrator(), "gh-bob");
+  assert.equal(alice!.roles().maintains("gh-bob"), true);
+  await send(alice!, bob!);
+  assert.equal(bob!.roles().administrator(), "gh-bob");
+  await handOver(bob!, { remove: ["gh-alice"] });
+  await send(bob!, alice!);
+  assert.deepEqual(alice!.roles().people(), ["gh-bob"]);
+  assert.equal(alice!.roles().maintains("gh-alice"), false);
+});
+
+test("a first appointment from a shared Git list cannot remove a peer or add anyone", { tags: ["guard.maintainer-chain"] }, async t => {
+  const { seats: [alice, bob], send, handOver } = await signedTeam(t, 9104, ["gh-alice", "gh-bob", "gh-mallory"], ["gh-alice", "gh-bob"]);
+  await t.test("one act that evicts Alice and adds Mallory is refused", async () => {
+    await bob!.device.world.finish(bob!.orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: handOverMaintainers.id,
+      do: [{ in: maintainerRoster.id, id: TEAM_ROSTER_KEY, made: true, seen: [], set: {
+        administrator: "gh-bob", "members/gh-bob": true, "members/gh-mallory": true, written: ["gh-bob", "gh-mallory"], genesis: "a".repeat(40), source: "store",
+      } }],
+    }, bob!.orbit.me.signal));
+    await send(bob!, alice!);
+    assert.equal(alice!.roles().maintains("gh-mallory"), false);
+    assert.equal(alice!.roles().maintains("gh-alice"), true);
+    assert.equal(alice!.roles().administrator(), null);
+  });
+  await t.test("the plain appointment still counts", async () => {
+    await handOver(bob!, { successor: "gh-bob" });
+    await send(bob!, alice!);
+    assert.equal(alice!.roles().administrator(), "gh-bob");
+    assert.deepEqual(alice!.roles().people(), ["gh-alice", "gh-bob"]);
+  });
+});
+
+test("a removed maintainer cannot backdate a team write that has seen the removal", { tags: ["guard.maintainer-chain", "guard.protected-paths"] }, async t => {
+  const { world, seats: [alice, bob], send, handOver } = await signedTeam(t, 9105, ["gh-alice", "gh-bob"], ["gh-alice"]);
+  await handOver(alice!, { add: ["gh-bob"] });
+  const added = Object.values(alice!.orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!.terms)[0]!.at;
+  await send(alice!, bob!);
+  world.now += 60_000;
+  await handOver(alice!, { remove: ["gh-bob"] });
+  await world.finish(alice!.orbit.me.call(updateSettings, { for: "team", set: { [deletionLimit.id]: 3 } }, { press: alice!.orbit.press() }));
+  await send(alice!, bob!);
+  assert.equal(bob!.orbit.me.setting(deletionLimit), 3);
+  const row = bob!.orbit.me.get(settings, "guard")!;
+  bob!.device.skew = Date.parse(added) + 1 - world.now;
+  await world.finish(bob!.orbit.store.commit({
+    by: { person: "gh-bob" }, via: "window", op: updateSettings.id,
+    do: [
+      { in: settings.id, id: "guard", seen: [row.$.last.act], set: { [`values/${deletionLimit.id}`]: 99 } },
+      { in: approvedBuilds.id, id: "plugin:evil-tool", made: true, seen: [], set: { pluginId: "evil-tool", "assets/main.js": "1".repeat(64), source: "orbit" } },
+    ],
+  }, bob!.orbit.me.signal));
+  bob!.device.skew = 0;
+  await send(bob!, alice!);
+  assert.equal(alice!.orbit.me.setting(deletionLimit), 3);
+  assert.equal(alice!.orbit.me.get(approvedBuilds, "plugin:evil-tool"), undefined);
+});
+
+test("a member cannot write another member's personal settings row, only their own", { tags: ["config.team-policy"] }, async t => {
+  const { seats: [alice, bob], send } = await signedTeam(t, 9106, ["gh-alice", "gh-bob"], ["gh-alice"]);
+  const write = (id: string, folder: string) => bob!.device.world.finish(bob!.orbit.store.commit({
+    by: { person: "gh-bob" }, via: "window", op: updateSettings.id,
+    do: [{ in: settings.id, id, made: true, seen: [], set: { [`values/${privateFolder.id}`]: folder } }],
+  }, bob!.orbit.me.signal));
+  await write("guard@gh-alice", "Public");
+  await write("guard@gh-bob", "Mine");
+  await send(bob!, alice!);
+  assert.equal(alice!.orbit.me.get(settings, "guard@gh-alice"), undefined);
+  assert.equal(alice!.orbit.me.get(settings, "guard@gh-bob")?.values[privateFolder.id], "Mine");
 });

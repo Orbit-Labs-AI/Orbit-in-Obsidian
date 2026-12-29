@@ -1,4 +1,4 @@
-import { looking, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
+import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
   beginTeam, guardGit, handOverMaintainers, importMaintainers, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
@@ -7,7 +7,7 @@ import { privateFolder } from "../../contracts/guard.ts";
 import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, appointsOnly, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -263,10 +263,15 @@ export function createMaintainersPart(
     return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, wrote.at);
   };
 
-  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval }: TeamWrite): boolean => {
+  const authorized = ({ role, wrote, after, operation, local, signedBy, previous, change, via, teamApproval }: TeamWrite): boolean => {
     const by = wrote.by;
-    if (!by || !wrote.device || by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
+    if (!by || !wrote.device) return false;
     if (!local && (!signedBy || !identity?.vouches?.(signedBy, wrote.device, by.person))) return false;
+    if (personalRow({ role, change })) {
+      const owner = change.id.slice(change.id.indexOf("@") + 1);
+      return owner === by.person || owner === "me" && by.person === context.me;
+    }
+    if (by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
     if (operation === beginTeam.id) {
       if (!signedBy || via !== "window" || gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason) return false;
       if (role === "setting") return change.id === "guard" && Object.keys(change.set).every(key => key === "values/" + privateFolder.id)
@@ -288,10 +293,9 @@ export function createMaintainersPart(
       if (local && operation === importMaintainers.team.id && change.old) return true;
       if (operation !== handOverMaintainers.id) return false;
       const before = resolveRoster(previous as MaintainerRoster | undefined, gitSnapshot);
-      return before.verified === true && (before.administrator === by.person ||
-        !!before.needsAppointment && before.maintainers.includes(by.person) && before.maintainers.includes(String(change.set.administrator)));
+      return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));
     }
-    return maintained(wrote) === true;
+    return maintained(after !== undefined && !(Date.parse(wrote.at ?? "") >= Date.parse(after)) ? { ...wrote, at: after } : wrote) === true;
   };
   if (!solo) review = context.reviewTeamWrites(authorized);
 

@@ -117,7 +117,7 @@ export function resolveRoster(
   record: MaintainerRoster | undefined,
   gitSnapshot?: GitMaintainerSnapshot | null,
 ): ResolvedRoster {
-  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) {
+  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length && !continuesGit(record, gitSnapshot)) {
     return {
       ...emptyRoster(gitSnapshot.genesis),
       verified: true,
@@ -179,6 +179,21 @@ export function resolveRoster(
   }
 
   return emptyRoster(gitSnapshot?.genesis ?? null, gitSnapshot?.reason);
+}
+
+function continuesGit(record: MaintainerRoster | undefined, git: GitMaintainerSnapshot): boolean {
+  return record?.source === "store" && !record.founding && (record.genesis ?? null) === (git.genesis ?? null);
+}
+
+export function appointsOnly(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {
+  const { set } = change, paths = Object.keys(set);
+  if (!appointsFirst(before, actor, set.administrator)) return false;
+  if (!change.made) return paths.every(path => path === "administrator");
+  const members = paths.filter(path => path.startsWith("members/")).map(path => path.slice("members/".length));
+  return paths.every(path => ["administrator", "written", "genesis", "source", "$order/members"].includes(path) || path.startsWith("members/") && set[path] === true
+      || (path === "founding" || path === "terms" || path === "logins") && (set[path] == null || typeof set[path] === "object" && !Object.keys(set[path] as object).length))
+    && set.source === "store" && set.genesis === before.genesis && samePeople(members, before.maintainers)
+    && Array.isArray(set.written) && samePeople(set.written as string[], before.maintainers);
 }
 
 function appointsFirst(roster: ResolvedRoster, actor: string, successor: unknown): successor is string {

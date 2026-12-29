@@ -506,10 +506,7 @@ export class Store {
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
     if (team) {
-      this.log.checkWriter = act => act.do.some(c => {
-        const rule = this.#schemas.get(c.in)?.teamRight;
-        return rule && (rule !== "setting" || !c.id.includes("@"));
-      });
+      this.log.checkWriter = act => act.do.some(c => !!this.#schemas.get(c.in)?.teamRight);
       this.teamRights = new TeamRights(() => this.#order, act => {
         const signedBy = this.log.signers.get(act) ?? null;
         const local = act.device === this.device && act.by.person === this.person &&

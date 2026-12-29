@@ -72,11 +72,10 @@ export class GitSigning {
     return ids ? ids.split("\n").map(id => oid(id, this.#format)) : [];
   }
 
-  async emptyRosterHistory(empty: (text: string) => boolean, signal: AbortSignal): Promise<boolean> {
-    const remotes = await this.#git.text(["remote"], { signal });
-    if (remotes) {
-      const tracked = await this.#git.text(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { signal });
-      if (remotes.split("\n").some(name => !tracked.split("\n").some(ref => ref.startsWith("refs/remotes/" + name + "/")))) return false;
+  async emptyRosterHistory(empty: (text: string) => boolean, remotes: readonly string[], signal: AbortSignal): Promise<boolean> {
+    if (remotes.length) {
+      const tracked = (await this.#git.text(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { signal })).split("\n");
+      if (remotes.some(name => !tracked.some(ref => ref.startsWith("refs/remotes/" + name + "/")))) return false;
     }
     const logs = await this.#git.text(["log", "--all", "--reflog", "--full-history", "-1", "--format=%H", "--", ":(icase,literal)Orbit-Ob/log/"], { signal });
     if (logs) return false;

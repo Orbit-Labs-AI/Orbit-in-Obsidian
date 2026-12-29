@@ -111,7 +111,7 @@ export class DesktopGuard implements GuardGit {
     const marker = root.find(item => item.name.toLowerCase() === ".git");
     if (!marker) return !this.#repository();
     if (!marker.isFile() && !marker.isDirectory()) return false;
-    return this.withGit(signal, repo => repo.shallow ? Promise.resolve(false) : repo.signing.emptyRosterHistory(empty, signal));
+    return this.withGit(signal, repo => repo.shallow ? Promise.resolve(false) : repo.remotes(signal).then(names => repo.signing.emptyRosterHistory(empty, names, signal)));
   }
 
   replayMaintainers(signal: AbortSignal) {

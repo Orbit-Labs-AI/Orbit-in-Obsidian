@@ -262,7 +262,7 @@ export class Log {
       const keys = this.#host.keys;
       if (learn && writer === this.shared && keys && seal.sig && this.checkWriter?.(entry)) {
         const proof = { ...seal, sig: seal.sig };
-        const valid = keys.authentic ? checks.get(seal) ?? keys.authentic(PURPOSE + body, proof) : keys.check(PURPOSE + body, proof, entry);
+        const valid = (keys.authentic ? checks.get(seal) ?? keys.authentic(PURPOSE + body, proof) : keys.check(PURPOSE + body, proof, entry)).catch(() => false);
         if (keys.authentic) checks.set(seal, valid);
         pending.push(valid.then(ok => { if (ok) this.signers.set(entry, seal.seal); }));
       }

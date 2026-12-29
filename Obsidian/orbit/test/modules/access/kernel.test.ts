@@ -14,6 +14,7 @@ import {
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { around, desk } from "../memory/fixture.ts";
+import { verifiedGit } from "../guard/team-fixtures.ts";
 
 const books = collection({
   id: "shelf.books", feature: "shelf.edit", key: { key: key("book") },
@@ -287,7 +288,7 @@ test("team settings follow the current maintainer role, personal rows and local 
   const installed = modules.filter(({ of }) => ["access", "metrics", "guard"].includes(of.id))
     .map(m => m.of.id === "metrics" ? { ...m, of: { ...m.of, settings: [byMember, shareWriting] } } : m);
   const device = new Device(world, installed, "bob");
-  device.setup = () => ({ person: "bob", workspace: { kind: "team", name: "Harbour" } });
+  device.setup = () => ({ person: "bob", workspace: { kind: "team", name: "Harbour" }, services: [verifiedGit("bob")] });
   const orbit = await device.open();
   t.after(() => device.close());
   const choose = (layer: "team" | "person" | "device", value: boolean) => world.finish(
