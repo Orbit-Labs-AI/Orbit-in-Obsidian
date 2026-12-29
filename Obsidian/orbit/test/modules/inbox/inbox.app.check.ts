@@ -19,7 +19,7 @@ const call = (who: "me" | "agent", id: string, input: object, expect?: string) =
   const speaker = who === "me" ? orbit.me : orbit.as({ person: orbit.me.me, agent: { id: "AlphainO" } }, "agent");
   return (await speaker.call(orbit.named(id), input, expect ? { expect } : {})).out;
 }, who, id, input, expect ?? "");
-const view = ".workspace-leaf-content[data-type='orbit-inbox']", row = view + " [role=row][data-id*='/']";
+const view = ".workspace-leaf-content[data-type='orbit-inbox.main']", row = view + " [role=row][data-id*='/']";
 const texts = () => hand.run(selector => [...document.querySelectorAll<HTMLElement>(selector)].map(el => el.innerText.replace(/\s+/g, " ")), row);
 const rows = (n: number) => hand.until(n + " rows", (selector, n) => document.querySelectorAll(selector).length === n, row, n);
 const focusOn = async (title: string) => { await hand.until("focus on " + title, (selector, title) => {
