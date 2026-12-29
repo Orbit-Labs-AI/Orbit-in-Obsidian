@@ -736,3 +736,58 @@ test("an unreadable publication at a hand renewal leaves the same owner with an 
   assert.deepEqual(JSON.parse(published(mac).line).knows, []);
   assert.equal(await mayStart(mac, await pad.ask(mac)), "waiting");
 });
+
+test("starting anew as myself reads the hidden removal before keeping my tablet, and never reuses a backup from before that press", { tags: ["identity.trust", "identity.remove-device", "identity.agents"] }, async t => {
+  const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
+  await pair(mac, pad, phone);
+  await mac.press(updateAgent, agent);
+  const backup = snapshot(mac);
+  await mac.press(removeDevice, { key: phone.host.key! });
+  const stopped = snapshot(mac);
+  await restore(mac, backup);
+  await mac.press(update, { device: "Laptop" });
+  await mac.press(update, { called: "Ada" });
+  const disk = new Map([...stopped.disk, ...mac.disk.data]);
+  await restore(mac, { ...snapshot(mac), disk });
+  const previous = mac.host.key;
+  assert.equal(mac.identity.here().restoredConflict, true);
+  await mac.press(renewDevice, { before: "me" });
+  await mac.restart();
+  assert.equal(mac.host.previous, previous);
+  assert.equal(await mac.is(phone), "gone");
+  assert.equal(await mac.is(pad), "mine");
+  assert.equal(mac.identity.vouches(phone.host.key!, phone.host.id, phone.person), false);
+  assert.equal(await mayStart(mac, await pad.ask(mac)), "off");
+  await mac.press(updateAgent, agent);
+  assert.equal(await mayStart(mac, await pad.ask(mac)), "start");
+  assert.equal(await mayStart(mac, await phone.ask(mac)), "gone");
+  await restore(mac, { ...snapshot(mac), local: backup.local });
+  assert.equal(await mac.is(pad), "waiting");
+  assert.equal(mac.identity.here().restoredConflict, true);
+  assert.equal(await mayStart(mac, await pad.ask(mac)), "waiting");
+});
+
+test("a returning owner recognises the retired Mac by name and links its writing without restoring its rights", { tags: ["identity.trust", "identity.writer"] }, async t => {
+  const [mac, phone] = await seats(t, "Mac", "iPhone") as [Seat, Seat];
+  await pair(mac, phone);
+  const person = mac.person, source = mac.host.key!, wrote = { by: { person }, device: mac.host.id };
+  const oldList = new Map(mac.local.data), request = await mac.ask(phone);
+  await mac.press(renewDevice, { before: "other" });
+  await mac.restart();
+  assert.notEqual(mac.person, person);
+  assert.equal(mac.identity.byline(wrote).name, "Mac");
+  assert.equal(mac.identity.byline(wrote).you, false);
+  await mac.orbit.close();
+  await mac.host.renew("team");
+  await mac.secrets.write(new Map([["person", person]]));
+  mac.local.data = oldList;
+  await mac.open();
+  assert.equal(mac.person, person);
+  assert.equal(mac.identity.byline(wrote).name, "Mac");
+  assert.equal(mac.identity.byline(wrote).you, false);
+  assert.equal(await mac.is(phone), "waiting");
+  await mac.press(linkRecords, { source });
+  assert.equal(mac.identity.byline(wrote).you, true);
+  assert.equal(mac.identity.author(wrote), null);
+  assert.deepEqual(await mac.identity.verify("delivery", request), { ok: false, why: "waiting" });
+});

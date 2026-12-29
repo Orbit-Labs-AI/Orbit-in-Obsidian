@@ -1,10 +1,10 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"identity.agents","zh":"我的 Agent","en":"My agents","what":"See which agents run on which of my devices, name them there, and switch on where they answer my other devices."},
+  {"id":"identity.agents","zh":"我的 Agent","en":"My agents","what":"Name agents and choose where they answer. After a restore, each signed version must agree before an agent answers."},
   {"id":"identity.alias","zh":"我的名字","en":"My name","what":"Choose the name under which I appear on this device and in exported files.","solo":"changed: an optional name for exported files"},
   {"id":"identity.avatar","zh":"头像和颜色","en":"Avatar and colour","what":"Know a person by initial and a colour that never changes.","solo":"changed: shown only beside an agent"},
-  {"id":"identity.devices","zh":"设备列表","en":"List of devices","what":"See which devices work in this vault and whose they are, and name this one."},
+  {"id":"identity.devices","zh":"设备列表","en":"List of devices","what":"See which devices use this vault and whose they are, name this one and compare the codes on their signed records."},
   {"id":"identity.expected-members","zh":"从笔记读取名单","en":"Names from a note","what":"Take expected members from a table in a note, as names and never as proof.","solo":"hidden","level":"advanced"},
   {"id":"identity.explain","zh":"为什么是这个名字","en":"Why this name","what":"Read why a name stands on a record: which device wrote it and who said here whose that is.","level":"advanced"},
   {"id":"identity.groups","zh":"小组名单","en":"List of groups","what":"Mention several members with one @.","solo":"hidden"},
@@ -16,9 +16,9 @@ export const features = [
   {"id":"identity.member-folders","zh":"成员文件夹","en":"Member folders","what":"Give each member a folder and a weekly folder that follow a new alias and are found again after a move.","solo":"hidden","level":"advanced"},
   {"id":"identity.members","zh":"成员名单","en":"Member list","what":"See who works in the vault and add or change a name for showing.","solo":"hidden"},
   {"id":"identity.overview","zh":"身份与设备","en":"Identity and devices","what":"See me, my agents, my devices and the members on one page.","solo":"changed: only my agents and my devices"},
-  {"id":"identity.remove-device","zh":"移除一台设备","en":"Remove a device","what":"Take a lost device off with one press, for good, and see which of my other devices still let it in; what it wrote stays."},
+  {"id":"identity.remove-device","zh":"移除一台设备","en":"Remove a device","what":"Remove a device for good and see where it still has access. A restored name cannot undo a removal; earlier writing stays."},
   {"id":"identity.silent-devices","zh":"很久没有出现的设备","en":"Devices not seen for long","what":"Be offered devices that were silent for 180 days for removal.","solo":"changed: only my own devices","level":"advanced"},
   {"id":"identity.status","zh":"状态栏里的身份","en":"Identity in the status bar","what":"See that a device asks or that this one was stopped, and open the page."},
-  {"id":"identity.trust","zh":"信任一台设备","en":"Trust a device","what":"Compare codes before trusting another device, or start this one anew with a new key and code, keeping drafts and choosing whether the author changes.","solo":"changed: only my own devices"},
+  {"id":"identity.trust","zh":"信任一台设备","en":"Trust a device","what":"Compare codes before trusting another device. A new key starts empty unless I choose to keep my identity and Orbit can check my earlier removals.","solo":"changed: only my own devices"},
   {"id":"identity.writer","zh":"是谁写的","en":"Who wrote it","what":"See on every record whether I, whose agent or which device wrote it, set by Orbit and not by the caller, and say which old records are mine.","solo":"changed: me or my agent"},
 ] as const satisfies readonly Feature<"identity">[];
