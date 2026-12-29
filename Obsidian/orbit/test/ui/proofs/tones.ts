@@ -139,4 +139,41 @@ export const tones: readonly Proof[] = [
     ];
     assert.deepEqual(failures, []);
   } },
+  { name: "in Orbit's own look a field sits in warm recessed paper/dark well with an ink focus ring, readable in dialog, settings and page", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const out: string[] = [];
+      for (const theme of ["orbit-light", "orbit-dark"] as const) {
+        const values = themes[theme]!;
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+        const s = getComputedStyle(document.body);
+        const field = paint(s.getPropertyValue("--background-modifier-form-field").trim());
+        const focus = paint(s.getPropertyValue("--background-modifier-border-focus").trim());
+        const ink = paint(s.getPropertyValue("--text-normal").trim());
+        const muted = paint(s.getPropertyValue("--text-muted").trim());
+        const faint = paint(s.getPropertyValue("--text-faint").trim());
+        if (theme === "orbit-light" && field[0] === 255 && field[1] === 255 && field[2] === 255) out.push("orbit-light field is pure white #fff");
+        if (Math.max(...focus) - Math.min(...focus) > 20) out.push(`${theme} focus ring is bright/chromatic (${focus.join(",")})`);
+        for (const [name, groundVar] of [["page", "--background-primary"], ["dialog", "--modal-background"], ["settings", "--background-primary"]] as const) {
+          const ground = paint(s.getPropertyValue(groundVar).trim());
+          const focusCr = contrast(focus, ground);
+          if (focusCr < 3) out.push(`${theme} ${name} focus contrast ${focusCr.toFixed(2)}`);
+        }
+        for (const [label, col] of [["ink", ink], ["muted", muted], ["faint", faint]] as const) {
+          const cr = contrast(col, field);
+          if (cr < 4.5) out.push(`${theme} ${label} on field contrast ${cr.toFixed(2)}`);
+        }
+        if (contrast(focus, field) < 3) out.push(`${theme} focus on field contrast ${contrast(focus, field).toFixed(2)}`);
+      }
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
 ];
