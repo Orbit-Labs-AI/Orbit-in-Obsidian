@@ -143,3 +143,35 @@ test("a mode switch cancels a journaled send and waits for the old owner to rele
   assert.equal(await there("for-each-ref", "refs/heads/orbit/"), "");
   assert.equal(desk.latest(), null);
 });
+
+test("createDesk ignore confirmation invalidates carrier rules via touched(.gitignore) without wiping guard lookup", { tags: ["git.gitignore-block"] }, async t => {
+  const { setup } = await import("../../../../src/platform/desktop/git-backup/setup.ts");
+  const { folder } = await shared(t);
+  const { root, device } = await folder("Ann"), { clock } = handClock();
+  const options = { root, configDir: ".obsidian", clock, deviceDir: async () => device };
+  const carrier = new GitCarrier(options), local = projection(), life = new AbortController();
+  t.after(() => life.abort());
+  const touched: string[] = [];
+  const origTouched = carrier.touched.bind(carrier);
+  carrier.touched = (path, opts) => {
+    touched.push(path);
+    return origTouched(path, opts);
+  };
+  let activeLookup: ((path: string) => boolean | null) | undefined = path => path === "secret.md";
+  const guard = { ...simpleGuard, ignoresChanged(read?: (path: string) => boolean | null) { activeLookup = read; } };
+  const desk = createDesk({
+    carrier, options, local, mixed: () => false, paused: () => false,
+    scope: async () => "c".repeat(64), sign: async line => ({ line, key: "key", signature: "sig" }),
+  }, setup, () => ({
+    async worktrees() { throw new Error("unsolicited"); },
+    async saves() { throw new Error("unsolicited"); },
+  }));
+  t.after(() => desk.close());
+  desk.use(backup, guard, () => {}, life.signal);
+  const review = (await desk.review(t.signal, true)).ignore!;
+  assert.ok(review);
+  assert.equal(await desk.confirm("ignore", review.version, t.signal), true);
+  assert.ok(touched.includes(".gitignore"));
+  assert.equal(typeof activeLookup, "function");
+  assert.equal(activeLookup?.("secret.md"), true);
+});

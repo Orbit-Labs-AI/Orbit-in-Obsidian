@@ -6,7 +6,7 @@ import { px } from "../../place.ts";
 const CORNERS = ["below-end", "below-start", "above-start", "above-end"] as const;
 /** A refusal that no corner can hold whole stands in one of these on a compact window. */
 const BANNERS = ["above-start", "above-end", "below-start", "below-end"] as const;
-const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides]";
+const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides], .orbit-popover, [data-kind='popover']";
 /** So near to a message nothing begins that can be pressed. */
 const NEAR_PX = 4, STEP_PX = 8, COMPACT_PX = 640;
 
@@ -58,7 +58,8 @@ export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
   delete stack.dataset.fallback;
   lift(stack, ground, bars, feet);
   const narrow = room.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name));
-  const order: string[] = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
+  /** A corner is kept only while something lies over the views; the bar of a phone is always there. */
+  const order: string[] = now && fronts.some(front => !bars.includes(front)) ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
   if (!narrow && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
   const fits = !!card && order.some(corner => {
     stack.dataset.corner = corner;

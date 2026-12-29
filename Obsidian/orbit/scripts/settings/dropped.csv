@@ -81,5 +81,6 @@ team,orbit-board,showDone,remembered-instead,Carried over once as a filter of th
 team,orbit-board,showCanceled,remembered-instead,"Carried over once as a filter of the board, beside finished tasks.","Obsidian/orbit-board/src/view-options.js:42,112"
 both,orbit-split-explorer,switcher,record-not-setting,Read once by transfer into the panes of split view (split.panes); the menu of a folder pins and unpins it.,Obsidian/orbit-core/split-explorer/settings-core.js:9
 team,orbit-notify,bulletinOnStart,remembered-instead,Carried over once: true leaves Activity open in the workspace; Obsidian opens again what was open.,Obsidian/orbit-notify/src/plugin.js:485
+both,orbit-notify,openIn,decided-by-program,"Discarded; a click opens the note in the current tab, Ctrl or ⌘ in a new one.",Obsidian/orbit-notify/src/plugin.js:484; wt/personal/Obsidian/orbit-personal/plugins/orbit-notify/src/plugin.js:284
 team,orbit-projects,openIn,remembered-instead,Carried over once as the place of the Projects view; Obsidian opens a view again where it was left.,Obsidian/orbit-projects/src/settings.js:14
 both,orbit-board,projectRoot,record-not-setting,"Read once by transfer; the subfolders are offered as projects (project.md, Settings: none).",Obsidian/orbit-board/src/view-options.js:117; wt/personal/Obsidian/orbit-personal/plugins/orbit-board/src/plugin.js:296

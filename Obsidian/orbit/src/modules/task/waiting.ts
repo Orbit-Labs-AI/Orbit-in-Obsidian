@@ -38,7 +38,7 @@ const fromAuthor = (stamp: Stamp | null, solo: boolean) => {
 
 export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
   read(look: Eye) {
-    const { context, today } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device);
+    const { context, today } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device, { old: true });
     const index = work.index(look, [], look.by.person !== me ? "shared" : undefined), found: Found[] = [];
     let next: Day | null = null;
     const changes = (day: Day | null) => { if (day && (!next || day < next)) next = day; };
@@ -111,7 +111,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
 
 export const progressTasks = (work: Work): WaitingSource => ({
   read(look: Eye) {
-    const { context } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device);
+    const { context } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device, { old: true });
     const index = work.index(look, [], look.by.person !== me ? "shared" : undefined), found: Found[] = [];
     for (const row of index.rows.values()) {
       if (row.archived || row.status === "canceled") continue;

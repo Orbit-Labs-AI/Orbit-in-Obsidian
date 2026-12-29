@@ -153,9 +153,9 @@ test("what is deleted or only drafted asks nothing, and the page and the list sa
   const { out } = await bench.soon(me.call(listAutomations, {}));
   deepStrictEqual(out.automations.map(({ automation, on, last }) => ({ automation, on, last })), [{ automation: draft, on: false, last: null }]);
   const lines = linesOf([...me.all(automations)], "ada", []);
-  deepStrictEqual(lines.map(({ kind }) => kind), ["item", "act"]);
-  deepStrictEqual(lines[0]!.kind === "item" && [lines[0]!.name.en, lines[0]!.beside?.en], [`New task: ask AlphainO “${words}”`, "Off"]);
-  deepStrictEqual(linesOf([], "ada", []).map(({ kind }) => kind), ["says"]);
+  deepStrictEqual(lines.map(({ kind }) => kind), ["row", "item"]);
+  deepStrictEqual(lines[1]!.kind === "item" && [lines[1]!.name.en, lines[1]!.beside?.en], [`New task: ask AlphainO “${words}”`, "Off"]);
+  deepStrictEqual(linesOf([], "ada", []).map(({ kind }) => kind), ["row"]);
 });
 
 test("when somebody else uses this device, what the first person agreed to stands still", async () => {

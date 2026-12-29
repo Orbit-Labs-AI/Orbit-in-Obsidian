@@ -377,35 +377,36 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
   return h(DialogBody, {});
 }
 
+export const historySettingsLines: Lines = (_, show) => show([
+  {
+    kind: "row",
+    id: "split-open-history",
+    name: dialogHistory.name,
+    what: { zh: "列出这台设备上对文件分区的修改和保存的快照，可以逐项撤销或恢复。", en: "Lists the changes to file sections on this device and the saved snapshots, each of which can be undone or restored." },
+    control: { words: { zh: "查看", en: "Show" }, act: { opens: dialogHistory, name: { zh: "查看分区操作历史与快照", en: "Open file section history and snapshots" } } },
+  },
+]);
+
 export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
   stay.answer(status, {}, ({ humanCount, agentCount, logCount, agentNoteCount, hiddenCount }) => {
     const lines: Line[] = [
       {
-        kind: "says",
-        id: "split-stats",
-        says: {
-          zh: `当前统计：人工区 ${humanCount} 项，Agent 区 ${agentCount} 项，Agent 日志 ${logCount} 项，Agent 笔记 ${agentNoteCount} 项，已隐藏 ${hiddenCount} 项。`,
-          en: `Current counts: ${humanCount} Human, ${agentCount} Agent, ${logCount} Agent logs, ${agentNoteCount} Agent notes, ${hiddenCount} hidden.`,
-        },
-        places: {},
-      },
-      {
-        kind: "act",
+        kind: "row",
         id: "split-open-manager",
-        act: { opens: dialogPaneManager, name: { zh: "管理分栏名称、顺序与显示", en: "Manage pane names, order, and visibility" }, icon: "layout-panel-top" },
-      },
-      {
-        kind: "act",
-        id: "split-open-history",
-        act: { opens: dialogHistory, name: { zh: "查看分区操作历史与快照", en: "Open file section history and snapshots" }, icon: "history" },
+        name: { zh: "分栏的名称、顺序与显示", en: "Names, order and visibility of panes" },
+        what: {
+          zh: `现有人工区 ${humanCount} 项，Agent 区 ${agentCount} 项，Agent 日志 ${logCount} 项，Agent 笔记 ${agentNoteCount} 项，已隐藏 ${hiddenCount} 项。`,
+          en: `Now ${humanCount} Human, ${agentCount} Agent, ${logCount} Agent logs, ${agentNoteCount} Agent notes, ${hiddenCount} hidden.`,
+        },
+        control: { words: { zh: "管理", en: "Manage" }, act: { opens: dialogPaneManager, name: { zh: "管理分栏名称、顺序与显示", en: "Manage pane names, order, and visibility" } } },
+        ...!dots && { note: { zh: "这里不能列出隐藏项，请在支持隐藏文件的桌面版 Obsidian 中打开。", en: "To list hidden files, use a desktop version of Obsidian that supports them." } },
       },
     ];
-    if (!dots) lines.push({
-      kind: "says", id: "split-dots-unavailable", places: {},
-      says: { zh: "这里不能列出隐藏项，请在支持隐藏文件的桌面版 Obsidian 中打开。", en: "To list hidden files, use a desktop version of Obsidian that supports them." },
-    });
     if ([...stay.all(deviceRules)].some(row => row.patterns.length || Object.keys(row.places).length)) {
-      lines.push({ kind: "act", id: "split-promote", act: { by: moveDeviceRulesToVault, input: {}, icon: "upload" } });
+      lines.push({
+        kind: "row", id: "split-promote", name: moveDeviceRulesToVault.name, what: moveDeviceRulesToVault.what,
+        control: { words: { zh: "移入", en: "Move" }, act: { by: moveDeviceRulesToVault, input: {}, name: moveDeviceRulesToVault.name } },
+      });
     }
     show(lines);
   });

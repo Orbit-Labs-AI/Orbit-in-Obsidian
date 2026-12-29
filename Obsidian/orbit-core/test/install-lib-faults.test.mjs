@@ -63,11 +63,17 @@ describe("installing several plugins at once", () => {
   });
 
   it("names a backup that holds every original it could not put back when the disk refuses all further moves", async t => {
-    for (let from = 2; from <= MOVES; from++) {
+    for (let from = 1; from <= MOVES; from++) {
       const { before, config, message, now } = await installation(t, disk => {
         disk.faults.fail("rename", { nth: from, times: Infinity, code: "EBUSY" });
       });
+      assert.match(message, /^EBUSY/, "move " + from);
       const folder = message.match(/Recover the originals from (.+)$/)?.[1];
+      if (/The previous installation was restored\.$|^EBUSY: .* Nothing was changed\.$/.test(message)) {
+        assert.equal(folder, undefined, "move " + from);
+        assert.deepEqual(now, before, "move " + from);
+        continue;
+      }
       assert.ok(folder?.startsWith(path.join(config, ".orbit-install-backup-")), message);
       for (const [name, text] of Object.entries(before)) {
         if (now[name] !== text) assert.equal(readFileSync(path.join(folder, name.replace(/^plugins\//, "")), "utf8"), text, name);

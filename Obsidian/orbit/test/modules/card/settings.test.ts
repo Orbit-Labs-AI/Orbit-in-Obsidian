@@ -129,20 +129,21 @@ test("card.kept reports live count, clears with saw-time revisions, rejects stal
   const countLine = () => lines.find(l => l.id === "card.kept.count");
   const privacyLine = () => lines.find(l => l.id === "card.kept.privacy");
 
-  assert.equal(countLine()?.kind, "item");
-  assert.equal((countLine() as Extract<Line, { kind: "item" }>).beside?.en, "No cards kept");
-  assert.equal((countLine() as Extract<Line, { kind: "item" }>).acts?.length, 1);
+  type Row = Extract<Line, { kind: "row" }>;
+  const actOf = (id: string) => { const { control } = lines.find(line => line.id === id) as Row; return control && "act" in control ? control.act : undefined; };
+  assert.match((countLine() as Row).what.en, /^No cards kept/);
+  assert.equal(actOf("card.kept.count"), undefined);
 
-  const openAct = (countLine() as Extract<Line, { kind: "item" }>).acts![0]!;
+  const openAct = actOf("card.kept.look")!;
   assert.ok("opens" in openAct && openAct.opens === lookDialog);
   await sStay.invoke!(openAct as unknown as Press);
   assert.deepEqual(opened, [lookDialog.id]);
 
-  const privacy = privacyLine() as Extract<Line, { kind: "says" }>;
-  assert.match(privacy.says.en, /Cloudflare/);
-  assert.match(privacy.says.en, /AliDNS/);
-  assert.match(privacy.says.zh, /Cloudflare/);
-  assert.match(privacy.says.zh, /阿里公共 DNS/);
+  const { what } = privacyLine() as Row;
+  assert.match(what.en, /Cloudflare/);
+  assert.match(what.en, /AliDNS/);
+  assert.match(what.zh, /Cloudflare/);
+  assert.match(what.zh, /阿里公共 DNS/);
 
   const now = Math.floor(world.now);
   await world.finish(orbit.me.call(setCache, {
@@ -153,9 +154,9 @@ test("card.kept reports live count, clears with saw-time revisions, rejects stal
   }, { press: orbit.press() }));
   await world.finish(orbit.still());
 
-  assert.equal((countLine() as Extract<Line, { kind: "item" }>).beside?.en, "2 cards kept");
-  assert.equal((countLine() as Extract<Line, { kind: "item" }>).beside?.zh, "已保存 2 张");
-  const clearBeforeConcurrent = (countLine() as Extract<Line, { kind: "item" }>).acts!.find(a => "by" in a && a.by === deleteCache)!;
+  assert.equal((countLine() as Row).what.en.split(",")[0], "2 cards kept");
+  assert.equal((countLine() as Row).what.zh.split("，")[0], "已保存 2 张");
+  const clearBeforeConcurrent = actOf("card.kept.count")!;
   assert.ok(clearBeforeConcurrent);
 
   await world.finish(orbit.me.call(setCache, {
@@ -169,13 +170,13 @@ test("card.kept reports live count, clears with saw-time revisions, rejects stal
   );
   assert.equal((await world.finish(orbit.me.call(statusCard, {}))).out.cached, 3);
 
-  const freshClear = (countLine() as Extract<Line, { kind: "item" }>).acts!.find(a => "by" in a && a.by === deleteCache)!;
+  const freshClear = actOf("card.kept.count")!;
   await world.finish(sStay.invoke!(freshClear as unknown as Press));
   await world.finish(orbit.still());
 
   assert.equal((await world.finish(orbit.me.call(statusCard, {}))).out.cached, 0);
-  assert.equal((countLine() as Extract<Line, { kind: "item" }>).beside?.en, "No cards kept");
-  assert.equal((countLine() as Extract<Line, { kind: "item" }>).acts?.length, 1);
+  assert.match((countLine() as Row).what.en, /^No cards kept/);
+  assert.equal(actOf("card.kept.count"), undefined);
 });
 
 test("cardLook reflects all 14 look and X settings live, and config.setting-rows provides explain", { tags: ["card.look", "card.team-settings"] }, async t => {

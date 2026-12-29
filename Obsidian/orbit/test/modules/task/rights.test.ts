@@ -198,3 +198,67 @@ test("mayChangeTask treats closed-to-review and clearing accepted as reopen, and
     assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "files", old: [], new: ["file:result"], before: openRow, wrote, other }, dan).yes, false);
   });
 });
+
+test("quality-60: identities({ old: true }) resolves imported authors while keeping live-stamp and team-me invariants", () => {
+  const oldStamp = { device: null, old: { from: "dev23", place: "old.md" } };
+  const liveHere = { device: "mac" }, liveOther = { device: "phone" }, liveNull = { device: null };
+  const teamStrict = identities("team", "gh-alice", "mac");
+  const teamOld = identities("team", "gh-alice", "mac", { old: true });
+  assert.equal(teamStrict("gh-alice", oldStamp), null);
+  assert.deepEqual([
+    teamOld("gh-alice", oldStamp), teamOld("gh-bob", oldStamp), teamOld("me", oldStamp),
+    teamOld("unknown", oldStamp), teamOld("", oldStamp), teamOld(" gh-alice ", oldStamp),
+    teamOld("gh-alice", liveNull), teamOld("me", liveOther), teamOld("me", liveHere),
+  ], ["gh-alice", "gh-bob", null, null, null, null, null, null, "gh-alice"]);
+
+  const soloOld = identities("solo", "owner", "mac", { old: true });
+  assert.deepEqual([
+    soloOld("me", oldStamp), soloOld("owner", oldStamp), soloOld("gh-legacy", oldStamp, "writer"),
+    soloOld("gh-legacy", oldStamp), soloOld("unknown", oldStamp), soloOld("", oldStamp),
+    soloOld(" owner ", oldStamp), soloOld("owner", liveNull),
+  ], ["owner", "owner", "owner", null, null, null, null, null]);
+});
+
+test("quality-60: mayChangeTask respects imported team roles without granting live submission or acceptance take-back", () => {
+  const oldStamp = (person?: string) => ({ act: "old.1", n: 1, device: null, old: { from: "dev23", place: "old.md" }, ...(person ? { by: { person } } : {}) });
+  const mkImported = (more: Partial<Task> = {}, madeBy?: string): Task => ({
+    key: "task:old-team" as TaskKey, title: "Old team task", description: { length: 0 }, status: "todo", priority: "none",
+    start: null, due: null, estimate: null, parent: null, project: null, beforeMove: null, rank: "m", archived: false, tags: [],
+    assignees: [{ to: "person", person: "gh-bob" }], prerequisites: [], related: [], files: [],
+    askedBy: "gh-alice", acceptor: null, accepted: null, editing: "asker", editors: ["gh-carol"], home: null,
+    $: { revision: "r", private: false, open: [], made: oldStamp(madeBy ?? "gh-alice"), last: oldStamp("gh-alice") },
+    ...more,
+  } as unknown as Task);
+  const wrote = () => oldStamp("gh-alice");
+  const other: TaskRecordChange["other"] = () => null;
+  const actor = (person: string, more: Partial<GuardActor> = {}): GuardActor => ({ person, device: "d1", maintains: false, solo: false, now: 0, restores: false, ...more });
+  const alice = actor("gh-alice"), bob = actor("gh-bob"), carol = actor("gh-carol"), dan = actor("gh-dan");
+
+  const openRow = mkImported();
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "title", old: openRow.title, new: "Renamed", before: openRow, wrote, other }, alice).yes, true);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "title", old: openRow.title, new: "Renamed", before: openRow, wrote, other }, carol).yes, false);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "title", old: openRow.title, new: "Renamed", before: openRow, wrote, other }, bob).yes, false);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "title", old: openRow.title, new: "Renamed", before: openRow, wrote, other }, dan).yes, false);
+  const sharedRow = mkImported({ editing: "participants" });
+  assert.equal(mayChangeTask({ key: sharedRow.key, is: "change", field: "title", old: sharedRow.title, new: "Renamed", before: sharedRow, wrote, other }, carol).yes, true);
+  assert.equal(mayChangeTask({ key: sharedRow.key, is: "change", field: "title", old: sharedRow.title, new: "Renamed", before: sharedRow, wrote, other }, bob).yes, true);
+  assert.equal(mayChangeTask({ key: sharedRow.key, is: "change", field: "title", old: sharedRow.title, new: "Renamed", before: sharedRow, wrote, other }, dan).yes, false);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "editors", old: ["gh-carol"], new: [], before: openRow, wrote, other }, alice).yes, true);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "editors", old: ["gh-carol"], new: [], before: openRow, wrote, other }, carol).yes, false);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "status", old: "todo", new: "in-progress", before: openRow, wrote, other }, bob).yes, true);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "assignees", old: openRow.assignees, new: [], before: openRow, wrote, other }, bob).yes, true);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "change", field: "status", old: "todo", new: "in-progress", before: openRow, wrote, other }, dan).yes, false);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "delete", before: openRow, wrote, other }, alice).yes, true);
+  assert.equal(mayChangeTask({ key: openRow.key, is: "delete", before: openRow, wrote, other }, carol).yes, false);
+
+  const inReview = mkImported({ status: "in-review" });
+  const bobWroteStatus = (field: string) => field === "status" ? oldStamp("gh-bob") : oldStamp("gh-alice");
+  assert.equal(mayChangeTask({ key: inReview.key, is: "change", field: "status", old: "in-review", new: "done", before: inReview, wrote: bobWroteStatus, other }, alice).yes, true);
+  assert.equal(mayChangeTask({ key: inReview.key, is: "change", field: "status", old: "in-review", new: "todo", before: inReview, wrote: bobWroteStatus, other }, bob).yes, false);
+
+  const doneOld = mkImported({ status: "done", accepted: true, askedBy: "gh-alice", acceptor: "gh-bob" });
+  assert.equal(mayChangeTask({ key: doneOld.key, is: "change", field: "status", old: "done", new: "in-review", before: doneOld, wrote: bobWroteStatus, other }, bob).yes, false);
+
+  const spoofedMe = mkImported({ askedBy: "me", editors: ["me"], assignees: [{ to: "person", person: "me" }] }, "me");
+  assert.equal(mayChangeTask({ key: spoofedMe.key, is: "change", field: "title", old: spoofedMe.title, new: "Spoof", before: spoofedMe, wrote: () => oldStamp("me"), other }, bob).yes, false);
+});

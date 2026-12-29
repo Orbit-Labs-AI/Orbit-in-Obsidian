@@ -126,8 +126,8 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
     await press(chooseAccount, { account });
     return account;
   };
-  const add = async ({ keyed = false } = {}) => {
-    const { server: key } = await press(createServer, { address: server.origin, keyed });
+  const add = async ({ keyed = false, address = server.origin } = {}) => {
+    const { server: key } = await press(createServer, { address, keyed });
     if (keyed) await connect(key, server.key = firstKey);
     await press(checkServer, { server: key });
     return key;

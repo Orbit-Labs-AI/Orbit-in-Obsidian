@@ -6,10 +6,11 @@ import {
 } from "../../../../ui/index.ts";
 import { acted, naming } from "../acting.ts";
 import type { Directory } from "../members/list.ts";
+import type { Head } from "../head.ts";
 import { W as memberWords } from "../members/words.ts";
 import { W } from "./words.ts";
 
-export function groupPage(surface: Surface<Screen, Stay>, members: Directory, back: () => void) {
+export function groupPage(surface: Surface<Screen, Stay>, members: Directory) {
   const { screen, stay } = surface, done = acted(surface), keyOf = (row: MemberGroup) => row.key as Key<"group">;
   const nameOf = (id: PersonId) => members.of(id)?.name ?? id;
   const people = (): readonly PickerOption[] => members.list().filter(one => !one.left).map(({ key, name, also, me, hue }) => ({
@@ -60,9 +61,8 @@ export function groupPage(surface: Surface<Screen, Stay>, members: Directory, ba
     ],
   };
   return {
-    draw: () => h(Page, {
-      title: W.title,
-      tools: [{ id: "identity.groups.back", icon: "arrow-left", label: W.back, onPress: back }],
+    draw: (head: Head) => h(Page, {
+      ...head,
       act: { icon: "plus", tone: "main", label: W.make, onPress: making },
     }, list({ ...shows, rows: members.groups() })),
   };

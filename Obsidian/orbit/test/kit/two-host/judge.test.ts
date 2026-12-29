@@ -1245,6 +1245,60 @@ test("day-of-work: judge verifies vault-equal, all 20 changes, lid-closed precon
   assert.ok(dayReadPaths(actions).length >= 5);
 });
 
+const peerExitPair = () => {
+  const pair = makePair();
+  pair.state = "failed";
+  pair.first = { machine: "here", code: 1, reason: "peer exited" };
+  pair.hosts.here.exit = 1;
+  return pair;
+};
+
+test("finished stories keep their verdict and byte comparison when the pair failed because one side exited", () => {
+  const run = goodParagraphsRun();
+  run.here.looks.after!.noteSha256 = "sha-same";
+  run.here.looks.after!.noteBytes = 120;
+  run.mini.looks.after!.noteSha256 = "sha-same";
+  run.mini.looks.after!.noteBytes = 120;
+  const pair = peerExitPair();
+  const verdict = judge(run.plan, [run.here, run.mini], pair);
+  assert.equal(verdict.word, "passed", verdict.reason);
+  assert.equal(verdict.checks!.find(check => check.name === "convergence")!.word, "passed");
+
+  const drifted = goodParagraphsRun();
+  drifted.here.looks.after!.noteSha256 = "sha-here";
+  drifted.here.looks.after!.noteBytes = 120;
+  drifted.mini.looks.after!.noteSha256 = "sha-mini";
+  drifted.mini.looks.after!.noteBytes = 120;
+  const failed = judge(drifted.plan, [drifted.here, drifted.mini], peerExitPair());
+  assert.equal(failed.word, "failed");
+  assert.match(failed.reason, /different note bytes/);
+});
+
+test("judgeAll keeps the finished journey's verdict and byte comparison when another journey misses a report after a peer exit", () => {
+  const p = goodParagraphsRun();
+  p.here.looks.after!.noteSha256 = "sha-same";
+  p.here.looks.after!.noteBytes = 120;
+  p.mini.looks.after!.noteSha256 = "sha-same";
+  p.mini.looks.after!.noteBytes = 120;
+  const s = goodSameSentenceRun();
+  const all = judgeAll([p.plan, s.plan], [p.here, p.mini, s.here], peerExitPair());
+  assert.equal(all.verdict.word, "unproven");
+  assert.equal(all.results[0]!.verdict.word, "passed", all.results[0]!.verdict.reason);
+  assert.equal(all.results[0]!.verdict.checks!.find(check => check.name === "convergence")!.word, "passed");
+  assert.equal(all.results[0]!.reports.length, 2);
+  assert.equal(all.results[1]!.verdict.word, "unproven");
+  assert.match(all.results[1]!.verdict.reason, /mini handed in no report/);
+});
+
+test("a peer-exit pair with unconfirmed cleanup still withholds every verdict", () => {
+  const run = goodParagraphsRun();
+  const pair = peerExitPair();
+  pair.hosts.mini.cleanup.ok = false;
+  const verdict = judge(run.plan, [run.here, run.mini], pair);
+  assert.equal(verdict.word, "unproven");
+  assert.match(verdict.reason, /mini did not confirm its cleanup/);
+});
+
 test("day-of-work: scanSharedVault excludes local device folders and retains Orbit-Ob/log", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-scan-vault-"));
   try {

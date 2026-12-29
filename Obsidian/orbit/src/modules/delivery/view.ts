@@ -1,9 +1,13 @@
+import { requests } from "../../contracts/agent.ts";
 import type { BelowComment } from "../../contracts/comment.ts";
 import { allow, choices, evidence, refusals, setAside, stop, type Letter } from "../../contracts/delivery.ts";
+import { dailyRemote } from "../../contracts/crew.ts";
 import { identityChanged, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
-import { Refusal, type Draw, type Gesture, type Lines, type Rec } from "../../kernel/index.ts";
+import { Refusal, type Draw, type Gesture, type Key, type Lines, type Rec } from "../../kernel/index.ts";
+import { overDayLimit } from "../../shared/agent/day-limit.ts";
+import { localDay } from "../../shared/day.ts";
 import { ActionRow, Button, StateMark, Time, asWritten, h, mount, sentence, state, type From, type Words } from "../../ui/index.ts";
-import { choiceOf, decided, eventsOf } from "./proof.ts";
+import { choiceOf, decided, eventsOf, idOf } from "./proof.ts";
 
 export const showProblems: Lines = (stay, show) => stay.live(setAside, { where: row => !!row.aside }, rows => {
   const broken = rows.filter(row => row.aside?.why === "broken").length, waiting = rows.length - broken;
@@ -27,14 +31,19 @@ const progress = {
 } as const satisfies Record<Letter["state"], Words>;
 const mark = { sent: "waiting", arrived: "waiting", "stop-requested": "waiting", started: "running", answered: "done", refused: "failed" } as const;
 
-export const underComment = (who: () => IdentityReads | undefined): Draw => (screen, stay) => {
+const underTarget = (who: () => IdentityReads | undefined, kind: "comment" | "message"): Draw => (screen, stay) => {
   if (!screen.host) return;
-  const { on } = screen.input as BelowComment;
+  const on = kind === "comment" ? (screen.input as BelowComment).on : (screen.input as { readonly item: Key }).item;
   mount(screen.host, screen, stay, ({ live }) => {
-    const records = live<Rec<typeof evidence>>(evidence, { where: ({ letter }: Rec<typeof evidence>) => letter.route.comment === on });
-    const held = live<Rec<typeof setAside>>(setAside, { where: ({ aside }: Rec<typeof setAside>) => aside?.comment === on });
-    const rules = live(choices), changed = state(0), trouble = state<Words | null>(null);
+    const records = live<Rec<typeof evidence>>(evidence, {
+      where: ({ letter }: Rec<typeof evidence>) => (kind === "comment" ? letter.route.comment : letter.route.message) === on,
+    });
+    const held = live<Rec<typeof setAside>>(setAside, {
+      where: ({ aside }: Rec<typeof setAside>) => (kind === "comment" ? aside?.comment : aside?.message) === on,
+    });
+    const rules = live(choices), requestRows = live<Rec<typeof requests>>(requests), changed = state(0), trouble = state<Words | null>(null);
     stay.on(identityChanged, () => { changed.value++; });
+    stay.leaving(stay.settings([dailyRemote], () => { changed.value++; }));
     const act = (work: (press: Gesture | undefined) => PromiseLike<unknown>) => async ({ event }: From) => {
       trouble.value = null;
       try { await work(screen.pressed(event)); } catch (error) {
@@ -58,6 +67,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
       }
       void changed.value;
       void rules.value;
+      void requestRows.value;
       const device = identity.here().device;
       return records.value.flatMap(({ letter }) => {
         if (letter.state !== "sent") return [];
@@ -71,9 +81,15 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
         const before = stage === "arrived" || stage === "sent";
         const trusted = here && peer?.standing === "alive";
         const ready = trusted && stage === "arrived";
-        const waiting = ready && decided(stay, route) === undefined;
         const canStop = !here && before && identity.owner(from.key)?.mine;
-        const rule = trusted ? stay.get(choices, choiceOf(route))?.allow ?? undefined : undefined;
+        const ruleChoice = trusted ? stay.get(choices, choiceOf(route)) : undefined;
+        const rule = ruleChoice?.allow ?? undefined;
+        const onceChoice = trusted ? stay.get(choices, choiceOf(route, idOf(letter))) : undefined;
+        const once = onceChoice && (!ruleChoice || ruleChoice.$.last.n < onceChoice.$.last.n) ? onceChoice : undefined;
+        const decision = ready ? decided(stay, route) : undefined;
+        const limit = ready ? stay.setting(dailyRemote) : 0;
+        const capped = ready && overDayLimit(requestRows.value, stay.me, route.from.person, localDay(stay.now()), limit);
+        const waiting = ready && decision !== false && (decision === undefined || capped && !once);
         if (here && !ready && rule === undefined && stage !== "refused") return [];
         const decide = (yes: boolean | null, once: boolean) => act(press => stay.call(allow, {
           key: from.key, agent: to.agent, allow: yes, ...once && { request },
@@ -91,15 +107,24 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
             canStop && h(Button, { label: ["撤回", "Withdraw"], onPress: act(press => stay.call(stop, { request, to: { key: to.key, device: to.device } }, { press })) }),
             ready && !waiting && rule === undefined && h(Button, { label: ["撤销许可", "Withdraw approval"], onPress: decide(false, true) }),
             rule !== undefined && h(Button, { label: rule ? ["不再允许这台设备", "Stop allowing this device"] : ["以后重新问我", "Ask me again"], onPress: decide(null, false) })),
-          waiting && sentence(["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared thread and related material and reply here."], {}),
-          waiting && h(ActionRow, { key: "allow:" + request, label },
+          waiting && !capped && sentence(kind === "message"
+            ? ["用你的模型账号读取这条共享消息和相关内容，并在这里回答。", "Use your model account to read this shared message and related material and reply here."]
+            : ["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared thread and related material and reply here."], {}),
+          waiting && capped && sentence(["这台设备今天已达到每日异地请求上限（{limit} 个）。只允许这一次吗？", "This device has reached its daily remote request limit ({limit}) for today. Allow just this one request?"], { limit: asWritten(String(limit)) }),
+          waiting && !capped && h(ActionRow, { key: "allow:" + request, label },
             h(Button, { tone: "main", label: ["总是允许这台设备", "Always allow this device"], onPress: decide(true, false) }),
             h(Button, { label: ["仅允许这一次", "Allow once"], onPress: decide(true, true) }),
             h(Button, { label: ["拒绝", "Decline"], onPress: decide(false, true) }),
             h(Button, { label: ["总是拒绝这台设备", "Always decline this device"], onPress: decide(false, false) })),
+          waiting && capped && h(ActionRow, { key: "allow:" + request, label },
+            h(Button, { tone: "main", label: ["仅允许这一次", "Allow once"], onPress: decide(true, true) }),
+            h(Button, { label: ["拒绝", "Decline"], onPress: decide(false, true) })),
           trouble.value && sentence(trouble.value, {}),
         ];
       });
     };
   });
 };
+
+export const underComment = (who: () => IdentityReads | undefined): Draw => underTarget(who, "comment");
+export const underMessage = (who: () => IdentityReads | undefined): Draw => underTarget(who, "message");

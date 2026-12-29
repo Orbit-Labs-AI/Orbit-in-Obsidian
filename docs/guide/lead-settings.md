@@ -5,16 +5,16 @@ English | [简体中文](lead-settings.zh-CN.md)
 > [!CAUTION]
 > An agent drafted this page. A person has not checked it yet.
 
-Before changing a setting for the team, press the underlined word and read where the change counts. Even a maintainer can change a setting just for one computer.
+Before changing a setting for the team, read its explanation and the words at the right of the section's heading, which say where the change counts. Even a maintainer can change a setting just for one computer.
 
 ## Suggest a setting, or lock it
 
-In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. The settings interface does not yet provide a control to suggest or lock personal settings for the team.
+In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. On a setting that each person may still set for himself, a maintainer finds **Set for the team** beside the name; it offers **Suggest for team** and **Lock for team**. Once the team has a value, a line under the row says so and offers **Withdraw team suggestion**.
 
 A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can reset their choice on that row to follow the suggestion again. Locked settings appear read-only to members.
 
 ## Say what everybody sees first
 
-Any member in the team space can share a board starting point: set up the view, press its name and choose **Save view…**, or **Save as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views.
+Any member in the team space can share a board starting point: set up the view, open **More** at the top of the board and choose **Save view…**, or **Save view as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views.
 
 A recommended startup list opens automatically only where there is no saved window yet. On a computer, open **Window layout and tabs** to see a proposed layout. Each person can compare it with their own and choose **Apply this layout** or **Keep mine**. If they try it, **Undo** brings their sidebars back.
