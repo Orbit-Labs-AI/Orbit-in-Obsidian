@@ -41,7 +41,7 @@ interface Watcher {
   stop?: () => void;
 }
 
-export class MarkWatchers {
+class MarkWatchers {
   readonly #owners = new Map<string, Watcher>();
   readonly #calls: EditorCalls;
   readonly #remove: (owner: string) => void;
@@ -92,7 +92,7 @@ export class MarkWatchers {
             this.#calls.fault(id, "set", new Error("Note marks require the current source version"));
             return false;
           }
-          surface.set(marks.filter(mark => mark.from < mark.to));
+          surface.set(marks.filter(mark => mark.from >= 0 && mark.from < mark.to && mark.to <= surface.length));
           return true;
         },
         onChange: listener => {
@@ -112,7 +112,7 @@ export class MarkWatchers {
     }
   }
 
-  changed(spans: readonly NoteSpan[], step?: NoteEditStep): void {
+  changed(spans: readonly NoteSpan[], step: NoteEditStep): void {
     this.#version = Symbol();
     for (const [id, watcher] of this.#owners) {
       for (const notify of [...watcher.change]) this.#calls.run(id, "onChange", () => notify(spans, step));
@@ -131,11 +131,19 @@ interface MarksState {
   readonly decorations: DecorationSet;
 }
 
-const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly marks: readonly NoteMark[]; readonly source: CMText }>();
+function mapMarks(marks: readonly NoteMark[], step: NoteEditStep): NoteMark[] {
+  return marks.map(mark => ({
+    ...mark, from: step.mapPos(mark.from, 1), to: step.mapPos(mark.to, -1),
+  })).filter(mark => mark.from < mark.to);
+}
+
+const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly marks: readonly NoteMark[] }>({
+  map: ({ ownerId, marks }, step) => ({ ownerId, marks: mapMarks(marks, step) }),
+});
 const clearMarksEffect = StateEffect.define<string>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
-export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
+const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
 function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -150,7 +158,7 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
-export class MarkBadgeWidget extends WidgetType {
+class MarkBadgeWidget extends WidgetType {
   readonly #ownerId: string;
   readonly #markId: string;
   readonly #badge: NoteMarkBadge;
@@ -175,10 +183,7 @@ export class MarkBadgeWidget extends WidgetType {
   }
 
   override toDOM(view: EditorView): HTMLElement {
-    return this.render(view.dom.ownerDocument);
-  }
-
-  render(doc: Document): HTMLElement {
+    const doc = view.dom.ownerDocument;
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "orbit-note-mark-badge";
@@ -209,7 +214,7 @@ export class MarkBadgeWidget extends WidgetType {
   }
 }
 
-export function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
+function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
   return {
     ...sanitizeAttrs(mark.attrs),
     "data-orbit-mark-owner": ownerId,
@@ -257,19 +262,15 @@ const noteMarksField = StateField.define<MarksState>({
     const next = new Map(noteChanged ? [] : prev.byOwner);
     if (tr.docChanged) {
       for (const [id, list] of next) {
-        const mapped = list.map(mark => ({
-          ...mark, from: tr.changes.mapPos(mark.from, 1), to: tr.changes.mapPos(mark.to, -1),
-        })).filter(mark => mark.from < mark.to);
+        const mapped = mapMarks(list, tr.changes);
         if (mapped.length) next.set(id, mapped);
         else next.delete(id);
       }
     }
     for (const effect of tr.effects) {
       if (effect.is(setMarksEffect)) {
-        const { ownerId, marks, source } = effect.value;
-        if (source !== tr.newDoc) continue;
-        const valid = marks.filter(mark => mark.from >= 0 && mark.to <= source.length);
-        if (valid.length) next.set(ownerId, valid);
+        const { ownerId, marks } = effect.value;
+        if (marks.length) next.set(ownerId, marks);
         else next.delete(ownerId);
       } else if (effect.is(clearMarksEffect)) next.delete(effect.value);
     }
@@ -280,14 +281,14 @@ const noteMarksField = StateField.define<MarksState>({
 
 const markSelector = "[data-orbit-mark-owner][data-orbit-mark-id]";
 
-export function findMarkElement(root: HTMLElement, ownerId: string, markId: string): HTMLElement | null {
+function findMarkElement(root: HTMLElement, ownerId: string, markId: string): HTMLElement | null {
   for (const el of root.querySelectorAll<HTMLElement>(markSelector)) {
     if (el.getAttribute("data-orbit-mark-owner") === ownerId && el.getAttribute("data-orbit-mark-id") === markId) return el;
   }
   return null;
 }
 
-export function textNodesOf(root: HTMLElement): Text[] {
+function textNodesOf(root: HTMLElement): Text[] {
   const out: Text[] = [];
   const walk = (node: Node): void => {
     if (node.nodeType === 3) {
@@ -306,7 +307,7 @@ export function textNodesOf(root: HTMLElement): Text[] {
   return out;
 }
 
-export function overWords(el: HTMLElement, event: MouseEvent): boolean {
+function overWords(el: HTMLElement, event: MouseEvent): boolean {
   const contains = (rects: DOMRectList) => {
     for (const r of rects) {
       if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;
@@ -411,7 +412,7 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
           pane: paneIdOf(view),
           mode: info.mode,
           get length() { return view.state.doc.length; },
-          set: marks => this.#effects.send(setMarksEffect.of({ ownerId, marks, source: view.state.doc }), ownerId),
+          set: marks => this.#effects.send(setMarksEffect.of({ ownerId, marks }), ownerId),
           slice: (from, to) => {
             const len = view.state.doc.length;
             return view.state.doc.sliceString(clamp(from, len), clamp(Math.max(from, to), len));
@@ -440,6 +441,7 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         }
         if (!this.#watchers.size) return;
         if (update.docChanged) {
+          this.#effects.map(update.changes);
           const changed: NoteSpan[] = [];
           update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
           this.#watchers.changed(changed, update.changes.desc);

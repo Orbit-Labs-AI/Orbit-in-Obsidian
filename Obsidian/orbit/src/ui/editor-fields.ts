@@ -34,7 +34,7 @@ import {
 } from "./rich-field/index.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
-import { Component, look, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
+import { Component, look, Notice, type InternalApp } from "./rich-field/internals.ts";
 import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
@@ -42,7 +42,6 @@ export interface EditorServiceOptions {
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly registerEditorExtension?: (extension: NoteExtension) => void;
-  readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -112,7 +111,6 @@ export function createEditorServices(
   const calls = new EditorCalls(report);
   const noteHost = createNoteHost(calls);
   options.registerEditorExtension?.(noteHost.extension);
-  options.registerMarkdownPostProcessor?.(noteHost.postProcessor);
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {

@@ -19,7 +19,7 @@ export function paneIdOf(view: EditorView): NotePaneId {
 
 export interface OpenNoteInfo {
   readonly note: string;
-  readonly mode: Exclude<NoteViewMode, "reading">;
+  readonly mode: NoteViewMode;
 }
 
 export function noteInfoOf(state: EditorState): OpenNoteInfo | null {

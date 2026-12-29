@@ -243,7 +243,7 @@ export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension
       readonly #watchers = new Map<string, { readonly stop: () => void; active: boolean }>();
       readonly #effects: NoteEffects;
       #note = "";
-      #mode: Exclude<NoteViewMode, "reading"> = "live";
+      #mode: NoteViewMode = "live";
       #alive = true;
 
       constructor(view: EditorView) {

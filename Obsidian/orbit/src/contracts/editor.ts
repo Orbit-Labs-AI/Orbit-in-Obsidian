@@ -25,7 +25,7 @@ export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
 export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
 export type NotePaneId = string;
-export type NoteViewMode = "live" | "source" | "reading";
+export type NoteViewMode = "live" | "source";
 export type NoteMarkKind = "inline" | "line" | "block";
 export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
 
@@ -375,7 +375,8 @@ export interface NoteMarkHost {
   rectOf(id: string): DOMRect | null;
   scrollTo(from: number, to?: number): void;
   onViewport(listener: () => void): () => void;
-  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep | undefined) => void): () => void;
+  /** A disk edit replaces the whole text in one step. Look up the passage again when its range collapses. */
+  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep) => void): () => void;
 }
 
 export interface NoteMarksData {

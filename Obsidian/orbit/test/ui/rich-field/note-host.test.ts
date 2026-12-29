@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
 import { Compartment, EditorState, Text, type Extension, type StateField, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type WidgetType } from "@codemirror/view";
-import type { MarkdownPostProcessorContext } from "obsidian";
 import { installObsidianStub } from "./obsidian-stub.ts";
 import type {
   ContributedNoteMarks,
@@ -775,151 +774,34 @@ test(
   },
 );
 
-function readingFixture(contributors: ContributedNoteMarks[], faults: string[] = []) {
-  const doc = new MiniDoc("marks");
+function watchMarks(contributors: ContributedNoteMarks[], faults: string[] = []) {
   const host = createNoteHost(new EditorCalls(where => faults.push(where)));
   host.activate({ triggers: () => [], noteMarks: () => contributors, notePanels: () => [], isSuggestOpen: () => false });
-  let reads = 0;
-  function render(text: string, visible: string, line = 0) {
-    const el = doc.createElement("div");
-    el.appendChild(doc.createTextNode(visible));
-    host.postProcessor(el as unknown as HTMLElement, {
-      sourcePath: "Test.md",
-      getSectionInfo: () => { reads++; return { text, lineStart: line, lineEnd: line }; },
-      addChild() {},
-    } as unknown as MarkdownPostProcessorContext);
-    return el;
-  }
-  return { render, reads: () => reads, host };
+  return host;
 }
 
-test("Reading view counts occurrences inside the source block and warns on ambiguity", { tags: ["editor.live-field"] }, () => {
-  const { render, host } = readingFixture([{
-    id: "passage", data: {}, code: { watch(h) {
-      h.set([{ id: "third", from: 17, to: 21 }, { id: "lost", from: 22, to: 28 }], h.version);
-      return () => {};
-    } },
-  }]);
-  const source = "plan\nplan *plan* plan\nabsent";
-  const el = render(source, "plan plan plan", 1);
-  assert.equal((el.childNodes[0] as MiniText).textContent, "plan plan ");
-  assert.equal(el.querySelector(".orbit-note-mark")?.textContent, "plan");
-  const replaced = render(source, "something else", 2);
-  assert.equal(replaced.querySelectorAll(".orbit-note-mark").length, 0);
-  assert.equal(replaced.getAttribute("data-orbit-tone"), "warn");
-  host.deactivate();
-  assert.equal(replaced.getAttribute("data-orbit-tone"), null);
-});
-
-test("Reading view counts unstyled and styled copies together, never a hidden destination", { tags: ["editor.live-field"] }, () => {
-  const { render, host } = readingFixture([{
-    id: "reading", data: {}, code: { watch(h) {
-      h.set([{ id: "second", from: 5, to: 11 }, { id: "url", from: 26, to: 30 }], h.version);
-      return () => {};
-    } },
-  }]);
-  const source = "plan *plan* plan\n[hidden](plan) plan";
-  const styled = render(source, "plan plan plan");
-  const hidden = render(source, "hidden plan", 1);
-  assert.equal((styled.firstChild as MiniText).textContent, "plan ");
-  assert.equal(styled.querySelector(".orbit-note-mark")?.textContent, "plan");
-  assert.equal(hidden.querySelectorAll(".orbit-note-mark").length, 0);
-  assert.equal(hidden.getAttribute("data-orbit-tone"), "warn");
-  host.deactivate();
-});
-
-test("one click in a Reading block reaches just one listening owner", { tags: ["editor.live-field"] }, () => {
-  const clicks: string[] = [];
-  const { render, host } = readingFixture(["a", "b"].map(id => ({
-    id, data: {}, code: {
-      watch(h) {
-        h.set([{ id, from: 0, to: 4, kind: "block" }], h.version);
-        return () => {};
-      },
-      onClick() { clicks.push(id); },
-    },
-  })));
-  const block = render("plan", "plan");
-  block.dispatchEvent(new MiniEvent("click", { detail: 0 }));
-  assert.equal(clicks.length, 1);
-  host.deactivate();
-});
-
-test("Reading view invalidates old positions before notification and rejects late answers", { tags: ["editor.live-field"] }, () => {
+test("a failed watcher leaves neither marks nor subscriptions", { tags: ["editor.live-field"] }, async () => {
   const faults: string[] = [];
-  let seen!: NoteMarkHost;
-  const changes: unknown[] = [];
-  const { render, host } = readingFixture([{
-    id: "passage", data: {}, code: { watch(h) {
-      seen = h;
-      h.set([{ id: "word", from: 0, to: 3 }], h.version);
-      return h.onChange((spans, step) => changes.push([h.slice(0, h.length), spans, step]));
-    } },
-  }], faults);
-  const first = render("one", "one");
-  const old = seen.version;
-  const second = render("new one", "new one");
-  assert.deepEqual(changes, [["new one", [{ from: 0, to: 7 }], undefined]]);
-  assert.equal(seen.set([{ id: "word", from: 0, to: 3 }], old), false);
-  assert.deepEqual(faults, ["passage.set"]);
-  for (const el of [first, second]) assert.equal(el.querySelectorAll(".orbit-note-mark").length, 0);
-  seen.set([{ id: "word", from: 4, to: 7 }], seen.version);
-  assert.equal(second.querySelector(".orbit-note-mark")?.textContent, "one");
-  host.deactivate();
-});
-
-test("a megabyte note with no Reading contributors never requests source", { tags: ["editor.live-field"] }, () => {
-  const { render, reads, host } = readingFixture([]);
-  render("x".repeat(1_000_000), "x");
-  assert.equal(reads(), 0);
-  host.deactivate();
-});
-
-test("a new Reading block never redraws marks in earlier blocks of a megabyte note", { tags: ["editor.live-field"] }, () => {
-  const line = "x".repeat(249);
-  const source = (line + "\n").repeat(4000);
-  const { render, host } = readingFixture([{
-    id: "cost", data: {}, code: { watch(h) {
-      h.set(Array.from({ length: 200 }, (_, i) => ({ id: String(i), from: i * 5000, to: i * 5000 + 4 })), h.version);
-      return () => {};
-    } },
-  }]);
-  const first = render(source, line);
-  const mark = first.querySelector(".orbit-note-mark");
-  assert.ok(mark);
-  let count = 1;
-  for (let i = 1; i < 4000; i++) {
-    count += render(source, line, i).querySelectorAll(".orbit-note-mark").length;
-    assert.ok(first.querySelector(".orbit-note-mark") === mark, "first mark replaced");
-  }
-  assert.equal(count, 200);
-  host.deactivate();
-});
-
-test("a failed watcher leaves neither marks nor subscriptions in either view", { tags: ["editor.live-field"] }, async () => {
-  const faults: string[] = [];
-  const { render, host } = readingFixture([{
+  const host = watchMarks([{
     id: "broken", data: {}, code: { watch(h) {
       h.set([{ id: "half", from: 0, to: 3 }], h.version);
       h.onChange(() => faults.push("leaked"));
       throw new Error("boom");
     } },
   }], faults);
-  const reading = render("one", "one");
   const pane = new NotePaneHarness("one", host.extension, { note: "Test.md" });
   await flushMicrotasks();
   assert.equal(pane.collectDecorations().marks.length, 0);
   pane.dispatch({ changes: { from: 0, insert: "new " } });
   assert.deepEqual(faults, ["broken.watch"]);
   assert.equal(pane.collectDecorations().marks.length, 0);
-  assert.equal(reading.querySelectorAll(".orbit-note-mark").length, 0);
   pane.destroy();
   host.deactivate();
 });
 
 test("only the innermost listener under the pointer receives a click, never a selection or a deletion", { tags: ["editor.live-field"] }, async () => {
   const clicks: string[] = [];
-  const { render, host } = readingFixture(["outer", "inner", "silent"].map(id => ({
+  const host = watchMarks(["outer", "inner", "silent"].map(id => ({
     id, data: {}, code: {
       watch(h) {
         h.set([{ id, from: 0, to: 3 }], h.version);
@@ -949,8 +831,34 @@ test("only the innermost listener under the pointer receives a click, never a se
   (pane.view as unknown as { posAtCoords: () => number }).posAtCoords = () => 0;
   pane.fireDom("click", new MiniEvent("click", { target: pane.dom }));
   assert.deepEqual(clicks, ["inner"]);
-  render("one", "one").querySelector("[data-orbit-mark-owner='silent']")!.dispatchEvent(new MiniEvent("click"));
-  assert.deepEqual(clicks, ["inner", "inner"]);
+  pane.destroy();
+  host.deactivate();
+});
+
+test("marks queued by a change listener follow the next edits before the view flushes", { tags: ["editor.live-field"] }, async () => {
+  const host = createNoteHost();
+  const accepted: boolean[] = [];
+  const watcher: ContributedNoteMarks = {
+    id: "mark.burst", data: {}, code: { watch(h) {
+      return h.onChange(() => {
+        if (accepted.length) return;
+        const from = h.slice(0, h.length).indexOf("gamma");
+        accepted.push(h.set([{ id: "g", from, to: from + 5, badge: { text: "1" } }], h.version));
+      });
+    } },
+  };
+  host.activate({ triggers: () => [], noteMarks: () => [watcher], notePanels: () => [], isSuggestOpen: () => false });
+  const pane = new NotePaneHarness("alpha beta gamma", host.extension, { note: "A.md" });
+  pane.dispatch({ changes: { from: 0, insert: "first " } });
+  pane.dispatch({ changes: { from: 0, insert: "next " } });
+  pane.dispatch({ changes: { from: 0, to: 3 } });
+  await flushMicrotasks();
+  assert.deepEqual(accepted, [true]);
+  assert.deepEqual(pane.collectDecorations().marks.map(m => pane.state.sliceDoc(m.from, m.to)), ["gamma"]);
+  assert.equal(pane.mountedWidgets.length, 1);
+  pane.dispatch({ changes: { from: 0, to: pane.state.doc.length, insert: "gamma from disk" } });
+  assert.equal(pane.collectDecorations().marks.length, 0);
+  assert.equal(pane.mountedWidgets.length, 0);
   pane.destroy();
   host.deactivate();
 });
@@ -1263,92 +1171,6 @@ test(
 );
 
 test(
-  "Reading view note-marks wraps inline and block passages, delivers onClick, and unwraps cleanly on module off and 10x toggle",
-  { tags: ["editor.live-field"] },
-  () => {
-    const host = createNoteHost();
-    const clicks: NoteMarkClick[] = [];
-    const doc = new MiniDoc("reading-doc");
-    const sectionEl = doc.createElement("div");
-    const pEl = doc.createElement("p");
-    pEl.appendChild(doc.createTextNode("Hello commented words here."));
-    sectionEl.appendChild(pEl);
-
-    const children: Array<{ unload(): void }> = [];
-    const ctx = {
-      sourcePath: "Read.md",
-      getSectionInfo: () => ({ text: "Hello commented words here.", lineStart: 0, lineEnd: 0 }),
-      addChild: (child: { load(): void; unload(): void }) => {
-        child.load();
-        children.push(child);
-      },
-    } as unknown as MarkdownPostProcessorContext;
-
-    const marksContributor: ContributedNoteMarks = {
-      id: "comment.marks",
-      data: {},
-      code: {
-        watch(markHost) {
-          markHost.set([
-            {
-              id: "r1",
-              from: 6,
-              to: 21,
-              tone: "accent",
-              badge: { text: "1" },
-              data: { thread: "t1" },
-            },
-          ], markHost.version);
-          return () => {};
-        },
-        onClick(click) {
-          clicks.push(click);
-        },
-      },
-    };
-
-    let active: readonly ContributedNoteMarks[] = [marksContributor];
-    host.activate({
-      triggers: () => [],
-      noteMarks: () => active,
-      notePanels: () => [],
-      isSuggestOpen: () => false,
-    });
-
-    host.postProcessor(sectionEl as unknown as HTMLElement, ctx);
-    const wrapped = sectionEl.querySelector(".orbit-note-mark[data-orbit-mark-owner][data-orbit-mark-id]");
-    const badge = sectionEl.querySelector(".orbit-note-mark-badge[data-orbit-mark-owner][data-orbit-mark-id]");
-    assert.ok(wrapped, "Reading view must wrap matched passage");
-    assert.ok(badge, "Reading view must render sibling badge beside wrapped passage");
-    assert.equal(wrapped.textContent, "commented words");
-    assert.equal(badge.textContent, "1");
-
-    wrapped.dispatchEvent(new MiniEvent("click"));
-    assert.equal(clicks.length, 1);
-    assert.equal(clicks[0]?.mode, "reading");
-    assert.deepEqual(clicks[0]?.mark.data, { thread: "t1" });
-
-    badge.dispatchEvent(new MiniEvent("click"));
-    assert.equal(clicks.length, 2, "clicking badge in Reading view must fire onClick exactly once");
-
-    for (let i = 0; i < 10; i++) {
-      active = [];
-      host.syncNoteMarks();
-      assert.equal(sectionEl.querySelector("[data-orbit-mark-owner][data-orbit-mark-id]"), null);
-      assert.equal(pEl.textContent, "Hello commented words here.");
-      active = [marksContributor];
-      host.syncNoteMarks();
-      assert.ok(sectionEl.querySelector("[data-orbit-mark-owner][data-orbit-mark-id]"));
-    }
-
-    for (const child of children) child.unload();
-    assert.equal(sectionEl.querySelector("[data-orbit-mark-owner][data-orbit-mark-id]"), null);
-    assert.equal(pEl.textContent, "Hello commented words here.");
-    host.deactivate();
-  },
-);
-
-test(
   "clicking quiet Ask button on a picked name opens a below-paragraph panel on the same NotePaneId without writing into the note",
   { tags: ["editor.live-field", "editor.insert-menu"] },
   async () => {
@@ -1599,104 +1421,6 @@ test(
     assert.equal(chipMarks.length, 1, "active pick must carry shared .orbit-pick-chip Decoration.mark");
 
     pane.destroy();
-    host.deactivate();
-  },
-);
-
-test(
-  "Reading view wraps passages spanning formatted child elements and cleans multi-owner block marks safely",
-  { tags: ["editor.live-field"] },
-  () => {
-    const host = createNoteHost();
-    const doc = new MiniDoc("formatted-doc");
-    const sectionEl = doc.createElement("div");
-    const pEl = doc.createElement("p");
-    pEl.appendChild(doc.createTextNode("Here is a "));
-    const strongEl = doc.createElement("strong");
-    strongEl.appendChild(doc.createTextNode("commented"));
-    pEl.appendChild(strongEl);
-    pEl.appendChild(doc.createTextNode(" passage today."));
-    sectionEl.appendChild(pEl);
-
-    const source = "Here is a **commented** passage today.";
-    const clicks: NoteMarkClick[] = [];
-    const ownerInline: ContributedNoteMarks = {
-      id: "mod.inline",
-      data: { order: 1 },
-      code: {
-        watch(h) {
-          h.set([
-            {
-              id: "c-multi",
-              from: 10,
-              to: 31,
-              className: "multi-a multi-b",
-              badge: { text: "3" },
-            },
-          ], h.version);
-          return () => {};
-        },
-        onClick(c) {
-          clicks.push(c);
-        },
-      },
-    };
-    const ownerBlock1: ContributedNoteMarks = {
-      id: "mod.block1",
-      data: { order: 2 },
-      code: {
-        watch(h) {
-          h.set([{ id: "b1", from: 0, to: 15, kind: "block" }], h.version);
-          return () => {};
-        },
-      },
-    };
-    const ownerBlock2: ContributedNoteMarks = {
-      id: "mod.block2",
-      data: { order: 3 },
-      code: {
-        watch(h) {
-          h.set([{ id: "b2", from: 0, to: 15, kind: "block" }], h.version);
-          return () => {};
-        },
-      },
-    };
-
-    let active: readonly ContributedNoteMarks[] = [ownerInline, ownerBlock1, ownerBlock2];
-    host.activate({
-      triggers: () => [],
-      noteMarks: () => active,
-      notePanels: () => [],
-      isSuggestOpen: () => false,
-    });
-
-    const ctx = {
-      sourcePath: "Formatted.md",
-      getSectionInfo: () => ({ text: source, lineStart: 0, lineEnd: 0 }),
-      addChild: () => {},
-    } as unknown as MarkdownPostProcessorContext;
-
-    host.postProcessor(sectionEl as unknown as HTMLElement, ctx);
-    const spans = sectionEl.querySelectorAll(".orbit-note-mark[data-orbit-mark-id='c-multi']");
-    assert.equal(spans.length, 2, "must wrap both <strong> text node and trailing text node");
-    assert.equal(spans.map(s => s.textContent).join(""), "commented passage");
-    assert.equal(spans[0]!.classList.contains("multi-a") && spans[0]!.classList.contains("multi-b"), true);
-    assert.equal(sectionEl.classList.contains("orbit-note-mark-line"), true);
-
-    const badge = sectionEl.querySelector(".orbit-note-mark-badge");
-    assert.ok(badge);
-    badge.dispatchEvent(new MiniEvent("click"));
-    assert.equal(clicks.length, 1);
-
-    active = [ownerInline, ownerBlock2];
-    host.syncNoteMarks();
-    assert.equal(sectionEl.classList.contains("orbit-note-mark-line"), true, "block class must remain while ownerBlock2 is active");
-
-    active = [];
-    host.syncNoteMarks();
-    assert.equal(sectionEl.classList.contains("orbit-note-mark-line"), false);
-    assert.equal(sectionEl.querySelector(".orbit-note-mark"), null);
-    assert.equal(pEl.textContent, "Here is a commented passage today.");
     host.deactivate();
   },
 );
