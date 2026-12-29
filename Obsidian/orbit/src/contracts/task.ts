@@ -570,7 +570,7 @@ export interface Beside {
   watchReadable?(changed: (items: readonly TaskKey[]) => void): Stop;
   readable?(tasks: readonly TaskKey[], eye: Eye): Promise<ReadonlyMap<TaskKey, string>>;
 }
-export const beside = point<Record<never, never>, Beside>({ id: "task.beside", eager: true, feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
+export const beside = point<{ readonly readable?: true }, Beside>({ id: "task.beside", eager: true, feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
 
 export const steps = {
   plan: { zh: "安排", en: "Plan", from: taskRights["plan"].from, by: updateTask }, start: { zh: "开始", en: "Start", from: taskRights["start"].from, by: updateTask },

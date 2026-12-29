@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { commentModule, comments, createComment, deleteComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { switchModule } from "../../../src/kernel/index.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { writePage } from "../../../src/contracts/task-notes.ts";
 import type { TargetPrivacy } from "../../../src/shared/privacy.ts";
@@ -30,5 +31,9 @@ test("shared task discussions are copied in order, only while readable and never
   await one.finish(me.call(deleteComment, { comment: reply }, { expect: [current(), me.get(comments, reply)!.$.revision], press: orbit.press() }));
   assert.doesNotMatch(now(), /Try this/);
   assert.match(now(), /Look here/);
+  const shared = now();
+  await one.finish(me.call(switchModule, { module: commentModule.id, on: false, for: "device" }, { press: orbit.press() }));
+  await assert.rejects(one.finish(me.call(writePage, {})), { code: "not-ready" });
+  assert.equal(now(), shared);
   await one.close();
 });

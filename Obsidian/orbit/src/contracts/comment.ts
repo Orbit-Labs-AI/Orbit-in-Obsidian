@@ -488,7 +488,7 @@ export const commentModule = contract({
       ],
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
-    give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: {} }),
+    give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: { readable: true } }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
   ],

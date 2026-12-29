@@ -6,6 +6,8 @@ A checkbox stays in the note until it has work of its own. The [task contract](.
 
 ## A line or a whole note
 
+Before marking a note or promoting one of its checkboxes, Orbit checks that the note can be shared. A private note or an unconfirmed team folder stays untouched.
+
 - `task.checkboxes` reads one registered note, including unsaved words. `task.list-checkboxes` reads at most 20 notes or 100 boxes at a time. Pass `more` back as `after` until it is null, even if a page was empty. `marked` keeps boxes with a name, day or priority.
 - Give `file` and `at` back to `task.update-checkbox` to tick or reword the exact line. A changed or repeated line needs another reading. Only the Tasks plugin handles a box marked 🔁.
 - `task.promote-checkbox` gives a box a day, priority, assignee or subtask. A unique line gets a task ID. If the note changes between creating the task and marking the line, the result says `changed`. The task keeps the original words; the new line stays untouched.
@@ -15,7 +17,7 @@ A checkbox stays in the note until it has work of its own. The [task contract](.
 
 ## Reading without Orbit
 
-After a quiet minute, `task.write-page` updates the marked part of `Orbit/Tasks.md`. It includes shared open tasks, up to 2,000 characters of each description, readable comments and the titles completed in the last 30 days. The page omits private and archived tasks. Unknown comment visibility stops the update.
+After a quiet minute, `task.write-page` updates the marked part of `Orbit/Tasks.md`. It includes shared open tasks, up to 2,000 characters of each description, readable comments and the titles completed in the last 30 days. The page omits private and archived tasks. Unknown comment visibility or an unavailable discussion provider stops the update.
 
 Keep your own words outside the two marks. If someone edited the generated part, the operation refuses with `edited`. Review the words first. Only a person can use `task.replace-page` with the returned `review` value and a fresh press. Another change invalidates that confirmation.
 

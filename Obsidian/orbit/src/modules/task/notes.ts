@@ -1,7 +1,7 @@
 import type { ManagedNotes, ManagedWork } from "../../contracts/docmodel.ts";
 import { registerChanged } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
-import { tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
+import { beside, tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
 import { replacePage, writePage, type noteOperations } from "../../contracts/task-notes.ts";
 import { files, Refusal, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
 import { lines } from "./lines.ts";
@@ -36,6 +36,11 @@ export function notes(work: Work) {
   });
   context.hear(registerChanged, () => { if (hasTasks) changed(); });
   context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); });
+  let expected: number | undefined;
+  context.modules(parts => {
+    expected = parts.flatMap(({ of }) => of.gives ?? []).filter(gift =>
+      gift.to === beside && "data" in gift && typeof gift.data === "object" && gift.data !== null && "readable" in gift.data && gift.data.readable === true).length;
+  });
   let stops: Stop[] = [];
   const stop = () => { for (const end of stops) end(); stops = []; };
   context.defer(stop);
@@ -52,8 +57,9 @@ export function notes(work: Work) {
     const compose = () => readable({
       rows: work.rows(turn, "shared"), today: work.today, eye: turn, say: words => context.say(words),
       comments: async keys => {
-        const all = new Map<TaskKey, string>();
-        for (const source of work.beside) {
+        const all = new Map<TaskKey, string>(), sources = work.beside.filter(one => one.readable);
+        if (expected === undefined || sources.length < expected) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
+        for (const source of sources) {
           for (const [key, value] of await source.readable?.(keys, turn) ?? []) all.set(key, value);
         }
         return all;
