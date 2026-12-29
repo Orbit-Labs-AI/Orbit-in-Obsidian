@@ -25,7 +25,7 @@ Turns a note into good-looking PDF, Word and Markdown, with live parts frozen.
 
 ### Extra CSS for PDF export (`export.pdf-custom-css`)
 
-It comes after Orbit's own styles and touches only the exported file.
+Custom CSS rules applied after Orbit's built-in print styles when exporting PDFs. Affects exported files only and never alters Obsidian's interface.
 
 | Property | Value |
 | --- | --- |
@@ -41,7 +41,7 @@ It comes after Orbit's own styles and touches only the exported file.
 
 ### Replace built-in PDF export (`export.replace-builtin-pdf`)
 
-Orbit's export offers layout, fonts, headers and footers.
+Routes “Export to PDF” on this device to Orbit's export dialog, adding layout, font, header, footer, and bookmark options. Disable to use Obsidian's built-in PDF export instead.
 
 | Property | Value |
 | --- | --- |

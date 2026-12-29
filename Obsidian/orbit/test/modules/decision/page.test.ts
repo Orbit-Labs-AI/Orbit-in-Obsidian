@@ -292,7 +292,7 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
       await open(key);
       if (!await screen.run(() => document.body.innerText.includes("Change the question or options"))) await press("1 of 4 have voted, 沈以宁, Jonas Weber haven’t");
       await press("Change the question or options");
-      await until(() => document.activeElement?.matches("input[data-first]") === true);
+      await until(() => document.activeElement?.matches("[data-first]") === true);
     };
     await edit();
     await screen.key("End");
@@ -302,8 +302,8 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await until(() => !document.querySelector(".orbit-dialog"));
     await edit();
     const expected = PAPER.question + " And the plates?";
-    strictEqual(await screen.run(() => (document.activeElement as HTMLInputElement).value), expected);
-    await screen.run((text: string) => [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")].find(one => one.value === text)!.focus(), PAPER.options[0]!.words);
+    strictEqual(await screen.run(() => (document.activeElement as HTMLTextAreaElement).value), expected);
+    await screen.run((text: string) => [...document.querySelectorAll<HTMLTextAreaElement>(".orbit-dialog textarea")].find(one => one.value === text)!.focus(), PAPER.options[0]!.words);
     await screen.key("End");
     await screen.type(" (recycled)");
     await screen.click(await screen.at(".orbit-dialog .orbit-segmented [role=radio]", 0));

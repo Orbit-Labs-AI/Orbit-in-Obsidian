@@ -2679,8 +2679,7 @@
           "zh": "按意思查找",
           "for": "everybody",
           "from": [
-            "search",
-            "semantic"
+            "search"
           ],
           "owns": [
             "search.meaning",
@@ -2694,8 +2693,7 @@
           "zh": "搜索 PDF、图片和表格",
           "for": "everybody",
           "from": [
-            "search",
-            "semantic"
+            "search"
           ],
           "owns": [
             "search.files"

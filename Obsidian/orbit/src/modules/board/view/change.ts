@@ -1,7 +1,7 @@
 import type { ItemNow, Step } from "../../../contracts/detail.ts"
 import { priorities, statuses, taskFields } from "../../../contracts/task.ts"
 import { authorLabel, authorOf } from "../../../shared/author.ts"
-import { AlertBar, asWritten, Button, component, dateSlip, derived, EditableWord, fill, h, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
+import { AlertBar, asWritten, Button, component, dateSlip, derived, EditableWord, fill, h, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, WritingField, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
 import { archived, type Item } from "../tasks.ts"
 import { pair, type Board, type EditField, type Row } from "./board.ts"
@@ -36,7 +36,7 @@ export const StepSlip = component({
     const fresh = steps.find(one => one.id === step.id), old = fresh?.item.revision !== step.item.revision, name = pair(step.words!.name)
     return [
       old && h(AlertBar, { tone: "warn", text: fresh ? words.overtaken : words.over, exits: fresh ? [{ label: words.seen, onPress: () => { asked.value = fresh } }] : [] }),
-      h(PlainField, { label: name, value: reason }),
+      h(WritingField, { label: name, value: reason, first: true }),
       h(Button, { label: pair(step.name), tone: "main", blocked: old ? fresh ? words.overtaken : words.over : reason.value.trim() ? undefined : name, onPress: (from: From) => send(step, from) }),
       h(Button, { label: words.cancel, onPress: close }),
     ]

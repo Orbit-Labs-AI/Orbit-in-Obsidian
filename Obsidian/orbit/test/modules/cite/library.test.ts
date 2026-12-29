@@ -96,6 +96,7 @@ async function mountCite(t: import("node:test").TestContext, which: "cite.refere
   rows?: readonly Ref[];
   input?: unknown;
   lang?: "zh" | "en";
+  look?: unknown;
 } = {}) {
   const dom = domHost();
   const { win, host, keep } = dom;
@@ -158,9 +159,10 @@ async function mountCite(t: import("node:test").TestContext, which: "cite.refere
   const el = document.createElement("div");
   el.tabIndex = -1;
   document.body.appendChild(el);
-  const titles: string[] = [];
+  const titles: string[] = [], kept: unknown[] = [];
   const screen = {
-    el, host, signal: end.signal, input: options.input, title(words: string) { titles.push(words); }, close() {}, pressed: () => undefined,
+    el, host, signal: end.signal, input: options.input, look: options.look, keep: (look: unknown) => { kept.push(look); },
+    title(words: string) { titles.push(words); }, close() {}, pressed: () => undefined,
   };
   const draw = views(context as unknown as Context, writing as unknown as Writing)[which]!;
   void draw(screen as never, stay as never);
@@ -180,7 +182,7 @@ async function mountCite(t: import("node:test").TestContext, which: "cite.refere
   };
   t.after(() => { end.abort(); moduleEnd.abort(); dom.dispose(); });
   return {
-    el, dom, calls, keep, language, settle, click, titles,
+    el, dom, calls, keep, language, settle, click, titles, kept,
     push(next: readonly Ref[]) {
       rows = next;
       for (const show of [...pushers]) show(rows);
@@ -226,6 +228,23 @@ test("cite.library page has one magnifier, a globe on lookup, and counts on chip
 
   await page.click(stillOn);
   assert.equal(chips().length, 0, "chips hidden when both counts are zero and inactive");
+});
+
+test("cite.library comes back with the words of its search and the filters of its tab, and keeps what is typed", { tags: ["cite.library"] }, async t => {
+  const rows = [
+    refRow("u1", { title: "Map of the coast", confirmed: null }),
+    refRow("c1", { title: "Confirmed sea", confirmed: "2024-01-01T00:00:00Z" as Ref["confirmed"] }),
+  ];
+  const page = await mountCite(t, "cite.references", { rows, lang: "en", look: { query: "Map", unconfirmed: true } });
+  await page.settle(1024);
+  const field = page.el.querySelector<HTMLInputElement>(".orbit-page-find input");
+  assert.equal(field?.value, "Map", "the words of the tab stand in the search field");
+  assert.equal([...page.el.querySelectorAll(".orbit-filter-chip")].find(one => one.textContent?.includes("Not confirmed"))?.getAttribute("data-on"), "", "the kept filter is on");
+  assert.deepEqual(page.kept.at(-1), { query: "Map", unconfirmed: true, dupes: false });
+  field!.value = "Sea";
+  field!.dispatchEvent(new page.dom.win.Event("input", { bubbles: true }));
+  await page.settle(1024);
+  assert.deepEqual(page.kept.at(-1), { query: "Sea", unconfirmed: true, dupes: false });
 });
 
 test("cite.library export form lives in news only when open and toast names the written file", { tags: ["cite.library"] }, async t => {

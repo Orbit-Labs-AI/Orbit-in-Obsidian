@@ -8,8 +8,9 @@ import {
 import { Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, EmptyState, fill, h, list, mount, pair, Picker, screens, sentence, state, TextField, toast,
-  type Child, type PickerOption, type State, type Words,
+  WritingField, DateField, type Child, type PickerOption, type State, type Words,
 } from "../../ui/index.ts";
+import { isDay } from "../../shared/day.ts";
 
 import { TOO_LARGE } from "./fill.ts";
 
@@ -267,11 +268,8 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           },
         });
       }
-      return h(TextField, {
-        label,
-        value: textSignalOf(blank.name, blank.start ?? ""),
-        ...(blank.as === "day" ? { placeholder: asWritten("YYYY-MM-DD") } : {}),
-      });
+      const value = textSignalOf(blank.name, blank.start ?? "");
+      return blank.as === "day" && (!value.peek() || isDay(value.peek())) ? h(DateField, { label, value }) : h(WritingField, { label, value, lines: blank.as === "long" ? "some" : "one" });
     };
 
     return () => {

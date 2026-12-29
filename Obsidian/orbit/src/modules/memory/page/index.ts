@@ -36,9 +36,12 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
     const { life, ground } = surface, ui = context.use(screens), team = stay.workspace.kind === "team";
     const asked = (screen.input ?? {}) as Of<typeof openMemory.input>, name = pair(memoryPage.name);
     surface.title(name);
-    const about = state(asked.about ?? ""), search = state(""), view = state<string>(about.peek().startsWith("time") ? "time" : "current");
-    const ended = state(asked.only === "ended"), look = state(asked.only === "look"), agents = state(asked.only === "agents");
-    const scope = state<Query["scope"]>(undefined), chosen = state<ReadonlySet<string>>(new Set());
+    const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly view?: unknown; readonly about?: unknown; readonly scope?: unknown; readonly ended?: unknown; readonly look?: unknown; readonly agents?: unknown };
+    const about = state(asked.about ?? (typeof kept.about === "string" ? kept.about : "")), search = state(typeof kept.search === "string" ? kept.search : "");
+    const view = state<string>(asked.about !== undefined ? (about.peek().startsWith("time") ? "time" : "current") : kept.view === "time" || kept.view === "future" ? kept.view : "current");
+    const ended = state(asked.only === undefined ? kept.ended === true : asked.only === "ended"), look = state(asked.only === undefined ? kept.look === true : asked.only === "look"), agents = state(asked.only === undefined ? kept.agents === true : asked.only === "agents");
+    const scope = state<Query["scope"]>(kept.scope === "mine" || kept.scope === "shared" ? kept.scope : undefined), chosen = state<ReadonlySet<string>>(new Set());
+    life.effect(() => { screen.keep?.({ search: search.value, view: view.value, about: about.value, scope: scope.value ?? null, ended: ended.value, look: look.value, agents: agents.value }); });
     const pages = state<readonly string[]>([]), tick = state(0), error = state<Words | null>(null);
     const seenKey = `memory.seen:${digest(stay.me)}`, last = ui.host.keep.read(seenKey);
     const watermark = state(typeof last === "string" ? last : "");

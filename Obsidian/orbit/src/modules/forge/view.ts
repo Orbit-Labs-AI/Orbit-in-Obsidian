@@ -7,7 +7,7 @@ import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kern
 import {
   ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
-  type Child, type From, type Line, type Tool, type Words,
+  WritingField, type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
 import { itemKey, newPullUrl, openWeb, projectForFolder, select, urlOf } from "./display.ts";
 import {
@@ -113,7 +113,7 @@ function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: st
         sentence(extra.issueConfirm, { repo: asWritten(repo), login: asWritten(account.login) }, "side"),
         err.value && h(AlertBar, { text: err.value, tone: "warn" }),
         h(TextField, { label: extra.issueTitle, value: title, first: true }),
-        h(PlainField, { label: extra.issueBody, value: body, kind: "words" }),
+        h(WritingField, { label: extra.issueBody, value: body }),
         h(Button, {
           label: extra.createBtn,
           tone: "main",
