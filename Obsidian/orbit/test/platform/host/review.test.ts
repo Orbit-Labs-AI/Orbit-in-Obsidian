@@ -550,6 +550,8 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
     await world.finish(dev.orbit.still());
     return dev;
   };
+  const life = new AbortController();
+  t.after(() => life.abort());
   const alice = await open("alice"), bob = await open("bob");
   const initial = {
     key: "roster:team",
@@ -560,8 +562,6 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
     const result = await world.finish(alice.orbit.me.call(importMaintainers.team, initial, { press: alice.orbit.press() }));
     assert.equal(result.out, outcome);
   }
-  const life = new AbortController();
-  t.after(() => life.abort());
   attachRole(alice.orbit, life.signal);
   attachRole(bob.orbit, life.signal);
   await world.finish(bob.orbit.still());
@@ -590,20 +590,23 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const sync = createObsidianSyncAdapter({ app, clock: createFakeClock() });
   t.after(() => sync.dispose());
   const session = start(app, guard, { person: "bob" }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
-  t.after(() => session.close());
-  const { orbit: cold } = await session.ready;
-  assert.equal(cold.me.workspace.kind, "team");
-  await cold.still();
-  for (const orbit of [alice.orbit, bob.orbit, cold]) {
-    let api: import("../../../src/contracts/guard-team.ts").Maintainers | undefined;
-    orbit.me.items(maintainers, items => { api = items[0]?.code; });
-    if (orbit === cold) await orbit.still();
-    else await world.finish(orbit.still());
-    assert.ok(api);
-    assert.deepEqual([first, middle, after].map(s => api!.maintained(s)), [true, true, true]);
-    assert.deepEqual(api.people(), ["bob"]);
+  try {
+    const { orbit: cold } = await session.ready;
+    assert.equal(cold.me.workspace.kind, "team");
+    await cold.still();
+    for (const orbit of [alice.orbit, bob.orbit, cold]) {
+      let api: import("../../../src/contracts/guard-team.ts").Maintainers | undefined;
+      orbit.me.items(maintainers, items => { api = items[0]?.code; });
+      if (orbit === cold) await orbit.still();
+      else await world.finish(orbit.still());
+      assert.ok(api);
+      assert.deepEqual([first, middle, after].map(s => api!.maintained(s)), [true, true, true]);
+      assert.deepEqual(api.people(), ["bob"]);
+    }
+    assert.equal(cold.unmet({ role: "maintainer" }), undefined, "normal host open should follow the current roster");
+  } finally {
+    await session.close();
   }
-  assert.equal(cold.unmet({ role: "maintainer" }), undefined, "normal host open should follow the current roster");
 });
 
 test("restoring a second profile neither lists nor opens the first person's kept file", { tags: ["guard.kept-versions"] }, async t => {
