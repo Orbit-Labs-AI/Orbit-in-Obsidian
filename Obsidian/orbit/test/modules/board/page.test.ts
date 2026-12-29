@@ -752,6 +752,24 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the task and its acts", () => document.querySelector(".orbit-dialog")?.textContent?.includes("All actions"))
   }))
 
+  test("at 1,024 px a fact that has no column stands in the line below the title: the status word is there and changes the task", { timeout: 40_000, tags: ["board.layout-list"] }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "due", "project", "priority", "start", "estimate", "created", "changed", "finished"] }, size: [1024, 719] }, async page => {
+    const head = await page.screen.run(() => { const heads = document.querySelector<HTMLElement>(".orbit-list-heads"); return { shown: heads?.hasAttribute("data-unseen") === true, text: heads?.querySelector(".orbit-list-hidden")?.textContent ?? "" } })
+    ok(head.shown, "the head announces the facts below the title")
+    ok(/^Below the title: .*\bStatus\b/.test(head.text), `the head says which facts have no column: "${head.text}"`)
+    const row = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => [...one.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].some(word => word.innerText.trim() === "Todo"))?.dataset.id ?? "")
+    ok(row, "no row shows the status word Todo below the title")
+    await page.until("the status word below the title", (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said), row, "Todo")
+    const todo = (await page.screen.run((row: string) => { const line = document.querySelector<HTMLElement>(`[data-id="${row}"]`)!, found = [...line.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].find(one => one.innerText.trim() === "Todo")!; const box = found.getBoundingClientRect(), words = line.querySelector(".orbit-list-words")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2, below: box.top >= words.bottom - 1 } }, row))!
+    ok(todo.below, "the status word stands below the title")
+    await page.screen.click(todo)
+    await page.press("Start", ".orbit-layer")
+    await page.until("the word says In progress", (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said), row, "In progress")
+    const short = await page.screen.run((row: string) => [...board.keys].find(([, key]) => key === row)?.[0] ?? "", row)
+    ok(short, `no id for row ${row}`)
+    await page.is(short, "status", "in-progress")
+    strictEqual(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, .orbit-list, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length), 0, "no sideways scroll at 1,024 px")
+  }))
+
   test("table: one-height rows, sticky title, column sizing by pointer/key/double-click, reordering synced with Display, header sort, in-place edits with Undo, and focus hint on cut title", { timeout: 55_000, tags: ["board.layout-table", "board.fields", "board.sort"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
     await page.until("table grid", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
     const heights = await page.screen.run(() => [...new Set([...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")].map(row => Math.round(row.getBoundingClientRect().height)))])
