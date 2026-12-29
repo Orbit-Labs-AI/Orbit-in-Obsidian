@@ -15,6 +15,8 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+[Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
+
 ## Build and test
 
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.

@@ -142,7 +142,9 @@ export class Log {
   async #read(name: string): Promise<Content | string> {
     let raw: string | undefined;
     try { raw = await this.#host.disk.read(name); } catch (error) { return `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    if (raw === undefined) return "missing file";
+    return raw === undefined ? "missing file" : this.decode(name, raw, true);
+  }
+  async decode(name: string, raw: string, learn = false): Promise<Content> {
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
     const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
@@ -158,7 +160,7 @@ export class Log {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
         acts.push(entry);
-        if (seal.sum && this.#markers.has(seal.sum)) {
+        if (learn && seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > this.#recoveredN) { this.mine = entry.act; this.#recoveredN = entry.n; }
           this.origins.add(...splitId(entry.act));
           this.captured.add(seal.sum);
