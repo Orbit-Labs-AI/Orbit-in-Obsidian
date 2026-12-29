@@ -269,7 +269,7 @@ test("registry, contract and module feature changes trigger check:registry and t
   assert.equal(readmeOnly.registryTests, false);
 });
 
-test("five test groups partition every file discovered by Obsidian/orbit/scripts/test-files.ts with zero overlap and zero omissions", () => {
+test("six test groups partition every file discovered by Obsidian/orbit/scripts/test-files.ts with zero overlap and zero omissions", () => {
   const orbitDir = fileURLToPath(new URL("../Obsidian/orbit", import.meta.url));
   const runnerSource = readFileSync(new URL("../Obsidian/orbit/scripts/test.ts", import.meta.url), "utf8");
   assert.match(runnerSource, /from\s+"\.\/test-files\.ts"/);
@@ -281,7 +281,7 @@ test("five test groups partition every file discovered by Obsidian/orbit/scripts
 
   const groups = partitionPackageTests(discovered);
   assert.deepEqual(Object.keys(groups), PACKAGE_TEST_GROUPS);
-  assert.deepEqual(PACKAGE_TEST_GROUPS, ["kernel", "modules", "ui-1", "ui-2", "rest"]);
+  assert.deepEqual(PACKAGE_TEST_GROUPS, ["kernel", "modules", "ui-1", "ui-2", "ui-3", "rest"]);
 
   const seen = new Map();
   for (const name of PACKAGE_TEST_GROUPS) {
@@ -293,7 +293,7 @@ test("five test groups partition every file discovered by Obsidian/orbit/scripts
       seen.set(file, name);
       if (name === "rest") {
         assert.ok(!file.startsWith("test/kernel/") && !file.startsWith("test/modules/") && !file.startsWith("test/ui/"), file);
-      } else if (name === "ui-1" || name === "ui-2") {
+      } else if (name.startsWith("ui-")) {
         assert.ok(file.startsWith("test/ui/"), `expected ${file} under test/ui/`);
       } else {
         assert.ok(file.startsWith(`test/${name}/`), `expected ${file} under test/${name}/`);
@@ -303,31 +303,33 @@ test("five test groups partition every file discovered by Obsidian/orbit/scripts
 
   assert.equal(seen.size, expected.length);
   assert.deepEqual([...seen.keys()].sort(), expected);
-  assert.deepEqual(groups["ui-1"], ["test/ui/page-actions.test.ts", "test/ui/page-parts.test.ts"]);
-  assert.equal(seen.get("test/ui/page-layers.test.ts"), "ui-2");
-  assert.equal(seen.get("test/ui/page-views.test.ts"), "ui-2");
-  assert.equal(seen.get("test/ui/chrome.test.ts"), "ui-2");
-  assert.equal(seen.get("test/ui/gallery.test.ts"), "ui-2");
+  assert.deepEqual(groups["ui-1"], ["test/ui/page-actions.test.ts"]);
+  assert.deepEqual(groups["ui-2"], ["test/ui/page-parts.test.ts"]);
+  assert.equal(seen.get("test/ui/page-layers.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/page-views.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/chrome.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/gallery.test.ts"), "ui-3");
   assert.equal(seen.get("test/registry/check.test.ts"), "rest");
   assert.equal(seen.get("test/registry/repo.test.ts"), "rest");
   assert.equal(seen.get("test/registry/words.test.ts"), "rest");
 
   assert.equal(packageTestGroupOf("test/root.test.ts"), "rest");
   assert.equal(packageTestGroupOf("test/future-zone/new.test.ts"), "rest");
-  assert.equal(packageTestGroupOf("test/ui/future-page.test.ts"), "ui-2");
+  assert.equal(packageTestGroupOf("test/ui/future-page.test.ts"), "ui-3");
   assert.equal(packageTestGroupOf("test/kernel/nested/a.test.mts"), "kernel");
   assert.throws(() => packageTestGroupOf("src/main.ts"), /Expected path under test\//);
   assert.throws(() => packageGroupArgs("unknown", discovered), /Unknown package test group/);
   assert.equal(packageGroupArgs("ui-1", ["test/kernel/a.test.ts"]), null);
   assert.equal(packageGroupArgs("ui-2", ["test/kernel/a.test.ts"]), null);
+  assert.equal(packageGroupArgs("ui-3", ["test/kernel/a.test.ts"]), null);
 
   assert.deepEqual(hostedTestGroups([], true), PACKAGE_TEST_GROUPS);
   assert.deepEqual(hostedTestGroups([], false), []);
   assert.deepEqual(hostedTestGroups(["test/kernel/a.test.ts", "test/modules/b.test.ts"], false), []);
   assert.deepEqual(hostedTestGroups(["test/ui/widths.test.ts"], false), []);
   assert.deepEqual(hostedTestGroups(["test/ui/page-views.test.ts"], false), []);
-  assert.deepEqual(hostedTestGroups(["test/ui/page-actions.test.ts", "test/ui/page-parts.test.ts"], false), ["ui-1"]);
-  assert.deepEqual(hostedTestGroups(["test/ui/page-layers.test.ts", "test/ui/page-views.test.ts"], false), ["ui-2"]);
+  assert.deepEqual(hostedTestGroups(["test/ui/page-actions.test.ts", "test/ui/page-parts.test.ts"], false), ["ui-1", "ui-2"]);
+  assert.deepEqual(hostedTestGroups(["test/ui/page-layers.test.ts", "test/ui/page-views.test.ts"], false), ["ui-3"]);
   assert.deepEqual(
     hostedTestGroups([
       "test/modules/config/pages.test.ts",
@@ -337,11 +339,11 @@ test("five test groups partition every file discovered by Obsidian/orbit/scripts
       "test/ui/page-parts.test.ts",
       "test/ui/page-views.test.ts"
     ], false),
-    ["modules", "ui-1", "ui-2"]
+    ["modules", "ui-1", "ui-2", "ui-3"]
   );
   assert.deepEqual(
     hostedTestGroups(["test/modules/board/page.test.ts", "test/ui/chrome.test.ts"], false),
-    ["modules", "ui-2"]
+    ["modules", "ui-3"]
   );
 });
 
@@ -514,7 +516,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "reproduce:end",
         "npm:run check:budgets"
       ],
-      outputs: ['test_groups=["modules","ui-1","ui-2"]', "test_mode=changed"]
+      outputs: ['test_groups=["modules","ui-1","ui-2","ui-3"]', "test_mode=changed"]
     }
   );
 
@@ -542,7 +544,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     }).steps,
     [
       "npm:ci --ignore-scripts --no-audit --no-fund",
-      "npm:test -- test/ui/page-actions.test.ts test/ui/page-parts.test.ts"
+      "npm:test -- test/ui/page-actions.test.ts"
     ]
   );
 
@@ -550,6 +552,20 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
       phase: "group",
       group: "ui-2",
+      mode: "changed",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/ui/page-parts.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "group",
+      group: "ui-3",
       mode: "changed",
       selectPackageTests: () => affectedUiSet,
       env: { GITHUB_ACTIONS: "true" }
@@ -566,7 +582,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       selectPackageTests: () => ["test/ui/page-actions.test.ts", "test/ui/page-layers.test.ts"],
       env: { GITHUB_ACTIONS: "true", PR_TITLE: "feat(ui): update contract words" }
     }).outputs,
-    ['test_groups=["ui-1","ui-2","rest"]', "test_mode=changed"]
+    ['test_groups=["ui-1","ui-3","rest"]', "test_mode=changed"]
   );
 
   assert.deepEqual(
@@ -587,10 +603,11 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
       selectPackageTests: () => affectedUiSet,
       env: { PR_TITLE: "test(ui): shard browser pages" }
-    }).steps.slice(-3),
+    }).steps.slice(-4),
     [
       "npm:test -- test/modules/b.test.ts",
-      "npm:test -- test/ui/page-actions.test.ts test/ui/page-parts.test.ts",
+      "npm:test -- test/ui/page-actions.test.ts",
+      "npm:test -- test/ui/page-parts.test.ts",
       "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts"
     ]
   );
@@ -604,7 +621,8 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     [
       "npm:ci --ignore-scripts --no-audit --no-fund",
       "npm:test -- test/modules/b.test.ts",
-      "npm:test -- test/ui/page-actions.test.ts test/ui/page-parts.test.ts",
+      "npm:test -- test/ui/page-actions.test.ts",
+      "npm:test -- test/ui/page-parts.test.ts",
       "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts"
     ]
   );
@@ -630,7 +648,8 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run check:budgets",
       "npm:test -- test/kernel/a.test.ts",
       "npm:test -- test/modules/b.test.ts",
-      "npm:test -- test/ui/page-actions.test.ts test/ui/page-parts.test.ts",
+      "npm:test -- test/ui/page-actions.test.ts",
+      "npm:test -- test/ui/page-parts.test.ts",
       "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts",
       "npm:test -- test/registry/repo.test.ts",
       "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
@@ -663,7 +682,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:budgets",
         "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
       ],
-      outputs: ['test_groups=["kernel","modules","ui-1","ui-2","rest"]', "test_mode=full"]
+      outputs: ['test_groups=["kernel","modules","ui-1","ui-2","ui-3","rest"]', "test_mode=full"]
     }
   );
 
@@ -1079,7 +1098,7 @@ test("workflows enforce read-only permissions, pinned actions, safe run steps, t
   const crossPlatformRequestedExpr = readYamlField(jobBlocks.verify, "CROSS_PLATFORM_REQUESTED", 10);
 
   const allGroupsJson = JSON.stringify(PACKAGE_TEST_GROUPS);
-  const changedGroupsJson = JSON.stringify(["modules", "ui-1", "ui-2"]);
+  const changedGroupsJson = JSON.stringify(["modules", "ui-1", "ui-2", "ui-3"]);
   const simulateWorkflow = ({
     action,
     label = undefined,
