@@ -15,21 +15,29 @@ import {
 } from "../kit/visual/centre.ts";
 import { stock } from "./stock.ts";
 import { codeOf } from "./gallery/code.ts";
-import icons from "./gallery/icons.json" with { type: "json" };
+import { pageHost } from "./gallery/host.ts";
+import { createDom } from "../../../orbit-testkit/dom.mjs";
+import type { Win } from "../../src/ui/life.ts";
 import { openChrome } from "./kit/chrome.ts";
 import { oneFile } from "./kit/one-file.ts";
 
 type Book = { orbit: { errors: string[]; settings: Record<"page" | "language" | "theme" | "size" | "width", { value: string }> } };
 
-test("the gallery carries each icon named literally by a source", () => {
-  const src = new URL("../../src/", import.meta.url), missing = new Set<string>();
+test("the gallery carries each icon named literally by a source", t => {
+  const dom = createDom({ language: "en" }), { host } = pageHost("en", dom.window as unknown as Win);
+  t.after(() => { host.life.end(); dom.dispose(); });
+  const src = new URL("../../src/", import.meta.url), names = new Set<string>();
   for (const file of globSync("**/*.ts", { cwd: src })) {
     const text = readFileSync(new URL(file, src), "utf8");
     for (const [, name] of text.matchAll(/(?:\bicon|^\s*"icon")\s*[:=]\s*"([a-z0-9-]+)"/gm)) {
-      if (!Object.hasOwn(icons, name!)) missing.add(name!);
+      names.add(name!);
     }
   }
-  assert.deepEqual([...missing].sort(), []);
+  const missing = [...names].filter(name => {
+    const icon = host.icon(name);
+    return icon?.localName !== "svg" || !icon.querySelector("path[d], circle[r], rect[width], line[x1], polyline[points], polygon[points], ellipse[rx]");
+  });
+  assert.deepEqual(missing.sort(), []);
 });
 
 test("the gallery is one file that opens from the disk, finds by purpose, and draws every page in both languages", async () => {
